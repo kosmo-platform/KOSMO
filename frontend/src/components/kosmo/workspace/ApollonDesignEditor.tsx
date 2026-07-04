@@ -1,12 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import "@tumaet/apollon/style.css";
 import {
   FileText, Sparkles, Copy, Download, Maximize2, Minimize2, Save,
   PanelLeft, MessageSquare, Layers, Loader2, CheckCircle2,
 } from "lucide-react";
 import type { DocKey } from "@/lib/types";
 import { IconBtn, Badge } from "@/components/kosmo/common";
-import { MOCK_VARIANTS, variantIndexFromSpecNames } from "@/lib/mock-data";
-import { useProjectSpecs } from "@/hooks/use-project";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { useTranslation } from "react-i18next";
@@ -17,8 +16,7 @@ import { useTranslation } from "react-i18next";
  * It dynamically imports @tumaet/apollon (standalone build that bundles its own
  * React 18 internally) and mounts an interactive class-diagram canvas.
  *
- * The diagram model (JSON) is persisted in localStorage per project+scope.
- * When no saved model exists, it loads the hardcoded MOCK_DESIGN_JSON.
+ * The diagram model (JSON) is loaded from the backend API (DB) and cached in localStorage.
  */
 export function ApollonDesignEditor({
   projectId,
@@ -58,11 +56,7 @@ export function ApollonDesignEditor({
   const userInteracted = useRef(false);
 
   const storageKey = `kosmo.apollon.${projectId}.${scopeKey}`;
-  const [allSpecs] = useProjectSpecs(projectId);
-  const variantIdx = variantIndexFromSpecNames((allSpecs ?? []).map((s) => s.name));
-  const variant = MOCK_VARIANTS[variantIdx] ?? MOCK_VARIANTS[0];
-  const perSpecDesign = specName ? variant.designBySpec?.[specName] : undefined;
-  const designJson = perSpecDesign ?? variant.designJson;
+
 
 
   // Mount / unmount the Apollon editor
@@ -78,43 +72,20 @@ export function ApollonDesignEditor({
 
     setLoading(true);
 
-    // Dynamic import to avoid loading ~2.4 MB upfront
-    import("@tumaet/apollon").then((apollon) => {
+    // Helper: initialize the Apollon editor with a given model
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mountEditor = (apollon: any, model: any) => {
       if (destroyed || !containerRef.current) return;
 
       const { ApollonEditor, UMLDiagramType, ApollonMode, Locale } = apollon;
-
-      // Restore previous model from localStorage (if any),
-      // falling back to the hardcoded mock design JSON.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let savedModel: any;
-      try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) savedModel = JSON.parse(raw);
-      } catch {
-        /* ignore corrupt data */
-      }
-      
-      // If there's no model, or if the model is practically empty (no nodes),
-      // force the use of a blank diagram instead of a mock.
-      if (!savedModel || !Array.isArray(savedModel.nodes) || savedModel.nodes.length === 0) {
-        savedModel = {
-          version: "4.0.0",
-          type: "ClassDiagram",
-          title: "Blank Diagram",
-          nodes: [],
-          edges: [],
-          assessments: {}
-        };
-      }
 
       const options: Record<string, unknown> = {
         type: UMLDiagramType.ClassDiagram,
         mode: ApollonMode.Modelling,
         locale: Locale.en,
       };
-      if (savedModel) {
-        options.model = savedModel;
+      if (model) {
+        options.model = model;
       }
 
       const editor = new ApollonEditor(containerRef.current!, options);
@@ -128,8 +99,8 @@ export function ApollonDesignEditor({
       containerRef.current?.addEventListener('keydown', markInteracted);
 
       // Auto-save on every model change
-      editor.subscribeToModelChange((model: unknown) => {
-        const currentJson = JSON.stringify(model);
+      editor.subscribeToModelChange((m: unknown) => {
+        const currentJson = JSON.stringify(m);
         if (!userInteracted.current) {
           seedRef.current = currentJson;
           setDirty(false);
@@ -150,6 +121,62 @@ export function ApollonDesignEditor({
       });
 
       setLoading(false);
+    };
+
+    const BLANK_MODEL = {
+      version: "4.0.0",
+      id: crypto.randomUUID(),
+      type: "ClassDiagram",
+      title: "Blank Diagram",
+      nodes: [],
+      edges: [],
+      assessments: {},
+    };
+
+    // Dynamic import to avoid loading ~2.4 MB upfront
+    import("@tumaet/apollon").then(async (apollon) => {
+      if (destroyed) return;
+
+      // 1) Try localStorage first (fast, avoids network round-trip)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let savedModel: any = null;
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
+            savedModel = parsed;
+          }
+        }
+      } catch {
+        /* ignore corrupt data */
+      }
+
+      // 2) If no localStorage data, fetch from backend API (database)
+      if (!savedModel && token) {
+        try {
+          const specQuery = specId ? `?spec_id=${specId}` : "";
+          const res = await apiClient.get<{ content: string | null; generated: boolean }>(
+            `/projects/${projectId}/documents/design${specQuery}`,
+            token
+          );
+          if (destroyed) return;
+
+          if (res?.content) {
+            const dbModel = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
+            if (dbModel && Array.isArray(dbModel.nodes) && dbModel.nodes.length > 0) {
+              savedModel = dbModel;
+              // Cache it in localStorage for next time
+              try { localStorage.setItem(storageKey, JSON.stringify(savedModel)); } catch {}
+            }
+          }
+        } catch (err) {
+          console.warn("Could not fetch design from backend:", err);
+        }
+      }
+
+      if (destroyed) return;
+      mountEditor(apollon, savedModel || BLANK_MODEL);
     });
 
     return () => {
@@ -157,7 +184,7 @@ export function ApollonDesignEditor({
       editorRef.current?.destroy();
       editorRef.current = null;
     };
-  }, [storageKey, designJson, isGenerated]);
+  }, [storageKey, isGenerated, token, projectId, specId]);
 
   // Manual save (explicit click — model is already auto-persisted, this is UX feedback)
   const onSave = useCallback(async () => {
@@ -278,7 +305,7 @@ export function ApollonDesignEditor({
           <div className="absolute inset-0 z-10 grid place-items-center bg-white/80 backdrop-blur-sm">
             <div className="flex flex-col items-center gap-3">
               <Loader2 className="h-8 w-8 text-indigo-500 animate-spin" />
-              <span className="text-sm text-slate-500 font-medium">{t('workspace.loadingDiagramEditor', 'Cargando editor de diagramas…')}</span>
+              <span className="text-sm text-slate-500 font-medium">{t('status.loadingDiagramEditor', 'Cargando editor de diagramas…')}</span>
             </div>
           </div>
         )}
@@ -287,9 +314,9 @@ export function ApollonDesignEditor({
             <div className="h-16 w-16 rounded-2xl bg-slate-100 flex items-center justify-center mb-4">
               <Layers className="h-8 w-8 text-slate-300" />
             </div>
-            <h3 className="text-lg font-medium text-slate-800">{t('workspace.emptyDiagram', 'Diagrama vacío')}</h3>
+            <h3 className="text-lg font-medium text-slate-800">{t('status.emptyDiagram', 'Diagrama vacío')}</h3>
             <p className="mt-1 text-sm text-slate-500 max-w-sm">
-              {t('workspace.emptyDiagramDesc', 'Este diagrama aún no ha sido generado. Usa el botón "Generar" en la parte inferior para que la IA proponga la arquitectura inicial.')}
+              {t('status.emptyDiagramDesc', 'Este diagrama aún no ha sido generado. Usa el botón "Generar" en la parte inferior para que la IA proponga la arquitectura inicial.')}
             </p>
           </div>
         )}

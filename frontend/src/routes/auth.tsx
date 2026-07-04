@@ -214,7 +214,7 @@ function AuthPage() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="tu@email.com"
+                placeholder={t("auth.emailPlaceholder", "tu@email.com")}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 focus:bg-white transition"
               />
             </div>
@@ -229,14 +229,14 @@ function AuthPage() {
                   minLength={6}
                   value={pwd}
                   onChange={(e) => setPwd(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder={t("auth.passwordPlaceholder", "••••••••")}
                   className="w-full rounded-md border border-slate-200 pl-3.5 pr-10 py-2.5 text-sm transition-all focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-500/10"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
                   className="absolute inset-y-0 right-0 grid w-10 place-items-center text-slate-400 hover:text-slate-600"
-                  aria-label="Mostrar contraseña"
+                  aria-label={t("auth.showPassword", "Mostrar contraseña")}
                 >
                   {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>

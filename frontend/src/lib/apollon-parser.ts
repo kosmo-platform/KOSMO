@@ -88,7 +88,7 @@ export function parseApollonDesign(jsonStr: string) {
       position: { x: 0, y: 0 },
       data: {
         name: c.name,
-        stereotype: c.stereotype || "",
+        stereotype: c.stereotype || undefined,
         attributes,
         methods
       },
@@ -130,6 +130,7 @@ export function parseApollonDesign(jsonStr: string) {
 
   return {
     version: "4.0.0",
+    id: crypto.randomUUID(),
     type: "ClassDiagram",
     title: "AI Generated Class Diagram",
     nodes,

@@ -132,6 +132,7 @@
     "password": "Contraseña",
     "passwordPlaceholder": "••••••••",
     "processing": "Procesando…",
+    "showPassword": "Mostrar contraseña",
     "errorGeneric": "Algo salió mal",
     "footer": "KOSMO — plataforma SDD interna · Prototipo",
     "welcomeBack": "Bienvenido de vuelta",
