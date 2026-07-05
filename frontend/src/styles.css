@@ -408,3 +408,30 @@
 .apollon-palette__entry:nth-child(1) {
   display: none !important;
 }
+
+/* 
+ * Apollon Dark Mode Integration for Kosmo (v4.5.0)
+ * Apollon v4.5 uses `.react-flow.dark` and CSS variables instead of `data-theme`.
+ */
+.dark .apollon-editor,
+.dark .react-flow {
+  --apollon-background: var(--kosmo-surface-1) !important;
+  --apollon-background-variant: var(--kosmo-surface-2) !important;
+  --apollon-primary-contrast: var(--kosmo-text-1) !important;
+  --panel-background: var(--kosmo-surface-2) !important;
+  
+  --xy-background-color-default: var(--kosmo-surface-1) !important;
+  --xy-background-color: var(--kosmo-surface-1) !important;
+  --xy-node-background-color-default: var(--kosmo-surface-3) !important;
+  --xy-node-border-default: 1px solid var(--kosmo-border-1) !important;
+  --xy-node-color-default: var(--kosmo-text-1) !important;
+  
+  --xy-controls-button-background-color-default: var(--kosmo-surface-2) !important;
+  --xy-controls-button-background-color-hover-default: var(--kosmo-surface-3) !important;
+  --xy-controls-button-border-color-default: var(--kosmo-border-1) !important;
+  --xy-controls-button-color-default: var(--kosmo-text-2) !important;
+  --xy-controls-button-color-hover-default: var(--kosmo-text-1) !important;
+  
+  --xy-minimap-background-color-default: var(--kosmo-surface-1) !important;
+  --xy-minimap-mask-background-color-default: rgba(0,0,0,0.4) !important;
+}

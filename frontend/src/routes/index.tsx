@@ -67,6 +67,11 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  // Sync theme with Apollon (data-theme attribute on root element)
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
   const toggleProject = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
   const toggleTheme = () => setTheme((t) => (t === "light" ? "dark" : "light"));
 
@@ -83,7 +88,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           <span className="ml-auto text-[10px] font-medium text-slate-400 bg-card border border-border px-1.5 py-0.5 rounded">SDD</span>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 py-3">
+        <div className="flex-1 overflow-y-auto kosmo-scroll px-2 py-3">
           <SidebarItem icon={Home} label={t('sidebar.home', 'Home')} active={view.kind === "home"} onClick={() => setView({ kind: "home" })} />
           <SidebarItem icon={Briefcase} label={t('sidebar.myWorkspace', 'My Workspace')} active={view.kind === "my-workspace"} onClick={() => setView({ kind: "my-workspace" })} />
 
