@@ -108,6 +108,14 @@ export async function fetchSpecs(
   return apiClient.get<any[]>(`/projects/${projectId}/specs`, token);
 }
 
+/** GET /projects/:id/documents – get all documents for a project */
+export async function fetchDocuments(
+  token: string,
+  projectId: string
+): Promise<any[]> {
+  return apiClient.get<any[]>(`/projects/${projectId}/documents`, token);
+}
+
 
 /** PATCH /projects/:id – update a project */
 export async function updateProject(

@@ -22,6 +22,19 @@ def create_project(
     return ProjectService().create_project(payload, current_user)
 
 
+@router.get("/{project_id}/documents")
+def list_documents(
+    project_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Get all documents for a project to check generated status."""
+    client = get_supabase_user_client(current_user.access_token)
+    result = client.table("documents").select("doc_key,spec_id,generated").eq("project_id", project_id).execute()
+    if result and result.data:
+        return result.data
+    return []
+
+
 @router.get("/{project_id}/documents/{doc_key}")
 def get_document(
     project_id: str,

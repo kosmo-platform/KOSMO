@@ -11,16 +11,16 @@
  */
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
-// import { supabase } from "@/integrations/supabase/client"; // Habilitar para specs/generated (iter. futura)
 import { useAuth } from "./use-auth";
+import { useLocal } from "./use-local";
 import type { ProjectMeta, SpecRef, ProjectStatus } from "@/lib/types";
-// import { pickSeedSpecs } from "@/lib/constants"; // Habilitar para specs (iter. futura)
 import {
   listProjects,
   createProject,
   updateProject,
   deleteProject,
   fetchSpecs,
+  fetchDocuments,
 } from "@/lib/api/api";
 
 // ─── Projects ─────────────────────────────────────────────────────────────
@@ -156,6 +156,30 @@ export function useProjectSpecs(_projectId: string) {
 
 export function useGenerated(_projectId: string) {
   const [generated, setGenerated] = useLocal<Record<string, boolean>>(`kosmo.mock.generated.${_projectId}`, {});
+  const { session } = useAuth();
+
+  useEffect(() => {
+    if (!session?.access_token || !_projectId) return;
+    
+    // Fetch all documents for this project to accurately reflect the 'generated' status in the UI
+    fetchDocuments(session.access_token, _projectId)
+      .then((docs) => {
+        if (docs && docs.length > 0) {
+          const next: Record<string, boolean> = {};
+          docs.forEach(doc => {
+            if (doc.generated) {
+              const key = doc.spec_id ? `${doc.spec_id}_${doc.doc_key}` : doc.doc_key;
+              next[key] = true;
+            }
+          });
+          
+          if (Object.keys(next).length > 0) {
+            setGenerated(prev => ({ ...prev, ...next }));
+          }
+        }
+      })
+      .catch(err => console.error("Failed to fetch documents:", err));
+  }, [_projectId, session?.access_token, setGenerated]);
 
   const updateGenerated = useCallback(async (next: Record<string, boolean>) => {
     // Cuando actualizamos, hacemos merge para no perder el estado anterior

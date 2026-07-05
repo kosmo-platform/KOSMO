@@ -273,19 +273,44 @@ export function ApollonDesignEditor({
           return;
         }
 
-        mountEditor(apollon, savedModel || BLANK_MODEL);
+        const cloneModel = () => JSON.parse(JSON.stringify(savedModel || BLANK_MODEL));
 
-        // Fail-safe: if Apollon still renders empty due to late CSS injection, recreate it once
-        setTimeout(() => {
-          if (!destroyed && editorRef.current && containerRef.current) {
-            try {
+        let retries = 0;
+        const attemptMount = () => {
+          if (destroyed || !containerRef.current) return;
+          
+          try {
+            if (editorRef.current) {
               editorRef.current.destroy();
-              mountEditor(apollon, savedModel || BLANK_MODEL);
-            } catch (e) {
-              console.warn("Could not recreate Apollon editor:", e);
             }
+          } catch (e) {
+            console.warn("Could not destroy Apollon editor:", e);
           }
-        }, 500);
+
+          let threwError = false;
+          try {
+            mountEditor(apollon, cloneModel());
+          } catch (e) {
+            console.warn("Could not mount Apollon editor (likely CSS missing):", e);
+            threwError = true;
+          }
+
+          // Check if it threw an error OR if Apollon assigned 0x0 dimensions (CSS not fully applied)
+          let hasZeroBoxes = false;
+          if (!threwError && editorRef.current && editorRef.current.model && Array.isArray(editorRef.current.model.nodes)) {
+            hasZeroBoxes = editorRef.current.model.nodes.some(
+              (n: any) => n.width === 0 || n.measured?.width === 0
+            );
+          }
+          
+          if ((threwError || hasZeroBoxes) && retries < 20) {
+            retries++;
+            setTimeout(attemptMount, 150); // Retry after 150ms
+            return;
+          }
+        };
+
+        attemptMount();
       };
 
       requestAnimationFrame(checkAndMount);
@@ -296,7 +321,7 @@ export function ApollonDesignEditor({
       editorRef.current?.destroy();
       editorRef.current = null;
     };
-  }, [storageKey, isGenerated, token, projectId, specId]);
+  }, [storageKey, isGenerated, isContentReady, token, projectId, specId]);
 
   // Manual save (explicit click — model is already auto-persisted, this is UX feedback)
   const onSave = useCallback(async () => {
