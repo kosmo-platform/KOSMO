@@ -158,10 +158,18 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
   const { t } = useTranslation();
   const [specs] = useProjectSpecs(projectId);
   const [generated, , { isLoaded: generatedLoaded }] = useGenerated(projectId);
+  const [specsRootOpen, setSpecsRootOpen] = useState(true);
   const [openSpecs, setOpenSpecs] = useLocal<Record<string, boolean>>(`kosmo.project.${projectId}.openSpecs`, Object.fromEntries(specs.map((s) => [s.id, true])));
   const isActive = (specId: string | null, doc: DocKey) =>
     view.kind === "workspace" && view.projectId === projectId && view.specId === specId && view.doc === doc;
   const activeSettings = view.kind === "project-settings" && view.projectId === projectId;
+
+  useEffect(() => {
+    if (view.kind === "workspace" && view.specId) {
+      setSpecsRootOpen(true);
+      setOpenSpecs((prev) => ({ ...prev, [view.specId!]: true }));
+    }
+  }, [view.kind, view.specId]);
 
   // Una fase solo es navegable si ya está generada. Brief (Discovery) es el punto de entrada.
   const unlocked = (specId: string | null, doc: DocKey) => {
@@ -180,68 +188,69 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
         className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "brief") ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-600 hover:bg-white"}`}
       >
         <Compass className="h-3.5 w-3.5" />
-        <span>{t('workspace.discovery')}</span>
-        
-        <span className="ml-auto text-[10px] text-slate-400">brief.md</span>
+        <span className="truncate">{t('workspace.discovery')}</span>
       </button>
 
-      {/* Specs overview (global) */}
-      <button
-        onClick={() => !disabled && onPick(null, "specs")}
-        disabled={disabled}
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "specs") ? "bg-violet-50 text-violet-700 font-medium" : "text-slate-600 hover:bg-white"}`}
-      >
-        <Layers className="h-3.5 w-3.5" />
-        <span>{t('workspace.specs')}</span>
-        <span className="ml-auto text-[10px] text-slate-400">{specs.length > 0 ? `${specs.length}` : ""}</span>
-      </button>
+      {/* Especificaciones (Root) */}
+      <div className={`mt-0.5 ${disabled ? disabledCls : ""}`}>
+        <button
+          onClick={() => {
+            if (disabled) return;
+            setSpecsRootOpen(!specsRootOpen);
+            onPick(null, "specs");
+          }}
+          disabled={disabled}
+          className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] ${isActive(null, "specs") ? "bg-violet-50 text-violet-700 font-medium" : "text-slate-700 hover:bg-white"}`}
+        >
+          {specsRootOpen ? <ChevronDown className="h-3 w-3 text-slate-400" /> : <ChevronRight className="h-3 w-3 text-slate-400" />}
+          <Layers className="h-3.5 w-3.5 text-violet-500" />
+          <span className="truncate">{t('workspace.specs')}</span>
+          <span className="ml-auto text-[10px] text-slate-400 group-hover:text-slate-500">{specs.length > 0 ? `${specs.length}` : ""}</span>
+        </button>
 
-      {/* Specs */}
-      <div className={`mt-2 px-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${disabled ? "opacity-40" : ""}`}>
-        <span>Specs · {specs.length}</span>
-      </div>
-      {specs.length === 0 && (
-        <div className={`px-2 py-1.5 text-[11px] italic text-slate-400 ${disabled ? "opacity-40" : ""}`}>{t('workspace.generateFromSpecs', 'Genera specs desde Especificaciones')}</div>
-      )}
-      {specs.map((s) => {
-        const open = !!openSpecs[s.id];
-        return (
-          <div key={s.id} className={`mt-0.5 ${disabled ? disabledCls : ""}`}>
-            <button
-              onClick={() => !disabled && setOpenSpecs({ ...openSpecs, [s.id]: !open })}
-              disabled={disabled}
-              className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-white"
-            >
-              {open ? <ChevronDown className="h-3 w-3 text-slate-400" /> : <ChevronRight className="h-3 w-3 text-slate-400" />}
-              <Box className="h-3.5 w-3.5 text-violet-500" />
-              <span className="truncate">{s.name}</span>
-            </button>
-            {open && (
-              <div className="ml-4 border-l border-border pl-2">
-                {SPEC_DOCS.map((d) => {
-                  const D = DOCS[d];
-                  const Icon = D.icon;
-                  const active = isActive(s.id, d);
-                  const isGen = !!generated[docKey(s.id, d)];
-                  return (
-                    <button
-                      key={d}
-                      onClick={() => !disabled && onPick(s.id, d)}
-                      disabled={disabled}
-                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] ${active ? "bg-indigo-50 text-indigo-700 font-medium" : isGen ? "text-slate-600 hover:bg-white" : "text-slate-400 hover:bg-white"}`}
-                    >
-                      <Icon className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`} />
-                      <span>{t(`workspace.${d}`, D.label)}</span>
-                      <span className="ml-auto text-[10px] text-slate-400">{D.file}</span>
-                    </button>
-                  );
-
-                })}
-              </div>
+        {specsRootOpen && (
+          <div className="ml-4 border-l border-border pl-2">
+            {specs.length === 0 && (
+              <div className="px-2 py-1.5 text-[11px] italic text-slate-400">{t('workspace.generateFromSpecs', 'Genera specs desde Especificaciones')}</div>
             )}
+            {specs.map((s) => {
+              const open = !!openSpecs[s.id];
+              return (
+                <div key={s.id} className="mt-0.5">
+                  <button
+                    onClick={() => setOpenSpecs({ ...openSpecs, [s.id]: !open })}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-white"
+                  >
+                    {open ? <ChevronDown className="h-3 w-3 text-slate-400" /> : <ChevronRight className="h-3 w-3 text-slate-400" />}
+                    <Box className="h-3.5 w-3.5 text-violet-500" />
+                    <span className="truncate">{s.name}</span>
+                  </button>
+                  {open && (
+                    <div className="ml-4 border-l border-border pl-2">
+                      {SPEC_DOCS.map((d) => {
+                        const D = DOCS[d];
+                        const Icon = D.icon;
+                        const active = isActive(s.id, d);
+                        const isGen = !!generated[docKey(s.id, d)];
+                        return (
+                          <button
+                            key={d}
+                            onClick={() => onPick(s.id, d)}
+                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] ${active ? "bg-indigo-50 text-indigo-700 font-medium" : isGen ? "text-slate-600 hover:bg-white" : "text-slate-400 hover:bg-white"}`}
+                          >
+                            <Icon className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`} />
+                            <span className="truncate">{t(`workspace.${d}`, D.label)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        );
-      })}
+        )}
+      </div>
 
       {disabled && (
         <div className="mt-3 mx-1 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">

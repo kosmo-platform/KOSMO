@@ -10,44 +10,68 @@ import { useEffect, useRef, useState } from "react";
  * - Listens to `kosmo:local` events with `{ key, value }` to stay in sync.
  */
 export function useLocal<T>(key: string, initial: T) {
-  const [v, setV] = useState<T>(initial);
-  const [hydrated, setHydrated] = useState(false);
+  // Inicialización perezosa para cargar la caché local correcta de la llave inicial
+  const [state, setState] = useState<{ key: string; v: T }>(() => {
+    let v = initial;
+    try {
+      const r = localStorage.getItem(key);
+      if (r) v = JSON.parse(r) as T;
+    } catch {}
+    return { key, v };
+  });
+
+  // Derived State (Estado Derivado)
+  // Si detectamos durante el RENDER que la llave cambió, actualizamos el estado inmediatamente.
+  // Esto previene un desgarro de datos (sangrado) donde los efectos corren con la llave nueva y valor viejo.
+  if (state.key !== key) {
+    let v = initial;
+    try {
+      const r = localStorage.getItem(key);
+      if (r) v = JSON.parse(r) as T;
+    } catch {}
+    setState({ key, v });
+  }
+
+  // Valor final seguro para este render
+  const v = state.key === key ? state.v : initial;
+
   const fromSync = useRef(false);
 
+  // Efecto para escuchar cambios sincronizados externos (otras ventanas o eventos manuales)
   useEffect(() => {
-    const loadFromStorage = () => {
-      try {
-        const r = localStorage.getItem(key);
-        if (r) {
-          const parsed = JSON.parse(r) as T;
-          setV(parsed);
-        }
-      } catch {}
-    };
-
-    loadFromStorage();
-    setHydrated(true);
-
     const onSync = (e: Event) => {
       const ce = e as CustomEvent<{ key: string; value: unknown }>;
       if (ce.detail?.key === key) {
         fromSync.current = true;
-        setV(ce.detail.value as T);
+        setState({ key, v: ce.detail.value as T });
       }
     };
     window.addEventListener("kosmo:local", onSync as EventListener);
     return () => window.removeEventListener("kosmo:local", onSync as EventListener);
   }, [key]);
 
+  // Efecto de persistencia (Guardado)
   useEffect(() => {
-    if (!hydrated) return;
+    // Protección vital: NUNCA guardamos si el estado en memoria no le pertenece a la llave actual.
+    if (state.key !== key) return;
     if (fromSync.current) { fromSync.current = false; return; }
-    try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
+    
+    try { localStorage.setItem(key, JSON.stringify(state.v)); } catch {}
     try {
-      window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: v } }));
-      window.dispatchEvent(new StorageEvent("storage", { key, newValue: JSON.stringify(v) }));
+      window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: state.v } }));
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: JSON.stringify(state.v) }));
     } catch {}
-  }, [key, v, hydrated]);
+  }, [key, state]);
+
+  // Wrapper para exponer la misma firma del hook antiguo
+  const setV = (newV: T | ((prev: T) => T)) => {
+    setState((prev) => {
+      // Si por alguna razón asíncrona se llama cuando prev.key ya no es key, aseguramos operar sobre el inicial.
+      const currentV = prev.key === key ? prev.v : initial;
+      const nextV = typeof newV === 'function' ? (newV as (prev: T) => T)(currentV) : newV;
+      return { key, v: nextV };
+    });
+  };
 
   return [v, setV] as const;
 }
