@@ -59,10 +59,22 @@ def update_document(
     client = get_supabase_user_client(current_user.access_token)
     
     # We upsert based on project_id, doc_key and optionally spec_id
+    query = client.table("documents").select("generated").eq("project_id", project_id).eq("doc_key", doc_key)
+    if payload.spec_id:
+        query = query.eq("spec_id", payload.spec_id)
+    else:
+        query = query.is_("spec_id", "null")
+        
+    existing = query.execute()
+    is_generated = False
+    if existing and existing.data and len(existing.data) > 0:
+        is_generated = existing.data[0].get("generated", False)
+
     data = {
         "project_id": project_id,
         "doc_key": doc_key,
         "content": payload.content,
+        "generated": is_generated,
     }
     if payload.spec_id:
         data["spec_id"] = payload.spec_id

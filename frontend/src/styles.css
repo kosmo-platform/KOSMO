@@ -399,3 +399,12 @@
 .dark .kosmo-scroll { scrollbar-color: oklch(0.4 0.025 265) transparent; }
 .dark .kosmo-scroll::-webkit-scrollbar-thumb { background: oklch(0.38 0.025 265); background-clip: padding-box; }
 .dark .kosmo-scroll::-webkit-scrollbar-thumb:hover { background: oklch(0.5 0.03 265); background-clip: padding-box; }
+
+/* =========================================================================
+ * Apollon Overrides (CSS Hack)
+ * ========================================================================= */
+
+/* Ocultar el componente "Package" (es el primer elemento en la paleta del ClassDiagram) */
+.apollon-palette__entry:nth-child(1) {
+  display: none !important;
+}

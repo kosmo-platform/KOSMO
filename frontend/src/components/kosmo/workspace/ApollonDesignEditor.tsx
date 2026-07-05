@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import "@tumaet/apollon/style.css";
 import {
   FileText, Sparkles, Copy, Download, Maximize2, Minimize2, Save,
-  PanelLeft, MessageSquare, Layers, Loader2, CheckCircle2,
+  PanelLeft, MessageSquare, Layers, Loader2, CheckCircle2, Box,
 } from "lucide-react";
 import type { DocKey } from "@/lib/types";
 import { IconBtn, Badge } from "@/components/kosmo/common";
@@ -47,6 +47,9 @@ export function ApollonDesignEditor({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const editorRef = useRef<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadedFromBackend, setLoadedFromBackend] = useState(false);
+  const isContentReady = isGenerated || loadedFromBackend;
+
   const [dirty, setDirty] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showToast, setShowToast] = useState(false);
@@ -59,11 +62,78 @@ export function ApollonDesignEditor({
 
 
 
+  // Hydration effect para cuando se abre el proyecto en modo incógnito o en otra PC.
+  useEffect(() => {
+    if (isGenerated || !token) return;
+    if (localStorage.getItem(storageKey)) {
+      setLoadedFromBackend(true);
+      return;
+    }
+
+    let mounted = true;
+    const specQuery = specId ? `?spec_id=${specId}` : "";
+    apiClient.get<{ content: string | null; generated: boolean }>(
+      `/projects/${projectId}/documents/design${specQuery}`,
+      token
+    ).then(res => {
+      if (!mounted) return;
+      // Si la BD dice que está generado, O si de hecho hay contenido (para fix de un bug previo del backend)
+      if (res?.generated || res?.content) {
+        const dispatchLocal = () => {
+          const genKey = `kosmo.mock.generated.${projectId}`;
+          const existing = JSON.parse(localStorage.getItem(genKey) || "{}");
+          localStorage.setItem(genKey, JSON.stringify({ ...existing, [scopeKey]: true }));
+          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: genKey, value: { ...existing, [scopeKey]: true } } }));
+        };
+
+        try {
+          if (res.content) {
+            let dbModel: any = null;
+            try {
+              dbModel = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
+            } catch (e) {
+              // Ignore parse error, it might be raw Markdown from the AI
+            }
+
+            if (dbModel && Array.isArray(dbModel.nodes) && dbModel.nodes.length > 0) {
+              localStorage.setItem(storageKey, JSON.stringify(dbModel));
+              setLoadedFromBackend(true);
+              dispatchLocal();
+            } else {
+              // Might be Semantic JSON (either valid JSON object or raw markdown string)
+              import("@/lib/apollon-parser").then(({ parseApollonDesign }) => {
+                try {
+                  const parsed = parseApollonDesign(typeof res.content === "string" ? res.content : JSON.stringify(res.content));
+                  if (parsed && Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
+                    localStorage.setItem(storageKey, JSON.stringify(parsed));
+                    setLoadedFromBackend(true);
+                    dispatchLocal();
+                  } else {
+                    dispatchLocal(); // Fallback anyway to show empty grid instead of text
+                  }
+                } catch {
+                  dispatchLocal(); // Fallback anyway
+                }
+              });
+              return; // Wait for async parser
+            }
+          } else {
+            dispatchLocal();
+          }
+        } catch (err) {
+          console.error("Error hydrating design:", err);
+        }
+      }
+    }).catch(err => console.warn("Could not hydrate design from backend:", err));
+
+    return () => { mounted = false; };
+  }, [isGenerated, token, projectId, specId, scopeKey, storageKey]);
+
   // Mount / unmount the Apollon editor
   useEffect(() => {
     let destroyed = false;
 
-    if (!isGenerated) {
+    if (!isContentReady) {
       setLoading(false);
       return;
     }
@@ -163,11 +233,28 @@ export function ApollonDesignEditor({
           if (destroyed) return;
 
           if (res?.content) {
-            const dbModel = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
+            let dbModel: any = null;
+            try {
+              dbModel = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
+            } catch (e) {
+              // Ignore parse error, it might be raw Markdown
+            }
+
             if (dbModel && Array.isArray(dbModel.nodes) && dbModel.nodes.length > 0) {
               savedModel = dbModel;
-              // Cache it in localStorage for next time
               try { localStorage.setItem(storageKey, JSON.stringify(savedModel)); } catch {}
+            } else {
+              // Fallback: DB contains Semantic JSON or Markdown
+              try {
+                const { parseApollonDesign } = await import("@/lib/apollon-parser");
+                const parsed = parseApollonDesign(typeof res.content === "string" ? res.content : JSON.stringify(res.content));
+                if (parsed && Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
+                  savedModel = parsed;
+                  try { localStorage.setItem(storageKey, JSON.stringify(parsed)); } catch {}
+                }
+              } catch (e) {
+                // ignore
+              }
             }
           }
         } catch (err) {
@@ -176,7 +263,32 @@ export function ApollonDesignEditor({
       }
 
       if (destroyed) return;
-      mountEditor(apollon, savedModel || BLANK_MODEL);
+      
+      const checkAndMount = () => {
+        if (destroyed || !containerRef.current) return;
+        
+        // Wait until the container has actual dimensions (DOM layout is fully painted)
+        if (containerRef.current.clientWidth === 0 || containerRef.current.clientHeight === 0) {
+          requestAnimationFrame(checkAndMount);
+          return;
+        }
+
+        mountEditor(apollon, savedModel || BLANK_MODEL);
+
+        // Fail-safe: if Apollon still renders empty due to late CSS injection, recreate it once
+        setTimeout(() => {
+          if (!destroyed && editorRef.current && containerRef.current) {
+            try {
+              editorRef.current.destroy();
+              mountEditor(apollon, savedModel || BLANK_MODEL);
+            } catch (e) {
+              console.warn("Could not recreate Apollon editor:", e);
+            }
+          }
+        }, 500);
+      };
+
+      requestAnimationFrame(checkAndMount);
     });
 
     return () => {
@@ -309,18 +421,18 @@ export function ApollonDesignEditor({
             </div>
           </div>
         )}
-        {!isGenerated && !loading && (
+        {!isContentReady && !loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-card text-center p-6">
-            <div className="h-16 w-16 rounded-2xl bg-slate-100 flex items-center justify-center mb-4">
-              <Layers className="h-8 w-8 text-slate-300" />
+            <div className="h-16 w-16 mb-4 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center">
+              <Box className="h-8 w-8 text-indigo-400" />
             </div>
-            <h3 className="text-lg font-medium text-slate-800">{t('status.emptyDiagram', 'Diagrama vacío')}</h3>
+            <h3 className="text-lg font-medium text-slate-800">{t('status.emptyDiagram', 'Empty diagram')}</h3>
             <p className="mt-1 text-sm text-slate-500 max-w-sm">
               {t('status.emptyDiagramDesc', 'Este diagrama aún no ha sido generado. Usa el botón "Generar" en la parte inferior para que la IA proponga la arquitectura inicial.')}
             </p>
           </div>
         )}
-        {isGenerated && (
+        {isContentReady && (
           <div
             ref={containerRef}
             className="h-full w-full"

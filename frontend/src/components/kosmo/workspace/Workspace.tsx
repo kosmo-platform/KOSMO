@@ -285,6 +285,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                 />
               ) : slot.doc === "design" ? (
                 <ApollonDesignEditor
+                  key={editorKey}
                   projectId={projectId}
                   specId={slot.specId}
                   specName={slot.specName}
