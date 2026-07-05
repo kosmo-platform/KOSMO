@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 
 /**
  * Reactive localStorage hook with cross-component sync via a custom
@@ -63,15 +63,19 @@ export function useLocal<T>(key: string, initial: T) {
     } catch {}
   }, [key, state]);
 
-  // Wrapper para exponer la misma firma del hook antiguo
-  const setV = (newV: T | ((prev: T) => T)) => {
+  // Usamos una referencia a initial para no depender de él en el useCallback y mantener una identidad estable
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+
+  // Wrapper para exponer la misma firma del hook antiguo pero con identidad de función estable
+  const setV = useCallback((newV: T | ((prev: T) => T)) => {
     setState((prev) => {
       // Si por alguna razón asíncrona se llama cuando prev.key ya no es key, aseguramos operar sobre el inicial.
-      const currentV = prev.key === key ? prev.v : initial;
+      const currentV = prev.key === key ? prev.v : initialRef.current;
       const nextV = typeof newV === 'function' ? (newV as (prev: T) => T)(currentV) : newV;
       return { key, v: nextV };
     });
-  };
+  }, [key]);
 
   return [v, setV] as const;
 }

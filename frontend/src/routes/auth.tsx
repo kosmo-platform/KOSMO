@@ -60,7 +60,14 @@ function AuthPage() {
 
       navigate({ to: "/" });
     } catch (e: any) {
-      setErr(e.message ?? t("auth.errorGeneric", "Error desconocido"));
+      let msg = e?.message || e || t("auth.errorGeneric", "Error desconocido");
+      if (typeof msg === "string" && msg.toLowerCase().includes("failed to fetch")) {
+        msg = t(
+          "auth.networkError", 
+          "No se pudo establecer conexión con el servidor. Por favor, verifica tu conexión a internet o intenta de nuevo en unos minutos."
+        );
+      }
+      setErr(String(msg));
     } finally {
       setBusy(false);
     }
