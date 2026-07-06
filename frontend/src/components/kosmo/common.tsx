@@ -231,8 +231,8 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
                     onClick={() => setOpenSpecs({ ...openSpecs, [s.id]: !open })}
                     className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-white"
                   >
-                    {open ? <ChevronDown className="h-3 w-3 text-slate-400" /> : <ChevronRight className="h-3 w-3 text-slate-400" />}
-                    <Box className="h-3.5 w-3.5 text-violet-500" />
+                    {open ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" /> : <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />}
+                    <Box className="h-3 w-3 shrink-0 text-violet-500" />
                     <span className="truncate">{s.name}</span>
                   </button>
                   {open && (

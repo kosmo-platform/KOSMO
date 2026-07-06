@@ -19,6 +19,6 @@ export function promptKey(scope: "global" | string, slot: AgentSlotKey) {
 }
 
 export function docKey(specId: string | null, doc: DocKey) {
-  if (doc === "brief" || doc === "roadmap" || doc === "overview" || doc === "specs") return doc;
+  if (doc === "brief" || doc === "roadmap" || doc === "specs") return doc;
   return `${specId}.${doc}`;
 }
