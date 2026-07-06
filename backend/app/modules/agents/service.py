@@ -5,7 +5,7 @@ Executed synchronously in a background thread for SSE streaming support.
 """
 
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, AIMessage
 from langchain.agents import create_agent
 
 from deepagents.middleware.rubric import RubricMiddleware
@@ -14,12 +14,22 @@ from deepagents.middleware.summarization import SummarizationMiddleware
 
 from app.core.errors import http_error
 from app.db.supabase import get_supabase_user_client
-from app.modules.agents.tools import get_project_info, save_brief, read_full_brief, create_specs, read_all_specs, read_spec_info, save_requirements, read_full_requirements, save_design, read_full_design
+from app.modules.agents.tools import (
+    get_project_info, save_brief, read_full_brief, create_specs, 
+    read_all_specs, read_spec_info, save_requirements, 
+    read_full_requirements, save_design, read_full_design, save_overview, read_overview,
+    save_roadmap, read_full_roadmap
+)
 from app.modules.agents.prompts import (
     DISCOVERY_CREATOR_DEFAULT_PROMPT, DISCOVERY_RUBRIC,
     SPECS_CREATOR_DEFAULT_PROMPT, SPECS_RUBRIC,
     REQUIREMENTS_CREATOR_DEFAULT_PROMPT, REQUIREMENTS_RUBRIC,
-    DESIGN_CREATOR_DEFAULT_PROMPT, DESIGN_RUBRIC,
+    DESIGN_CREATOR_DEFAULT_PROMPT,
+    DESIGN_RUBRIC,
+    OVERVIEW_CREATOR_DEFAULT_PROMPT,
+    OVERVIEW_RUBRIC,
+    ROADMAP_CREATOR_DEFAULT_PROMPT,
+    ROADMAP_RUBRIC,
 )
 LANGCHAIN_PROVIDER_MAP = {
     "google": "google_genai",
@@ -141,6 +151,78 @@ def _read_specs_from_db(access_token: str, project_id: str) -> list[dict]:
     return []
 
 
+def run_roadmap_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    system_prompt: str | None = None,
+    on_evaluation: object = None,
+) -> dict:
+    """Execute the roadmap agent synchronously."""
+    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
+    resolved_model = init_chat_model(
+        f"{lc_provider}:{model_name}",
+        api_key=api_key,
+        temperature=0.3,
+        max_retries=10,
+    )
+
+    agent = create_agent(
+        model=resolved_model,
+        tools=[read_full_brief, save_roadmap],
+        middleware=[
+            RubricMiddleware(
+                model=resolved_model,
+                max_iterations=3,
+                on_evaluation=on_evaluation,
+                tools=[read_full_roadmap],
+            ),
+            SummarizationMiddleware(
+                model=resolved_model,
+                backend=StateBackend(),
+                trigger=("tokens", 100000),
+                keep=("tokens", 10000),
+            ),
+        ],
+        system_prompt=system_prompt or ROADMAP_CREATOR_DEFAULT_PROMPT,
+    )
+
+    result = agent.invoke(
+        {
+            "messages": [
+                HumanMessage(
+                    content="Read the Discovery brief with read_full_brief(), "
+                    "then design the Roadmap and save it with save_roadmap()."
+                )
+            ],
+            "rubric": ROADMAP_RUBRIC,
+        },
+        config={
+            "configurable": {
+                "thread_id": f"roadmap-{project_id}",
+                "user_id": user_id,
+                "project_id": project_id,
+                "access_token": access_token,
+            },
+        },
+    )
+
+    content = ""
+    for msg in reversed(result["messages"]):
+        if isinstance(msg, AIMessage) and msg.content:
+            content = msg.content
+            break
+    evaluations = result.get("_rubric_evaluations", [])
+
+    return {
+        "content": content,
+        "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
+    }
+
+
 def run_specs_agent(
     project_id: str,
     user_id: str,
@@ -166,13 +248,13 @@ def run_specs_agent(
 
     agent = create_agent(
         model=resolved_model,
-        tools=[read_full_brief, create_specs],
+        tools=[read_full_roadmap, create_specs],
         middleware=[
             RubricMiddleware(
                 model=resolved_model,
                 max_iterations=3,
                 on_evaluation=on_evaluation,
-                tools=[read_full_brief, read_all_specs],
+                tools=[read_all_specs],
             ),
             SummarizationMiddleware(
                 model=resolved_model,
@@ -188,8 +270,8 @@ def run_specs_agent(
         {
             "messages": [
                 HumanMessage(
-                    content="Read the Discovery brief with read_full_brief(), "
-                    "then extract functional specs and save them with create_specs()."
+                    content="Read the global roadmap with read_full_roadmap(), "
+                    "then extract the functional specs as JSON and save them with create_specs()."
                 )
             ],
             "rubric": SPECS_RUBRIC,
@@ -229,6 +311,81 @@ def _serialize_evaluation(evaluation: dict) -> dict:
     }
 
 
+def run_overview_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    system_prompt: str | None = None,
+    on_evaluation: object = None,
+    spec_id: str | None = None,
+) -> dict:
+    """Execute the overview agent synchronously. Designed to run in a thread pool.
+
+    Returns dict with 'content' and 'evaluations' keys.
+    """
+
+    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
+    resolved_model = init_chat_model(
+        f"{lc_provider}:{model_name}",
+        api_key=api_key,
+        temperature=0.3,
+        max_retries=10,
+    )
+
+    agent = create_agent(
+        model=resolved_model,
+        tools=[read_full_brief, read_spec_info, save_overview],
+        middleware=[
+            RubricMiddleware(
+                model=resolved_model,
+                max_iterations=3,
+                on_evaluation=on_evaluation,
+                # Reviewer doesn't need to save, just read to verify if needed, 
+                # but usually it evaluates the direct output of the agent.
+                tools=[read_spec_info], 
+            ),
+            SummarizationMiddleware(
+                model=resolved_model,
+                backend=StateBackend(),
+                trigger=("tokens", 100000),
+                keep=("tokens", 10000),
+            ),
+        ],
+        system_prompt=system_prompt or OVERVIEW_CREATOR_DEFAULT_PROMPT,
+    )
+
+    result = agent.invoke(
+        {
+            "messages": [
+                HumanMessage(
+                    content="Read the global brief with read_full_brief() and the current module scope with read_spec_info(), "
+                    "then write the overview boundaries and save them with save_overview()."
+                )
+            ],
+            "rubric": OVERVIEW_RUBRIC,
+        },
+        config={
+            "configurable": {
+                "thread_id": f"overview-{spec_id}",
+                "user_id": user_id,
+                "project_id": project_id,
+                "spec_id": spec_id,
+                "access_token": access_token,
+            },
+        },
+    )
+
+    evaluations = result.get("_rubric_evaluations", [])
+
+    return {
+        "content": "", # Content is saved to db directly
+        "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
+    }
+
+
 def run_requirements_agent(
     project_id: str,
     user_id: str,
@@ -255,13 +412,13 @@ def run_requirements_agent(
 
     agent = create_agent(
         model=resolved_model,
-        tools=[read_spec_info, save_requirements],
+        tools=[read_overview, read_spec_info, save_requirements],
         middleware=[
             RubricMiddleware(
                 model=resolved_model,
                 max_iterations=3,
                 on_evaluation=on_evaluation,
-                tools=[read_spec_info, read_full_requirements],
+                tools=[read_overview, read_spec_info, read_full_requirements],
             ),
             SummarizationMiddleware(
                 model=resolved_model,
@@ -277,7 +434,7 @@ def run_requirements_agent(
         {
             "messages": [
                 HumanMessage(
-                    content="Read the current module scope with read_spec_info(), "
+                    content="Read the current module scope with read_spec_info() and the overview boundaries with read_overview(), "
                     "then write the requirements in EARS format and save them with save_requirements()."
                 )
             ],

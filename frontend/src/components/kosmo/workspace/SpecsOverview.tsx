@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 /* ── Helpers ── */
 
 const PHASE_INDICATORS: { key: DocKey; label: string; color: string }[] = [
+  { key: "overview",     label: "O", color: "orange" },
   { key: "requirements", label: "R", color: "indigo" },
   { key: "design",       label: "D", color: "emerald" },
   { key: "tasks",        label: "T", color: "amber" },

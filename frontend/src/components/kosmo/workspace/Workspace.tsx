@@ -61,6 +61,7 @@ export type DocSlot = { specId: string | null; specName: string | null; doc: Doc
 export function buildSequence(specs: SpecRef[]): DocSlot[] {
   const seq: DocSlot[] = [
     { specId: null, specName: null, doc: "brief" },
+    { specId: null, specName: null, doc: "roadmap" },
     { specId: null, specName: null, doc: "specs" },
   ];
   for (const s of specs) for (const d of SPEC_DOCS) seq.push({ specId: s.id, specName: s.name, doc: d });
@@ -126,8 +127,8 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
   const isSpecsView = specId === null && doc === "specs";
   const isSpecPhase = specId !== null;
 
-  // Stepper context: 4 spec-level steps (Requirements → Design → Tasks → Code)
-  const specStepDocs: DocKey[] = ["requirements", "design", "tasks", "code"];
+  // Stepper context: 5 spec-level steps (Overview → Requirements → Design → Tasks → Code)
+  const specStepDocs: DocKey[] = SPEC_DOCS;
   const contextSpec = slot.specId
     ? specs.find((s) => s.id === slot.specId) ?? null
     : null;
@@ -298,7 +299,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                 />
               ) : (
                 <PhaseEditor
-                  key={isDiscovery ? editorKey : undefined}
+                  key={`${currentKey}-${editorKey}`}
                   projectId={projectId}
                   specId={slot.specId}
                   scopeKey={currentKey}
@@ -427,6 +428,16 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
           sseProvider = agents.discovery.creator.provider;
           sseModel = agents.discovery.creator.model;
           sseDocKey = "brief";
+        } else if (working.doc === "roadmap") {
+          isSSE = true;
+          sseProvider = agents.roadmap.creator.provider;
+          sseModel = agents.roadmap.creator.model;
+          sseDocKey = "roadmap";
+        } else if (working.doc === "overview") {
+          isSSE = true;
+          sseProvider = agents.overview.creator.provider;
+          sseModel = agents.overview.creator.model;
+          sseDocKey = "overview";
         } else if (working.doc === "requirements") {
           isSSE = true;
           sseProvider = agents.requirements.creator.provider;
@@ -504,7 +515,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                 }
 
                 // Save real content from SSE, or fall back to mock
-                if (content && (working.doc === "brief" || working.doc === "requirements")) {
+                if (content && ["brief", "roadmap", "overview", "requirements", "tasks"].includes(working.doc)) {
                   const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
                   localStorage.setItem(phaseStorageKey, mdToHtml(content));
                   setEditorKey(k => k + 1);

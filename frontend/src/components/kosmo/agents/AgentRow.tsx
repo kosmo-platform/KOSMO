@@ -105,7 +105,10 @@ export function AgentRow({ label, desc, spec, keys, onChange, onOpenApiKeys, onE
           <label className="text-[11px] font-medium text-muted-foreground">{t("globalSettings.provider", "Proveedor")}</label>
           <select
             value={spec.provider || ""}
-            onChange={(e) => onChange({ provider: e.target.value as ProviderKey })}
+            onChange={(e) => {
+              const p = e.target.value as ProviderKey;
+              onChange({ provider: p, model: PROVIDERS[p]?.models[0] || "" });
+            }}
             className="mt-1 w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           >
             {buildProviderOptions(keys, spec.provider, t)}

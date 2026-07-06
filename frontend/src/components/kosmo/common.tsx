@@ -191,6 +191,16 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
         <span className="truncate">{t('workspace.discovery')}</span>
       </button>
 
+      {/* Roadmap (project-level) */}
+      <button
+        onClick={() => !disabled && onPick(null, "roadmap")}
+        disabled={disabled}
+        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "roadmap") ? "bg-fuchsia-50 text-fuchsia-700 font-medium" : "text-slate-600 hover:bg-white"}`}
+      >
+        <Compass className="h-3.5 w-3.5" />
+        <span className="truncate">{t('workspace.roadmap', 'Roadmap')}</span>
+      </button>
+
       {/* Especificaciones (Root) */}
       <div className={`mt-0.5 ${disabled ? disabledCls : ""}`}>
         <button

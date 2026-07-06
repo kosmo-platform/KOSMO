@@ -10,6 +10,10 @@ from app.modules.agents.prompts import (
     REQUIREMENTS_RUBRIC,
     DESIGN_CREATOR_DEFAULT_PROMPT,
     DESIGN_RUBRIC,
+    OVERVIEW_CREATOR_DEFAULT_PROMPT,
+    OVERVIEW_RUBRIC,
+    ROADMAP_CREATOR_DEFAULT_PROMPT,
+    ROADMAP_RUBRIC,
 )
 
 DEFAULT_CONFIGS: dict[str, dict] = {
@@ -24,6 +28,16 @@ DEFAULT_CONFIGS: dict[str, dict] = {
         "system_prompt": DISCOVERY_CREATOR_DEFAULT_PROMPT,
     },
     "discovery.reviewer": {
+        "provider": "",
+        "model": "",
+        "system_prompt": "",
+    },
+    "roadmap.creator": {
+        "provider": "",
+        "model": "",
+        "system_prompt": ROADMAP_CREATOR_DEFAULT_PROMPT,
+    },
+    "roadmap.reviewer": {
         "provider": "",
         "model": "",
         "system_prompt": "",
@@ -44,6 +58,16 @@ DEFAULT_CONFIGS: dict[str, dict] = {
         "system_prompt": REQUIREMENTS_CREATOR_DEFAULT_PROMPT,
     },
     "requirements.reviewer": {
+        "provider": "",
+        "model": "",
+        "system_prompt": "",
+    },
+    "overview.creator": {
+        "provider": "",
+        "model": "",
+        "system_prompt": OVERVIEW_CREATOR_DEFAULT_PROMPT,
+    },
+    "overview.reviewer": {
         "provider": "",
         "model": "",
         "system_prompt": "",
@@ -72,7 +96,9 @@ DEFAULT_CONFIGS: dict[str, dict] = {
 
 DEFAULT_RUBRICS: dict[str, str] = {
     "discovery": DISCOVERY_RUBRIC,
+    "roadmap": ROADMAP_RUBRIC,
     "specs": SPECS_RUBRIC,
+    "overview": OVERVIEW_RUBRIC,
     "requirements": REQUIREMENTS_RUBRIC,
     "design": DESIGN_RUBRIC,
 }

@@ -2,7 +2,7 @@
 
 export type Theme = "light" | "dark";
 
-export type DocKey = "brief" | "specs" | "requirements" | "design" | "tasks" | "code";
+export type DocKey = "brief" | "roadmap" | "specs" | "overview" | "requirements" | "design" | "tasks" | "code";
 
 export type View =
   | { kind: "home" }
@@ -18,14 +18,16 @@ export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic";
 
 export type AgentSpec = { provider: ProviderKey; model: string };
 
-export type StageKey = "discovery" | "specs" | "requirements" | "design" | "tasks";
+export type StageKey = "discovery" | "roadmap" | "specs" | "overview" | "requirements" | "design" | "tasks";
 
 export type StageAgents = { creator: AgentSpec; reviewer: AgentSpec };
 
 export type AgentsConfig = {
   clarifier: AgentSpec;
   discovery: StageAgents;
+  roadmap: StageAgents;
   specs: StageAgents;
+  overview: StageAgents;
   requirements: StageAgents;
   design: StageAgents;
   tasks: StageAgents;

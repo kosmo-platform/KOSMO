@@ -368,6 +368,12 @@ export function phaseInitialHtml(doc: DocKey, specName?: string | null, variantI
     return variant.briefHtml;
   }
   const spec = specName ?? "Spec";
+  if (doc === "overview") {
+    return `
+      <h1>Overview · ${spec}</h1>
+      <p><em>Contenido pendiente de generación.</em></p>
+    `;
+  }
   if (doc === "requirements") {
     const perSpec = specName ? variant.requirementsBySpec?.[specName] : undefined;
     return perSpec ?? variant.requirementsHtml;

@@ -66,7 +66,9 @@ class ApiKeysService:
     SLOTS = [
         "clarifier",
         "discovery.creator", "discovery.reviewer",
+        "roadmap.creator", "roadmap.reviewer",
         "specs.creator", "specs.reviewer",
+        "overview.creator", "overview.reviewer",
         "requirements.creator", "requirements.reviewer",
         "design.creator", "design.reviewer",
         "tasks.creator", "tasks.reviewer"
