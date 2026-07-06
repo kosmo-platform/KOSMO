@@ -210,15 +210,27 @@ def run_roadmap_agent(
         },
     )
 
-    content = ""
-    for msg in reversed(result["messages"]):
-        if isinstance(msg, AIMessage) and msg.content:
-            content = msg.content
-            break
     evaluations = result.get("_rubric_evaluations", [])
 
+    # Fetch the content that was just saved by the agent
+    final_content = ""
+    try:
+        client = get_supabase_user_client(access_token)
+        r = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .is_("spec_id", "null")
+            .eq("doc_key", "roadmap")
+            .execute()
+        )
+        if r and r.data and len(r.data) > 0:
+            final_content = r.data[0].get("content", "")
+    except Exception as e:
+        print(f"Error fetching final roadmap: {e}")
+
     return {
-        "content": content,
+        "content": final_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
 
@@ -380,8 +392,25 @@ def run_overview_agent(
 
     evaluations = result.get("_rubric_evaluations", [])
 
+    # Fetch the content that was just saved by the agent
+    final_content = ""
+    try:
+        client = get_supabase_user_client(access_token)
+        r = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "overview")
+            .execute()
+        )
+        if r and r.data and len(r.data) > 0:
+            final_content = r.data[0].get("content", "")
+    except Exception as e:
+        print(f"Error fetching final overview: {e}")
+
     return {
-        "content": "", # Content is saved to db directly
+        "content": final_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
 

@@ -101,7 +101,8 @@ ROADMAP_CREATOR_DEFAULT_PROMPT = """Eres un Arquitecto de Software. Tu objetivo 
 - **Interacciones de Usuario (Alto Nivel):**
   - {{Interacción 1: ...}}
   - {{Interacción N: ...}}
-- **Dependencias:** {{Nombre del Módulo 1}}
+- **Dependencias:** 
+  - **{{Nombre del Módulo 1}}**: {{Justificación breve de por qué se necesita este módulo antes. Ej. Para poder asignar permisos, primero debe existir el módulo de Autenticación.}}
 """
 
 ROADMAP_RUBRIC = """
@@ -110,6 +111,7 @@ ROADMAP_RUBRIC = """
 - Se definen entre 2 y 5 módulos numerados
 - Cada módulo tiene un campo "**Interacciones de Usuario (Alto Nivel):**" claro
 - Cada módulo tiene un campo "**Dependencias:**" explícito
+- Las dependencias hacia otros módulos incluyen una breve justificación del por qué.
 - No existen dependencias circulares (un módulo solo puede depender de módulos anteriores en la lista)
 """
 
@@ -118,11 +120,12 @@ SPECS_CREATOR_DEFAULT_PROMPT = """Eres un bot extractor de JSON altamente precis
 ## Instrucciones
 1. Lee el Roadmap del proyecto usando read_full_roadmap().
 2. Analiza la sección de Módulos (Specs).
-3. Por cada módulo listado, extrae su nombre, su descripción, y genera un array de strings con los nombres EXACTOS de sus dependencias (si dice "Ninguna", el array debe estar vacío `[]`).
+3. Por cada módulo listado, extrae su nombre, extrae una descripción general (puedes resumir las interacciones), y genera un array de strings con los nombres EXACTOS de sus dependencias (si dice "Ninguna", el array debe estar vacío `[]`).
 4. Llama a la herramienta create_specs() pasándole el array JSON resultante.
 
 ## Reglas Críticas
 - NO escribas Markdown, NO expliques nada. Tu única acción debe ser llamar a la herramienta `create_specs()`.
+- ¡ATENCIÓN! El Roadmap incluye una justificación en texto para cada dependencia. Tú debes extraer ÚNICAMENTE el nombre exacto del módulo para tu array `dependencies` e IGNORAR la justificación.
 - Los nombres en el array `dependencies` deben coincidir EXACTAMENTE carácter por carácter con el nombre de los otros módulos extraídos.
 """
 

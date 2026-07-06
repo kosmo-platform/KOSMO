@@ -124,6 +124,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
 
   // Semantic flags
   const isDiscovery = specId === null && doc === "brief";
+  const isRoadmap = specId === null && doc === "roadmap";
   const isSpecsView = specId === null && doc === "specs";
   const isSpecPhase = specId !== null;
 
@@ -134,6 +135,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
     : null;
   const specStepActiveIdx = isSpecPhase ? specStepDocs.indexOf(slot.doc) : -1;
   const discoveryGenerated = generatedLoaded && !!generated["brief"];
+  const roadmapGenerated = generatedLoaded && !!generated["roadmap"];
 
   return (
     <div className="flex h-full flex-col">
@@ -193,6 +195,26 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
               }
             </button>
           </>
+        )}
+
+        {/* ── Roadmap Banner (project-level, only visible in Roadmap) ── */}
+        {isRoadmap && (
+          <button
+            onClick={() => onNav(null, "roadmap")}
+            className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-sky-50 border-sky-200 ring-1 ring-sky-200 shadow-sm"
+          >
+            <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-sky-600 text-white shadow-sm">
+              <Compass className="h-4 w-4" />
+            </div>
+            <div className="text-left flex-1 min-w-0">
+              <div className="text-sm font-medium text-sky-900">{t('workspace.roadmap', 'Roadmap')}</div>
+              <div className="text-[11px] text-slate-400">{t('workspace.roadmap', 'Plan Maestro')}</div>
+            </div>
+            {roadmapGenerated
+              ? <Badge tone="green"><CheckCircle2 className="h-3 w-3 mr-1" /> {t('status.completed')}</Badge>
+              : <Badge tone="slate"><Circle className="h-3 w-3 mr-1" /> {t('status.pending')}</Badge>
+            }
+          </button>
         )}
 
         {/* ── Specs Banner (global, only visible in Specs view) ── */}
@@ -356,6 +378,23 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
                     <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generateDiscovery')}
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onNav(null, "roadmap")}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
+                  >
+                    {t('workspace.goToRoadmap', 'Ir a Roadmap')} <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )
+              ) : isRoadmap ? (
+                /* Roadmap: Generar roadmap → Ir a Specs */
+                !roadmapGenerated ? (
+                  <button
+                    onClick={() => startGenerate(slot, "generate")}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Generar Roadmap
                   </button>
                 ) : (
                   <button

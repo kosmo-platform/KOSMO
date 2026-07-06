@@ -103,8 +103,8 @@ export function SpecsOverview({
               } catch (err) {
                 console.error("Failed to update openSpecs", err);
               }
-              // Navigate to requirements
-              onNavigateSpec(spec.id, "requirements");
+              // Navigate to overview
+              onNavigateSpec(spec.id, "overview");
             };
 
             return (
