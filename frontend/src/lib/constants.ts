@@ -1,5 +1,5 @@
 import {
-  ClipboardList, Compass, Layers, ListChecks, Terminal,
+  ClipboardList, Compass, Layers, ListChecks, Terminal, Map, Search
 } from "lucide-react";
 import type {
   AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
@@ -17,9 +17,9 @@ export const PROVIDERS: Record<ProviderKey, { label: string; models: string[]; k
 
 export const STAGES: { key: StageKey; label: string; sub: string; icon: any }[] = [
   { key: "discovery", label: "Descubrimiento", sub: "Brief inicial y contexto.", icon: Compass },
-  { key: "roadmap", label: "Roadmap", sub: "Arquitectura y dependencias.", icon: Compass },
+  { key: "roadmap", label: "Roadmap", sub: "Arquitectura y dependencias.", icon: Map },
   { key: "specs", label: "Especificaciones", sub: "Módulos funcionales del producto.", icon: Layers },
-  { key: "overview", label: "Overview", sub: "Brief de la especificación", icon: Compass },
+  { key: "overview", label: "Overview", sub: "Brief de la especificación", icon: Search },
   { key: "requirements", label: "Requerimientos", sub: "Requisitos", icon: ClipboardList },
   { key: "design", label: "Diseño", sub: "Arquitectura y modelos.", icon: Layers },
   { key: "tasks", label: "Tareas", sub: "Plan de ejecución", icon: ListChecks },
@@ -116,9 +116,9 @@ export const PROJECTS: ProjectMeta[] = [];
 
 export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: any }> = {
   brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },
-  roadmap: { label: "Roadmap", sub: "Master Plan", file: "roadmap.md", icon: Compass },
+  roadmap: { label: "Roadmap", sub: "Master Plan", file: "roadmap.md", icon: Map },
   specs: { label: "Especificaciones", sub: "Especificaciones del producto", file: "specs.md", icon: Layers },
-  overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Compass },
+  overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Search },
   requirements: { label: "Requirements", sub: "Requerimientos", file: "requirements.md", icon: ClipboardList },
   design: { label: "Design", sub: "Diseño", file: "design.md", icon: Layers },
   tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },

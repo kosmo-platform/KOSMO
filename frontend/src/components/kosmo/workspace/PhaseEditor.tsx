@@ -265,7 +265,10 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
         {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-5 py-3 shrink-0">
         <div className="flex items-center gap-2">
-          <FileText className="h-4 w-4 text-muted-foreground" />
+          {(() => {
+            const Icon = DOCS[doc]?.icon || FileText;
+            return <Icon className="h-4 w-4 text-muted-foreground" />;
+          })()}
           <span className="text-sm font-semibold text-slate-800">{fileName}</span>
           {specName && <span className="text-[11px] text-slate-400">· {specName}</span>}
           {dirty && <div className="h-2.5 w-2.5 rounded-full bg-amber-500 flex-shrink-0" title="Cambios sin guardar" />}

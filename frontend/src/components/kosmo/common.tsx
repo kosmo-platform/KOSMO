@@ -12,7 +12,7 @@ import {
   Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
   Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
   ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2,
+  Trash2, FileCode2, Map,
 } from "lucide-react";
 import type {
   AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
@@ -195,9 +195,9 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
       <button
         onClick={() => !disabled && onPick(null, "roadmap")}
         disabled={disabled}
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "roadmap") ? "bg-fuchsia-50 text-fuchsia-700 font-medium" : "text-slate-600 hover:bg-white"}`}
+        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "roadmap") ? "bg-sky-50 text-sky-700 font-medium" : "text-slate-600 hover:bg-white"}`}
       >
-        <Compass className="h-3.5 w-3.5" />
+        <Map className="h-3.5 w-3.5" />
         <span className="truncate">{t('workspace.roadmap', 'Roadmap')}</span>
       </button>
 

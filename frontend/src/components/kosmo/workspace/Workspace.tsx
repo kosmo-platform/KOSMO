@@ -10,7 +10,7 @@ import {
   Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
   Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
   ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2,
+  Trash2, FileCode2, Map,
 } from "lucide-react";
 import type {
   AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
@@ -204,7 +204,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
             className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-sky-50 border-sky-200 ring-1 ring-sky-200 shadow-sm"
           >
             <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-sky-600 text-white shadow-sm">
-              <Compass className="h-4 w-4" />
+              <Map className="h-4 w-4" />
             </div>
             <div className="text-left flex-1 min-w-0">
               <div className="text-sm font-medium text-sky-900">{t('workspace.roadmap', 'Roadmap')}</div>
