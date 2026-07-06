@@ -58,7 +58,16 @@ function timeAgo(dateStr: string): string {
     if (diff < 3600) return `hace ${Math.floor(diff / 60)}m`;
     if (diff < 86400) return `hace ${Math.floor(diff / 3600)}h`;
     return `hace ${Math.floor(diff / 86400)}d`;
-  } catch { return "—"; }
+} catch { return "—"; }
+}
+
+function hashString(str: string): string {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return hash.toString(36);
 }
 
 /** Convert stored HTML → plain Markdown using the browser's DOMParser */
@@ -168,6 +177,7 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
 
   const [linkedRepo, setLinkedRepo] = useLocal<GitRepoInfo | null>(`kosmo.project.${projectId}.git.repo`, null);
   const [branch, setBranch] = useLocal<string>(`kosmo.project.${projectId}.git.branch`, "main");
+  const [syncedFiles, setSyncedFiles] = useLocal<Record<string, string>>(`kosmo.project.${projectId}.git.synced`, {});
 
   const [repos, setRepos] = useState<GitRepoInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -192,15 +202,16 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
 
   /* ─── Reactive file scanner ─── */
   const rescan = useCallback(() => {
-    const found = buildFileList(projectId);
-    setFiles(found);
+    const allFound = buildFileList(projectId);
+    const changed = allFound.filter(f => syncedFiles[f.path] !== hashString(f.content));
+    setFiles(changed);
     // Keep existing selection but auto-select new entries
     setSelectedFiles(prev => {
       const next = new Set(prev);
-      found.forEach(f => { if (!next.has(f.path)) next.add(f.path); });
+      changed.forEach(f => { if (!next.has(f.path)) next.add(f.path); });
       return next;
     });
-  }, [projectId]);
+  }, [projectId, syncedFiles]);
 
   // Listen to storage events for real-time updates
   useEffect(() => {
@@ -287,6 +298,11 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
         { text: `✓ Commit: ${res.commit_sha.substring(0, 7)} — "${commitMessage}"`, kind: "success" as const }
       ]);
       setCommitMessage("");
+      
+      const newSynced = { ...syncedFiles };
+      pushFiles.forEach(f => { newSynced[f.path] = hashString(f.content); });
+      setSyncedFiles(newSynced);
+      
       setTimeout(() => fetchCommits(), 1500);
     } catch (e: any) {
       setLogs(l => [...l, { text: `✗ ${e.message}`, kind: "error" as const }]);
@@ -304,19 +320,22 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
       }, session?.access_token);
 
       let saved = 0;
+      const newSynced = { ...syncedFiles };
       for (const file of pulledFiles) {
+        newSynced[file.path] = hashString(file.content);
         // Map GitHub path back to localStorage key
         if (file.path === "SDD/brief.md") {
-          localStorage.setItem(`kosmo.project.${projectId}.brief`, JSON.stringify(file.content));
-          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.project.${projectId}.brief`, value: file.content } }));
+          localStorage.setItem(`kosmo.phase.${projectId}.brief`, file.content);
+          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.brief`, value: file.content } }));
           saved++;
         } else if (file.path === "SDD/roadmap.md") {
-          localStorage.setItem(`kosmo.project.${projectId}.roadmap`, JSON.stringify(file.content));
-          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.project.${projectId}.roadmap`, value: file.content } }));
+          localStorage.setItem(`kosmo.phase.${projectId}.roadmap`, file.content);
+          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.roadmap`, value: file.content } }));
           saved++;
         }
         // Additional spec files would need more complex mapping — log them
       }
+      setSyncedFiles(newSynced);
 
       setLogs(l => [...l, { text: `✓ ${pulledFiles.length} archivo(s) descargados, ${saved} guardados en el workspace.`, kind: "success" as const }]);
       rescan();
