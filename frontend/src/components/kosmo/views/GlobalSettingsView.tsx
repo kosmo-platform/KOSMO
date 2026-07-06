@@ -29,6 +29,8 @@ import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
+import { useAuth } from "@/hooks/use-auth";
+import { apiClient } from "@/lib/api/client";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
   useDeletedProjects, useGenerated, useProjectDisplayName,
@@ -70,7 +72,7 @@ export function GlobalSettings({ tab, onTab, onOpenApiKeys }: { tab: string; onT
         <p className="mt-1 text-sm text-muted-foreground">{t("globalSettings.subtitle", "Manage settings across your entire KOSMO workspace.")}</p>
         <div className="mt-8">
           {tab === "Global Monitoring" && <GlobalMonitoring />}
-          {tab === "Integrations" && <Integrations />}
+          {tab === "Integrations" && <Integrations onOpenApiKeys={onOpenApiKeys} />}
           {tab === "API Keys" && <ApiKeysTab />}
           {tab === "Coding Agents" && <CodingAgentsTab agents={prefs} setAgents={setPrefs} scope="global" scopeId="global" onOpenApiKeys={onOpenApiKeys} />}
           {tab === "General" && <WorkspaceGeneralTab />}
@@ -172,39 +174,89 @@ export function GlobalMonitoring() {
 }
 
 
-export function Integrations() {
+export function Integrations({ onOpenApiKeys }: { onOpenApiKeys?: () => void }) {
   const { t } = useTranslation();
+  const { session } = useAuth();
   const [connected, setConnected] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const handleConnect = () => {
+  const [username, setUsername] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  useEffect(() => {
+    if (!session) return;
     setLoading(true);
-    setTimeout(() => { setConnected(true); setLoading(false); }, 1400);
+    apiClient.get<{ connected: boolean; username?: string; avatar_url?: string }>("/github/status", session.access_token)
+      .then(res => {
+        setConnected(res.connected);
+        setUsername(res.username ?? "");
+        setAvatarUrl(res.avatar_url ?? "");
+      })
+      .catch(() => setConnected(false))
+      .finally(() => setLoading(false));
+  }, [session]);
+
+  const handleDisconnect = async () => {
+    if (!session) return;
+    setDisconnecting(true);
+    try {
+      await apiClient.delete("/auth/me/api-keys/github", session.access_token);
+      setConnected(false);
+      setUsername("");
+      setAvatarUrl("");
+    } catch {}
+    setDisconnecting(false);
   };
+
   return (
     <div className="space-y-4">
       <Card>
         <div className="flex items-start gap-4">
-          <div className="grid h-12 w-12 place-items-center rounded-lg bg-slate-900 text-white"><Github className="h-6 w-6" /></div>
+          {connected && avatarUrl ? (
+            <img src={avatarUrl} alt={username} className="h-12 w-12 rounded-lg border border-border object-cover" />
+          ) : (
+            <div className="grid h-12 w-12 place-items-center rounded-lg bg-slate-900 text-white"><Github className="h-6 w-6" /></div>
+          )}
           <div className="flex-1">
             <div className="flex items-center gap-2">
               <h3 className="font-semibold">{t("globalSettings.github", "GitHub")}</h3>
-              {connected ? <Badge tone="green">{t("globalSettings.connected", "Connected")}</Badge> : <Badge tone="slate">{t("globalSettings.notConnected", "Not connected")}</Badge>}
+              {loading ? (
+                <Badge tone="slate">Verificando…</Badge>
+              ) : connected ? (
+                <Badge tone="green">{t("globalSettings.connected", "Connected")}</Badge>
+              ) : (
+                <Badge tone="slate">{t("globalSettings.notConnected", "Not connected")}</Badge>
+              )}
             </div>
-            <p className="mt-1 text-sm text-muted-foreground">{t("globalSettings.githubDesc", "Link your workspace to GitHub to enable repository syncing, PR generation, and CI hooks across all projects.")}</p>
+            {connected && username ? (
+              <p className="mt-1 text-sm text-muted-foreground">
+                Conectado como <span className="font-medium text-foreground">@{username}</span>
+              </p>
+            ) : (
+              <p className="mt-1 text-sm text-muted-foreground">{t("globalSettings.githubDesc", "Link your workspace to GitHub to enable repository syncing, PR generation, and CI hooks across all projects.")}</p>
+            )}
           </div>
-          <button
-            onClick={handleConnect}
-            disabled={connected || loading}
-            className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {connected ? t("globalSettings.connected", "Connected") : loading ? t("globalSettings.authorizing", "Authorizing…") : t("globalSettings.connectToGithub", "Connect to GitHub")}
-          </button>
+          {connected ? (
+            <button
+              onClick={handleDisconnect}
+              disabled={disconnecting}
+              className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+            >
+              {disconnecting ? "Desconectando…" : "Desconectar"}
+            </button>
+          ) : (
+            <button
+              onClick={onOpenApiKeys}
+              disabled={loading}
+              className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {loading ? "Verificando…" : t("globalSettings.connectToGithub", "Connect to GitHub")}
+            </button>
+          )}
         </div>
-        {loading && <TerminalLog lines={["$ oauth start github", "→ redirecting to github.com/login/oauth/authorize", "✓ scopes granted: repo, read:user", "✓ workspace linked"]} />}
       </Card>
     </div>
   );
 }
 
 /* ============== PROJECT SETTINGS ============== */
-

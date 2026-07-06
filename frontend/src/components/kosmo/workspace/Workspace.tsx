@@ -69,7 +69,7 @@ export function buildSequence(specs: SpecRef[]): DocSlot[] {
 }
 
 
-export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNav, onHome, chatOpen, onToggleChat, onCloseChat, gitOpen, onToggleGit }: { projectId: string; specId: string | null; doc: DocKey; autoStartBrief?: boolean; onNav: (specId: string | null, doc: DocKey) => void; onHome: () => void; chatOpen: boolean; onToggleChat: () => void; onCloseChat: () => void; gitOpen: boolean; onToggleGit: () => void }) {
+export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNav, onHome, chatOpen, onToggleChat, onCloseChat, gitOpen, onToggleGit, onOpenSettings }: { projectId: string; specId: string | null; doc: DocKey; autoStartBrief?: boolean; onNav: (specId: string | null, doc: DocKey) => void; onHome: () => void; chatOpen: boolean; onToggleChat: () => void; onCloseChat: () => void; gitOpen: boolean; onToggleGit: () => void; onOpenSettings?: () => void }) {
   const { session } = useAuth();
   const { t } = useTranslation();
   const token = session?.access_token ?? null;
@@ -165,14 +165,34 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
             {project.name}
             {contextSpec && <span className="ml-2 text-slate-400 font-normal text-lg">/ {contextSpec.name}</span>}
           </h1>
-          <button
-            onClick={onToggleGit}
-            title={t('workspace.openGit')}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 shrink-0"
-          >
-            <GitBranch className="h-3.5 w-3.5 text-indigo-500" />
-            Git
-          </button>
+          {(() => {
+            // Read linked repo from localStorage
+            const lsKey = `kosmo.project.${projectId}.git.repo`;
+            let repoName: string | null = null;
+            try {
+              if (typeof window !== "undefined") {
+                const raw = localStorage.getItem(lsKey);
+                if (raw) {
+                  const parsed = JSON.parse(raw);
+                  if (parsed?.full_name) repoName = parsed.full_name;
+                }
+              }
+            } catch {}
+            return (
+              <button
+                onClick={onToggleGit}
+                title={t('workspace.openGit')}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shrink-0 transition-colors ${
+                  repoName
+                    ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                    : "border-border bg-card text-slate-700 hover:bg-slate-50 hover:border-slate-300"
+                }`}
+              >
+                <GitBranch className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`} />
+                {repoName || "Git"}
+              </button>
+            );
+          })()}
         </div>
 
         {/* ── Discovery Banner (project-level, only visible in Discovery) ── */}
@@ -600,7 +620,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
           />
         );
       })()}
-      {gitOpen && <GitPanelModal projectId={projectId} projectName={project.name} onClose={onToggleGit} />}
+      {gitOpen && <GitPanelModal projectId={projectId} projectName={project.name} onClose={onToggleGit} onOpenSettings={onOpenSettings} />}
     </div>
   );
 }

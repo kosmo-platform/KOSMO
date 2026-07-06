@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     encryption_key: str = ""
+    
+    github_client_id: str | None = None
+    github_client_secret: str | None = None
 
     @property
     def cors_origins(self) -> list[str]:

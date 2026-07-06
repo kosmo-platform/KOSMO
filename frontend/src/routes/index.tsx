@@ -222,6 +222,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               onCloseChat={() => setChatOpen(false)}
               gitOpen={gitOpen}
               onToggleGit={() => setGitOpen((v) => !v)}
+              onOpenSettings={openApiKeys}
             />
           )}
         </div>

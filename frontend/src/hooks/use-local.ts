@@ -14,8 +14,10 @@ export function useLocal<T>(key: string, initial: T) {
   const [state, setState] = useState<{ key: string; v: T }>(() => {
     let v = initial;
     try {
-      const r = localStorage.getItem(key);
-      if (r) v = JSON.parse(r) as T;
+      if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+        const r = localStorage.getItem(key);
+        if (r) v = JSON.parse(r) as T;
+      }
     } catch {}
     return { key, v };
   });
@@ -26,8 +28,10 @@ export function useLocal<T>(key: string, initial: T) {
   if (state.key !== key) {
     let v = initial;
     try {
-      const r = localStorage.getItem(key);
-      if (r) v = JSON.parse(r) as T;
+      if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+        const r = localStorage.getItem(key);
+        if (r) v = JSON.parse(r) as T;
+      }
     } catch {}
     setState({ key, v });
   }
@@ -56,10 +60,16 @@ export function useLocal<T>(key: string, initial: T) {
     if (state.key !== key) return;
     if (fromSync.current) { fromSync.current = false; return; }
     
-    try { localStorage.setItem(key, JSON.stringify(state.v)); } catch {}
+    try { 
+      if (typeof window !== "undefined") {
+        localStorage.setItem(key, JSON.stringify(state.v));
+      }
+    } catch {}
     try {
-      window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: state.v } }));
-      window.dispatchEvent(new StorageEvent("storage", { key, newValue: JSON.stringify(state.v) }));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: state.v } }));
+        window.dispatchEvent(new StorageEvent("storage", { key, newValue: JSON.stringify(state.v) }));
+      }
     } catch {}
   }, [key, state]);
 

@@ -14,7 +14,7 @@ export type View =
   | { kind: "project-settings"; projectId: string; tab: string }
   | { kind: "workspace"; projectId: string; specId: string | null; doc: DocKey; autoStartBrief?: boolean };
 
-export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic";
+export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic" | "github";
 
 export type AgentSpec = { provider: ProviderKey; model: string };
 

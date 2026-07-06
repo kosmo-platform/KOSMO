@@ -25,6 +25,10 @@ PROVIDER_TEST_CONFIG: dict[str, dict] = {
         "url": "https://api.deepseek.com/v1/models",
         "headers": lambda key: {"Authorization": f"Bearer {key}"},
     },
+    "github": {
+        "url": "https://api.github.com/user",
+        "headers": lambda key: {"Authorization": f"Bearer {key}", "Accept": "application/vnd.github.v3+json"},
+    },
 }
 
 VALID_PROVIDERS = frozenset(PROVIDER_TEST_CONFIG.keys())
