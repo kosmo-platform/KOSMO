@@ -394,7 +394,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> Generar Roadmap
+                    <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generate')} {t('workspace.roadmap')}
                   </button>
                 ) : (
                   <button

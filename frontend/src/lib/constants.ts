@@ -116,9 +116,9 @@ export const PROJECTS: ProjectMeta[] = [];
 
 export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: any }> = {
   brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },
-  roadmap: { label: "Roadmap", sub: "Roadmap", file: "roadmap.md", icon: Compass },
+  roadmap: { label: "Roadmap", sub: "Master Plan", file: "roadmap.md", icon: Compass },
   specs: { label: "Especificaciones", sub: "Especificaciones del producto", file: "specs.md", icon: Layers },
-  overview: { label: "Overview", sub: "Brief de la spec", file: "overview.md", icon: Compass },
+  overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Compass },
   requirements: { label: "Requirements", sub: "Requerimientos", file: "requirements.md", icon: ClipboardList },
   design: { label: "Design", sub: "Diseño", file: "design.md", icon: Layers },
   tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
