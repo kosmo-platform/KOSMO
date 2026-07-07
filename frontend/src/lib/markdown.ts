@@ -46,8 +46,27 @@ export function mdToHtml(md: string): string {
     }
     if ((m = line.match(/^[-*]\s+(.*)$/))) {
       if (inOl) { html += "</ol>"; inOl = false; }
-      if (!inUl) { html += "<ul>"; inUl = true; }
-      html += `<li>${mdInline(m[1])}</li>`;
+      
+      let isTask = false;
+      let isChecked = false;
+      let text = m[1];
+      const taskMatch = text.match(/^\[([ xX])\]\s+(.*)$/);
+      if (taskMatch) {
+        isTask = true;
+        isChecked = taskMatch[1].toLowerCase() === 'x';
+        text = taskMatch[2];
+      }
+
+      if (!inUl) { 
+        html += isTask ? '<ul data-type="taskList">' : "<ul>"; 
+        inUl = true; 
+      }
+      
+      if (isTask) {
+        html += `<li data-type="taskItem" data-checked="${isChecked}"><label><input type="checkbox" ${isChecked ? 'checked="checked"' : ''}><span></span></label><div><p>${mdInline(text)}</p></div></li>`;
+      } else {
+        html += `<li>${mdInline(text)}</li>`;
+      }
       continue;
     }
     if ((m = line.match(/^\d+\.\s+(.*)$/))) {
@@ -102,7 +121,12 @@ export function htmlToMd(root: HTMLElement): string {
       } else if (tag === "p") {
         out.push(inline(el)); out.push("");
       } else if (tag === "ul") {
-        Array.from(el.children).filter((c) => c.tagName === "LI").forEach((li) => out.push("- " + inline(li as HTMLElement)));
+        Array.from(el.children).filter((c) => c.tagName === "LI").forEach((li) => {
+          const isTask = li.hasAttribute("data-type") && li.getAttribute("data-type") === "taskItem";
+          const isChecked = li.getAttribute("data-checked") === "true";
+          const prefix = isTask ? (isChecked ? "- [x] " : "- [ ] ") : "- ";
+          out.push(prefix + inline(li as HTMLElement));
+        });
         out.push("");
       } else if (tag === "ol") {
         let i = 1;

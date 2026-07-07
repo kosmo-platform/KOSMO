@@ -7,13 +7,15 @@ import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
+import TaskList from '@tiptap/extension-task-list';
+import TaskItem from '@tiptap/extension-task-item';
 import {
   Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
   FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
   CheckCircle2, Circle, Github, Cpu, AlertTriangle, Globe, Wrench,
   BarChart3, Box, GitBranch, Bot, MoreHorizontal, Edit3, Eye, Search,
   Zap, Folder, FolderOpen, Terminal, Sun, Moon, MessageSquare, X, ArrowRight,
-  Bold, Italic, Strikethrough, Code, Heading1, Heading2, List, ListOrdered,
+  Bold, Italic, Strikethrough, Code, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, ListTodo,
   Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
   Copy, Download, Maximize2, Minimize2, Wand2, RefreshCw, Save, PanelLeft,
   ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
@@ -83,6 +85,8 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
       TableRow,
       TableHeader,
       TableCell,
+      TaskList,
+      TaskItem.configure({ nested: true }),
     ],
     content: '',
     editable: isContentReady,
@@ -342,9 +346,11 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
         <ToolDiv />
         <ToolBtn title="Heading 1" onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()} active={editor?.isActive('heading', { level: 1 })}><Heading1 className="h-4 w-4" /></ToolBtn>
         <ToolBtn title="Heading 2" onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} active={editor?.isActive('heading', { level: 2 })}><Heading2 className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Heading 3" onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()} active={editor?.isActive('heading', { level: 3 })}><Heading3 className="h-4 w-4" /></ToolBtn>
         <ToolDiv />
         <ToolBtn title="Lista" onClick={() => editor?.chain().focus().toggleBulletList().run()} active={editor?.isActive('bulletList')}><List className="h-4 w-4" /></ToolBtn>
         <ToolBtn title="Lista numerada" onClick={() => editor?.chain().focus().toggleOrderedList().run()} active={editor?.isActive('orderedList')}><ListOrdered className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Lista de tareas" onClick={() => editor?.chain().focus().toggleTaskList().run()} active={editor?.isActive('taskList')}><ListTodo className="h-4 w-4" /></ToolBtn>
         <ToolBtn title="Cita" onClick={() => editor?.chain().focus().toggleBlockquote().run()} active={editor?.isActive('blockquote')}><Quote className="h-4 w-4" /></ToolBtn>
         <ToolBtn title="Bloque código" onClick={() => editor?.chain().focus().toggleCodeBlock().run()} active={editor?.isActive('codeBlock')}><Code2 className="h-4 w-4" /></ToolBtn>
         <ToolBtn title="Separador" onClick={() => editor?.chain().focus().setHorizontalRule().run()}><Minus className="h-4 w-4" /></ToolBtn>
