@@ -9,6 +9,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useLocal } from "@/hooks/use-local";
 import { apiClient } from "@/lib/api/client";
+import { mdToHtml } from "@/lib/markdown";
 
 /* ─── Types ─── */
 type ViewState = "loading" | "connect_github" | "select_action" | "create_repo" | "link_existing" | "dashboard";
@@ -118,20 +119,20 @@ function htmlStoredToMd(raw: string): string {
 }
 
 /* ─── Scan localStorage for generated docs ─── */
-function buildFileList(projectId: string): FileEntry[] {
+function buildFileList(projectId: string, syncedFiles: Record<string, string>): FileEntry[] {
   if (typeof window === "undefined") return [];
   const found: FileEntry[] = [];
 
   // Brief → kosmo.phase.{projectId}.brief
   const brief = localStorage.getItem(`kosmo.phase.${projectId}.brief`);
   if (brief && brief.trim()) {
-    found.push({ path: "SDD/brief.md", content: htmlStoredToMd(brief), isNew: true });
+    found.push({ path: "SDD/brief.md", content: htmlStoredToMd(brief), isNew: !syncedFiles["SDD/brief.md"] });
   }
 
   // Roadmap → kosmo.phase.{projectId}.roadmap
   const roadmap = localStorage.getItem(`kosmo.phase.${projectId}.roadmap`);
   if (roadmap && roadmap.trim()) {
-    found.push({ path: "SDD/roadmap.md", content: htmlStoredToMd(roadmap), isNew: true });
+    found.push({ path: "SDD/roadmap.md", content: htmlStoredToMd(roadmap), isNew: !syncedFiles["SDD/roadmap.md"] });
   }
 
   // Specs list (try both namespaces the app uses)
@@ -145,13 +146,29 @@ function buildFileList(projectId: string): FileEntry[] {
         const specSlug = spec.name.toLowerCase().replace(/[^a-z0-9]/g, "-");
         const specDir = `SDD/specs/${specSlug}`;
         for (const doc of ["overview", "requirements", "design", "tasks"]) {
-          // Spec docs: kosmo.phase.{projectId}.{specId}.{doc}
-          const val = localStorage.getItem(`kosmo.phase.${projectId}.${spec.id}.${doc}`);
+          let val = null;
+          let docPath = "";
+          let finalContent = "";
+          
+          if (doc === "design") {
+            val = localStorage.getItem(`kosmo.apollon.${projectId}.${spec.id}_design`);
+            if (val && val.trim()) {
+              docPath = `${specDir}/design.json`;
+              finalContent = val;
+            }
+          } else {
+            val = localStorage.getItem(`kosmo.phase.${projectId}.${spec.id}.${doc}`);
+            if (val && val.trim()) {
+              docPath = `${specDir}/${doc}.md`;
+              finalContent = htmlStoredToMd(val);
+            }
+          }
+
           if (val && val.trim()) {
             found.push({
-              path: `${specDir}/${doc}.md`,
-              content: htmlStoredToMd(val),
-              isNew: true,
+              path: docPath,
+              content: finalContent,
+              isNew: !syncedFiles[docPath],
             });
           }
         }
@@ -160,7 +177,7 @@ function buildFileList(projectId: string): FileEntry[] {
   }
 
   // Always include src/README placeholder
-  found.push({ path: "src/README.md", content: "# Código fuente\nEsta carpeta contendrá el código generado.", isNew: true });
+  found.push({ path: "src/README.md", content: "# Código fuente\nEsta carpeta contendrá el código generado.", isNew: !syncedFiles["src/README.md"] });
   return found;
 }
 
@@ -202,7 +219,7 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
 
   /* ─── Reactive file scanner ─── */
   const rescan = useCallback(() => {
-    const allFound = buildFileList(projectId);
+    const allFound = buildFileList(projectId, syncedFiles);
     const changed = allFound.filter(f => syncedFiles[f.path] !== hashString(f.content));
     setFiles(changed);
     // Keep existing selection but auto-select new entries
@@ -223,7 +240,8 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
         key.startsWith(`kosmo.phase.${projectId}`) ||
         key.startsWith(`kosmo.mock.specs.${projectId}`) ||
         key.startsWith(`kosmo.project.${projectId}.specs`) ||
-        key.startsWith(`kosmo.mock.generated.${projectId}`)
+        key.startsWith(`kosmo.mock.generated.${projectId}`) ||
+        key.startsWith(`kosmo.apollon.${projectId}`)
       ) {
         rescan();
       }
@@ -302,6 +320,7 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
       const newSynced = { ...syncedFiles };
       pushFiles.forEach(f => { newSynced[f.path] = hashString(f.content); });
       setSyncedFiles(newSynced);
+      localStorage.setItem(`kosmo.project.${projectId}.git.last_commit`, res.commit_sha);
       
       setTimeout(() => fetchCommits(), 1500);
     } catch (e: any) {
@@ -313,29 +332,71 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
   const doPull = async () => {
     if (!linkedRepo) return;
     setIsPulling(true);
-    setLogs([{ text: `Descargando desde ${linkedRepo.full_name}…`, kind: "info" }]);
+    setLogs([{ text: `Comprobando actualizaciones en ${linkedRepo.full_name}…`, kind: "info" }]);
     try {
+      // 1. Check if repo is already at the latest pulled/pushed commit
+      const commitsRes = await apiClient.get<CommitInfo[]>(
+        `/github/commits?repo_name=${encodeURIComponent(linkedRepo.full_name)}&branch=${encodeURIComponent(branch)}`,
+        session?.access_token
+      ).catch(() => []);
+      
+      const latestSha = commitsRes[0]?.sha;
+      const lastPulledSha = localStorage.getItem(`kosmo.project.${projectId}.git.last_commit`);
+      
+      if (latestSha && latestSha === lastPulledSha) {
+         setLogs(l => [...l, { text: `✓ El repositorio ya está al día. No hay cambios que descargar.`, kind: "success" as const }]);
+         setIsPulling(false);
+         return;
+      }
+
+      setLogs(l => [...l, { text: `Descargando archivos…`, kind: "info" }]);
       const pulledFiles = await apiClient.post<{ path: string; content: string; sha: string }[]>("/github/pull", {
         repo_name: linkedRepo.full_name, branch
       }, session?.access_token);
 
       let saved = 0;
       const newSynced = { ...syncedFiles };
+      
+      const specsRaw = localStorage.getItem(`kosmo.mock.specs.${projectId}`) ?? localStorage.getItem(`kosmo.project.${projectId}.specs`);
+      const allSpecs = specsRaw ? JSON.parse(specsRaw) : [];
+      
       for (const file of pulledFiles) {
         newSynced[file.path] = hashString(file.content);
-        // Map GitHub path back to localStorage key
+        // Map GitHub path back to localStorage key. Markdown -> HTML
         if (file.path === "SDD/brief.md") {
-          localStorage.setItem(`kosmo.phase.${projectId}.brief`, file.content);
-          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.brief`, value: file.content } }));
+          const htmlContent = mdToHtml(file.content);
+          localStorage.setItem(`kosmo.phase.${projectId}.brief`, htmlContent);
+          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.brief`, value: htmlContent } }));
           saved++;
         } else if (file.path === "SDD/roadmap.md") {
-          localStorage.setItem(`kosmo.phase.${projectId}.roadmap`, file.content);
-          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.roadmap`, value: file.content } }));
+          const htmlContent = mdToHtml(file.content);
+          localStorage.setItem(`kosmo.phase.${projectId}.roadmap`, htmlContent);
+          window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.roadmap`, value: htmlContent } }));
           saved++;
+        } else if (file.path.startsWith("SDD/specs/")) {
+           const match = file.path.match(/SDD\/specs\/([^/]+)\/(.+)$/);
+           if (match) {
+             const specSlug = match[1];
+             const fileName = match[2];
+             const spec = allSpecs.find((s: any) => s.name.toLowerCase().replace(/[^a-z0-9]/g, "-") === specSlug);
+             if (spec) {
+               if (fileName === "design.json") {
+                 localStorage.setItem(`kosmo.apollon.${projectId}.${spec.id}_design`, file.content);
+                 window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.apollon.${projectId}.${spec.id}_design`, value: file.content } }));
+                 saved++;
+               } else if (fileName.endsWith(".md")) {
+                 const docType = fileName.replace(".md", "");
+                 const htmlContent = mdToHtml(file.content);
+                 localStorage.setItem(`kosmo.phase.${projectId}.${spec.id}.${docType}`, htmlContent);
+                 window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.phase.${projectId}.${spec.id}.${docType}`, value: htmlContent } }));
+                 saved++;
+               }
+             }
+           }
         }
-        // Additional spec files would need more complex mapping — log them
       }
       setSyncedFiles(newSynced);
+      if (latestSha) localStorage.setItem(`kosmo.project.${projectId}.git.last_commit`, latestSha);
 
       setLogs(l => [...l, { text: `✓ ${pulledFiles.length} archivo(s) descargados, ${saved} guardados en el workspace.`, kind: "success" as const }]);
       rescan();
@@ -604,7 +665,10 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
                               ? <CheckSquare className="h-4 w-4 text-indigo-600 shrink-0" />
                               : <Square className="h-4 w-4 text-slate-300 shrink-0" />}
                             <span className="font-mono text-xs text-slate-700 truncate flex-1">{f.path}</span>
-                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 bg-emerald-50 text-emerald-700">N</span>
+                            {f.isNew
+                              ? <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 bg-emerald-50 text-emerald-700">N</span>
+                              : <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 bg-amber-50 text-amber-700">M</span>
+                            }
                           </button>
                         ))}
                         {files.length === 0 && (
