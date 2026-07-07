@@ -2,17 +2,17 @@
 
 from app.db.supabase import get_supabase_user_client
 from app.modules.agents.prompts import (
-    DISCOVERY_CREATOR_DEFAULT_PROMPT,
+    DISCOVERY_CREATOR_TEMPLATE,
     DISCOVERY_RUBRIC,
-    SPECS_CREATOR_DEFAULT_PROMPT,
+    SPECS_CREATOR_TEMPLATE,
     SPECS_RUBRIC,
-    REQUIREMENTS_CREATOR_DEFAULT_PROMPT,
+    REQUIREMENTS_CREATOR_TEMPLATE,
     REQUIREMENTS_RUBRIC,
-    DESIGN_CREATOR_DEFAULT_PROMPT,
+    DESIGN_CREATOR_TEMPLATE,
     DESIGN_RUBRIC,
-    OVERVIEW_CREATOR_DEFAULT_PROMPT,
+    OVERVIEW_CREATOR_TEMPLATE,
     OVERVIEW_RUBRIC,
-    ROADMAP_CREATOR_DEFAULT_PROMPT,
+    ROADMAP_CREATOR_TEMPLATE,
     ROADMAP_RUBRIC,
 )
 
@@ -25,7 +25,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "discovery.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": DISCOVERY_CREATOR_DEFAULT_PROMPT,
+        "system_prompt": DISCOVERY_CREATOR_TEMPLATE,
     },
     "discovery.reviewer": {
         "provider": "",
@@ -35,7 +35,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "roadmap.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": ROADMAP_CREATOR_DEFAULT_PROMPT,
+        "system_prompt": ROADMAP_CREATOR_TEMPLATE,
     },
     "roadmap.reviewer": {
         "provider": "",
@@ -45,7 +45,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "specs.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": SPECS_CREATOR_DEFAULT_PROMPT,
+        "system_prompt": SPECS_CREATOR_TEMPLATE,
     },
     "specs.reviewer": {
         "provider": "",
@@ -55,7 +55,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "requirements.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": REQUIREMENTS_CREATOR_DEFAULT_PROMPT,
+        "system_prompt": REQUIREMENTS_CREATOR_TEMPLATE,
     },
     "requirements.reviewer": {
         "provider": "",
@@ -65,7 +65,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "overview.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": OVERVIEW_CREATOR_DEFAULT_PROMPT,
+        "system_prompt": OVERVIEW_CREATOR_TEMPLATE,
     },
     "overview.reviewer": {
         "provider": "",
@@ -75,7 +75,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "design.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": DESIGN_CREATOR_DEFAULT_PROMPT,
+        "system_prompt": DESIGN_CREATOR_TEMPLATE,
     },
     "design.reviewer": {
         "provider": "",

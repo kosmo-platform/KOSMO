@@ -21,17 +21,22 @@ from app.modules.agents.tools import (
     save_roadmap, read_full_roadmap, save_tasks, read_full_tasks
 )
 from app.modules.agents.prompts import (
-    DISCOVERY_CREATOR_DEFAULT_PROMPT, DISCOVERY_RUBRIC,
-    SPECS_CREATOR_DEFAULT_PROMPT, SPECS_RUBRIC,
-    REQUIREMENTS_CREATOR_DEFAULT_PROMPT, REQUIREMENTS_RUBRIC,
-    DESIGN_CREATOR_DEFAULT_PROMPT,
-    DESIGN_RUBRIC,
-    OVERVIEW_CREATOR_DEFAULT_PROMPT,
-    OVERVIEW_RUBRIC,
-    ROADMAP_CREATOR_DEFAULT_PROMPT,
-    ROADMAP_RUBRIC,
-    TASKS_CREATOR_DEFAULT_PROMPT,
-    TASKS_RUBRIC,
+    DISCOVERY_CREATOR_TEMPLATE, DISCOVERY_RUBRIC,
+    SPECS_CREATOR_TEMPLATE, SPECS_RUBRIC,
+    REQUIREMENTS_CREATOR_TEMPLATE, REQUIREMENTS_RUBRIC,
+    DESIGN_CREATOR_TEMPLATE, DESIGN_RUBRIC,
+    OVERVIEW_CREATOR_TEMPLATE, OVERVIEW_RUBRIC,
+    ROADMAP_CREATOR_TEMPLATE, ROADMAP_RUBRIC,
+    TASKS_CREATOR_TEMPLATE, TASKS_RUBRIC,
+)
+from app.modules.agents.system_prompts import (
+    DISCOVERY_CREATOR_SYSTEM,
+    ROADMAP_CREATOR_SYSTEM,
+    SPECS_CREATOR_SYSTEM,
+    OVERVIEW_CREATOR_SYSTEM,
+    REQUIREMENTS_CREATOR_SYSTEM,
+    DESIGN_CREATOR_SYSTEM,
+    TASKS_CREATOR_SYSTEM,
 )
 LANGCHAIN_PROVIDER_MAP = {
     "google": "google_genai",
@@ -81,7 +86,7 @@ def run_discovery_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or DISCOVERY_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{DISCOVERY_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DISCOVERY_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
@@ -189,7 +194,7 @@ def run_roadmap_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or ROADMAP_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{ROADMAP_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or ROADMAP_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
@@ -277,7 +282,7 @@ def run_specs_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or SPECS_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{SPECS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or SPECS_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
@@ -368,7 +373,7 @@ def run_overview_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or OVERVIEW_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{OVERVIEW_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or OVERVIEW_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
@@ -458,7 +463,7 @@ def run_requirements_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or REQUIREMENTS_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{REQUIREMENTS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or REQUIREMENTS_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
@@ -548,7 +553,7 @@ def run_design_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or DESIGN_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{DESIGN_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DESIGN_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
@@ -637,7 +642,7 @@ def run_tasks_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=system_prompt or TASKS_CREATOR_DEFAULT_PROMPT,
+        system_prompt=f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or TASKS_CREATOR_TEMPLATE}",
     )
 
     result = agent.invoke(
