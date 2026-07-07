@@ -226,6 +226,20 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [dirty, isSaving, onSave]);
 
+  useEffect(() => {
+    const onLocalSync = (e: Event) => {
+      const ce = e as CustomEvent<{ key: string; value: string }>;
+      if (ce.detail?.key === storageKey && editorRef.current) {
+        editorRef.current.innerHTML = ce.detail.value;
+        seedRef.current = ce.detail.value;
+        setDirty(false);
+        setLoadedFromBackend(true);
+      }
+    };
+    window.addEventListener("kosmo:local", onLocalSync as EventListener);
+    return () => window.removeEventListener("kosmo:local", onLocalSync as EventListener);
+  }, [storageKey]);
+
 
 
 

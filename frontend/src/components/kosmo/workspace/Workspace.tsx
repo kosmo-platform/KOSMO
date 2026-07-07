@@ -550,11 +550,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                       window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: specsWithIds } }));
                       
                       // Mark specs as generated
-                      const genKey = `kosmo.mock.generated.${projectId}`;
-                      const nextGen = { ...generated, specs: true };
-                      localStorage.setItem(genKey, JSON.stringify(nextGen));
-                      window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: genKey, value: nextGen } }));
-
+                      setGenerated({ specs: true });
                       setEditorKey(k => k + 1);
                     }
                   } catch {}
@@ -574,14 +570,15 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                 // Si content es un string vacío, significa que falló el backend. No marcar como generado.
                 // Si content es undefined, significa que es Mock Mode, sí marcar.
                 if (content !== "") {
-                  localStorage.setItem(`kosmo.mock.generated.${projectId}`, JSON.stringify({ ...generated, [generatedKey]: true }));
-                  window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.mock.generated.${projectId}`, value: { ...generated, [generatedKey]: true } } }));
+                  setGenerated({ [generatedKey]: true });
                 }
 
                 // Save real content from SSE, or fall back to mock
                 if (content && ["brief", "roadmap", "overview", "requirements", "tasks"].includes(working.doc)) {
                   const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
                   localStorage.setItem(phaseStorageKey, mdToHtml(content));
+                  // Despachamos evento local para PhaseEditor por si no remonta
+                  window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: phaseStorageKey, value: mdToHtml(content) } }));
                   setEditorKey(k => k + 1);
                 } else if (working.doc === "design") {
                   const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
