@@ -524,3 +524,57 @@ def read_upstream_architecture() -> str:
     for d in designs.data:
         result += f"{d['content']}\n\n"
     return result
+
+
+@tool
+def save_tasks(content: str) -> str:
+    """Save the tasks document to the database. Use this after generating the implementation tasks."""
+    if len(content) > 200_000:
+        return "Error: content too large (max 200,000 characters)."
+
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": "tasks",
+            "content": content,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
+
+    return "Tasks saved successfully."
+
+
+@tool
+def read_full_tasks() -> str:
+    """Read the full tasks markdown document directly from the database.
+    Use this when you need to review the existing tasks before modifying them."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    try:
+        result = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", ctx["project_id"])
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "tasks")
+            .execute()
+        )
+        if result and result.data and len(result.data) > 0:
+            return result.data[0].get("content", "")
+    except Exception:
+        pass
+    return "Error: could not read tasks from database."

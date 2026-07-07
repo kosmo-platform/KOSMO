@@ -507,6 +507,11 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
           sseProvider = agents.design.creator.provider;
           sseModel = agents.design.creator.model;
           sseDocKey = "design";
+        } else if (working.doc === "tasks") {
+          isSSE = true;
+          sseProvider = agents.tasks.creator.provider;
+          sseModel = agents.tasks.creator.model;
+          sseDocKey = "tasks";
         }
 
         return (

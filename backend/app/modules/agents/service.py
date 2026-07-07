@@ -18,7 +18,7 @@ from app.modules.agents.tools import (
     get_project_info, save_brief, read_full_brief, create_specs, 
     read_all_specs, read_spec_info, save_requirements, 
     read_full_requirements, save_design, read_full_design, save_overview, read_overview,
-    save_roadmap, read_full_roadmap
+    save_roadmap, read_full_roadmap, save_tasks, read_full_tasks
 )
 from app.modules.agents.prompts import (
     DISCOVERY_CREATOR_DEFAULT_PROMPT, DISCOVERY_RUBRIC,
@@ -30,6 +30,8 @@ from app.modules.agents.prompts import (
     OVERVIEW_RUBRIC,
     ROADMAP_CREATOR_DEFAULT_PROMPT,
     ROADMAP_RUBRIC,
+    TASKS_CREATOR_DEFAULT_PROMPT,
+    TASKS_RUBRIC,
 )
 LANGCHAIN_PROVIDER_MAP = {
     "google": "google_genai",
@@ -587,6 +589,96 @@ def run_design_agent(
             final_content = r.data[0].get("content", "")
     except Exception as e:
         print(f"Error fetching final design: {e}")
+
+    return {
+        "content": final_content,
+        "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
+    }
+
+
+def run_tasks_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    system_prompt: str | None = None,
+    on_evaluation: object = None,
+    spec_id: str | None = None,
+) -> dict:
+    """Execute the tasks agent synchronously. Designed to run in a thread pool.
+
+    Returns dict with 'content' and 'evaluations' keys.
+    """
+
+    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
+    resolved_model = init_chat_model(
+        f"{lc_provider}:{model_name}",
+        api_key=api_key,
+        temperature=0.3,
+        max_retries=10,
+    )
+
+    agent = create_agent(
+        model=resolved_model,
+        tools=[read_spec_info, read_overview, read_full_requirements, read_full_design, save_tasks],
+        middleware=[
+            RubricMiddleware(
+                model=resolved_model,
+                max_iterations=3,
+                on_evaluation=on_evaluation,
+                tools=[read_full_tasks],
+            ),
+            SummarizationMiddleware(
+                model=resolved_model,
+                backend=StateBackend(),
+                trigger=("tokens", 100000),
+                keep=("tokens", 10000),
+            ),
+        ],
+        system_prompt=system_prompt or TASKS_CREATOR_DEFAULT_PROMPT,
+    )
+
+    result = agent.invoke(
+        {
+            "messages": [
+                HumanMessage(
+                    content="Genera el plan de ejecución de tareas (Tasks) para este módulo. "
+                    "Usa read_spec_info(), read_overview(), read_full_requirements() y read_full_design() para entender el contexto. "
+                    "Luego guarda el plan generado usando save_tasks()."
+                )
+            ],
+            "rubric": TASKS_RUBRIC,
+        },
+        config={
+            "configurable": {
+                "thread_id": f"tasks-{spec_id}",
+                "user_id": user_id,
+                "project_id": project_id,
+                "spec_id": spec_id,
+                "access_token": access_token,
+            },
+        },
+    )
+
+    evaluations = result.get("_rubric_evaluations", [])
+
+    final_content = ""
+    try:
+        client = get_supabase_user_client(access_token)
+        r = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "tasks")
+            .execute()
+        )
+        if r and r.data and len(r.data) > 0:
+            final_content = r.data[0].get("content", "")
+    except Exception as e:
+        print(f"Error fetching final tasks: {e}")
 
     return {
         "content": final_content,

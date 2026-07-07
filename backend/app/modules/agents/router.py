@@ -20,7 +20,7 @@ from app.modules.agents.schemas import (
     PromptUpdateRequest,
 )
 from app.modules.agents.config_service import AgentConfigService, DEFAULT_RUBRICS
-from app.modules.agents.service import run_discovery_agent, run_roadmap_agent, run_specs_agent, run_overview_agent, run_requirements_agent, run_design_agent
+from app.modules.agents.service import run_discovery_agent, run_roadmap_agent, run_specs_agent, run_overview_agent, run_requirements_agent, run_design_agent, run_tasks_agent
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 
@@ -61,6 +61,9 @@ async def generate_discovery_stream(
     elif doc_key == "design":
         run_agent = run_design_agent
         slot_config = configs.get("design.creator", {})
+    elif doc_key == "tasks":
+        run_agent = run_tasks_agent
+        slot_config = configs.get("tasks.creator", {})
     else:
         run_agent = run_discovery_agent
         slot_config = configs.get("discovery.creator", {})
@@ -89,7 +92,7 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        if doc_key in ["overview", "requirements", "design"]:
+        if doc_key in ["overview", "requirements", "design", "tasks"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,

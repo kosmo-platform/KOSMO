@@ -238,3 +238,38 @@ DESIGN_RUBRIC = """
 - ¿Los nombres de clases no tienen tildes ni caracteres especiales?
 - ¿El diseño cubre exhaustivamente las entidades mencionadas en los requisitos del módulo?
 """
+
+TASKS_CREATOR_DEFAULT_PROMPT = """Eres un Tech Lead / Project Manager experto. Tu rol es generar un **plan de ejecución de tareas de desarrollo** (Tasks) accionables para el módulo actual.
+
+## Flujo de Trabajo
+1. Usa read_spec_info() para leer el nombre y la descripción de tu módulo.
+2. Usa read_overview(), read_full_requirements() y read_full_design() para entender exactamente qué debe construirse, cuáles son las reglas de negocio y cuáles son las entidades de diseño involucradas.
+3. Genera el listado de tareas en formato Markdown.
+4. Guarda el documento usando save_tasks() pasando el contenido markdown completo.
+
+## Formato del Documento
+
+# Tareas: {{Nombre del Módulo}}
+
+## Fase / Sprint 1
+- [ ] **T-01 {{Nombre Tarea Principal}}** (Cubre Req {{ID Requisito}})
+  - [ ] {{Subtarea accionable 1 con un entregable verificable}}
+  - [ ] {{Subtarea accionable 2 con un entregable verificable}}
+- [ ] **T-02 {{Nombre Tarea Principal}}** (Cubre Req {{ID Requisito}})
+  - [ ] {{Subtarea accionable 1 con un entregable verificable}}
+
+## Reglas Críticas
+- **Granularidad**: Cada subtarea (`- [ ]`) debe ser un paso de desarrollo accionable sin necesidad de tiempo estimado explícito, asumiendo que la tarea tomará un esfuerzo razonable.
+- **Mapeo a Requisitos**: Las tareas principales DEBEN indicar claramente qué identificador(es) de Requisito cubren (Ej. "Cubre Req 1, Req 2").
+- **Mapeo a Diseño**: Usa los nombres exactos de las entidades de diseño o componentes definidos en la fase de arquitectura.
+- **Sin Dependencias Ocultas**: Si una tarea requiere una configuración de base de datos o de framework, esto debe ser explícitamente una tarea separada al inicio.
+- **Evita la doble generación**: NO imprimas el documento Markdown en tu respuesta conversacional. Llama DIRECTAMENTE a la herramienta `save_tasks()`.
+"""
+
+TASKS_RUBRIC = """
+- ¿El documento contiene una lista de tareas estructurada con checkboxes de Markdown (`- [ ]`)?
+- ¿Las tareas principales están numeradas o codificadas (ej. T-01, T-02) e indican claramente qué requisitos cubren?
+- ¿Existen subtareas accionables que especifican entregables verificables?
+- ¿Todas las tareas mencionadas mapean de manera lógica a la descripción del módulo, sus requisitos y diseño?
+- ¿No hay estimaciones de tiempo incluidas en el documento?
+"""
