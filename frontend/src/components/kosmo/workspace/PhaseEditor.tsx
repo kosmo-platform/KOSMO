@@ -365,7 +365,7 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
             </p>
           </div>
         )}
-        <div className={`flex-1 min-h-0 flex flex-col ${focused ? "ring-1 ring-indigo-200/60 ring-inset" : ""}`}>
+        <div data-editor-scope={scopeKey} className={`flex-1 min-h-0 flex flex-col ${focused ? "ring-1 ring-indigo-200/60 ring-inset" : ""}`}>
            <EditorContent editor={editor} className="flex-1 min-h-0 flex flex-col" />
         </div>
         {showToast && (

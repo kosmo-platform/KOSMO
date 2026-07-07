@@ -47,7 +47,7 @@ import { useTranslation } from "react-i18next";
 
 export function DocOutline({ editorScope }: { editorScope: string }) {
   const { t } = useTranslation();
-  const [items, setItems] = useState<{ level: number; text: string; id: string }[]>([]);
+  const [items, setItems] = useState<{ level: number; text: string; index: number }[]>([]);
 
   useEffect(() => {
     const compute = () => {
@@ -57,9 +57,7 @@ export function DocOutline({ editorScope }: { editorScope: string }) {
       const out = headings.map((h, i) => {
         const level = Number(h.tagName.substring(1));
         const text = h.textContent?.trim() || "";
-        let id = h.id;
-        if (!id) { id = `h-${editorScope}-${i}`; h.id = id; }
-        return { level, text, id };
+        return { level, text, index: i };
       });
       setItems(out);
     };
@@ -91,12 +89,16 @@ export function DocOutline({ editorScope }: { editorScope: string }) {
         {items.length === 0 && <div className="pl-3 pr-3 text-[11px] italic text-slate-400 whitespace-nowrap">{t('workspace.noHeadings')}</div>}
         {items.map((it) => (
           <a
-            key={it.id}
-            href={`#${it.id}`}
+            key={it.index}
+            href={`#`}
             onClick={(e) => {
               e.preventDefault();
-              const el = document.getElementById(it.id);
-              el?.scrollIntoView({ behavior: "smooth", block: "start" });
+              const editor = document.querySelector(`[data-editor-scope="${editorScope}"]`);
+              if (editor) {
+                const headings = Array.from(editor.querySelectorAll("h1, h2, h3, h4"));
+                const el = headings[it.index];
+                el?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
             }}
             className={`block whitespace-nowrap py-1 pr-3 text-muted-foreground hover:text-indigo-700 border-l-2 border-transparent hover:border-indigo-400 -ml-px ${
               it.level === 1 ? "pl-3 font-medium text-slate-700" :
