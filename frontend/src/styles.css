@@ -435,3 +435,28 @@
   --xy-minimap-background-color-default: var(--kosmo-surface-1) !important;
   --xy-minimap-mask-background-color-default: rgba(0,0,0,0.4) !important;
 }
+
+/* =========================================================================
+ * Tiptap Editor Styles
+ * ========================================================================= */
+.tiptap table {
+  border-collapse: collapse;
+  margin: 0;
+  overflow: hidden;
+  table-layout: fixed;
+  width: 100%;
+}
+.tiptap table td,
+.tiptap table th {
+  border: 1px solid var(--color-border);
+  box-sizing: border-box;
+  min-width: 1em;
+  padding: 6px 8px;
+  position: relative;
+  vertical-align: top;
+}
+.tiptap table th {
+  background-color: var(--color-muted, #f1f5f9);
+  font-weight: bold;
+  text-align: left;
+}

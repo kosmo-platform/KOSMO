@@ -289,9 +289,9 @@ export function IconBtn({ children, title, onClick }: { children: React.ReactNod
     </button>
   );
 }
-export function ToolBtn({ children, title, onClick }: { children: React.ReactNode; title: string; onClick?: () => void }) {
+export function ToolBtn({ children, title, onClick, active, disabled }: { children: React.ReactNode; title: string; onClick?: () => void; active?: boolean; disabled?: boolean }) {
   return (
-    <button type="button" title={title} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="grid h-7 w-7 place-items-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm">
+    <button type="button" title={title} onMouseDown={(e) => e.preventDefault()} onClick={onClick} disabled={disabled} className={`grid h-7 w-7 place-items-center rounded-md transition-colors ${active ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm'} ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}>
       {children}
     </button>
   );

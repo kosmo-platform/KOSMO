@@ -1,5 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import type { ReactNode } from "react";
+import { useEditor, EditorContent } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Link from '@tiptap/extension-link';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableCell from '@tiptap/extension-table-cell';
+import TableHeader from '@tiptap/extension-table-header';
 import {
   Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
   FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
@@ -56,7 +63,6 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
   const { session } = useAuth();
   const { t } = useTranslation();
   const token = session?.access_token ?? null;
-  const editorRef = useRef<HTMLDivElement>(null);
   const seedRef = useRef<string>("");
   const [dirty, setDirty] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -69,30 +75,78 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
 
   const isContentReady = isGenerated || loadedFromBackend;
 
+  const editor = useEditor({
+    extensions: [
+      StarterKit,
+      Link.configure({ openOnClick: false }),
+      Table.configure({ resizable: true }),
+      TableRow,
+      TableHeader,
+      TableCell,
+    ],
+    content: '',
+    editable: isContentReady,
+    onUpdate: ({ editor }) => {
+      const html = editor.getHTML();
+      if (html !== seedRef.current) {
+        setDirty(true);
+      } else {
+        setDirty(false);
+      }
+    },
+    onFocus: ({ editor }) => {
+       setFocused(true);
+       if (!dirty) {
+         seedRef.current = editor.getHTML();
+       }
+    },
+    onBlur: () => {
+       setFocused(false);
+    },
+    editorProps: {
+      attributes: {
+        class: `prose-kosmo max-w-none px-8 py-7 flex-1 min-h-0 overflow-y-auto kosmo-scroll focus:outline-none`,
+      }
+    }
+  });
+
+  useEffect(() => {
+    if (editor && editor.isEditable !== isContentReady) {
+      editor.setEditable(isContentReady);
+    }
+  }, [editor, isContentReady]);
+
   // Re-seed editor whenever the active doc/scope changes. Load saved content
   // from localStorage (per project + scope) if any, else use the template.
   const [allSpecs] = useProjectSpecs(projectId);
   const variantIdx = variantIndexFromSpecNames((allSpecs ?? []).map((s) => s.name));
 
   useEffect(() => {
-    if (!editorRef.current) return;
+    if (!editor) return;
     let html = "";
     try { html = localStorage.getItem(storageKey) ?? ""; } catch {}
+
+    const setEditorContent = (content: string) => {
+      if (editor.isDestroyed) return;
+      editor.commands.setContent(content);
+      setTimeout(() => {
+        if (!editor.isDestroyed) {
+          seedRef.current = editor.getHTML();
+          setDirty(false);
+        }
+      }, 0);
+    };
 
     // 1. If we have local storage content, display it immediately
     const cleanHtml = html.replace(/<[^>]*>?/gm, '').trim();
     if (html && cleanHtml.length > 0) {
-      editorRef.current.innerHTML = html;
-      seedRef.current = html;
-      setDirty(false);
+      setEditorContent(html);
       setLoadedFromBackend(true);
       return;
     }
 
     // 2. No local storage, clear the editor so old content doesn't linger while fetching
-    editorRef.current.innerHTML = "";
-    seedRef.current = "";
-    setDirty(false);
+    setEditorContent("");
     setLoadedFromBackend(false);
 
     // 3. Try fetching from backend
@@ -104,7 +158,7 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
       fetch(url, { headers: { Authorization: `Bearer ${token}` } })
         .then((r) => r.json())
         .then((data) => {
-          if (data?.content && editorRef.current) {
+          if (data?.content && !editor.isDestroyed) {
             const htmlContent = mdToHtml(data.content);
             try { localStorage.setItem(storageKey, htmlContent); } catch {}
             // Also mark as generated so isGenerated becomes true
@@ -117,78 +171,33 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
                 window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: genKey, value: { ...existing, [currentDocKey]: true } } }));
               } catch {}
             }
-            const cleanHtml = htmlContent.replace(/<[^>]*>?/gm, '').trim();
-            if (cleanHtml.length > 0) {
-              editorRef.current.innerHTML = htmlContent;
+            const fetchCleanHtml = htmlContent.replace(/<[^>]*>?/gm, '').trim();
+            if (fetchCleanHtml.length > 0) {
+              setEditorContent(htmlContent);
               setLoadedFromBackend(true);
-              setTimeout(() => {
-                if (editorRef.current) {
-                  seedRef.current = editorRef.current.innerHTML;
-                  setDirty(false);
-                }
-              }, 0);
             } else {
-              const fallbackHtml = isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "";
-              editorRef.current.innerHTML = fallbackHtml;
-              setTimeout(() => {
-                if (editorRef.current) {
-                  seedRef.current = editorRef.current.innerHTML;
-                  setDirty(false);
-                }
-              }, 0);
+              setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
             }
-          } else if (editorRef.current) {
-            // Backend returned no content for this spec/doc, so apply template or keep empty
-            const fallbackHtml = isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "";
-            editorRef.current.innerHTML = fallbackHtml;
-            setTimeout(() => {
-              if (editorRef.current) {
-                seedRef.current = editorRef.current.innerHTML;
-                setDirty(false);
-              }
-            }, 0);
+          } else if (!editor.isDestroyed) {
+            setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
           }
         })
         .catch((err) => {
           console.error("[PhaseEditor] Failed to load document from backend:", err);
-          if (editorRef.current) {
-             const fallbackHtml = isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "";
-             editorRef.current.innerHTML = fallbackHtml;
-             setTimeout(() => {
-               if (editorRef.current) {
-                 seedRef.current = editorRef.current.innerHTML;
-                 setDirty(false);
-               }
-             }, 0);
+          if (!editor.isDestroyed) {
+            setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
           }
         });
       return;
     }
 
     // 4. No token: show template or empty synchronously
-    html = isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "";
-    editorRef.current.innerHTML = html;
-    setTimeout(() => {
-      if (editorRef.current) {
-        seedRef.current = editorRef.current.innerHTML;
-        setDirty(false);
-      }
-    }, 0);
-  }, [storageKey, doc, specName, variantIdx, isGenerated, projectId, token, specId]);
-
-  const exec = (cmd: string, value?: string) => {
-    editorRef.current?.focus();
-    document.execCommand(cmd, false, value);
-    setDirty(editorRef.current?.innerHTML !== seedRef.current);
-  };
-
-  const onInput = () => {
-    setDirty(editorRef.current?.innerHTML !== seedRef.current);
-  };
+    setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
+  }, [storageKey, doc, specName, variantIdx, isGenerated, projectId, token, specId, editor]);
 
   const onSave = useCallback(async () => {
-    if (isSaving) return;
-    const html = editorRef.current?.innerHTML ?? "";
+    if (isSaving || !editor) return;
+    const html = editor.getHTML();
     try { localStorage.setItem(storageKey, html); } catch {}
     
     setIsSaving(true);
@@ -198,7 +207,7 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
         { content: html, spec_id: specId || null },
         token
       );
-      seedRef.current = editorRef.current?.innerHTML ?? "";
+      seedRef.current = editor.getHTML();
       setDirty(false);
       setToastMessage(t('common.saved', "Guardado exitosamente"));
       setShowToast(true);
@@ -206,12 +215,12 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
     } catch (err) {
       console.error("Error guardando documento:", err);
       // Fallback a solo local si falla
-      seedRef.current = editorRef.current?.innerHTML ?? "";
+      seedRef.current = editor.getHTML();
       setDirty(false);
     } finally {
       setIsSaving(false);
     }
-  }, [isSaving, projectId, doc, specId, token, storageKey]);
+  }, [isSaving, projectId, doc, specId, token, storageKey, editor]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -229,8 +238,8 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
   useEffect(() => {
     const onLocalSync = (e: Event) => {
       const ce = e as CustomEvent<{ key: string; value: string }>;
-      if (ce.detail?.key === storageKey && editorRef.current) {
-        editorRef.current.innerHTML = ce.detail.value;
+      if (ce.detail?.key === storageKey && editor && !editor.isDestroyed) {
+        editor.commands.setContent(ce.detail.value);
         seedRef.current = ce.detail.value;
         setDirty(false);
         setLoadedFromBackend(true);
@@ -238,15 +247,17 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
     };
     window.addEventListener("kosmo:local", onLocalSync as EventListener);
     return () => window.removeEventListener("kosmo:local", onLocalSync as EventListener);
-  }, [storageKey]);
+  }, [storageKey, editor]);
 
 
 
 
   const onCopyMd = async () => {
     try {
-      if (!editorRef.current) return;
-      const md = htmlToMd(editorRef.current);
+      if (!editor) return;
+      const dummy = document.createElement("div");
+      dummy.innerHTML = editor.getHTML();
+      const md = htmlToMd(dummy);
       await navigator.clipboard.writeText(md);
       setToastMessage(t('common.copied', "Copiado exitosamente"));
       setShowToast(true);
@@ -256,8 +267,10 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
 
   const onDownloadMd = () => {
     try {
-      if (!editorRef.current) return;
-      const md = htmlToMd(editorRef.current);
+      if (!editor) return;
+      const dummy = document.createElement("div");
+      dummy.innerHTML = editor.getHTML();
+      const md = htmlToMd(dummy);
       const blob = new Blob([md], { type: "text/markdown" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -319,24 +332,24 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
 
       {/* Toolbar */}
       <div className="flex items-center gap-0.5 border-b border-border bg-slate-50/60 px-3 py-1.5 overflow-x-auto shrink-0">
-        <ToolBtn title="Deshacer" onClick={() => exec("undo")}><Undo2 className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Rehacer" onClick={() => exec("redo")}><Redo2 className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Deshacer" onClick={() => editor?.chain().focus().undo().run()} disabled={!editor?.can().undo()}><Undo2 className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Rehacer" onClick={() => editor?.chain().focus().redo().run()} disabled={!editor?.can().redo()}><Redo2 className="h-4 w-4" /></ToolBtn>
         <ToolDiv />
-        <ToolBtn title="Negrita" onClick={() => exec("bold")}><Bold className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Itálica" onClick={() => exec("italic")}><Italic className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Tachado" onClick={() => exec("strikeThrough")}><Strikethrough className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Código inline" onClick={() => exec("formatBlock", "pre")}><Code className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Negrita" onClick={() => editor?.chain().focus().toggleBold().run()} active={editor?.isActive('bold')}><Bold className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Itálica" onClick={() => editor?.chain().focus().toggleItalic().run()} active={editor?.isActive('italic')}><Italic className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Tachado" onClick={() => editor?.chain().focus().toggleStrike().run()} active={editor?.isActive('strike')}><Strikethrough className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Código inline" onClick={() => editor?.chain().focus().toggleCode().run()} active={editor?.isActive('code')}><Code className="h-4 w-4" /></ToolBtn>
         <ToolDiv />
-        <ToolBtn title="Heading 1" onClick={() => exec("formatBlock", "h1")}><Heading1 className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Heading 2" onClick={() => exec("formatBlock", "h2")}><Heading2 className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Heading 1" onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()} active={editor?.isActive('heading', { level: 1 })}><Heading1 className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Heading 2" onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} active={editor?.isActive('heading', { level: 2 })}><Heading2 className="h-4 w-4" /></ToolBtn>
         <ToolDiv />
-        <ToolBtn title="Lista" onClick={() => exec("insertUnorderedList")}><List className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Lista numerada" onClick={() => exec("insertOrderedList")}><ListOrdered className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Cita" onClick={() => exec("formatBlock", "blockquote")}><Quote className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Bloque código" onClick={() => exec("formatBlock", "pre")}><Code2 className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Separador" onClick={() => exec("insertHorizontalRule")}><Minus className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Tabla"><TableIcon className="h-4 w-4" /></ToolBtn>
-        <ToolBtn title="Enlace" onClick={() => { const url = prompt("URL"); if (url) exec("createLink", url); }}><LinkIcon className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Lista" onClick={() => editor?.chain().focus().toggleBulletList().run()} active={editor?.isActive('bulletList')}><List className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Lista numerada" onClick={() => editor?.chain().focus().toggleOrderedList().run()} active={editor?.isActive('orderedList')}><ListOrdered className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Cita" onClick={() => editor?.chain().focus().toggleBlockquote().run()} active={editor?.isActive('blockquote')}><Quote className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Bloque código" onClick={() => editor?.chain().focus().toggleCodeBlock().run()} active={editor?.isActive('codeBlock')}><Code2 className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Separador" onClick={() => editor?.chain().focus().setHorizontalRule().run()}><Minus className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Tabla" onClick={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} active={editor?.isActive('table')}><TableIcon className="h-4 w-4" /></ToolBtn>
+        <ToolBtn title="Enlace" onClick={() => { const url = prompt("URL"); if (url) editor?.chain().focus().setLink({ href: url }).run(); }} active={editor?.isActive('link')}><LinkIcon className="h-4 w-4" /></ToolBtn>
       </div>
 
       {/* Editor surface */}
@@ -352,21 +365,9 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
             </p>
           </div>
         )}
-        <div
-          ref={editorRef}
-          data-editor-scope={scopeKey}
-          contentEditable={isContentReady}
-          suppressContentEditableWarning
-          onInput={onInput}
-          onFocus={() => {
-            setFocused(true);
-            if (!dirty && editorRef.current) {
-              seedRef.current = editorRef.current.innerHTML;
-            }
-          }}
-          onBlur={() => setFocused(false)}
-          className={`prose-kosmo max-w-none px-8 py-7 flex-1 min-h-0 overflow-y-auto kosmo-scroll focus:outline-none ${focused ? "ring-1 ring-indigo-200/60 ring-inset" : ""}`}
-        />
+        <div className={`flex-1 min-h-0 flex flex-col ${focused ? "ring-1 ring-indigo-200/60 ring-inset" : ""}`}>
+           <EditorContent editor={editor} className="flex-1 min-h-0 flex flex-col" />
+        </div>
         {showToast && (
           <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-50 rounded-full bg-slate-800 text-white px-4 py-2 text-sm shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-4 duration-300">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" /> {toastMessage}
