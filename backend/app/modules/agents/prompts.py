@@ -171,6 +171,7 @@ DESIGN_RUBRIC = """
 - ¿Los tipos de relaciones (ClassInheritance, ClassComposition, etc.) son válidos y lógicos?
 - ¿Los nombres de clases no tienen tildes ni caracteres especiales?
 - ¿El diseño cubre exhaustivamente las entidades mencionadas en los requisitos del módulo?
+- CRÍTICO: Usa `read_upstream_architecture` y verifica que las clases reutilizadas del upstream conserven exactamente TODOS los atributos y métodos que tenían originalmente, más los nuevos de este módulo. Rechaza el diseño si se omitieron atributos antiguos.
 """
 
 TASKS_CREATOR_TEMPLATE = """## Formato del Documento

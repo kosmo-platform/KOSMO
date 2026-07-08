@@ -6,6 +6,7 @@ LangGraph's config.configurable, not passed by the agent itself.
 """
 
 import json
+import difflib
 
 from langgraph.config import get_config
 from langchain_core.tools import tool
@@ -188,8 +189,11 @@ def create_specs(specs_json: str) -> str:
             
         dep_ids = []
         for dep_name in deps:
-            if dep_name in created_map:
-                dep_ids.append(created_map[dep_name])
+            # Fuzzy matching to prevent missing dependencies due to LLM typos
+            matches = difflib.get_close_matches(dep_name, list(created_map.keys()), n=1, cutoff=0.7)
+            if matches:
+                matched_name = matches[0]
+                dep_ids.append(created_map[matched_name])
                 
         if dep_ids:
             client.table("specs").update({"dependencies": dep_ids}).eq("id", spec_id).execute()
@@ -240,7 +244,7 @@ def read_spec_info() -> str:
 
     result = (
         client.table("specs")
-        .select("name,description")
+        .select("name,description,dependencies")
         .eq("id", spec_id)
         .maybe_single()
         .execute()
@@ -249,7 +253,17 @@ def read_spec_info() -> str:
         return "Error: spec not found."
     
     s = result.data
-    return f"Módulo: {s['name']}\nInteracción del usuario: {s['description']}"
+    
+    dep_text = "Ninguna."
+    deps_uuids = s.get("dependencies")
+    if deps_uuids and isinstance(deps_uuids, list) and len(deps_uuids) > 0:
+        # Resolve UUIDs to names
+        dep_res = client.table("specs").select("name").in_("id", deps_uuids).execute()
+        if dep_res and dep_res.data:
+            dep_names = [d["name"] for d in dep_res.data]
+            dep_text = f"[{', '.join(dep_names)}]"
+            
+    return f"Módulo: {s['name']}\nInteracción del usuario: {s['description']}\nDependencias Upstream: {dep_text}"
 
 
 @tool

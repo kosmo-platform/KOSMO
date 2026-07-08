@@ -18,7 +18,7 @@ from app.modules.agents.tools import (
     get_project_info, save_brief, read_full_brief, create_specs, 
     read_all_specs, read_spec_info, save_requirements, 
     read_full_requirements, save_design, read_full_design, save_overview, read_overview,
-    save_roadmap, read_full_roadmap, save_tasks, read_full_tasks
+    save_roadmap, read_full_roadmap, save_tasks, read_full_tasks, read_upstream_architecture
 )
 from app.modules.agents.prompts import (
     DISCOVERY_CREATOR_TEMPLATE, DISCOVERY_RUBRIC,
@@ -538,13 +538,13 @@ def run_design_agent(
 
     agent = create_agent(
         model=resolved_model,
-        tools=[read_spec_info, read_full_requirements, save_design],
+        tools=[read_spec_info, read_full_requirements, read_upstream_architecture, save_design],
         middleware=[
             RubricMiddleware(
                 model=resolved_model,
                 max_iterations=3,
                 on_evaluation=on_evaluation,
-                tools=[read_spec_info, read_full_requirements, read_full_design],
+                tools=[read_spec_info, read_full_requirements, read_upstream_architecture, read_full_design],
             ),
             SummarizationMiddleware(
                 model=resolved_model,

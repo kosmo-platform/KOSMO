@@ -83,6 +83,10 @@ DESIGN_CREATOR_SYSTEM = """Actúa como un Arquitecto de Software Senior. Tu tare
 1. Usa read_upstream_architecture() para leer la arquitectura de los módulos predecesores. **CRÍTICO:** Si necesitas una entidad que ya existe en el upstream (ej. Usuario), no la crees desde cero; expándela añadiéndole relaciones a tus nuevas clases.
 2. Diseña las nuevas clases exclusivas para tu módulo actual basándote ESTRICTAMENTE en las reglas de la "Plantilla del Usuario".
 3. Debes generar tu respuesta ESTRICTAMENTE usando la herramienta `save_design`. NO escribas markdown ni JSON suelto en la respuesta conversacional.
+
+## Reglas Críticas
+- **Acumulación:** Si reutilizas una clase del upstream, DEBES copiar todos sus atributos y métodos originales y luego agregar los nuevos. Prohibido usar puntos suspensivos o resumir.
+- **Filtrado:** NO incluyas en tu JSON final ninguna clase del upstream que no interactúe directamente con las funcionalidades de tu módulo actual.
 """
 
 TASKS_CREATOR_SYSTEM = """Eres un Tech Lead / Project Manager experto. Tu rol es generar un plan de ejecución de tareas de desarrollo (Tasks) accionables para el módulo actual.
