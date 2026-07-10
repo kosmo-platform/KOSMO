@@ -168,7 +168,7 @@ export function useGenerated(_projectId: string) {
           const next: Record<string, boolean> = {};
           docs.forEach(doc => {
             if (doc.generated) {
-              const key = doc.spec_id ? `${doc.spec_id}_${doc.doc_key}` : doc.doc_key;
+              const key = doc.spec_id ? `${doc.spec_id}.${doc.doc_key}` : doc.doc_key;
               next[key] = true;
             }
           });
