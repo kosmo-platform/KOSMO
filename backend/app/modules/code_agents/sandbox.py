@@ -67,6 +67,9 @@ class LocalSandbox(AbstractSandbox):
             "/app/docs",
             "/app/backend",
             "/app/frontend",
+            "/app/frontend/src/components",
+            "/app/frontend/src/pages",
+            "/app/frontend/src/services",
         ]:
             os.makedirs(os.path.join(self._root, d.lstrip("/")), exist_ok=True)
 

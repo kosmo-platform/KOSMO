@@ -350,7 +350,7 @@ class CodeAgentService:
                 f"NEVER use localhost:8000. Use fetch(`${{API_URL}}/endpoint`).\n"
                 f"Include try/catch in every function. Export typed functions.\n"
                 f"Create ONLY this file."
-            ), recursion_limit=25):
+            ), recursion_limit=30):
                 yield sse
 
             api_content = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
@@ -621,7 +621,7 @@ class CodeAgentService:
 
     async def _run_step(self, agent, prompt: str, recursion_limit: int = 40):
         """Execute one incremental step. Yields SSE events."""
-        await asyncio.sleep(4)  # Space out API calls
+        await asyncio.sleep(2)  # Space out API calls
         try:
             async for event in agent.astream_events(
                 {"messages": [("user", prompt)]},
