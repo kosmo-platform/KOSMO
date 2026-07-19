@@ -135,6 +135,8 @@ function mergeBackendToAgents(configs: Record<string, BackendConfig>, keys: ApiK
 
   if (slotKey === "clarifier") {
     result.clarifier = { provider: cfg.provider as ProviderKey, model: cfg.model };
+    } else if (slotKey === "code") {
+      result.code = { provider: cfg.provider as ProviderKey, model: cfg.model };
     } else {
       const parts = slotKey.split(".");
       if (parts.length === 2) {
@@ -161,6 +163,7 @@ function getSpecBySlotKey(
   slotKey: AgentSlotKey,
 ): { provider: ProviderKey; model: string } | null {
   if (slotKey === "clarifier") return agents.clarifier;
+  if (slotKey === "code") return agents.code;
   const parts = slotKey.split(".");
   if (parts.length === 2) {
     const [stage, which] = parts as [string, "creator" | "reviewer"];
@@ -181,6 +184,7 @@ function getChangedSlots(before: AgentsConfig, after: AgentsConfig): AgentSlotKe
 
   for (const [key, get] of [
     ["clarifier", (a: AgentsConfig) => a.clarifier] as const,
+    ["code", (a: AgentsConfig) => a.code] as const,
     ...stages.flatMap((stage) =>
       whiches.map(
         (which) => [`${stage}.${which}`, (a: AgentsConfig) => a[stage][which]] as const,
@@ -210,6 +214,13 @@ function agentsToBackendConfigs(agents: AgentsConfig): { configs: Record<string,
     configs.clarifier = {
       provider: agents.clarifier.provider,
       model: agents.clarifier.model,
+      system_prompt: "",
+    };
+  }
+  if (agents.code.provider) {
+    configs.code = {
+      provider: agents.code.provider,
+      model: agents.code.model,
       system_prompt: "",
     };
   }

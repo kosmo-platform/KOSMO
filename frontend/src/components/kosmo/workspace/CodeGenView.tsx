@@ -1,111 +1,132 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
-  FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
-  CheckCircle2, Circle, Github, Cpu, AlertTriangle, Globe, Wrench,
-  BarChart3, Box, GitBranch, Bot, MoreHorizontal, Edit3, Eye, Search,
-  Zap, Folder, FolderOpen, Terminal, Sun, Moon, MessageSquare, X, ArrowRight,
-  Bold, Italic, Strikethrough, Code, Heading1, Heading2, List, ListOrdered,
-  Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
-  Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
-  ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2,
+  CheckCircle2, Globe, Sparkles, Terminal, Cpu, GitCommit, RefreshCw, X,
 } from "lucide-react";
-import type {
-  AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
-  ProjectMeta, ProjectStatus, ProviderKey, SpecRef, StageKey, View,
-} from "@/lib/types";
-import {
-  AGENT_SLOT_LABELS, ALL_AGENT_SLOTS, DEFAULT_AGENTS, DEFAULT_KEYS,
-  DEFAULT_PROMPTS, DEFAULT_SPECS, DOCS, MAX_PROJECTS, PROJECTS, PROVIDERS,
-  SPEC_DOCS, STAGE_COLORS, STAGES,
-} from "@/lib/constants";
-import {
-  DELETED_KEY, KEYS_KEY, PREFS_KEY, docKey, generatedKey, openSpecsKey,
-  projectAgentsKey, projectNameKey, promptKey, specsKey,
-} from "@/lib/storage";
-import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
-import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
-import {
-  useDeletedProjects, useGenerated, useProjectDisplayName,
-  useProjectSpecs, useVisibleProjects,
-} from "@/hooks/use-project";
+import { useAuth } from "@/hooks/use-auth";
+import { useProjectAgents } from "@/hooks/use-agents";
+import type { AgentsConfig, ProviderKey } from "@/lib/types";
 
-import {
-  Card, CardHeader, Badge, Stat, KpiCard, Donut, fmtTokens, MissingKeyHint,
-  PromptEditButton, IconBtn, ToolBtn, ToolDiv, Section, Tree, DiagramBox,
-  Arrow, Dot, InnerSidebar, iconFor, TerminalLog, timeAgo, PField,
-  PlaceholderCard, StatusBadge, inputCls, SidebarProjectRow, SidebarItem,
-  MenuItem, ProjectTree,
-} from "@/components/kosmo/common";
-
-export type LocalFolder = { name: string; linkedAt: string };
-
-
-export function CodeGenView({ projectId, specId, specName, onGenerated }: { projectId: string; specId: string | null; specName: string | null; onGenerated?: () => void }) {
-  const key = `kosmo.project.${projectId}.code.${specId ?? "root"}.folder`;
-  const [folder, setFolder] = useLocal<LocalFolder | null>(key, null);
-  const handleRef = useRef<any>(null);
+export function CodeGenView({ projectId, specId, specName, onGenerated }: {
+  projectId: string;
+  specId: string | null;
+  specName: string | null;
+  onGenerated?: () => void;
+}) {
+  const [agents] = useProjectAgents(projectId);
   const [generating, setGenerating] = useState(false);
   const [log, setLog] = useState<string[]>([]);
-  const [files, setFiles] = useState<{ path: string; size: string; status: "new" | "modified" }[]>([]);
+  const [streamBuffer, setStreamBuffer] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [backendUrl, setBackendUrl] = useState<string | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const logContainerRef = useRef<HTMLDivElement>(null);
 
-  const supportsFS = typeof window !== "undefined" && "showDirectoryPicker" in window;
+  const { session } = useAuth();
+  const token = session?.access_token ?? null;
 
-  const linkFolder = async () => {
-    if (!supportsFS) {
-      const name = prompt("Tu navegador no soporta el selector de carpetas. Ingresa una ruta local manualmente (ej: /Users/tu/projects/" + projectId + "):");
-      if (name && name.trim()) setFolder({ name: name.trim(), linkedAt: new Date().toISOString() });
-      return;
+  useEffect(() => {
+    if (logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
-    try {
-      // @ts-expect-error - File System Access API
-      const handle = await window.showDirectoryPicker({ mode: "readwrite" });
-      handleRef.current = handle;
-      setFolder({ name: handle.name, linkedAt: new Date().toISOString() });
-    } catch {
-      /* user cancelled */
-    }
-  };
+  }, [log, streamBuffer]);
 
-  const unlink = () => { setFolder(null); handleRef.current = null; setFiles([]); setLog([]); };
-
-  const generate = () => {
-    if (!folder) return;
+  const generate = async () => {
+    if (!token) return;
+    setShowModal(true);
     setGenerating(true);
-    setLog([]);
-    setFiles([]);
-    const steps = [
-      `$ kosmo code:generate --spec="${specName ?? "root"}" --target="${folder.name}"`,
-      "→ Leyendo design.md y tasks.md",
-      "→ Resolviendo stack: Next.js · tRPC · Drizzle · Postgres",
-      "→ Agente Creador escribiendo módulos…",
-      "  ✓ apps/web/app/page.tsx",
-      "  ✓ apps/web/components/Reservation.tsx",
-      "  ✓ apps/api/src/routes/reservations.ts",
-      "  ✓ packages/db/schema.ts",
-      "→ Agente Revisor validando estilo y tipos…",
-      "  ✓ ESLint OK · TypeScript strict OK",
-      `✓ Código sincronizado con ${folder.name}/`,
-    ];
-    let i = 0;
-    const tick = () => {
-      if (i >= steps.length) { setGenerating(false); onGenerated?.(); return; }
-      setLog((l) => [...l, steps[i]]);
-      i++;
-      setTimeout(tick, 380);
-    };
-    tick();
-    setFiles([
-      { path: "apps/web/app/page.tsx", size: "2.1 KB", status: "new" },
-      { path: "apps/web/components/Reservation.tsx", size: "4.8 KB", status: "new" },
-      { path: "apps/api/src/routes/reservations.ts", size: "3.2 KB", status: "new" },
-      { path: "packages/db/schema.ts", size: "1.6 KB", status: "modified" },
-    ]);
+    setLog(["Initializing local sandbox..."]);
+    setStreamBuffer("");
+    setPreviewUrl(null);
+    setBackendUrl(null);
+
+    try {
+      const provider = agents.code?.provider || "deepseek";
+      const model = agents.code?.model || "deepseek-chat";
+
+      setLog(prev => [...prev, `Agent: ${provider} / ${model}`]);
+
+      const backendUrl = import.meta.env.VITE_BACKEND_URL || "http://localhost:8000";
+      const response = await fetch(
+        `${backendUrl}/api/v1/code-agent/${projectId}/generate`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            spec_id: specId ?? "root",
+            spec_name: specName ?? undefined,
+            provider,
+            model,
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder("utf-8");
+
+      if (reader) {
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (line.startsWith("data: ")) {
+              const dataStr = line.slice(6);
+              if (!dataStr.trim()) continue;
+              try {
+                const event = JSON.parse(dataStr);
+                if (event.type === "log") {
+                  setStreamBuffer(prev => {
+                    if (prev.trim()) {
+                      setLog(l => [...l, prev.trim()]);
+                    }
+                    return "";
+                  });
+                  setLog(prev => [...prev, event.message]);
+                } else if (event.type === "stream") {
+                  setStreamBuffer(prev => prev + event.message);
+                } else if (event.type === "error") {
+                  setLog(prev => [...prev, `ERROR: ${event.message}`]);
+                } else if (event.type === "done") {
+                  setStreamBuffer(prev => {
+                    if (prev.trim()) {
+                      setLog(l => [...l, prev.trim()]);
+                    }
+                    return "";
+                  });
+                  setLog(prev => [...prev, `READY: ${event.message}`]);
+                  if (event.preview_url) {
+                    setPreviewUrl(event.preview_url);
+                  }
+                  if (event.backend_url) {
+                    setBackendUrl(event.backend_url);
+                  }
+                  onGenerated?.();
+                }
+              } catch {
+                // ignore parse errors for partial chunks
+              }
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      setLog(prev => [...prev, `CONNECTION ERROR: ${err.message}`]);
+    } finally {
+      setGenerating(false);
+    }
   };
 
   return (
@@ -113,122 +134,152 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: { proj
       <div className="flex items-center justify-between border-b border-border px-5 py-3">
         <div className="flex items-center gap-2">
           <Terminal className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm font-semibold text-slate-800">Generación de código</span>
+          <span className="text-sm font-semibold text-slate-800">Code Generation</span>
           {specName && <span className="text-[11px] text-slate-400">· {specName}</span>}
         </div>
         <div className="text-[11px] text-muted-foreground">
-          {folder ? <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Carpeta vinculada</span> : <span className="inline-flex items-center gap-1.5 text-amber-600"><AlertTriangle className="h-3.5 w-3.5" />Sin carpeta local</span>}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Local Sandbox
+          </span>
         </div>
       </div>
 
       <div className="px-6 py-6 space-y-5">
-        {/* Folder link card */}
         <div className="rounded-xl border border-border bg-gradient-to-br from-slate-50 to-white p-5">
           <div className="flex items-start gap-4">
             <div className="grid h-11 w-11 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
-              <FolderOpen className="h-5 w-5" />
+              <Cpu className="h-5 w-5" />
             </div>
             <div className="flex-1 min-w-0">
-              <h3 className="text-sm font-semibold">Carpeta local de trabajo</h3>
+              <h3 className="text-sm font-semibold">Technology Stack</h3>
               <p className="mt-1 text-xs text-muted-foreground max-w-xl">
-                El código generado nunca se guarda en la base de datos (sería demasiado pesado). En su lugar, KOSMO escribe los archivos directamente en una carpeta de tu computadora. Vincúlala una sola vez por spec.
+                Code is generated and executed in a local sandbox. No cloud dependencies. KOSMO uses the following base technologies:
               </p>
-              {folder ? (
-                <div className="mt-3 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs">
-                  <Folder className="h-3.5 w-3.5 text-indigo-500" />
-                  <span className="font-mono font-medium">{folder.name}/</span>
-                  <span className="text-slate-400">· vinculada {new Date(folder.linkedAt).toLocaleDateString()}</span>
+              <div className="mt-4 grid gap-3 md:grid-cols-3">
+                <div className="rounded-md border border-slate-200 bg-white p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Frontend</div>
+                  <div className="mt-1 text-xs font-semibold text-slate-700">React · Vite · TS · TailwindCSS v4</div>
                 </div>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-2">
-              {folder && (
-                <button onClick={unlink} className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
-                  Desvincular
-                </button>
-              )}
-              <button onClick={linkFolder} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
-                <Folder className="h-3.5 w-3.5" /> {folder ? "Cambiar carpeta" : "Vincular carpeta"}
-              </button>
+                <div className="rounded-md border border-slate-200 bg-white p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Backend</div>
+                  <div className="mt-1 text-xs font-semibold text-slate-700">FastAPI · Python · SQLAlchemy</div>
+                </div>
+                <div className="rounded-md border border-slate-200 bg-white p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Database</div>
+                  <div className="mt-1 text-xs font-semibold text-slate-700">SQLite (aiosqlite)</div>
+                </div>
+              </div>
             </div>
           </div>
-          {!supportsFS && (
-            <div className="mt-3 text-[11px] text-amber-600 flex items-center gap-1">
-              <AlertTriangle className="h-3 w-3" /> Tu navegador no soporta el File System Access API. Usa Chrome o Edge para vincular carpetas reales.
-            </div>
-          )}
         </div>
 
-        {/* Generation controls */}
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card>
-            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Stack detectado</div>
-            <div className="mt-2 text-sm font-medium">Next.js · tRPC · Drizzle</div>
-            <div className="mt-1 text-[11px] text-muted-foreground">Inferido de design.md</div>
-          </Card>
-          <Card>
-            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Tareas mapeadas</div>
-            <div className="mt-2 text-sm font-medium">12 tareas</div>
-            <div className="mt-1 text-[11px] text-muted-foreground">De tasks.md → archivos</div>
-          </Card>
-          <Card>
-            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Última generación</div>
-            <div className="mt-2 text-sm font-medium">{files.length ? "Hace unos segundos" : "Nunca"}</div>
-            <div className="mt-1 text-[11px] text-muted-foreground">{files.length} archivo(s)</div>
-          </Card>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div className="text-xs text-muted-foreground">
-            El agente leerá <span className="font-medium text-slate-700">design.md</span> y <span className="font-medium text-slate-700">tasks.md</span>, y escribirá el código en tu carpeta vinculada.
+        <div className="flex items-center justify-between mt-6 border-t border-border pt-5">
+          <div className="text-xs text-muted-foreground max-w-md">
+            The agent reads <span className="font-medium text-slate-700">requirements.md</span> and <span className="font-medium text-slate-700">design.md</span>, then generates a full-stack app in a local sandbox. Preview at <span className="font-medium text-slate-700">localhost:5173</span>.
           </div>
           <button
             onClick={generate}
-            disabled={!folder || generating}
+            disabled={generating}
             className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <Sparkles className="h-4 w-4" /> {generating ? "Generando…" : files.length ? "Regenerar código" : "Generar código"}
+            <Sparkles className="h-4 w-4" /> Generate Code
           </button>
         </div>
-
-        {/* Terminal output */}
-        {(log.length > 0 || generating) && (
-          <div className="rounded-xl border border-slate-800 bg-slate-950 text-slate-100 p-4 font-mono text-[12px] leading-6 max-h-72 overflow-y-auto">
-            {log.map((l, i) => (
-              <div key={i} className={l.startsWith("✓") ? "text-emerald-400" : l.startsWith("→") ? "text-indigo-300" : l.startsWith("$") ? "text-slate-300" : "text-slate-400"}>
-                {l}
-              </div>
-            ))}
-            {generating && <div className="text-muted-foreground animate-pulse">▍</div>}
-          </div>
-        )}
-
-        {/* Files written */}
-        {files.length > 0 && (
-          <div className="rounded-xl border border-border overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-border">
-              <div className="text-xs font-semibold text-slate-700">Archivos escritos en {folder?.name}/</div>
-              <span className="text-[11px] text-muted-foreground">{files.length} archivos</span>
-            </div>
-            <table className="w-full text-sm">
-              <tbody className="divide-y divide-slate-100">
-                {files.map((f) => (
-                  <tr key={f.path} className="hover:bg-slate-50/60">
-                    <td className="px-4 py-2 font-mono text-[12.5px] text-slate-700">{f.path}</td>
-                    <td className="px-4 py-2 text-right text-[11px] text-muted-foreground tabular-nums">{f.size}</td>
-                    <td className="px-4 py-2 w-24 text-right">
-                      <Badge tone={f.status === "new" ? "green" : "amber"}>{f.status === "new" ? "nuevo" : "modificado"}</Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
+
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-3xl rounded-xl bg-white shadow-2xl overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/50 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600">
+                  <Terminal className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-slate-800">Generating Code</h2>
+                  <p className="text-xs text-slate-500">Spec: {specName || "Root"}</p>
+                </div>
+              </div>
+              {!generating && (
+                <button
+                  onClick={() => setShowModal(false)}
+                  className="rounded-full p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              )}
+            </div>
+
+            <div className="p-6 bg-slate-50 flex-1 overflow-y-auto max-h-[70vh]">
+              <div
+                ref={logContainerRef}
+                className="rounded-xl border border-slate-800 bg-slate-950 text-slate-100 p-4 font-mono text-[13px] leading-relaxed min-h-[300px] overflow-y-auto max-h-[400px] whitespace-pre-wrap"
+              >
+                {log.map((l, i) => (
+                  <div
+                    key={i}
+                    className={
+                      l.startsWith("READY") ? "text-emerald-400 font-semibold"
+                      : l.startsWith("ERROR") ? "text-red-400 font-semibold"
+                      : l.startsWith("Tool:") ? "text-slate-400"
+                      : "text-slate-400"
+                    }
+                  >
+                    {l}
+                  </div>
+                ))}
+                {streamBuffer && (
+                  <div className="text-indigo-300 italic opacity-80">
+                    {streamBuffer}
+                    <span className="animate-pulse">|</span>
+                  </div>
+                )}
+                {generating && !streamBuffer && (
+                  <div className="text-indigo-400 animate-pulse mt-2">| Processing...</div>
+                )}
+              </div>
+
+              {(previewUrl || backendUrl) && !generating && (
+                <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h4 className="text-sm font-bold text-emerald-800 flex items-center gap-2">
+                        <CheckCircle2 className="h-5 w-5" /> Code Generated Successfully!
+                      </h4>
+                      <p className="text-xs text-emerald-600 mt-2 leading-relaxed max-w-lg">
+                        The application is running in a local sandbox. Open the links below to test it. The sandbox will be cleaned up when you close KOSMO.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-5 flex items-center gap-3 pt-4 border-t border-emerald-200/50">
+                    {previewUrl && (
+                      <a
+                        href={previewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-md bg-white border border-emerald-300 px-5 py-2.5 text-sm font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 transition-colors"
+                      >
+                        <Globe className="h-4 w-4" /> Open App (Frontend)
+                      </a>
+                    )}
+                    {backendUrl && (
+                      <a
+                        href={backendUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-md bg-white border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-100 transition-colors"
+                      >
+                        <Globe className="h-4 w-4" /> API Docs (Swagger)
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-
-/* ============== PROFILE VIEW ============== */
-

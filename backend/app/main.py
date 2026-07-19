@@ -6,6 +6,7 @@ from app.modules.agents.router import router as agents_router
 from app.modules.api_keys.router import router as api_keys_router
 from app.modules.auth.router import router as auth_router
 from app.modules.projects.router import router as projects_router
+from app.modules.code_agents.router import router as code_agents_router
 
 
 def create_app() -> FastAPI:
@@ -27,6 +28,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_router, prefix=settings.api_v1_prefix)
     app.include_router(api_keys_router, prefix=settings.api_v1_prefix)
     app.include_router(agents_router, prefix=settings.api_v1_prefix)
+    app.include_router(code_agents_router, prefix=settings.api_v1_prefix)
     
     from app.modules.github.router import router as github_router
     app.include_router(github_router, prefix=settings.api_v1_prefix)

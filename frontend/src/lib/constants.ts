@@ -47,6 +47,7 @@ export const DEFAULT_AGENTS: AgentsConfig = {
   requirements: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
   design: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
   tasks: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
+  code: { provider: "" as ProviderKey, model: "" },
   configured: false,
 };
 
@@ -68,6 +69,7 @@ export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
   "design.reviewer": "Design · Revisor",
   "tasks.creator": "Tasks · Creador",
   "tasks.reviewer": "Tasks · Revisor",
+  "code": "Generador de Código",
 };
 
 export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
@@ -220,6 +222,7 @@ export const ALL_AGENT_SLOTS: AgentSlotKey[] = [
   "requirements.creator", "requirements.reviewer",
   "design.creator", "design.reviewer",
   "tasks.creator", "tasks.reviewer",
+  "code",
 ];
 
 /** Plantillas base. Cada proyecto recibe N specs según la variante asignada. */

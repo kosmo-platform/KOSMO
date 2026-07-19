@@ -1,0 +1,16 @@
+"""Pydantic schemas for code generation API."""
+
+from pydantic import BaseModel, Field
+from typing import Optional
+
+
+class CodeGenerationRequest(BaseModel):
+    spec_id: str = Field(..., description="ID of the spec to generate code for")
+    spec_name: Optional[str] = Field(None, description="Display name of the spec")
+    provider: Optional[str] = Field(None, description="LLM provider")
+    model: Optional[str] = Field(None, description="Model name")
+
+
+class CodeAcceptRequest(BaseModel):
+    spec_id: str
+    commit_message: Optional[str] = None

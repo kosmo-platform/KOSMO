@@ -31,6 +31,7 @@ export type AgentsConfig = {
   requirements: StageAgents;
   design: StageAgents;
   tasks: StageAgents;
+  code: AgentSpec;
   configured: boolean;
 };
 
@@ -39,7 +40,8 @@ export type ApiKeys = Record<ProviderKey, string>;
 export type AgentSlotKey =
   | "clarifier"
   | `${StageKey}.creator`
-  | `${StageKey}.reviewer`;
+  | `${StageKey}.reviewer`
+  | "code";
 
 export type SpecRef = { id: string; name: string; description?: string };
 
