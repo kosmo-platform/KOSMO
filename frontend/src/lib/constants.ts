@@ -165,7 +165,18 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 - **Upstream**: {{Menciona explícitamente los módulos de los que dependes, basándote en el Roadmap. Si en el roadmap dice que no dependes de nada, escribe "Ninguna. Este es un módulo fundacional."}}
 `,
   "overview.reviewer": `# Overview · Revisor — Verificación de Límites\n\nEvalúa el output del Creador de Overview contra la siguiente rúbrica:\n1. El documento aborda EXCLUSIVAMENTE el módulo descrito, sin abarcar todo el proyecto.\n2. La sección de "Fuera del Alcance" (Out) es explícita y realista.\n3. Se identifican claramente los usuarios/roles que interactuarán con el módulo.\n4. NO contiene requisitos técnicos de bajo nivel ni casos de prueba (eso pertenece a fases posteriores).\n`,
-  "requirements.creator": `## Formato del Documento
+  "requirements.creator": `## Reglas de Formato (OBLIGATORIAS — APLÍCALAS PRIMERO)
+
+- **EARS**: Todos los criterios de aceptación deben comenzar con las palabras clave en inglés: "When", "If", "While", "Where", "The [system] shall".
+- **Sin UI**: Los requisitos describen lógica de negocio, no colores, pantallas ni botones específicos.
+- **Formato**: Los títulos de los requisitos DEBEN usar un identificador numérico (ej: "Requisito 1", "Requisito 2").
+- **Campos explícitos (When)**: Cada criterio "When" debe especificar los campos que recibe el sistema (nombre, tipo, si es obligatorio u opcional). NO uses frases genéricas como "información personal requerida".
+- **Validaciones explícitas (If)**: Cada criterio "If" debe especificar EXACTAMENTE qué error devuelve el sistema. Incluir código HTTP cuando sea relevante (ej: "el sistema debe retornar HTTP 400 con el mensaje 'Campo requerido: nombre'").
+- **Estados y transiciones**: Si el requisito involucra cambio de estados, enumera TODOS los estados válidos y las transiciones permitidas entre ellos.
+- **Referencia al diseño**: Cada requisito debe mencionar las entidades del diagrama de diseño involucradas (ej: "involucra las entidades Paciente, InformacionMedica").
+- **Cada requisito debe tener mínimo 3 criterios de aceptación**.
+
+## Formato del Documento
 
 # Requisitos: {{Nombre del Módulo}}
 
@@ -173,20 +184,16 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 
 ### Requisito 1: {{Área del requisito}}
 **Objetivo:** Como {{Rol}}, quiero {{Capacidad}}, para {{Beneficio}}
+**Entidades del diseño:** {{Nombre de las entidades del diagrama de clases involucradas}}
 
 #### Criterios de Aceptación
-1. When [evento], the [system] shall [respuesta]
-2. If [condición/error], the [system] shall [respuesta]
-3. While [precondición], the [system] shall [respuesta]
-4. Where [funcionalidad opcional], the [system] shall [respuesta]
-5. The [system] shall [respuesta general]
-
-## Reglas de Formato
-- **EARS**: Todos los criterios de aceptación deben comenzar con las palabras clave en inglés: "When", "If", "While", "Where", "The [system] shall".
-- **Sin UI**: Los requisitos describen lógica de negocio, no colores, pantallas ni botones específicos.
-- **Formato**: Los títulos de los requisitos DEBEN usar un identificador numérico (ej: "Requisito 1", "Requisito 2").
+1. When [evento con campos específicos], the [system] shall [respuesta concreta]
+2. If [condición/error con validación exacta], the [system] shall [respuesta concreta con código HTTP si aplica]
+3. While [precondición/estado], the [system] shall [respuesta concreta]
+4. Where [funcionalidad opcional], the [system] shall [respuesta concreta]
+5. The [system] shall [respuesta general concreta]
 `,
-  "requirements.reviewer": `# Requirements · Revisor — Rúbrica de Evaluación\n\nLa revisión de los Requisitos se realiza automáticamente mediante RubricMiddleware. El middleware evalúa el output del Creador contra una rúbrica de criterios objetivos.\n\nCriterios de la rúbrica:\n- El documento contiene requisitos basados exclusivamente en la descripción del módulo actual.\n- Los títulos de los requisitos usan identificadores numéricos (ej. "Requisito 1", no "Requisito A").\n- Cada requisito incluye un Objetivo en formato de historia de usuario (Como [Rol] quiero [Capacidad] para [Beneficio]).\n- Cada requisito tiene Criterios de Aceptación que siguen estrictamente el formato EARS (iniciando con When, If, While, Where, o The [system] shall).\n- Hay al menos 2 criterios de aceptación por requisito.\n- Los requisitos no describen detalles de UI como botones, modales, colores o menús, sino lógica de negocio y comportamiento observable.\n- No hay frases conversacionales ni texto fuera del formato del documento.\n`,
+  "requirements.reviewer": `# Requirements · Revisor — Rúbrica de Evaluación\n\nLa revisión de los Requisitos se realiza automáticamente mediante RubricMiddleware. El middleware evalúa el output del Creador contra una rúbrica de criterios objetivos.\n\nCriterios de la rúbrica:\n- El documento contiene requisitos basados exclusivamente en la descripción del módulo actual.\n- Los títulos de los requisitos usan identificadores numéricos (ej. "Requisito 1", no "Requisito A").\n- Cada requisito incluye un Objetivo en formato de historia de usuario (Como [Rol] quiero [Capacidad] para [Beneficio]).\n- Cada requisito tiene Criterios de Aceptación que siguen estrictamente el formato EARS (iniciando con When, If, While, Where, o The [system] shall).\n- Hay al menos 3 criterios de aceptación por requisito.\n- Los criterios "When" especifican campos concretos (nombre, tipo, obligatoriedad) — no frases genéricas como "información requerida".\n- Los criterios "If" especifican la respuesta exacta del sistema (mensaje de error, código HTTP si aplica).\n- Los requisitos no describen detalles de UI como botones, modales, colores o menús, sino lógica de negocio y comportamiento observable.\n- Cada requisito referencia las entidades del diseño involucradas.\n- No hay frases conversacionales ni texto fuera del formato del documento.\n`,
   "design.creator": `## Reglas de Formato
 - Mínimo 5 clases de dominio en total (NO clases técnicas como Manager, Controller, Service)
 - Si aplica, usa enumeraciones con 2+ literales

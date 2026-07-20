@@ -132,6 +132,47 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         return "\n".join(files)
 
     @tool
+    def append_file(path: str, content: str) -> str:
+        """Append content to the END of an existing file. Use this to add more code
+        to a file that was already created with write_file, without rewriting it.
+        The linter checks the FULL file after appending.
+        ALWAYS use absolute paths starting with /app/.
+        
+        Example workflow:
+        1. write_file('/app/backend/routes.py', 'imports... router = APIRouter()')
+        2. append_file('/app/backend/routes.py', '@router.post("/products")...')
+        3. append_file('/app/backend/routes.py', '@router.post("/categories")...')"""
+        if not path.startswith("/"):
+            path = "/app/" + path
+
+        existing = sandbox.read_file(path) or ""
+        sandbox.write_file(path, existing.rstrip() + "\n" + content)
+
+        messages = [f"Appended to {path}."]
+
+        if path.endswith(".py"):
+            result = sandbox.run_command(
+                f"python -m flake8 --select=E,F --max-line-length=120 {path}",
+                cwd="/app", timeout=30,
+            )
+            if result.stdout.strip():
+                messages.append(f"LINTER ERRORS in full file:\n{result.stdout.strip()}")
+            else:
+                messages.append("flake8: OK")
+
+        if path.endswith((".ts", ".tsx")):
+            result = sandbox.run_command(
+                "npx tsc --noEmit --pretty false 2>&1 | head -20",
+                cwd="/app/frontend", timeout=60,
+            )
+            if result.stdout.strip() and "error TS" in result.stdout:
+                messages.append(f"TYPESCRIPT ERRORS:\n{result.stdout.strip()[:500]}")
+            else:
+                messages.append("tsc: OK")
+
+        return "\n".join(messages)
+
+    @tool
     def lint_file(path: str) -> str:
         """Run TypeScript checker or Python flake8 on the project. Use this to find
         import errors, type errors, and syntax issues before starting servers.
@@ -158,4 +199,4 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
 
         return f"No linter available for {path}"
 
-    return [write_file, read_file, run_command, list_files, lint_file]
+    return [write_file, append_file, read_file, run_command, list_files, lint_file]

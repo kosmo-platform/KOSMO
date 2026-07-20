@@ -135,6 +135,26 @@ class CodeAgentService:
                         design = d["content"]
                     sandbox.write_file(f"/app/docs/{d['doc_key']}.md", d["content"])
 
+            # Load upstream specs context (for specs with dependencies)
+            try:
+                dep_data = client.table("specs").select("dependencies").eq("id", request.spec_id).execute()
+                if dep_data and dep_data.data and dep_data.data[0].get("dependencies"):
+                    dep_ids = dep_data.data[0]["dependencies"]
+                    upstream_docs = "## UPSTREAM SPECS (already generated — use their endpoints, do NOT recreate):\n\n"
+                    for dep_id in dep_ids:
+                        dep_docs = client.table("documents").select("doc_key,content") \
+                            .eq("project_id", project_id).eq("spec_id", dep_id).execute()
+                        if dep_docs and dep_docs.data:
+                            dep_name = str(dep_id)[:8]
+                            for d in dep_docs.data:
+                                if d["doc_key"] == "requirements":
+                                    upstream_docs += f"### Spec {dep_name} endpoints/entities:\n"
+                                    upstream_docs += d["content"][:1500] + "\n\n"
+                                    break
+                    sandbox.write_file("/app/docs/upstream_specs.md", upstream_docs)
+            except Exception:
+                pass
+
             # Create spec folder inside backend
             sandbox.run_command(f"mkdir -p /app/backend/{spec_folder}", cwd="/app")
             sandbox.write_file(f"/app/backend/{spec_folder}/__init__.py", "")
@@ -154,8 +174,8 @@ class CodeAgentService:
             async for sse in self._run_step(agent, (
                 f"Write /app/backend/database.py with EXACTLY this content:\n"
                 f"{DATABASE_TEMPLATE}\n"
-                f"Do NOT modify it. Copy it exactly."
-            ), recursion_limit=20):
+                f"Do NOT modify it. Copy it exactly. STOP after write_file."
+            ), recursion_limit=30):
                 yield sse
 
             db_content = sandbox.read_file("/app/backend/database.py") or ""
@@ -181,7 +201,7 @@ class CodeAgentService:
                 f"- created_at = Column(DateTime, default=datetime.utcnow)\n"
                 f"- updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)\n"
                 f"- Write ONLY model classes. NO methods. NO routes. NO FastAPI.\n"
-                f"Write EXACTLY to {spec_path}/models.py"
+                f"Write EXACTLY to {spec_path}/models.py. STOP after write_file."
             )
             async for sse in self._run_step(agent, models_context):
                 yield sse
@@ -196,41 +216,75 @@ class CodeAgentService:
                 f"NO routes. NO models. NO functions.\n\n"
                 f"models.py SUMMARY (classes and fields):\n{self._summarize_python(models_content)}\n\n"
                 f"Instructions:\n"
-                f"- from .models import Paciente, InformacionMedica (RELATIVE import within this package)\n"
+                f"- Use read_file to check models.py before importing. Import EXACT class names (no translation).\n"
                 f"- from pydantic import BaseModel, ConfigDict\n"
                 f"- from typing import Optional\n"
                 f"- from datetime import datetime\n"
                 f"- ConfigDict(from_attributes=True) in response schemas\n"
                 f"- Create: XxxCreate, XxxUpdate, XxxResponse for each model\n"
-                f"Write EXACTLY to {spec_path}/schemas.py"
+                f"Write EXACTLY to {spec_path}/schemas.py. STOP after write_file."
             )
             async for sse in self._run_step(agent, schemas_context):
                 yield sse
 
             schemas_content = sandbox.read_file(f"{spec_path}/schemas.py") or ""
 
-            # PASO 4: routes.py
-            yield self._sse("log", "Step 4/6: Creating routes.py...")
+            # PASO 4a: routes.py HEADER (imports + router setup)
+            yield self._sse("log", "Step 4a/6: Creating routes.py header...")
             await asyncio.sleep(0.1)
-            routes_context = (
-                f"Write {spec_path}/routes.py with ALL CRUD endpoints for spec '{spec_name}'.\n\n"
-                f"Requirements:\n{reqs}\n\n"
-                f"models.py SUMMARY (classes and fields):\n{self._summarize_python(models_content)}\n\n"
+            async for sse in self._run_step(agent, (
+                f"Write the HEADER of {spec_path}/routes.py — ONLY imports and router setup.\n"
+                f"Do NOT write any endpoints yet.\n\n"
+                f"models.py SUMMARY:\n{self._summarize_python(models_content)}\n\n"
                 f"schemas.py SUMMARY:\n{self._summarize_python(schemas_content)}\n\n"
-                f"database.py:\n{db_content}\n\n"
-                f"Instructions:\n"
-                f"- from database import get_db (ABSOLUTE import)\n"
-                f"- from .models import Paciente, InformacionMedica (RELATIVE import)\n"
-                f"- from .schemas import PacienteCreate, PacienteUpdate (RELATIVE import)\n"
+                f"Write ONLY:\n"
+                f"- All necessary imports (FastAPI, SQLAlchemy, database, .models, .schemas)\n"
+                f"- Use EXACT class names from models.py and schemas.py. Do NOT translate.\n"
                 f"- router = APIRouter()\n"
-                f"- Use Depends(get_db) for DB sessions\n"
-                f"- Implement: POST create, GET list (?search=&estado= params), GET by id, PUT update, PUT status changes\n"
-                f"- @router.get('') NOT @router.get('/'). NEVER trailing slashes\n"
-                f"- Handle errors with try/except + HTTPException\n"
-                f"- No auth, no permissions. Prototype.\n"
-                f"Write EXACTLY to {spec_path}/routes.py"
-            )
-            async for sse in self._run_step(agent, routes_context):
+                f"- NO endpoints. Just the header.\n"
+                f"STOP after write_file. Do NOT read back.\n"
+                f"Write to {spec_path}/routes.py"
+            ), recursion_limit=30):
+                yield sse
+
+            # PASO 4b: append_file → main entity endpoints (from requirements)
+            yield self._sse("log", "Step 4b/6: Appending main endpoints to routes.py...")
+            await asyncio.sleep(0.1)
+            async for sse in self._run_step(agent, (
+                f"Append endpoints to {spec_path}/routes.py using append_file.\n"
+                f"The file already has imports and router = APIRouter().\n\n"
+                f"Requirements:\n{reqs[:2000]}\n\n"
+                f"Append endpoints ONLY for the MAIN entities from the requirements:\n"
+                f"- POST create, GET list (?search=&estado=), GET by id, PUT update, PUT status change\n"
+                f"- Each endpoint: 5-10 lines. No docstrings.\n"
+                f"- Use Depends(get_db). Handle errors with try/except + HTTPException.\n"
+                f"- @router.get('') NOT @router.get('/').\n"
+                f"- List endpoints return RAW ARRAYS: return [XxxResponse.model_validate(r) for r in results]\n"
+                f"  Do NOT wrap in {{}} objects. Just return the array directly.\n"
+                f"- Use EXACT class names from models.py and schemas.py. Do NOT translate.\n"
+                f"STOP after append_file. One call only."
+            ), recursion_limit=40):
+                yield sse
+
+            # PASO 4c: append_file → secondary endpoints (alerts, adjustments)
+            yield self._sse("log", "Step 4c/6: Appending secondary endpoints to routes.py...")
+            await asyncio.sleep(0.1)
+            async for sse in self._run_step(agent, (
+                f"Append more endpoints to {spec_path}/routes.py using append_file.\n\n"
+                f"Requirements:\n{reqs[:2000]}\n\n"
+                f"Append ONLY endpoints for secondary entities from the requirements:\n"
+                f"- Stock alerts: GET list, POST create, PUT acknowledge/resolve\n"
+                f"- Expiration alerts: GET list, POST create\n"
+                f"- Inventory adjustments: GET list, POST create\n"
+                f"- CSV import: POST upload with file\n"
+                f"- Movement history: GET list (read-only)\n"
+                f"- Do NOT add CRUD for StockThreshold, ModificationHistory, ImportError,\n"
+                f"  ExpirationConfig, ProductImportReport (these are auto-managed).\n"
+                f"Each endpoint: 5-10 lines. No docstrings.\n"
+                f"List endpoints return RAW ARRAYS (not wrapped objects).\n"
+                f"Use EXACT class names from models.py and schemas.py. Do NOT translate.\n"
+                f"STOP after append_file. One call only."
+            ), recursion_limit=40):
                 yield sse
 
             routes_content = sandbox.read_file(f"{spec_path}/routes.py") or ""
@@ -258,38 +312,36 @@ class CodeAgentService:
                 f"@app.get('/api/health')\n"
                 f"async def health():\n"
                 f"    return {{'status': 'ok'}}\n\n"
-                f"Write EXACTLY to /app/backend/main.py"
+                f"Write EXACTLY to /app/backend/main.py. STOP after write_file."
             )
             async for sse in self._run_step(agent, main_context, recursion_limit=20):
                 yield sse
 
-            # ─── Verify Python imports before installing deps ───
-            yield self._sse("log", "Verifying Python imports...")
+            # PASO 6: Install deps + auto-fix missing modules
+            yield self._sse("log", "Step 6/6: Installing backend dependencies...")
             await asyncio.sleep(0.1)
-            try:
+
+            base_pkgs = "fastapi[standard] sqlalchemy aiosqlite pydantic"
+            sandbox.run_command(f"{sys.executable} -m pip install --quiet {base_pkgs}", cwd="/app/backend", timeout=300)
+            yield self._sse("log", "Base packages installed.")
+
+            # Auto-install missing modules (max 2 attempts)
+            for fix_attempt in range(2):
                 r = sandbox.run_command(
                     f"{sys.executable} -c \"from main import app; print('IMPORTS OK')\"",
                     cwd="/app/backend", timeout=30,
                 )
                 if r.exit_code == 0:
                     yield self._sse("log", "Python imports verified OK.")
+                    break
+                match = re.search(r"No module named '(\w+)'", r.stderr or "")
+                if match:
+                    missing = match.group(1)
+                    yield self._sse("log", f"Auto-installing missing module: {missing}")
+                    sandbox.run_command(f"{sys.executable} -m pip install --quiet {missing}", cwd="/app/backend", timeout=60)
                 else:
-                    yield self._sse("error", f"Import errors:\n{r.stderr[:500]}")
-            except Exception as e:
-                yield self._sse("error", f"Import check failed: {str(e)[:100]}")
-
-            # PASO 6: Install deps directly (no agent needed, avoids recursion waste)
-            yield self._sse("log", "Step 6/6: Installing backend dependencies...")
-            await asyncio.sleep(0.1)
-            try:
-                r = sandbox.run_command(
-                    f"{sys.executable} -m pip install --quiet fastapi uvicorn sqlalchemy aiosqlite pydantic",
-                    cwd="/app/backend", timeout=300,
-                )
-                yield self._sse("log", f"pip install: {'OK' if r.exit_code == 0 else 'FAILED'}")
-            except Exception as e:
-                yield self._sse("error", f"pip install: {str(e)[:100]}")
-                yield sse
+                    yield self._sse("error", f"Import check failed (not a missing module):\n{(r.stderr or '')[:300]}")
+                    break
 
             yield self._sse("log", "Backend ready. Moving to frontend...")
             await asyncio.sleep(0.1)
@@ -337,30 +389,54 @@ class CodeAgentService:
             yield self._sse("log", "Configuration files written directly.")
             await asyncio.sleep(0.1)
 
-            # PASO 8: api.ts
-            yield self._sse("log", "Step 8/12: Creating API client...")
+            # PASO 8a: api.ts HEADER (FRONTEND reads BACKEND)
+            yield self._sse("log", "Step 8a/12: Creating API types...")
             await asyncio.sleep(0.1)
             async for sse in self._run_step(agent, (
-                f"Create /app/frontend/src/services/api.ts.\n"
-                f"Requirements:\n{reqs[:2000]}\n\n"
-                f"Backend endpoints (functions exposed):\n{self._summarize_python(routes_content)}\n\n"
-                f"const API_URL = '/api';\n"
-                f"Write TypeScript interfaces for data types.\n"
-                f"Write async fetch functions for each endpoint using API_URL.\n"
-                f"NEVER use localhost:8000. Use fetch(`${{API_URL}}/endpoint`).\n"
-                f"Include try/catch in every function. Export typed functions.\n"
-                f"Create ONLY this file."
+                f"FRONTEND STEP: You are writing the API client for React.\n"
+                f"FIRST, read these BACKEND files to see the exact data types:\n"
+                f"  1. read_file('/app/backend/{spec_folder}/routes.py') — EXACT endpoints, paths, methods, query params\n"
+                f"  2. read_file('/app/backend/{spec_folder}/schemas.py') — EXACT data types, field names, enums\n\n"
+                f"THEN write /app/frontend/src/services/api.ts with ONLY:\n"
+                f"- const API_URL = '/api';\n"
+                f"- async function request<T>(endpoint, options?) helper\n"
+                f"- TypeScript interfaces matching schemas.py EXACTLY (same field names)\n"
+                f"- NO fetch functions yet.\n\n"
+                f"Match backend types character-for-character. Do NOT invent fields.\n"
+                f"STOP after write_file."
             ), recursion_limit=30):
+                yield sse
+
+            # PASO 8b: append_file → API functions (FRONTEND reads BACKEND)
+            yield self._sse("log", "Step 8b/12: Appending API functions...")
+            await asyncio.sleep(0.1)
+            async for sse in self._run_step(agent, (
+                f"FRONTEND STEP: You are adding API functions to React.\n"
+                f"FIRST, re-read file('/app/backend/{spec_folder}/routes.py') to see the EXACT endpoints.\n"
+                f"For each @router.get/post/put/delete you see, create ONE fetch function using append_file.\n\n"
+                f"Match EXACTLY:\n"
+                f"- PATHS from routes.py: /products, /categories, /stock-alerts, etc.\n"
+                f"  NOT /gestin_de_inventario_y_productos/products — the spec folder is NOT in the URL.\n"
+                f"- QUERY PARAMS from routes.py: if routes.py has 'search' and 'estado', ONLY send search and estado.\n"
+                f"  Do NOT add page, per_page, sort_by, sort_order unless routes.py has them.\n"
+                f"- RESPONSE TYPE: The backend returns RAW ARRAYS for list endpoints.\n"
+                f"  Use request<Product[]>(), request<Category[]>() — arrays, NOT PaginatedResponse.\n"
+                f"  In components: const products = await getProducts(); setProducts(products);\n"
+                f"- NEVER use localhost:8000. NEVER add params the backend doesn't accept.\n\n"
+                f"Do NOT create functions for endpoints that don't exist. Do NOT invent query params.\n"
+                f"STOP after append_file. One call only."
+            ), recursion_limit=35):
                 yield sse
 
             api_content = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
 
-            # PASO 9: Components
+            # PASO 9: Components (READ api.ts FIRST for EXACT function names)
             yield self._sse("log", "Step 9/12: Creating React components...")
             await asyncio.sleep(0.1)
             async for sse in self._run_step(agent, (
-                f"Create React components for a PUBLIC PROTOTYPE in /app/frontend/src/components/.\n\n"
-                f"API client (import from '../services/api'):\n{api_content[:600]}\n\n"
+                f"FRONTEND STEP: Create React components for a PUBLIC PROTOTYPE in /app/frontend/src/components/.\n\n"
+                f"FIRST, read_file('/app/frontend/src/services/api.ts') to see the EXACT function names.\n"
+                f"Use ONLY the EXACT function names from api.ts. Do not invent function names.\n\n"
                 f"UX RULES: Use lucide-react icons (NO emojis). TailwindCSS on EVERY element.\n"
                 f"rounded-2xl, shadow-sm, bg-white, border, hover:shadow-md, transition-all.\n\n"
                 f"YOU MUST CREATE THESE 3 UTILITY COMPONENTS FIRST (required by all pages):\n"
@@ -369,22 +445,23 @@ class CodeAgentService:
                 f"3. ErrorState.tsx — error icon + message + retry button\n\n"
                 f"THEN create at least 2 domain-specific components based on the requirements.\n"
                 f"Each domain component must:\n"
-                f"- Import from '../services/api' (NOT from '../api')\n"
+                f"- Import EXACT function names from '../services/api' (NOT from '../api')\n"
                 f"- Show Skeleton while loading, EmptyState when no data, ErrorState on failure\n"
                 f"- Forms must validate required fields before submit\n"
                 f"- NO auth. NO login. Public prototype.\n\n"
-                f"Create ONLY files in /app/frontend/src/components/"
+                f"Do NOT run tsc or verify. STOP after write_file."
             )):
                 yield sse
 
             # PASO 10: Pages
             yield self._sse("log", "Step 10/12: Creating page components...")
             await asyncio.sleep(0.1)
-            # List existing components so pages can import them
             existing_comps = sandbox.list_files("/app/frontend/src/components")
             comp_list = ", ".join([c.replace(".tsx", "") for c in existing_comps if c.endswith(".tsx")])
             async for sse in self._run_step(agent, (
-                f"Create React pages in /app/frontend/src/pages/.\n"
+                f"FRONTEND STEP: Create React pages in /app/frontend/src/pages/.\n\n"
+                f"FIRST, read_file('/app/frontend/src/services/api.ts') for EXACT function names.\n"
+                f"Use ONLY functions from api.ts. Do NOT invent function names or query params.\n\n"
                 f"Requirements:\n{reqs[:2000]}\n\n"
                 f"Available components you MUST use (in /app/frontend/src/components/): {comp_list}\n"
                 f"Import them like: import Skeleton from '../components/Skeleton';\n"
@@ -393,8 +470,8 @@ class CodeAgentService:
                 f"Show Skeleton while loading, EmptyState when no data, ErrorState on failure.\n"
                 f"Apply TailwindCSS on EVERY element.\n"
                 f"FILE EXTENSION MUST BE .tsx (NOT .jsx, NOT .js).\n"
-                f"Create ONLY files in /app/frontend/src/pages/"
-            )):
+                f"Create ONLY files in /app/frontend/src/pages/. STOP after write_file."
+            ), recursion_limit=60):
                 yield sse
 
             # PASO 11: App.tsx
@@ -416,8 +493,8 @@ class CodeAgentService:
                 f"Add a Navbar with links to each page\n"
                 f"Use TailwindCSS: min-h-screen bg-slate-50 on root\n"
                 f"NO auth. NO login. NO protected routes.\n"
-                f"Create ONLY this file. OVERWRITE the existing one."
-            ), recursion_limit=20):
+                f"Do NOT run tsc or verify. STOP after write_file."
+            ), recursion_limit=30):
                 yield sse
 
             # ═══════════════════════════════════════════════════════
@@ -478,7 +555,7 @@ class CodeAgentService:
                         tools=tools,
                         system_prompt="Fix specific errors. If [vite] says file missing: CREATE it. If path wrong: FIX it. Do NOT explore. Do NOT lint random paths. One write_file per error.",
                     )
-                    async for sse in self._run_step(verify_agent, verify_msg, recursion_limit=20):
+                    async for sse in self._run_step(verify_agent, verify_msg, recursion_limit=25):
                         yield sse
                     await asyncio.sleep(1)
 
@@ -621,7 +698,7 @@ class CodeAgentService:
 
     async def _run_step(self, agent, prompt: str, recursion_limit: int = 40):
         """Execute one incremental step. Yields SSE events."""
-        await asyncio.sleep(2)  # Space out API calls
+        await asyncio.sleep(1)  # Space out API calls
         try:
             async for event in agent.astream_events(
                 {"messages": [("user", prompt)]},

@@ -13,11 +13,16 @@ Stack: React 18 + Vite 5 + TailwindCSS v3 + TypeScript
 
 === CRITICAL RULES ===
 
+BE DIRECT. Do NOT say "Let me check..." or "Now I'll verify...".
+Just call the tool immediately. No preamble. No explanation.
+
 0. You MUST call a tool in EVERY response. NEVER respond with just text.
    Text-only responses will terminate the session.
 1. Write COMPLETE files. No placeholders, no # TODO, no "add logic here".
 2. Fix linter errors immediately after writing a file.
 3. This is a prototype. Working code > design patterns. No auth, no security.
+4. If /app/docs/upstream_specs.md exists, read it. It lists endpoints and entities
+   from specs this module depends on. Use those existing endpoints — do NOT recreate them.
 
 === BACKEND RULES ===
 
