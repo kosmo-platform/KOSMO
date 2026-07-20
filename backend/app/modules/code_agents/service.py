@@ -113,6 +113,7 @@ class CodeAgentService:
                 yield self._sse("error", "spec_name is required from the frontend")
                 return
             spec_name = request.spec_name
+            self._spec_name = spec_name
             spec_folder = re.sub(r'[^a-z0-9_]', '', spec_name.lower().replace(" ", "_").replace("-", "_"))
             if not spec_folder or spec_folder[0].isdigit():
                 spec_folder = "spec_" + spec_folder
@@ -449,6 +450,14 @@ class CodeAgentService:
                 f"- Show Skeleton while loading, EmptyState when no data, ErrorState on failure\n"
                 f"- Forms must validate required fields before submit\n"
                 f"- NO auth. NO login. Public prototype.\n\n"
+                f"RULES FOR BUTTONS (CRITICAL — buttons without onClick are bugs):\n"
+                f"- Every <button> MUST have an onClick handler or type=\"submit\".\n"
+                f"- A button without onClick is a CRITICAL BUG that will fail verification.\n"
+                f"- Domain components with action buttons (Add, Create, Edit) should accept\n"
+                f"  callback props (onAddProduct?, onEdit?) instead of importing useNavigate.\n"
+                f"  Define the interface: interface Props {{ onAddProduct?: () => void; }}\n"
+                f"- When using EmptyState with actionLabel, ALWAYS include onAction prop.\n"
+                f"- setState for boolean variables MUST use true/false, NEVER null/undefined.\n\n"
                 f"Do NOT run tsc or verify. STOP after write_file."
             )):
                 yield sse
@@ -462,6 +471,11 @@ class CodeAgentService:
                 f"FRONTEND STEP: Create React pages in /app/frontend/src/pages/.\n\n"
                 f"FIRST, read_file('/app/frontend/src/services/api.ts') for EXACT function names.\n"
                 f"Use ONLY functions from api.ts. Do NOT invent function names or query params.\n\n"
+                f"IMPORTANT — For each domain component you import, read its .tsx file FIRST to see\n"
+                f"what callback props it expects (onAddProduct, onEdit, etc.). If a component\n"
+                f"defines callback props, you MUST pass them using useNavigate:\n"
+                f"  <ProductList onAddProduct={{() => navigate('/products/new')}} />\n"
+                f"Components without required callbacks will have DEAD buttons (critical bug).\n\n"
                 f"Requirements:\n{reqs[:2000]}\n\n"
                 f"Available components you MUST use (in /app/frontend/src/components/): {comp_list}\n"
                 f"Import them like: import Skeleton from '../components/Skeleton';\n"
@@ -490,7 +504,9 @@ class CodeAgentService:
                 f"DO NOT import Home, About, or Contact unless they are in the list above.\n"
                 f"Use: import {{ BrowserRouter, Routes, Route }} from 'react-router-dom'\n"
                 f"<BrowserRouter><Routes> with a <Route> for each page listed above\n"
-                f"Add a Navbar with links to each page\n"
+                f"CRITICAL — Navbar brand title MUST BE EXACTLY: \"{spec_name}\"\n"
+                f"Do NOT invent a different name like 'PharmaFlow' or 'MedTrack'.\n"
+                f"The EXACT string for the navbar brand is: \"{spec_name}\"\n"
                 f"Use TailwindCSS: min-h-screen bg-slate-50 on root\n"
                 f"NO auth. NO login. NO protected routes.\n"
                 f"Do NOT run tsc or verify. STOP after write_file."
@@ -575,42 +591,56 @@ class CodeAgentService:
             yield self._sse("error", str(e))
 
     def _collect_linter_errors(self, sandbox, backend_port, frontend_port) -> str:
-        """Run linters + health checks. Return short error report with 30-line context per error.
-        Frontend errors come FIRST (user-facing). Returns empty string if clean."""
+        """Run linters + health checks. Return short error report with context per error.
+        Frontend errors come FIRST (user-facing). Returns empty string if clean.
+
+        Uses Python file I/O (sandbox.read_file) instead of Unix commands (grep/head/sed)
+        so the method works identically on Windows, Linux, and macOS."""
         import re as _re
         errors = []
 
+        def _read_context(file_path: str, line_no: int, radius: int = 15) -> str:
+            """Read a window of lines around line_no from a file using Python I/O."""
+            content = sandbox.read_file(file_path)
+            if not content:
+                return "(file not found or empty)"
+            all_lines = content.split("\n")
+            start = max(0, line_no - 1 - radius)
+            end = min(len(all_lines), line_no - 1 + radius + 1)
+            snippet = "\n".join(all_lines[start:end])
+            return snippet[:800] if snippet else "(empty)"
+
         # ─── FRONTEND: Vite import errors (from dev server logs) ───
         try:
-            r = sandbox.run_command(
-                "grep 'Failed to resolve' /app/../bg_err.log 2>/dev/null | sort -u | head -10",
-                cwd="/app", timeout=5,
-            )
-            for line in (r.stdout or "").strip().split("\n"):
-                if not line.strip():
+            bg_err = sandbox.read_file("bg_err.log") or ""
+            seen = set()
+            for line in bg_err.split("\n"):
+                if "Failed to resolve import" not in line:
                     continue
+                if line.strip() in seen:
+                    continue
+                seen.add(line.strip())
                 m = _re.search(r'Failed to resolve import "(.+?)" from "(.+?)"', line)
                 if m:
                     missing_import = m.group(1)
                     source_file = m.group(2)
                     full_path = f"/app/frontend/{source_file}"
-                    ctx = sandbox.run_command(
-                        f"head -15 {full_path} 2>/dev/null",
-                        cwd="/app", timeout=5,
-                    )
+                    ctx = _read_context(full_path, 1, radius=7)
                     errors.append(
                         f"[vite] {source_file}\n"
                         f"  Cannot resolve: {missing_import}\n"
                         f"  FIX: Check if the file exists. Create it OR fix the import path.\n"
-                        f"  Context:\n{ctx.stdout[:400] or '(empty)'}"
+                        f"  Context:\n{ctx}"
                     )
+                if len(errors) >= 10:
+                    break
         except Exception:
             pass
 
         # ─── FRONTEND: tsc type errors ───
         try:
             r = sandbox.run_command(
-                "npx tsc --noEmit --pretty false 2>&1 | head -20",
+                "npx tsc --noEmit --pretty false 2>&1",
                 cwd="/app/frontend", timeout=60,
             )
             for line in (r.stdout or "").strip().split("\n"):
@@ -619,15 +649,14 @@ class CodeAgentService:
                 m = _re.match(r'^(.+?)\((\d+),\d+\):\s+error\s+TS\d+:\s+(.+)', line)
                 if m:
                     fp, ln, msg = m.group(1), int(m.group(2)), m.group(3)
-                    full = f"/app/frontend/{fp}"
-                    ctx = sandbox.run_command(
-                        f"sed -n '{max(1,ln-15)},{ln+15}p' {full} 2>/dev/null || head -30 {full}",
-                        cwd="/app", timeout=10,
-                    )
+                    full_path = f"/app/frontend/{fp}"
+                    ctx = _read_context(full_path, ln)
                     errors.append(
                         f"[tsc] {fp}:{ln}\n  Message: {msg}\n"
-                        f"  Context:\n{ctx.stdout[:800] or '(empty)'}"
+                        f"  Context:\n{ctx}"
                     )
+            if len(errors) >= 20:
+                errors = errors[:20]
         except Exception:
             pass
 
@@ -654,13 +683,10 @@ class CodeAgentService:
                 m = _re.match(r'^(.+?):(\d+):\d+:\s+(.+)', line)
                 if m:
                     fp, ln, msg = m.group(1), int(m.group(2)), m.group(3)
-                    ctx = sandbox.run_command(
-                        f"sed -n '{max(1,ln-15)},{ln+15}p' {fp} 2>/dev/null || head -30 {fp}",
-                        cwd="/app", timeout=10,
-                    )
+                    ctx = _read_context(fp, ln)
                     errors.append(
                         f"[flake8] {fp}:{ln}\n  Message: {msg}\n"
-                        f"  Context:\n{ctx.stdout[:800] or '(empty)'}"
+                        f"  Context:\n{ctx}"
                     )
         except Exception:
             pass
@@ -679,7 +705,6 @@ class CodeAgentService:
         if not errors:
             return ""
         return "LINTER ERRORS (fix ALL, frontend first):\n\n" + "\n\n".join(errors[:8])
-        return "LINTER ERRORS (fix ALL before done):\n\n" + "\n\n".join(errors[:6])
 
     @staticmethod
     def _summarize_python(content: str) -> str:
