@@ -114,7 +114,9 @@ class CodeAgentService:
                 return
             spec_name = request.spec_name
             self._spec_name = spec_name
+            app_title = project.name
             spec_folder = re.sub(r'[^a-z0-9_]', '', spec_name.lower().replace(" ", "_").replace("-", "_"))
+            self._spec_folder = spec_folder
             if not spec_folder or spec_folder[0].isdigit():
                 spec_folder = "spec_" + spec_folder
 
@@ -305,7 +307,7 @@ class CodeAgentService:
                 f"from {spec_folder}.routes import router\n\n"
                 f"app = FastAPI()\n"
                 f"app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])\n"
-                f"app.include_router(router, prefix='/api')\n\n"
+                f"app.include_router(router, prefix='/api/{spec_folder}')\n\n"
                 f"@app.on_event('startup')\n"
                 f"async def startup():\n"
                 f"    async with engine.begin() as conn:\n"
@@ -388,6 +390,16 @@ class CodeAgentService:
             sandbox.write_file("/app/frontend/tailwind.config.js", TAILWIND_CONFIG_TEMPLATE)
             sandbox.write_file("/app/frontend/postcss.config.js", POSTCSS_CONFIG_TEMPLATE)
             yield self._sse("log", "Configuration files written directly.")
+
+            # Overwrite browser tab title (default is "Vite + React + TS")
+            index_html = sandbox.read_file("/app/frontend/index.html") or ""
+            index_html = re.sub(
+                r"<title>.*?</title>",
+                f"<title>{app_title}</title>",
+                index_html,
+                flags=re.DOTALL,
+            )
+            sandbox.write_file("/app/frontend/index.html", index_html)
             await asyncio.sleep(0.1)
 
             # PASO 8a: api.ts HEADER (FRONTEND reads BACKEND)
@@ -416,8 +428,13 @@ class CodeAgentService:
                 f"FIRST, re-read file('/app/backend/{spec_folder}/routes.py') to see the EXACT endpoints.\n"
                 f"For each @router.get/post/put/delete you see, create ONE fetch function using append_file.\n\n"
                 f"Match EXACTLY:\n"
-                f"- PATHS from routes.py: /products, /categories, /stock-alerts, etc.\n"
-                f"  NOT /gestin_de_inventario_y_productos/products — the spec folder is NOT in the URL.\n"
+                f"- TRANSFORM every path from routes.py by prepending '/{spec_folder}/':\n"
+                f"    @router.get('/products')       → request('/{spec_folder}/products')\n"
+                f"    @router.post('/categories')    → request('/{spec_folder}/categories')\n"
+                f"    @router.get('/stock-alerts')   → request('/{spec_folder}/stock-alerts')\n"
+                f"    ... and so on for EVERY endpoint you find in routes.py.\n"
+                f"  The request() helper prepends API_URL='/api' → full URL = /api/{spec_folder}/route.\n"
+                f"  This is the ONLY valid prefix. Do NOT invent different prefixes for different endpoints.\n"
                 f"- QUERY PARAMS from routes.py: if routes.py has 'search' and 'estado', ONLY send search and estado.\n"
                 f"  Do NOT add page, per_page, sort_by, sort_order unless routes.py has them.\n"
                 f"- RESPONSE TYPE: The backend returns RAW ARRAYS for list endpoints.\n"
@@ -504,9 +521,9 @@ class CodeAgentService:
                 f"DO NOT import Home, About, or Contact unless they are in the list above.\n"
                 f"Use: import {{ BrowserRouter, Routes, Route }} from 'react-router-dom'\n"
                 f"<BrowserRouter><Routes> with a <Route> for each page listed above\n"
-                f"CRITICAL — Navbar brand title MUST BE EXACTLY: \"{spec_name}\"\n"
+                f"CRITICAL — Navbar brand title MUST BE EXACTLY: \"{app_title}\"\n"
                 f"Do NOT invent a different name like 'PharmaFlow' or 'MedTrack'.\n"
-                f"The EXACT string for the navbar brand is: \"{spec_name}\"\n"
+                f"The EXACT string for the navbar brand is: \"{app_title}\"\n"
                 f"Use TailwindCSS: min-h-screen bg-slate-50 on root\n"
                 f"NO auth. NO login. NO protected routes.\n"
                 f"Do NOT run tsc or verify. STOP after write_file."
@@ -657,6 +674,26 @@ class CodeAgentService:
                     )
             if len(errors) >= 20:
                 errors = errors[:20]
+        except Exception:
+            pass
+
+        # ─── FRONTEND: api.ts prefix check ───
+        try:
+            api_ts = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
+            expected_prefix = f"/{getattr(self, '_spec_folder', '')}/"
+            if expected_prefix != "//":  # only scan if spec_folder is known
+                all_paths = _re.findall(
+                    r"""request<[^>]+>\s*\(\s*['"`]([^'"`]+)""", api_ts
+                )
+                wrong = [p for p in all_paths if not p.startswith(expected_prefix)]
+                if wrong:
+                    sample = ", ".join(wrong[:5])
+                    errors.append(
+                        f"[api-paths] api.ts paths missing prefix '{expected_prefix}'.\n"
+                        f"  Wrong paths: {sample}\n"
+                        f"  FIX: prepend '{expected_prefix}' to every request() path.\n"
+                        f"  Expected: {expected_prefix}products, {expected_prefix}categories, etc."
+                    )
         except Exception:
             pass
 
