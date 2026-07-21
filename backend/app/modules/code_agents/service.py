@@ -1,9 +1,10 @@
 ﻿"""
-CodeGenerationService: orchestrates incremental code generation.
+CodeGenerationService: orchestrates code generation with specialized sub-agents.
 
-Flow (12 steps):
-  Backend: database.py → models.py → schemas.py → routes.py → main.py → install + init DB
-  Frontend: scaffolding → api.ts → components → pages → App.tsx → start servers
+Flow:
+  Backend agent (clean context) → generates FastAPI + SQLite backend
+  Frontend agent (clean context, receives JSON handoff) → generates React + Vite frontend
+  Verify → linter scan + auto-fix loop
 """
 
 import asyncio
@@ -12,6 +13,7 @@ import re
 import sys
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
+from langchain_core.messages import HumanMessage
 from deepagents.middleware.summarization import SummarizationMiddleware
 from deepagents.backends.state import StateBackend
 
@@ -20,7 +22,8 @@ from app.modules.projects.service import ProjectService
 from app.db.supabase import get_supabase_user_client
 from app.modules.code_agents.sandbox import LocalSandbox, AbstractSandbox
 from app.modules.code_agents.tools import get_code_agent_tools
-from app.modules.code_agents.prompts import SYSTEM_PROMPT
+from app.modules.code_agents.subagent_specs import BACKEND_SYSTEM_PROMPT, FRONTEND_SYSTEM_PROMPT
+from app.modules.code_agents.handoff_schemas import BackendHandoff
 from app.modules.code_agents.templates import (
     DATABASE_TEMPLATE,
     VITE_CONFIG_TEMPLATE,
@@ -85,7 +88,7 @@ class CodeAgentService:
             )
             tools = get_code_agent_tools(sandbox)
 
-            agent = create_agent(
+            backend_agent = create_agent(
                 model=llm,
                 tools=tools,
                 middleware=[
@@ -96,7 +99,21 @@ class CodeAgentService:
                         keep=("tokens", 10000),
                     ),
                 ],
-                system_prompt=SYSTEM_PROMPT,
+                system_prompt=BACKEND_SYSTEM_PROMPT,
+            )
+
+            frontend_agent = create_agent(
+                model=llm,
+                tools=tools,
+                middleware=[
+                    SummarizationMiddleware(
+                        model=llm,
+                        backend=StateBackend(),
+                        trigger=("tokens", 100000),
+                        keep=("tokens", 10000),
+                    ),
+                ],
+                system_prompt=FRONTEND_SYSTEM_PROMPT,
             )
 
             yield self._sse("log", "Loading requirements and design...")
@@ -166,369 +183,248 @@ class CodeAgentService:
             sandbox.write_file("/app/docs/tech_stack.md", "Frontend: React Vite TS Tailwind. Backend: FastAPI. DB: SQLite.")
 
             # ═══════════════════════════════════════════════════════
-            # FASE 1: BACKEND
+            # FASE 0: SCAFFOLDING (runs first, blocks until complete)
             # ═══════════════════════════════════════════════════════
-            yield self._sse("log", "--- PHASE 1: BACKEND ---")
+            yield self._sse("log", "--- SCAFFOLDING FRONTEND ---")
             await asyncio.sleep(0.1)
 
-            # PASO 1: database.py (template — in backend root, shared across specs)
-            yield self._sse("log", "Step 1/6: Creating database.py...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"Write /app/backend/database.py with EXACTLY this content:\n"
-                f"{DATABASE_TEMPLATE}\n"
-                f"Do NOT modify it. Copy it exactly. STOP after write_file."
-            ), recursion_limit=30):
-                yield sse
-
-            db_content = sandbox.read_file("/app/backend/database.py") or ""
-
-            # PASO 2: models.py (inside spec folder)
-
-            yield self._sse("log", f"Step 2/6: Creating models.py for spec '{spec_name}'...")
-            await asyncio.sleep(0.1)
-            models_context = (
-                f"Write {spec_path}/models.py with ONLY SQLAlchemy ORM models for spec '{spec_name}'.\n"
-                f"NO methods, NO business logic. ONLY Column definitions and relationships.\n\n"
-                f"Requirements:\n{reqs}\n\nDesign:\n{design}\n\n"
+            sandbox.run_command("npm create vite@5 . -- --template react-ts", cwd="/app/frontend", timeout=600)
+            sandbox.run_command("npm install", cwd="/app/frontend", timeout=300)
+            sandbox.run_command(
+                "npm install -D tailwindcss@3 postcss autoprefixer && npm install lucide-react react-router-dom@6",
+                cwd="/app/frontend", timeout=300,
             )
-            if db_content:
-                models_context += f"database.py (import Base from here):\n{db_content}\n\n"
-            models_context += (
-                f"Instructions:\n"
-                f"- from database import Base (absolute import from /app/backend/database.py)\n"
-                f"- from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, relationship\n"
-                f"- from datetime import datetime\n"
-                f"- Each class inherits from Base\n"
-                f"- Include __tablename__ for each class\n"
-                f"- created_at = Column(DateTime, default=datetime.utcnow)\n"
-                f"- updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)\n"
-                f"- Write ONLY model classes. NO methods. NO routes. NO FastAPI.\n"
-                f"Write EXACTLY to {spec_path}/models.py. STOP after write_file."
-            )
-            async for sse in self._run_step(agent, models_context):
-                yield sse
-
-            models_content = sandbox.read_file(f"{spec_path}/models.py") or ""
-
-            # PASO 3: schemas.py
-            yield self._sse("log", "Step 3/6: Creating schemas.py...")
-            await asyncio.sleep(0.1)
-            schemas_context = (
-                f"Write {spec_path}/schemas.py with ONLY Pydantic v2 schemas for spec '{spec_name}'.\n"
-                f"NO routes. NO models. NO functions.\n\n"
-                f"models.py SUMMARY (classes and fields):\n{self._summarize_python(models_content)}\n\n"
-                f"Instructions:\n"
-                f"- Use read_file to check models.py before importing. Import EXACT class names (no translation).\n"
-                f"- from pydantic import BaseModel, ConfigDict\n"
-                f"- from typing import Optional\n"
-                f"- from datetime import datetime\n"
-                f"- ConfigDict(from_attributes=True) in response schemas\n"
-                f"- Create: XxxCreate, XxxUpdate, XxxResponse for each model\n"
-                f"Write EXACTLY to {spec_path}/schemas.py. STOP after write_file."
-            )
-            async for sse in self._run_step(agent, schemas_context):
-                yield sse
-
-            schemas_content = sandbox.read_file(f"{spec_path}/schemas.py") or ""
-
-            # PASO 4a: routes.py HEADER (imports + router setup)
-            yield self._sse("log", "Step 4a/6: Creating routes.py header...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"Write the HEADER of {spec_path}/routes.py — ONLY imports and router setup.\n"
-                f"Do NOT write any endpoints yet.\n\n"
-                f"models.py SUMMARY:\n{self._summarize_python(models_content)}\n\n"
-                f"schemas.py SUMMARY:\n{self._summarize_python(schemas_content)}\n\n"
-                f"Write ONLY:\n"
-                f"- All necessary imports (FastAPI, SQLAlchemy, database, .models, .schemas)\n"
-                f"- Use EXACT class names from models.py and schemas.py. Do NOT translate.\n"
-                f"- router = APIRouter()\n"
-                f"- NO endpoints. Just the header.\n"
-                f"STOP after write_file. Do NOT read back.\n"
-                f"Write to {spec_path}/routes.py"
-            ), recursion_limit=30):
-                yield sse
-
-            # PASO 4b: append_file → main entity endpoints (from requirements)
-            yield self._sse("log", "Step 4b/6: Appending main endpoints to routes.py...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"Append endpoints to {spec_path}/routes.py using append_file.\n"
-                f"The file already has imports and router = APIRouter().\n\n"
-                f"Requirements:\n{reqs[:2000]}\n\n"
-                f"Append endpoints ONLY for the MAIN entities from the requirements:\n"
-                f"- POST create, GET list (?search=&estado=), GET by id, PUT update, PUT status change\n"
-                f"- Each endpoint: 5-10 lines. No docstrings.\n"
-                f"- Use Depends(get_db). Handle errors with try/except + HTTPException.\n"
-                f"- @router.get('') NOT @router.get('/').\n"
-                f"- List endpoints return RAW ARRAYS: return [XxxResponse.model_validate(r) for r in results]\n"
-                f"  Do NOT wrap in {{}} objects. Just return the array directly.\n"
-                f"- Use EXACT class names from models.py and schemas.py. Do NOT translate.\n"
-                f"STOP after append_file. One call only."
-            ), recursion_limit=40):
-                yield sse
-
-            # PASO 4c: append_file → secondary endpoints (alerts, adjustments)
-            yield self._sse("log", "Step 4c/6: Appending secondary endpoints to routes.py...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"Append more endpoints to {spec_path}/routes.py using append_file.\n\n"
-                f"Requirements:\n{reqs[:2000]}\n\n"
-                f"Append ONLY endpoints for secondary entities from the requirements:\n"
-                f"- Stock alerts: GET list, POST create, PUT acknowledge/resolve\n"
-                f"- Expiration alerts: GET list, POST create\n"
-                f"- Inventory adjustments: GET list, POST create\n"
-                f"- CSV import: POST upload with file\n"
-                f"- Movement history: GET list (read-only)\n"
-                f"- Do NOT add CRUD for StockThreshold, ModificationHistory, ImportError,\n"
-                f"  ExpirationConfig, ProductImportReport (these are auto-managed).\n"
-                f"Each endpoint: 5-10 lines. No docstrings.\n"
-                f"List endpoints return RAW ARRAYS (not wrapped objects).\n"
-                f"Use EXACT class names from models.py and schemas.py. Do NOT translate.\n"
-                f"STOP after append_file. One call only."
-            ), recursion_limit=40):
-                yield sse
-
-            routes_content = sandbox.read_file(f"{spec_path}/routes.py") or ""
-
-            # PASO 5: main.py (in backend root)
-            yield self._sse("log", "Step 5/6: Creating main.py...")
-            await asyncio.sleep(0.1)
-            main_context = (
-                f"Write /app/backend/main.py - FastAPI entry point.\n"
-                f"This is the ONLY file in /app/backend/ root besides database.py.\n\n"
-                f"database.py:\n{db_content}\n\n"
-                f"routes.py SUMMARY (router import needed):\n{self._summarize_python(routes_content)}\n\n"
-                f"Write EXACTLY:\n"
-                f"from fastapi import FastAPI\n"
-                f"from fastapi.middleware.cors import CORSMiddleware\n"
-                f"from database import engine, Base\n"
-                f"from {spec_folder}.routes import router\n\n"
-                f"app = FastAPI()\n"
-                f"app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])\n"
-                f"app.include_router(router, prefix='/api/{spec_folder}')\n\n"
-                f"@app.on_event('startup')\n"
-                f"async def startup():\n"
-                f"    async with engine.begin() as conn:\n"
-                f"        await conn.run_sync(Base.metadata.create_all)\n\n"
-                f"@app.get('/api/health')\n"
-                f"async def health():\n"
-                f"    return {{'status': 'ok'}}\n\n"
-                f"Write EXACTLY to /app/backend/main.py. STOP after write_file."
-            )
-            async for sse in self._run_step(agent, main_context, recursion_limit=20):
-                yield sse
-
-            # PASO 6: Install deps + auto-fix missing modules
-            yield self._sse("log", "Step 6/6: Installing backend dependencies...")
-            await asyncio.sleep(0.1)
-
-            base_pkgs = "fastapi[standard] sqlalchemy aiosqlite pydantic"
-            sandbox.run_command(f"{sys.executable} -m pip install --quiet {base_pkgs}", cwd="/app/backend", timeout=300)
-            yield self._sse("log", "Base packages installed.")
-
-            # Auto-install missing modules (max 2 attempts)
-            for fix_attempt in range(2):
-                r = sandbox.run_command(
-                    f"{sys.executable} -c \"from main import app; print('IMPORTS OK')\"",
-                    cwd="/app/backend", timeout=30,
-                )
-                if r.exit_code == 0:
-                    yield self._sse("log", "Python imports verified OK.")
-                    break
-                match = re.search(r"No module named '(\w+)'", r.stderr or "")
-                if match:
-                    missing = match.group(1)
-                    yield self._sse("log", f"Auto-installing missing module: {missing}")
-                    sandbox.run_command(f"{sys.executable} -m pip install --quiet {missing}", cwd="/app/backend", timeout=60)
-                else:
-                    yield self._sse("error", f"Import check failed (not a missing module):\n{(r.stderr or '')[:300]}")
-                    break
-
-            yield self._sse("log", "Backend ready. Moving to frontend...")
-            await asyncio.sleep(0.1)
-
-            # ═══════════════════════════════════════════════════════
-            # FASE 2: FRONTEND
-            # ═══════════════════════════════════════════════════════
-            yield self._sse("log", "--- PHASE 2: FRONTEND ---")
-            await asyncio.sleep(0.1)
-
-            # PASO 7: Scaffolding — Vite 5 + TailwindCSS v3 (LLM-friendly stack)
-            yield self._sse("log", "Step 7/12: Scaffolding frontend (this may take 1-2 minutes)...")
-            await asyncio.sleep(0.1)
-
-            try:
-                r = sandbox.run_command(
-                    "npm create vite@5 . -- --template react-ts",
-                    cwd="/app/frontend", timeout=600,
-                )
-                yield self._sse("log", f"create-vite@5: {'OK' if r.exit_code == 0 else 'FAILED'}")
-            except Exception as e:
-                yield self._sse("error", f"create-vite: {str(e)[:100]}")
-
-            try:
-                r = sandbox.run_command("npm install", cwd="/app/frontend", timeout=300)
-                yield self._sse("log", f"npm install: {'OK' if r.exit_code == 0 else 'FAILED'}")
-            except Exception as e:
-                yield self._sse("error", f"npm install: {str(e)[:100]}")
-
-            try:
-                r = sandbox.run_command(
-                    "npm install -D tailwindcss@3 postcss autoprefixer && npm install lucide-react react-router-dom",
-                    cwd="/app/frontend", timeout=300,
-                )
-                yield self._sse("log", f"npm deps: {'OK' if r.exit_code == 0 else 'FAILED'}")
-            except Exception as e:
-                yield self._sse("error", f"npm deps: {str(e)[:100]}")
-
-            # Write all config files directly (agent tends to use wrong Tailwind version)
             vite_config = VITE_CONFIG_TEMPLATE.replace("http://127.0.0.1:8000", proxy_target)
             sandbox.write_file("/app/frontend/vite.config.ts", vite_config)
             sandbox.write_file("/app/frontend/src/index.css", INDEX_CSS_TEMPLATE)
             sandbox.write_file("/app/frontend/tailwind.config.js", TAILWIND_CONFIG_TEMPLATE)
             sandbox.write_file("/app/frontend/postcss.config.js", POSTCSS_CONFIG_TEMPLATE)
-            yield self._sse("log", "Configuration files written directly.")
-
-            # Overwrite browser tab title (default is "Vite + React + TS")
             index_html = sandbox.read_file("/app/frontend/index.html") or ""
-            index_html = re.sub(
-                r"<title>.*?</title>",
-                f"<title>{app_title}</title>",
-                index_html,
-                flags=re.DOTALL,
-            )
+            index_html = re.sub(r"<title>.*?</title>", f"<title>{app_title}</title>", index_html, flags=re.DOTALL)
             sandbox.write_file("/app/frontend/index.html", index_html)
+            yield self._sse("log", "Frontend scaffolded.")
+
+            # ═══════════════════════════════════════════════════════
+            # FASE 1: BACKEND AGENT (clean context, no prior messages)
+            # ═══════════════════════════════════════════════════════
+            yield self._sse("log", "--- PHASE 1: BACKEND AGENT ---")
             await asyncio.sleep(0.1)
 
-            # PASO 8a: api.ts HEADER (FRONTEND reads BACKEND)
-            yield self._sse("log", "Step 8a/12: Creating API types...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"FRONTEND STEP: You are writing the API client for React.\n"
-                f"FIRST, read these BACKEND files to see the exact data types:\n"
-                f"  1. read_file('/app/backend/{spec_folder}/routes.py') — EXACT endpoints, paths, methods, query params\n"
-                f"  2. read_file('/app/backend/{spec_folder}/schemas.py') — EXACT data types, field names, enums\n\n"
-                f"THEN write /app/frontend/src/services/api.ts with ONLY:\n"
-                f"- const API_URL = '/api';\n"
-                f"- async function request<T>(endpoint, options?) helper\n"
-                f"- TypeScript interfaces matching schemas.py EXACTLY (same field names)\n"
-                f"- NO fetch functions yet.\n\n"
-                f"Match backend types character-for-character. Do NOT invent fields.\n"
-                f"STOP after write_file."
-            ), recursion_limit=30):
-                yield sse
+            # Backend agent: single invoke with all requirements (fresh context)
+            backend_prompt = (
+                f"Build the COMPLETE FastAPI backend for spec: {spec_name}\n"
+                f"The spec folder is: {spec_folder}\n"
+                f"Module path: /app/backend/{spec_folder}/\n\n"
+                f"=== DATABASE TEMPLATE (write EXACTLY to /app/backend/database.py) ===\n"
+                f"{DATABASE_TEMPLATE}\n\n"
+                f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
+                f"=== SPEC DESIGN ===\n{design}\n\n"
+                f"main.py MUST include: from {spec_folder}.routes import router\n"
+                f"main.py MUST register: app.include_router(router, prefix='/api/{spec_folder}')\n"
+                f"STOP after writing main.py. Platform handles install and imports automatically."
+            )
+            async for event in backend_agent.astream_events(
+                {"messages": [HumanMessage(content=backend_prompt)]},
+                config={"recursion_limit": 160},
+                version="v2",
+            ):
+                sse = await self._stream_event(event)
+                if sse:
+                    yield sse
+            yield self._sse("log", "Backend agent completed.")
 
-            # PASO 8b: append_file → API functions (FRONTEND reads BACKEND)
-            yield self._sse("log", "Step 8b/12: Appending API functions...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"FRONTEND STEP: You are adding API functions to React.\n"
-                f"FIRST, re-read file('/app/backend/{spec_folder}/routes.py') to see the EXACT endpoints.\n"
-                f"For each @router.get/post/put/delete you see, create ONE fetch function using append_file.\n\n"
-                f"Match EXACTLY:\n"
-                f"- TRANSFORM every path from routes.py by prepending '/{spec_folder}/':\n"
-                f"    @router.get('/products')       → request('/{spec_folder}/products')\n"
-                f"    @router.post('/categories')    → request('/{spec_folder}/categories')\n"
-                f"    @router.get('/stock-alerts')   → request('/{spec_folder}/stock-alerts')\n"
-                f"    ... and so on for EVERY endpoint you find in routes.py.\n"
-                f"  The request() helper prepends API_URL='/api' → full URL = /api/{spec_folder}/route.\n"
-                f"  This is the ONLY valid prefix. Do NOT invent different prefixes for different endpoints.\n"
-                f"- QUERY PARAMS from routes.py: if routes.py has 'search' and 'estado', ONLY send search and estado.\n"
-                f"  Do NOT add page, per_page, sort_by, sort_order unless routes.py has them.\n"
-                f"- RESPONSE TYPE: The backend returns RAW ARRAYS for list endpoints.\n"
-                f"  Use request<Product[]>(), request<Category[]>() — arrays, NOT PaginatedResponse.\n"
-                f"  In components: const products = await getProducts(); setProducts(products);\n"
-                f"- NEVER use localhost:8000. NEVER add params the backend doesn't accept.\n\n"
-                f"Do NOT create functions for endpoints that don't exist. Do NOT invent query params.\n"
-                f"STOP after append_file. One call only."
-            ), recursion_limit=35):
-                yield sse
+            # Install deps + verify backend imports (agent may have done pip, verify again)
+            sandbox.run_command(
+                f"{sys.executable} -m pip install --quiet fastapi[standard] sqlalchemy aiosqlite pydantic",
+                cwd="/app/backend", timeout=300,
+            )
+            for _ in range(2):
+                r = sandbox.run_command(
+                    f"{sys.executable} -c \"from main import app; print('IMPORTS OK')\"",
+                    cwd="/app/backend", timeout=30,
+                )
+                if r.exit_code == 0:
+                    yield self._sse("log", "Backend imports verified OK.")
+                    break
+                match = re.search(r"No module named '(\w+)'", r.stderr or "")
+                if match:
+                    sandbox.run_command(f"{sys.executable} -m pip install --quiet {match.group(1)}", cwd="/app/backend", timeout=60)
+                else:
+                    yield self._sse("error", f"Backend import failed:\n{(r.stderr or '')[:300]}")
+                    break
 
-            api_content = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
+            # Extract backend handoff for frontend agent (FULL endpoint info)
+            routes_content = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
+            schemas_content = sandbox.read_file(f"/app/backend/{spec_folder}/schemas.py") or ""
 
-            # PASO 9: Components (READ api.ts FIRST for EXACT function names)
-            yield self._sse("log", "Step 9/12: Creating React components...")
-            await asyncio.sleep(0.1)
-            async for sse in self._run_step(agent, (
-                f"FRONTEND STEP: Create React components for a PUBLIC PROTOTYPE in /app/frontend/src/components/.\n\n"
-                f"FIRST, read_file('/app/frontend/src/services/api.ts') to see the EXACT function names.\n"
-                f"Use ONLY the EXACT function names from api.ts. Do not invent function names.\n\n"
-                f"UX RULES: Use lucide-react icons (NO emojis). TailwindCSS on EVERY element.\n"
-                f"rounded-2xl, shadow-sm, bg-white, border, hover:shadow-md, transition-all.\n\n"
-                f"YOU MUST CREATE THESE 3 UTILITY COMPONENTS FIRST (required by all pages):\n"
-                f"1. Skeleton.tsx — animated loading placeholder using animate-pulse bg-slate-200 rounded-lg\n"
-                f"2. EmptyState.tsx — centered icon + title + description + optional action button\n"
-                f"3. ErrorState.tsx — error icon + message + retry button\n\n"
-                f"THEN create at least 2 domain-specific components based on the requirements.\n"
-                f"Each domain component must:\n"
-                f"- Import EXACT function names from '../services/api' (NOT from '../api')\n"
-                f"- Show Skeleton while loading, EmptyState when no data, ErrorState on failure\n"
-                f"- Forms must validate required fields before submit\n"
-                f"- NO auth. NO login. Public prototype.\n\n"
-                f"RULES FOR BUTTONS (CRITICAL — buttons without onClick are bugs):\n"
-                f"- Every <button> MUST have an onClick handler or type=\"submit\".\n"
-                f"- A button without onClick is a CRITICAL BUG that will fail verification.\n"
-                f"- Domain components with action buttons (Add, Create, Edit) should accept\n"
-                f"  callback props (onAddProduct?, onEdit?) instead of importing useNavigate.\n"
-                f"  Define the interface: interface Props {{ onAddProduct?: () => void; }}\n"
-                f"- When using EmptyState with actionLabel, ALWAYS include onAction prop.\n"
-                f"- setState for boolean variables MUST use true/false, NEVER null/undefined.\n\n"
-                f"Do NOT run tsc or verify. STOP after write_file."
-            )):
-                yield sse
+            routes_lines = routes_content.split("\n")
+            endpoints = []
+            for i, line in enumerate(routes_lines):
+                m = re.match(r"@router\.(get|post|put|delete)\s*\(\s*['\"]([^'\"]+)", line.strip())
+                if not m:
+                    continue
+                method = m.group(1).upper()
+                raw_path = m.group(2)
 
-            # PASO 10: Pages
-            yield self._sse("log", "Step 10/12: Creating page components...")
-            await asyncio.sleep(0.1)
-            existing_comps = sandbox.list_files("/app/frontend/src/components")
-            comp_list = ", ".join([c.replace(".tsx", "") for c in existing_comps if c.endswith(".tsx")])
-            async for sse in self._run_step(agent, (
-                f"FRONTEND STEP: Create React pages in /app/frontend/src/pages/.\n\n"
-                f"FIRST, read_file('/app/frontend/src/services/api.ts') for EXACT function names.\n"
-                f"Use ONLY functions from api.ts. Do NOT invent function names or query params.\n\n"
-                f"IMPORTANT — For each domain component you import, read its .tsx file FIRST to see\n"
-                f"what callback props it expects (onAddProduct, onEdit, etc.). If a component\n"
-                f"defines callback props, you MUST pass them using useNavigate:\n"
-                f"  <ProductList onAddProduct={{() => navigate('/products/new')}} />\n"
-                f"Components without required callbacks will have DEAD buttons (critical bug).\n\n"
-                f"Requirements:\n{reqs[:2000]}\n\n"
-                f"Available components you MUST use (in /app/frontend/src/components/): {comp_list}\n"
-                f"Import them like: import Skeleton from '../components/Skeleton';\n"
-                f"DO NOT import components that are NOT in this list: {comp_list}\n"
-                f"Each page imports API from '../services/api'. Use useEffect to fetch data.\n"
-                f"Show Skeleton while loading, EmptyState when no data, ErrorState on failure.\n"
-                f"Apply TailwindCSS on EVERY element.\n"
-                f"FILE EXTENSION MUST BE .tsx (NOT .jsx, NOT .js).\n"
-                f"Create ONLY files in /app/frontend/src/pages/. STOP after write_file."
-            ), recursion_limit=60):
-                yield sse
+                # Path params: {param_name} inside the path
+                path_params = re.findall(r"\{(\w+)\}", raw_path)
 
-            # PASO 11: App.tsx
-            yield self._sse("log", "Step 11/12: Creating App.tsx...")
+                # Response type: response_model=List[Xxx] or response_model=Xxx
+                response_type = "unknown"
+                rm = re.search(r"response_model\s*=\s*List\s*\[\s*(\w+)\s*\]", line)
+                if rm:
+                    response_type = f"{rm.group(1)}[]"
+                else:
+                    rm = re.search(r"response_model\s*=\s*(\w+)", line)
+                    if rm:
+                        response_type = rm.group(1)
+
+                # Query params + body schema: scan function signature (next 20 lines)
+                query_params = []
+                body_schema = None
+                for j in range(i + 1, min(i + 20, len(routes_lines))):
+                    sig_line = routes_lines[j]
+                    # Query param: name: Optional[type] = Query(
+                    qm = re.match(r"\s+(\w+):\s*(?:Optional\[(?:str|int|float|bool)\])\s*=\s*Query\(", sig_line)
+                    if qm and qm.group(1) != "limit":
+                        query_params.append(qm.group(1))
+                    # Body schema: param: SchemaName,
+                    bm = re.match(r"\s+\w+:\s*(\w+(?:Create|Update))\s*,?\s*$", sig_line)
+                    if bm:
+                        body_schema = bm.group(1)
+                    # Stop scanning function when we hit db param or end of signature
+                    if "AsyncSession" in sig_line or re.match(r"\s*\)\s*:\s*$", sig_line):
+                        break
+
+                endpoints.append({
+                    "method": method,
+                    "path": raw_path,
+                    "full_url": f"/api/{spec_folder}{raw_path}",
+                    "path_params": path_params,
+                    "query_params": query_params,
+                    "body_schema": body_schema,
+                    "response_type": response_type,
+                })
+
+            entity_types = []
+            for line in schemas_content.split("\n"):
+                m = re.match(r"class (\w+Response)\(", line.strip())
+                if m:
+                    entity_types.append(m.group(1))
+
+            # Derive suggested pages from endpoints (guarantees ALL views get created)
+            entities = {}
+            for ep in endpoints:
+                entity = ep["path"].strip("/").split("/")[0]
+                if entity not in entities:
+                    entities[entity] = {"list": None, "create": None, "edit": None, "detail": None}
+                method = ep["method"]
+                has_params = len(ep["path_params"]) > 0
+                has_body = ep["body_schema"] is not None
+                if method == "GET" and not has_params:
+                    entities[entity]["list"] = ep
+                if method == "POST" and has_body:
+                    entities[entity]["create"] = ep
+                if method == "PUT" and has_params and has_body:
+                    entities[entity]["edit"] = ep
+                if method == "GET" and has_params:
+                    entities[entity]["detail"] = ep
+
+            suggested_pages = [
+                {"route": "/", "title": "Dashboard", "type": "dashboard",
+                 "description": "Overview with stats cards, recent items, and alerts"}
+            ]
+            for entity, ops in sorted(entities.items()):
+                title = entity.replace("-", " ").replace("_", " ").title()
+                if ops["list"]:
+                    suggested_pages.append({
+                        "route": f"/{entity}", "title": title, "type": "list",
+                        "uses_endpoint": ops["list"]["path"]
+                    })
+                if ops["create"]:
+                    suggested_pages.append({
+                        "route": f"/{entity}/new", "title": f"New {title.rstrip('s')}",
+                        "type": "form-create", "uses_endpoint": ops["create"]["path"],
+                        "body_schema": ops["create"]["body_schema"]
+                    })
+                if ops["edit"]:
+                    suggested_pages.append({
+                        "route": f"/{entity}/:id/edit", "title": f"Edit {title.rstrip('s')}",
+                        "type": "form-edit", "uses_endpoint": ops["edit"]["path"],
+                        "body_schema": ops["edit"]["body_schema"]
+                    })
+                if ops["detail"]:
+                    suggested_pages.append({
+                        "route": f"/{entity}/:id", "title": f"{title.rstrip('s')} Detail",
+                        "type": "detail", "uses_endpoint": ops["detail"]["path"]
+                    })
+
+            handoff_json = json.dumps({
+                "base_url": f"/api/{spec_folder}",
+                "prefix": f"/{spec_folder}",
+                "spec_folder": spec_folder,
+                "endpoints": endpoints,
+                "entity_types": entity_types,
+                "total_endpoints": len(endpoints),
+                "suggested_pages": suggested_pages,
+            }, indent=2)
+
+            # ═══════════════════════════════════════════════════════
+            # FASE 2: FRONTEND AGENT (clean context, receives JSON handoff)
+            # ═══════════════════════════════════════════════════════
+            yield self._sse("log", "--- PHASE 2: FRONTEND AGENT ---")
             await asyncio.sleep(0.1)
-            page_files = sandbox.list_files("/app/frontend/src/pages")
-            page_names = [f.replace(".tsx", "").replace(".jsx", "") for f in page_files if f.endswith((".tsx", ".jsx"))]
-            page_list = ", ".join(page_names) if page_names else "(check with list_files)"
-            async for sse in self._run_step(agent, (
-                f"OVERWRITE /app/frontend/src/App.tsx.\n"
-                f"The current file is the Vite template. Replace it completely.\n\n"
-                f"Available pages: {page_list}\n\n"
-                f"Write App.tsx importing EXACTLY these pages from ./pages/ (NOT from ./): {page_list}\n"
-                f"IMPORT: import PageName from './pages/PageName';\n"
-                f"DO NOT import from './' or './PageName' — ALWAYS use './pages/PageName'.\n"
-                f"DO NOT import Home, About, or Contact unless they are in the list above.\n"
-                f"Use: import {{ BrowserRouter, Routes, Route }} from 'react-router-dom'\n"
-                f"<BrowserRouter><Routes> with a <Route> for each page listed above\n"
-                f"CRITICAL — Navbar brand title MUST BE EXACTLY: \"{app_title}\"\n"
-                f"Do NOT invent a different name like 'PharmaFlow' or 'MedTrack'.\n"
-                f"The EXACT string for the navbar brand is: \"{app_title}\"\n"
-                f"Use TailwindCSS: min-h-screen bg-slate-50 on root\n"
-                f"NO auth. NO login. NO protected routes.\n"
-                f"Do NOT run tsc or verify. STOP after write_file."
-            ), recursion_limit=30):
-                yield sse
+
+            frontend_prompt = (
+                f"Build the COMPLETE React frontend for: {app_title}\n"
+                f"Project title for navbar and browser tab: {app_title}\n\n"
+                f"=== BACKEND API CONTRACT (YOUR SOURCE OF TRUTH) ===\n"
+                f"This JSON contains EVERY backend endpoint with its EXACT path, query params,\n"
+                f"path params, body schema name, and response type. Use it EXACTLY.\n"
+                f"DO NOT invent paths, params, or types not listed here.\n\n"
+                f"{handoff_json}\n\n"
+                f"=== CRITICAL RULES FOR api.ts ===\n"
+                f"1. For each endpoint in the JSON above, create ONE fetch function.\n"
+                f"2. PATH: combine the 'prefix' from JSON with the endpoint's 'path'.\n"
+                f"   For every endpoint in the JSON, use: request(prefix + path)\n"
+                f"   The request() helper prepends API_URL='/api' → full URL built correctly.\n"
+                f"3. QUERY PARAMS: ONLY use params from the 'query_params' array in the JSON.\n"
+                f"   If query_params is [\"status\"], send ONLY status.\n"
+                f"   Do NOT invent Spanish params (leida, tamano_pagina, dias_maximo, etc.).\n"
+                f"4. PATH PARAMS: if 'path_params' has [\"product_id\"], pass it as a function arg.\n"
+                f"5. BODY: if 'body_schema' is \"ProductCreate\", use JSON.stringify(data).\n"
+                f"6. RESPONSE: if 'response_type' is \"ProductResponse[]\", use ProductResponse[].\n"
+                f"   List endpoints return RAW ARRAYS. NOT wrapped in {{ items: [] }}.\n"
+                f"7. NEVER use localhost:8000. NEVER import from './'.\n\n"
+                f"=== PAGES TO CREATE (strict order) ===\n"
+                f"STEP 1 (REQUIRED): Create ALL 'form-create' and 'form-edit' pages FIRST.\n"
+                f"  Use the 'body_schema' fields from the JSON as form inputs.\n"
+                f"  These are NOT optional — every form-create/form-edit MUST be created.\n"
+                f"STEP 2: Create 'list', 'detail', and 'dashboard' pages.\n"
+                f"Page types:\n"
+                f"  'dashboard'  → overview with stats cards + alerts panel\n"
+                f"  'list'       → table/cards with search, filter, loading/empty/error states\n"
+                f"  'form-create'→ REQUIRED. Form with all body_schema fields + validation\n"
+                f"  'form-edit'  → REQUIRED. Pre-filled via GET, saves via PUT + body_schema\n"
+                f"  'detail'     → view with tabs for info/history/adjustments\n\n"
+                f"=== SPEC REQUIREMENTS ===\n{reqs[:3000]}\n\n"
+                f"Scaffolding (Vite + Tailwind + deps) is ALREADY DONE.\n"
+                f"The project is at /app/frontend/ with vite.config.ts, index.css,\n"
+                f"tailwind.config.js, postcss.config.js, and index.html already configured.\n"
+                f"DO NOT run create-vite or npm install again.\n"
+                f"Generate: api.ts → components → pages → App.tsx\n"
+                f"App.tsx navbar MUST use EXACT title: \"{app_title}\"\n"
+                f"DO NOT stop until all frontend files are created."
+            )
+            async for event in frontend_agent.astream_events(
+                {"messages": [HumanMessage(content=frontend_prompt)]},
+                config={"recursion_limit": 160},
+                version="v2",
+            ):
+                sse = await self._stream_event(event)
+                if sse:
+                    yield sse
+            yield self._sse("log", "Frontend agent completed.")
 
             # ═══════════════════════════════════════════════════════
             # FASE 3: START SERVERS + SELF-VERIFY (SWE-agent pattern)
@@ -586,9 +482,17 @@ class CodeAgentService:
                     verify_agent = create_agent(
                         model=verify_llm,
                         tools=tools,
-                        system_prompt="Fix specific errors. If [vite] says file missing: CREATE it. If path wrong: FIX it. Do NOT explore. Do NOT lint random paths. One write_file per error.",
+                        system_prompt=(
+                            "Fix specific errors ONE at a time. "
+                            "Use edit_file for TARGETED fixes (changing a single line). "
+                            "Use write_file ONLY for creating new files that are missing. "
+                            "If [vite] says file missing: CREATE it with write_file. "
+                            "If path wrong: FIX the path in the existing file with edit_file. "
+                            "Do NOT rewrite entire files for small fixes. "
+                            "Do NOT explore directories or run tsc/npm commands."
+                        ),
                     )
-                    async for sse in self._run_step(verify_agent, verify_msg, recursion_limit=25):
+                    async for sse in self._run_step(verify_agent, verify_msg, recursion_limit=40):
                         yield sse
                     await asyncio.sleep(1)
 
@@ -677,23 +581,49 @@ class CodeAgentService:
         except Exception:
             pass
 
-        # ─── FRONTEND: api.ts prefix check ───
+        # ─── FRONTEND: api.ts path verification (unified check) ───
         try:
-            api_ts = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
-            expected_prefix = f"/{getattr(self, '_spec_folder', '')}/"
-            if expected_prefix != "//":  # only scan if spec_folder is known
+            spec_folder = getattr(self, '_spec_folder', '')
+            if spec_folder:
+                routes_txt = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
+                api_ts = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
+
+                backend_paths = set()
+                for line in routes_txt.split("\n"):
+                    m = _re.match(r"@router\.\w+\s*\(\s*['\"]([^'\"]+)", line.strip())
+                    if m:
+                        backend_paths.add(m.group(1))
+
                 all_paths = _re.findall(
-                    r"""request<[^>]+>\s*\(\s*['"`]([^'"`]+)""", api_ts
+                    r"""request<[^>]+>\s*\(\s*['\"`]([^'\"`]+)""", api_ts
                 )
-                wrong = [p for p in all_paths if not p.startswith(expected_prefix)]
+                wrong = []
+                for p in all_paths:
+                    clean = p.strip()
+                    if clean.startswith(f"/{spec_folder}/"):
+                        clean = clean[len(f"/{spec_folder}/"):]
+                    clean = clean.split("?")[0].rstrip("/")
+                    clean = _re.sub(r"\$\{(\w+)\}", r"{\1}", clean)
+                    if clean and clean not in backend_paths:
+                        wrong.append(p)
+
                 if wrong:
-                    sample = ", ".join(wrong[:5])
                     errors.append(
-                        f"[api-paths] api.ts paths missing prefix '{expected_prefix}'.\n"
-                        f"  Wrong paths: {sample}\n"
-                        f"  FIX: prepend '{expected_prefix}' to every request() path.\n"
-                        f"  Expected: {expected_prefix}products, {expected_prefix}categories, etc."
+                        f"[api-paths] Paths in api.ts NOT found in routes.py.\n"
+                        f"  Wrong paths: {wrong[:5]}\n"
+                        f"  Valid from routes.py: {sorted(backend_paths)[:10]}\n"
+                        f"  FIX: make api.ts paths match routes.py route patterns."
                     )
+
+                spanish_params = ["leida", "tamano_pagina", "dias_maximo", "pagina",
+                                  "por_pagina", "ordenar_por", "direccion"]
+                for sp in spanish_params:
+                    if sp in api_ts:
+                        errors.append(
+                            f"[api-params] Invented Spanish query param '{sp}' in api.ts.\n"
+                            f"  FIX: use only params from routes.py."
+                        )
+                        break
         except Exception:
             pass
 
@@ -742,6 +672,37 @@ class CodeAgentService:
         if not errors:
             return ""
         return "LINTER ERRORS (fix ALL, frontend first):\n\n" + "\n\n".join(errors[:8])
+
+    async def _stream_event(self, event: dict) -> str | None:
+        """Convert an astream_events event into SSE string. Returns None for uninteresting events."""
+        kind = event["event"]
+        if kind == "on_chat_model_stream":
+            chunk = event["data"]["chunk"]
+            if getattr(chunk, "content", None):
+                msg = chunk.content.replace("\n", "\\n").replace("\r", "")
+                if msg:
+                    return self._sse("stream", msg)
+        elif kind == "on_tool_start":
+            name = event["name"]
+            inp = event.get("data", {}).get("input", {})
+            detail = ""
+            try:
+                if isinstance(inp, dict):
+                    path = inp.get("path", "")
+                    if path:
+                        detail = f" ({path})"
+                    cmd = inp.get("command", "")
+                    if cmd:
+                        detail = f" [{cmd[:50]}]"
+            except Exception:
+                pass
+            return self._sse("log", f"Tool: {name}{detail}")
+        elif kind == "on_tool_end":
+            output = str(event.get("data", {}).get("output", ""))
+            if "ERROR" in output or "Error" in output:
+                short = output[:200].replace("\n", " ")
+                return self._sse("error", f"Tool error: {short}")
+        return None
 
     @staticmethod
     def _summarize_python(content: str) -> str:

@@ -27,16 +27,17 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
 
     @tool
     def write_file(path: str, content: str) -> str:
-        """Write content to a file. After writing, linter checks for syntax errors.
-        If errors are found, they are reported so you can fix them immediately.
+        """Write content to a file. After writing, linter checks Python files (flake8).
+        TypeScript verification runs automatically after ALL generation is complete.
         Write COMPLETE files. No placeholders or TODOs.
-        For Python files, AST validation runs before saving.
         ALWAYS use absolute paths starting with /app/ (e.g. /app/backend/models.py)."""
         if not path.startswith("/"):
             path = "/app/" + path
         sandbox.write_file(path, content)
 
-        messages = [f"File {path} saved."]
+        saved = sandbox.read_file(path)
+        saved_len = len(saved) if saved else 0
+        messages = [f"File {path} saved and verified ({saved_len} bytes)."]
 
         if path.endswith(".py"):
             result = sandbox.run_command(
@@ -50,17 +51,53 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
                     f"{result.stdout.strip()}"
                 )
 
-        if path.endswith((".ts", ".tsx")):
-            result = sandbox.run_command(
-                f"npx tsc --noEmit --pretty false 2>&1 | head -30",
-                cwd="/app/frontend",
-                timeout=30,
-            )
-            if result.stdout.strip() and "error TS" in result.stdout:
-                messages.append(
-                    f"TYPESCRIPT ERRORS IN PROJECT (fix these before continuing):\n"
-                    f"{result.stdout.strip()[:800]}"
+        return "\n".join(messages)
+
+    @tool
+    def edit_file(path: str, old_string: str, new_string: str) -> str:
+        """Replace old_string with new_string in a file. Use for TARGETED fixes
+        without rewriting the entire file. The old_string must appear EXACTLY once.
+        If it appears 0 times -> check trailing newline. If >1 times -> add context.
+
+        Example: edit_file('/app/frontend/src/pages/ProductDetailPage.tsx',
+                           'setToggling(null)',
+                           'setToggling(false)')"""
+        if not path.startswith("/"):
+            path = "/app/" + path
+
+        content = sandbox.read_file(path)
+        if content is None:
+            return f"Error: File {path} does not exist."
+
+        occurrences = content.count(old_string)
+
+        if occurrences == 0:
+            if old_string.endswith("\n") and len(old_string) > 1 \
+               and content.endswith(old_string.rstrip("\n")):
+                return (
+                    "Error: old_string ends with newline but the file does not. "
+                    "Remove the trailing \\n from old_string and try again."
                 )
+            return f"Error: old_string not found in {path}. Check whitespace and line endings."
+
+        if occurrences > 1:
+            return (
+                f"Error: old_string appears {occurrences} times in {path}. "
+                f"Add 1-2 surrounding lines to make the match unique."
+            )
+
+        new_content = content.replace(old_string, new_string)
+        sandbox.write_file(path, new_content)
+
+        messages = [f"Replaced 1 occurrence in {path}."]
+
+        if path.endswith(".py"):
+            result = sandbox.run_command(
+                f"python -m flake8 --select=E,F --max-line-length=120 {path}",
+                cwd="/app", timeout=30,
+            )
+            if result.stdout.strip():
+                messages.append(f"flake8 AFTER edit:\n{result.stdout.strip()}")
 
         return "\n".join(messages)
 
@@ -85,6 +122,17 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         for blocked in BLOCKED_COMMANDS:
             if cmd_lower.startswith(blocked) or blocked in cmd_lower:
                 return f"BLOCKED: '{blocked}' is not allowed. Use write_file for editing."
+
+        # Guard: block commands that don't see sandbox filesystem
+        if any(cmd_lower.startswith(kw) for kw in ["dir ", "ls ", "type ", "cat "]):
+            if "/app/" in command or "\\app\\" in command or "C:\\app\\" in command:
+                return (
+                    "WARNING: 'dir/ls/type/cat' does NOT access sandbox files. "
+                    "Use list_files() or read_file() instead. "
+                    "write_file already confirms every save automatically."
+                )
+        if "pip install" in cmd_lower and "npx" not in cmd_lower:
+            return "pip install is handled automatically by the platform. Skip it."
 
         is_server = any(
             kw in command for kw in ["uvicorn ", "npm run dev", "npx vite", "vite "]
@@ -124,8 +172,10 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
 
     @tool
     def list_files(path: str) -> str:
-        """List files and directories at a given path. Use to discover what files
-        were created by previous steps."""
+        """List files at a path. Use to VERIFY files were saved after write_file.
+        Reads from sandbox directly (NOT host filesystem). Use this instead of
+        run_command dir/ls to check file existence.
+        Absolute paths starting with /app/ (e.g. /app/frontend/src/components/)."""
         files = sandbox.list_files(path)
         if not files:
             return f"Directory {path} is empty or does not exist."
@@ -135,7 +185,7 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
     def append_file(path: str, content: str) -> str:
         """Append content to the END of an existing file. Use this to add more code
         to a file that was already created with write_file, without rewriting it.
-        The linter checks the FULL file after appending.
+        Flake8 checks Python files after appending.
         ALWAYS use absolute paths starting with /app/.
         
         Example workflow:
@@ -160,23 +210,12 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
             else:
                 messages.append("flake8: OK")
 
-        if path.endswith((".ts", ".tsx")):
-            result = sandbox.run_command(
-                "npx tsc --noEmit --pretty false 2>&1 | head -20",
-                cwd="/app/frontend", timeout=60,
-            )
-            if result.stdout.strip() and "error TS" in result.stdout:
-                messages.append(f"TYPESCRIPT ERRORS:\n{result.stdout.strip()[:500]}")
-            else:
-                messages.append("tsc: OK")
-
         return "\n".join(messages)
 
     @tool
     def lint_file(path: str) -> str:
-        """Run TypeScript checker or Python flake8 on the project. Use this to find
-        import errors, type errors, and syntax issues before starting servers.
-        Returns a list of issues that must be fixed."""
+        """Run flake8 on Python files. TypeScript verification runs automatically
+        after ALL generation is complete via the post-generation scan."""
         if path.endswith(".py"):
             result = sandbox.run_command(
                 f"python -m flake8 --select=E,F --max-line-length=120 /app/backend/",
@@ -187,16 +226,6 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
                 return f"flake8 issues:\n{result.stdout.strip()}"
             return "flake8: no issues in backend."
 
-        if path.endswith((".ts", ".tsx")) or path.endswith("/frontend"):
-            result = sandbox.run_command(
-                "npx tsc --noEmit --pretty false 2>&1 | head -40",
-                cwd="/app/frontend",
-                timeout=60,
-            )
-            if result.stdout.strip() and "error TS" in result.stdout:
-                return f"TypeScript errors (fix ALL before starting):\n{result.stdout.strip()[:1000]}"
-            return "TypeScript: no errors in frontend."
+        return f"No linter available for {path} (TypeScript verification runs post-generation)"
 
-        return f"No linter available for {path}"
-
-    return [write_file, append_file, read_file, run_command, list_files, lint_file]
+    return [write_file, append_file, edit_file, read_file, run_command, list_files, lint_file]
