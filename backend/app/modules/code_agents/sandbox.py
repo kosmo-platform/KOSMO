@@ -67,10 +67,21 @@ class AbstractSandbox(ABC):
 
 
 class LocalSandbox(AbstractSandbox):
-    """Sandbox using tempfile for isolation and subprocess for command execution."""
+    """Sandbox using a user-specified directory or local workspace persistent directory."""
 
-    def __init__(self):
-        self._root = tempfile.mkdtemp(prefix="kosmo_")
+    def __init__(self, target_dir: Optional[str] = None):
+        custom_dir = target_dir or os.getenv("KOSMO_OUTPUT_DIR") or os.getenv("KOSMO_CODE_DIR")
+        if custom_dir and custom_dir.strip():
+            self._root = os.path.abspath(custom_dir.strip())
+            self._is_temp = False
+        else:
+            # Workspace root directory
+            backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            workspace_root = os.path.dirname(backend_dir)
+            self._root = os.path.join(workspace_root, "generated_projects")
+            self._is_temp = False
+
+        os.makedirs(self._root, exist_ok=True)
         self._processes: list[subprocess.Popen] = []
         for d in [
             "/app/docs",
@@ -150,7 +161,8 @@ class LocalSandbox(AbstractSandbox):
                 proc.terminate()
             except Exception:
                 pass
-        shutil.rmtree(self._root, ignore_errors=True)
+        if getattr(self, "_is_temp", False):
+            shutil.rmtree(self._root, ignore_errors=True)
 
     def get_all_files(
         self,

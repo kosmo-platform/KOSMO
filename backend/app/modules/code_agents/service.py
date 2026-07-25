@@ -10,6 +10,7 @@ Flow:
 import asyncio
 import json
 import re
+_re = re
 import sys
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
@@ -71,7 +72,7 @@ class CodeAgentService:
             yield self._sse("log", "Creating local sandbox...")
             await asyncio.sleep(0.1)
 
-            sandbox = LocalSandbox()
+            sandbox = LocalSandbox(target_dir=request.target_dir)
 
             # Pick random non-conflicting ports (KOSMO uses 8000 and 5173)
             import random
@@ -221,7 +222,7 @@ class CodeAgentService:
                 f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
                 f"=== SPEC DESIGN ===\n{design}\n\n"
                 f"main.py MUST include: from {spec_folder}.routes import router\n"
-                f"main.py MUST register: app.include_router(router, prefix='/api/{spec_folder}')\n"
+                f"main.py MUST register: app.include_router(router, prefix='/api')\n"
                 f"STOP after writing main.py. Platform handles install and imports automatically."
             )
             async for event in backend_agent.astream_events(
@@ -233,6 +234,8 @@ class CodeAgentService:
                 if sse:
                     yield sse
             yield self._sse("log", "Backend agent completed.")
+
+
 
             # Install deps + verify backend imports (agent may have done pip, verify again)
             sandbox.run_command(
@@ -300,7 +303,7 @@ class CodeAgentService:
                 endpoints.append({
                     "method": method,
                     "path": raw_path,
-                    "full_url": f"/api/{spec_folder}{raw_path}",
+                    "full_url": f"/api{raw_path}",
                     "path_params": path_params,
                     "query_params": query_params,
                     "body_schema": body_schema,
@@ -308,10 +311,21 @@ class CodeAgentService:
                 })
 
             entity_types = []
+            schemas_detail = {}
+            current_cls = None
             for line in schemas_content.split("\n"):
-                m = re.match(r"class (\w+Response)\(", line.strip())
-                if m:
-                    entity_types.append(m.group(1))
+                m_cls = re.match(r"class (\w+)\s*\(", line.strip())
+                if m_cls:
+                    current_cls = m_cls.group(1)
+                    schemas_detail[current_cls] = []
+                    if "Response" in current_cls:
+                        entity_types.append(current_cls)
+                elif current_cls:
+                    m_fld = re.match(r"\s+(\w+)\s*:\s*", line)
+                    if m_fld:
+                        fld_name = m_fld.group(1)
+                        if fld_name not in ["model_config", "id", "created_at", "updated_at"]:
+                            schemas_detail[current_cls].append(fld_name)
 
             # Derive suggested pages from endpoints (guarantees ALL views get created)
             entities = {}
@@ -346,13 +360,15 @@ class CodeAgentService:
                     suggested_pages.append({
                         "route": f"/{entity}/new", "title": f"New {title.rstrip('s')}",
                         "type": "form-create", "uses_endpoint": ops["create"]["path"],
-                        "body_schema": ops["create"]["body_schema"]
+                        "body_schema": ops["create"]["body_schema"],
+                        "fields": schemas_detail.get(ops["create"]["body_schema"], [])
                     })
                 if ops["edit"]:
                     suggested_pages.append({
                         "route": f"/{entity}/:id/edit", "title": f"Edit {title.rstrip('s')}",
                         "type": "form-edit", "uses_endpoint": ops["edit"]["path"],
-                        "body_schema": ops["edit"]["body_schema"]
+                        "body_schema": ops["edit"]["body_schema"],
+                        "fields": schemas_detail.get(ops["edit"]["body_schema"], [])
                     })
                 if ops["detail"]:
                     suggested_pages.append({
@@ -361,11 +377,12 @@ class CodeAgentService:
                     })
 
             handoff_json = json.dumps({
-                "base_url": f"/api/{spec_folder}",
-                "prefix": f"/{spec_folder}",
+                "base_url": "/api",
+                "prefix": "/api",
                 "spec_folder": spec_folder,
                 "endpoints": endpoints,
                 "entity_types": entity_types,
+                "schemas_detail": schemas_detail,
                 "total_endpoints": len(endpoints),
                 "suggested_pages": suggested_pages,
             }, indent=2)

@@ -10,6 +10,7 @@ class CodeGenerationRequest(BaseModel):
     provider: Optional[str] = Field(None, description="LLM provider")
     model: Optional[str] = Field(None, description="Model name")
     repo_name: Optional[str] = Field(None, description="GitHub repository name to push to")
+    target_dir: Optional[str] = Field(None, description="Local folder path where code will be generated")
 
 
 class CodeAcceptRequest(BaseModel):

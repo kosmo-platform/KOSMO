@@ -20,6 +20,20 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [backendUrl, setBackendUrl] = useState<string | null>(null);
   const [githubRepo, setGithubRepo] = useState<string | null>(null);
+  const [targetDir, setTargetDir] = useState<string>(() => {
+    try {
+      return localStorage.getItem(`kosmo.project.${projectId}.target_dir`) || "";
+    } catch {
+      return "";
+    }
+  });
+
+  const handleTargetDirChange = (val: string) => {
+    setTargetDir(val);
+    try {
+      localStorage.setItem(`kosmo.project.${projectId}.target_dir`, val);
+    } catch {}
+  };
   const [showModal, setShowModal] = useState(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
 
@@ -55,6 +69,9 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
       } catch {}
 
       setLog(prev => [...prev, `Agent: ${provider} / ${model}`]);
+      if (targetDir.trim()) {
+        setLog(prev => [...prev, `Target Folder: ${targetDir.trim()}`]);
+      }
       if (repoName) {
         setLog(prev => [...prev, `Linked Repo: ${repoName}`]);
       }
@@ -74,6 +91,7 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
             provider,
             model,
             repo_name: repoName,
+            target_dir: targetDir.trim() || undefined,
           }),
         }
       );
@@ -170,7 +188,23 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
       </div>
 
       <div className="px-6 py-6 space-y-5">
-        <div className="rounded-xl border border-border bg-gradient-to-br from-slate-50 to-white p-5">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-2">
+          <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+            📁 Carpeta de Destino Local para el Código Generado:
+          </label>
+          <input
+            type="text"
+            value={targetDir}
+            onChange={(e) => handleTargetDirChange(e.target.value)}
+            placeholder="Ej: F:\MiCarpetaLocal\CodigoGenerado (Dejar en blanco para guardar en /generated_projects del proyecto)"
+            className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Los archivos del proyecto (backend, frontend, docs) se escribirán y persistirán directamente en esta ruta de tu disco local.
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-gradient-to-br from-slate-50 to-white dark:from-slate-900 dark:to-slate-950 p-5">
           <div className="flex items-start gap-4">
             <div className="grid h-11 w-11 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
               <Cpu className="h-5 w-5" />
