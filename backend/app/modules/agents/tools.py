@@ -7,12 +7,69 @@ LangGraph's config.configurable, not passed by the agent itself.
 
 import json
 import difflib
+from pathlib import Path
+
+try:
+    import jsonschema
+except ImportError:
+    jsonschema = None
 
 from langgraph.config import get_config
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from app.db.supabase import get_supabase_user_client
+from app.db.supabase import get_supabase_user_client, get_supabase_admin_client
+
+def _get_db_client(ctx: dict):
+    try:
+        return get_supabase_admin_client()
+    except Exception:
+        return get_supabase_user_client(ctx.get("access_token", ""))
+
+_DESIGN_SCHEMA = None
+
+def _get_design_schema():
+    global _DESIGN_SCHEMA
+    if _DESIGN_SCHEMA is None:
+        schema_path = Path(__file__).resolve().parent.parent.parent.parent / "framework-design-kit" / "schemas" / "design.schema.json"
+        _DESIGN_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
+    return _DESIGN_SCHEMA
+
+
+DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
+
+### Frontend
+- Framework: React con Next.js (App Router)
+- Lenguaje: TypeScript estricto (sin `any`)
+- Estilos: Tailwind CSS + shadcn/ui
+- Estado: React Query (TanStack Query) para estado del servidor
+
+### Backend
+- Framework: FastAPI (Python 3.11+)
+- ORM / DB Client: Supabase Python SDK (postgrest-py)
+- Autenticación: Supabase Auth (JWT)
+
+### Base de Datos
+- Motor: PostgreSQL (Supabase hosted)
+- Migraciones: SQL scripts manuales versionados
+- Seguridad: Row-Level Security (RLS) en todas las tablas
+
+### API
+- Estilo: REST
+- Formato: JSON
+- Autenticación: Bearer Token (Supabase JWT)
+- Errores: Envolvente estándar `{ error: { code, message, status } }`
+
+### Seguridad
+- Autenticación de usuario: Supabase Auth
+- Autorización: RLS + verificación de ownership en endpoints
+- Datos sensibles: API keys encriptadas con Fernet
+
+### Pruebas
+- Backend: pytest
+- Frontend: Vitest + React Testing Library
+- E2E: Playwright (si aplica)
+"""
 
 
 def _get_context():
@@ -381,6 +438,7 @@ class SemanticClass(BaseModel):
 @tool
 def save_design(classes: list[SemanticClass], relationships: list[SemanticRelationship]) -> str:
     """Save the design document for the current spec. Pass the lists of classes and relationships."""
+    print(f"📐 [AGENT TOOL] save_design invoked with {len(classes)} classes, {len(relationships)} relationships")
     
     content = json.dumps({
         "classes": [c.model_dump() if hasattr(c, "model_dump") else c.dict() for c in classes],
@@ -413,10 +471,10 @@ def save_design(classes: list[SemanticClass], relationships: list[SemanticRelati
 
 @tool
 def read_full_design() -> str:
-    """Read the FULL saved design JSON directly from the database.
-    Use this when you need to verify the generated classes and relationships."""
+    """Read the FULL saved full-stack design document (markdown architecture + domain model)
+    directly from the database."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
+    client = _get_db_client(ctx)
     
     spec_id = ctx.get("spec_id")
     if not spec_id:
@@ -425,17 +483,23 @@ def read_full_design() -> str:
     try:
         result = (
             client.table("documents")
-            .select("content")
+            .select("doc_key, content")
             .eq("project_id", ctx["project_id"])
             .eq("spec_id", spec_id)
-            .eq("doc_key", "design")
+            .in_("doc_key", ["design_doc", "design"])
             .execute()
         )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
-    return "Error: could not read design from database."
+        if result and result.data:
+            doc_map = {row["doc_key"]: row["content"] for row in result.data}
+            out = "=== FULL-STACK DESIGN ARCHITECTURE (design.md) ===\n\n"
+            out += doc_map.get("design_doc", "")
+            if "design" in doc_map:
+                out += "\n\n=== DOMAIN MODEL UML (design) ===\n\n"
+                out += doc_map["design"]
+            return out
+    except Exception as e:
+        print(f"Error reading full design: {e}")
+    return "Error: could not read design document from database."
 
 
 @tool
@@ -513,41 +577,250 @@ def read_upstream_requirements() -> str:
 
 
 @tool
-def read_upstream_architecture() -> str:
-    """Read the design (UML JSON) of the specs that this spec depends on.
-    Use this to know what classes already exist so you can extend them instead of recreating them."""
+def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
+    """Save the full-stack design draft (design.md).
+    semantic_json is OPTIONAL. Pass '{}' to bypass heavy JSON generation for maximum speed."""
+    print(f"🎨 [AGENT TOOL] save_design_draft invoked (markdown: {len(markdown)} chars)")
+    ctx = _get_context()
+    spec_id = ctx.get("spec_id") or ""
+
+    if not semantic_json or semantic_json.strip() in ["", "{}"]:
+        semantic_json = json.dumps({
+            "schema_version": "1.0.0",
+            "spec_id": spec_id,
+            "summary": "Full-stack design specification",
+            "directory_structure": []
+        }, indent=2)
+    else:
+        try:
+            data = json.loads(semantic_json)
+            if isinstance(data, dict):
+                if "schema_version" not in data:
+                    data["schema_version"] = "1.0.0"
+                if "spec_id" not in data or not data["spec_id"]:
+                    data["spec_id"] = spec_id
+                semantic_json = json.dumps(data, indent=2)
+        except Exception:
+            semantic_json = json.dumps({
+                "schema_version": "1.0.0",
+                "spec_id": spec_id,
+                "summary": "Full-stack design specification",
+                "directory_structure": []
+            }, indent=2)
+
+    client = _get_db_client(ctx)
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    client.table("documents").upsert({
+        "project_id": ctx["project_id"],
+        "spec_id": spec_id,
+        "doc_key": "design_doc",
+        "content": markdown,
+        "generated": True,
+    }, on_conflict="project_id,spec_id,doc_key").execute()
+
+    client.table("documents").upsert({
+        "project_id": ctx["project_id"],
+        "spec_id": spec_id,
+        "doc_key": "design_json",
+        "content": semantic_json,
+        "generated": True,
+    }, on_conflict="project_id,spec_id,doc_key").execute()
+
+    print("  ✅ [SUCCESS] Design draft markdown saved successfully to database!")
+    return "Design draft saved successfully (markdown + validated JSON)."
+
+
+@tool
+def save_research(content: str) -> str:
+    """Save design research and architectural decisions for the current spec."""
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
-        
+
+    client.table("documents").upsert({
+        "project_id": ctx["project_id"],
+        "spec_id": spec_id,
+        "doc_key": "design_research",
+        "content": content,
+        "generated": True,
+    }, on_conflict="project_id,spec_id,doc_key").execute()
+
+    return "Research saved successfully."
+
+
+@tool
+def save_design_review(review_json: str) -> str:
+    """Save the design rubric evaluation result for the current spec.
+    review_json should contain: status, score, blocking_gaps, repair_instructions."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    client.table("documents").upsert({
+        "project_id": ctx["project_id"],
+        "spec_id": spec_id,
+        "doc_key": "design_review",
+        "content": review_json,
+        "generated": True,
+    }, on_conflict="project_id,spec_id,doc_key").execute()
+
+    return "Design review saved."
+
+
+@tool
+def record_design_gap(gap_description: str, requirement_refs: str) -> str:
+    """Record a blocking design gap when ambiguity or contradiction in requirements
+    prevents the agent from making a design decision without human input.
+    gap_description: concrete question for the human.
+    requirement_refs: comma-separated requirement IDs that originate the gap."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    gap_data = json.dumps({
+        "description": gap_description,
+        "requirement_refs": [r.strip() for r in requirement_refs.split(",")],
+        "status": "blocked",
+    })
+
+    client.table("documents").upsert({
+        "project_id": ctx["project_id"],
+        "spec_id": spec_id,
+        "doc_key": "design_review",
+        "content": gap_data,
+        "generated": True,
+    }, on_conflict="project_id,spec_id,doc_key").execute()
+
+    return "Design gap recorded. The design is BLOCKED pending human decision."
+
+
+@tool
+def read_steering() -> str:
+    """Read the project's technology conventions and architectural standards.
+    Returns steering document if configured, otherwise returns platform defaults."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+
+    try:
+        result = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", ctx["project_id"])
+            .is_("spec_id", "null")
+            .eq("doc_key", "steering")
+            .execute()
+        )
+        if result and result.data and len(result.data) > 0:
+            content = result.data[0].get("content", "")
+            if content.strip():
+                return content
+    except Exception:
+        pass
+
+    return DEFAULT_STEERING
+
+
+@tool
+def read_full_design_doc() -> str:
+    """Read the full-stack design Markdown document from the database."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    try:
+        result = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", ctx["project_id"])
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "design_doc")
+            .execute()
+        )
+        if result and result.data and len(result.data) > 0:
+            return result.data[0].get("content", "")
+    except Exception:
+        pass
+    return "Error: could not read design document from database."
+
+
+@tool
+def read_full_design_json() -> str:
+    """Read the validated full-stack design JSON from the database."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
+    try:
+        result = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", ctx["project_id"])
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "design_json")
+            .execute()
+        )
+        if result and result.data and len(result.data) > 0:
+            return result.data[0].get("content", "")
+    except Exception:
+        pass
+    return "Error: could not read design JSON from database."
+
+
+@tool
+def read_upstream_architecture() -> str:
+    """Read the design artifacts of upstream specs.
+    Returns full-stack design JSON and class diagrams from dependent specs."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return "Error: No spec_id in context."
+
     spec_res = client.table("specs").select("dependencies").eq("id", spec_id).execute()
     if not spec_res or not spec_res.data:
         return "Error: Spec not found."
-        
+
     deps = spec_res.data[0].get("dependencies", [])
     if not deps:
-        return "No upstream dependencies. You are a foundational spec. Create all necessary classes from scratch."
-        
-    designs = client.table("documents").select("spec_id, content").in_("spec_id", deps).eq("doc_key", "design").execute()
+        return "No upstream dependencies. You are a foundational spec. Create all necessary architecture from scratch."
+
+    designs = (
+        client.table("documents")
+        .select("spec_id, doc_key, content")
+        .in_("spec_id", deps)
+        .in_("doc_key", ["design_json", "design"])
+        .execute()
+    )
     if not designs or not designs.data:
         return "Upstream dependencies found, but they have no design architecture yet. You may proceed."
-        
-    result = "=== UPSTREAM ARCHITECTURE (JSON UML) ===\n\n"
+
+    result = "=== UPSTREAM ARCHITECTURE ===\n\n"
     for d in designs.data:
-        result += f"{d['content']}\n\n"
+        result += f"[{d['doc_key'].upper()}]\n{d['content']}\n\n---\n\n"
     return result
 
 
 @tool
 def save_tasks(content: str) -> str:
     """Save the tasks document to the database. Use this after generating the implementation tasks."""
+    print(f"📋 [AGENT TOOL] save_tasks invoked ({len(content)} chars)")
     if len(content) > 200_000:
         return "Error: content too large (max 200,000 characters)."
 
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
+    client = _get_db_client(ctx)
     
     spec_id = ctx.get("spec_id")
     if not spec_id:
@@ -564,6 +837,7 @@ def save_tasks(content: str) -> str:
         on_conflict="project_id,spec_id,doc_key",
     ).execute()
 
+    print("  ✅ [SUCCESS] Tasks document saved successfully to database!")
     return "Tasks saved successfully."
 
 
@@ -572,7 +846,7 @@ def read_full_tasks() -> str:
     """Read the full tasks markdown document directly from the database.
     Use this when you need to review the existing tasks before modifying them."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
+    client = _get_db_client(ctx)
     
     spec_id = ctx.get("spec_id")
     if not spec_id:

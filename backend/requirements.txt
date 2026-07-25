@@ -18,6 +18,7 @@ langgraph-checkpoint-postgres
 langgraph
 wcmatch
 langchain-google-genai==3.2.0
+jsonschema>=4.20.0
 
 # deepagents must be installed separately after all other packages to avoid
 # httpx version conflict (supabase requires httpx<0.28, google-genai requires >=0.28.1):

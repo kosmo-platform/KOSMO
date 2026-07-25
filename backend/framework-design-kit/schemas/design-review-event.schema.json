@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DesignReviewEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event", "spec_id", "attempt", "timestamp", "payload"],
+  "properties": {
+    "event": { "enum": ["design.started", "design.draft_saved", "design.rubric_evaluated", "design.repair_requested", "design.blocked", "design.completed", "design.failed"] },
+    "spec_id": { "type": "string" },
+    "attempt": { "type": "integer", "minimum": 0, "maximum": 3 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["running", "passed", "repair", "blocked", "failed"] },
+        "score": { "type": "number", "minimum": 0, "maximum": 100 },
+        "blocking_gaps": { "type": "array", "items": { "type": "string" } },
+        "repair_instructions": { "type": "array", "items": { "type": "string" } },
+        "artifact_versions": { "type": "object", "additionalProperties": { "type": "integer" } }
+      }
+    }
+  }
+}

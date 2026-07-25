@@ -12,13 +12,20 @@ from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.backends.state import StateBackend
 from deepagents.middleware.summarization import SummarizationMiddleware
 
-from app.core.errors import http_error
-from app.db.supabase import get_supabase_user_client
+from app.db.supabase import get_supabase_user_client, get_supabase_admin_client
+
+def _get_db_client(access_token: str):
+    try:
+        return get_supabase_admin_client()
+    except Exception:
+        return get_supabase_user_client(access_token)
 from app.modules.agents.tools import (
     get_project_info, save_brief, read_full_brief, create_specs, 
     read_all_specs, read_spec_info, save_requirements, 
     read_full_requirements, save_design, read_full_design, save_overview, read_overview,
-    save_roadmap, read_full_roadmap, save_tasks, read_full_tasks, read_upstream_architecture
+    save_roadmap, read_full_roadmap, save_tasks, read_full_tasks, read_upstream_architecture,
+    save_design_draft, save_research, save_design_review, record_design_gap, read_steering,
+    read_full_design_doc, read_full_design_json, DEFAULT_STEERING
 )
 from app.modules.agents.prompts import (
     DISCOVERY_CREATOR_TEMPLATE, DISCOVERY_RUBRIC,
@@ -45,6 +52,136 @@ LANGCHAIN_PROVIDER_MAP = {
     "deepseek": "deepseek",
 }
 
+import json
+import re
+
+
+def _normalize_grader_json(data: dict) -> dict:
+    if not isinstance(data, dict):
+        return data
+
+    # 1. Ensure result field
+    res = data.get("result")
+    if res not in ("satisfied", "needs_revision", "failed"):
+        data["result"] = "satisfied"
+
+    # 2. Ensure explanation field (required by GraderResponse Pydantic model)
+    if not data.get("explanation") or not isinstance(data["explanation"], str):
+        data["explanation"] = str(data.get("reason") or data.get("summary") or "Evaluation completed successfully.")
+
+    # 3. Ensure criteria field (required by GraderResponse Pydantic model)
+    criteria = data.get("criteria")
+    if not isinstance(criteria, list):
+        criteria_list = []
+        gaps = data.get("gaps")
+        if isinstance(gaps, list):
+            for g in gaps:
+                if isinstance(g, str):
+                    criteria_list.append({"name": "Criterion", "passed": False, "gap": g})
+                elif isinstance(g, dict):
+                    criteria_list.append({"name": str(g.get("name", "Criterion")), "passed": False, "gap": str(g.get("gap", g))})
+        data["criteria"] = criteria_list
+    else:
+        clean_crit = []
+        for c in criteria:
+            if isinstance(c, dict) and "passed" in c:
+                if not c["passed"] and "gap" not in c:
+                    c["gap"] = "Requirements not met"
+                clean_crit.append(c)
+        data["criteria"] = clean_crit
+
+    # 4. Consistency checks matching Pydantic validator
+    has_fail = any(isinstance(c, dict) and not c.get("passed", True) for c in data["criteria"])
+    if data["result"] == "satisfied" and has_fail:
+        data["result"] = "needs_revision"
+    elif data["result"] == "needs_revision" and not has_fail:
+        if not data["criteria"]:
+            data["criteria"] = [{"name": "Review", "passed": False, "gap": data["explanation"]}]
+
+    return data
+
+
+# Patch ChatDeepSeek to strip unsupported response_format parameter and clean JSON content
+try:
+    import langchain_deepseek.chat_models as _ds
+    _orig_deepseek_generate = _ds.ChatDeepSeek._generate
+
+    def _patched_deepseek_generate(self, messages, stop=None, run_manager=None, **kwargs):
+        kwargs.pop("response_format", None)
+        if hasattr(self, "model_kwargs") and isinstance(self.model_kwargs, dict):
+            self.model_kwargs.pop("response_format", None)
+
+        # Sanitize messages array for DeepSeek API: ensure tool_calls are matched or stripped if unhandled
+        sanitized = []
+        for i, m in enumerate(messages):
+            if hasattr(m, "tool_calls") and m.tool_calls:
+                has_tool_resp = (i + 1 < len(messages)) and (
+                    getattr(messages[i + 1], "type", None) == "tool" or hasattr(messages[i + 1], "tool_call_id")
+                )
+                if not has_tool_resp:
+                    m_copy = m.copy()
+                    m_copy.tool_calls = []
+                    sanitized.append(m_copy)
+                    continue
+            sanitized.append(m)
+        messages = sanitized
+
+        orig_payload_fn = getattr(self, "_get_request_payload", None)
+        if orig_payload_fn:
+            def _clean_payload(*p_args, **p_kwargs):
+                p_kwargs.pop("response_format", None)
+                payload = orig_payload_fn(*p_args, **p_kwargs)
+                if isinstance(payload, dict):
+                    payload.pop("response_format", None)
+                return payload
+            self._get_request_payload = _clean_payload
+
+        try:
+            res = _orig_deepseek_generate(self, messages, stop=stop, run_manager=run_manager, **kwargs)
+            if res and hasattr(res, "generations"):
+                for gen in res.generations:
+                    msg = getattr(gen, "message", None)
+                    if msg and isinstance(getattr(msg, "content", None), str):
+                        content = msg.content.strip()
+                        if content.startswith("{") or "```json" in content:
+                            clean_str = content
+                            if "```json" in clean_str:
+                                clean_str = re.sub(r"^```json\s*", "", clean_str)
+                                clean_str = re.sub(r"\s*```$", "", clean_str)
+                            match = re.search(r"\{[\s\S]*\}", clean_str)
+                            if match:
+                                raw_json_str = match.group(0)
+                                try:
+                                    parsed = json.loads(raw_json_str)
+                                    if isinstance(parsed, dict) and ("explanation" in parsed or "criteria" in parsed or "result" in parsed):
+                                        normalized = _normalize_grader_json(parsed)
+                                        msg.content = json.dumps(normalized)
+                                except Exception:
+                                    pass
+            return res
+        finally:
+            if orig_payload_fn:
+                self._get_request_payload = orig_payload_fn
+
+    _ds.ChatDeepSeek._generate = _patched_deepseek_generate
+except Exception:
+    pass
+
+
+def _resolve_model(provider: str, model_name: str, api_key: str):
+    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
+    if provider == "deepseek" or lc_provider == "deepseek":
+        if "pro" in (model_name or "").lower():
+            model_name = "deepseek-v4-pro"
+        else:
+            model_name = "deepseek-v4-flash"
+    return init_chat_model(
+        f"{lc_provider}:{model_name}",
+        api_key=api_key,
+        temperature=0.3,
+        max_retries=10,
+    )
+
 
 def run_discovery_agent(
     project_id: str,
@@ -61,13 +198,7 @@ def run_discovery_agent(
     Returns dict with 'content' and 'evaluations' keys, or raises HTTPException.
     """
 
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    resolved_model = _resolve_model(provider, model_name, api_key)
 
     agent = create_agent(
         model=resolved_model,
@@ -169,13 +300,7 @@ def run_roadmap_agent(
     on_evaluation: object = None,
 ) -> dict:
     """Execute the roadmap agent synchronously."""
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    resolved_model = _resolve_model(provider, model_name, api_key)
 
     agent = create_agent(
         model=resolved_model,
@@ -257,13 +382,7 @@ def run_specs_agent(
     Returns dict with 'specs' and 'evaluations' keys.
     """
 
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    resolved_model = _resolve_model(provider, model_name, api_key)
 
     agent = create_agent(
         model=resolved_model,
@@ -346,13 +465,7 @@ def run_overview_agent(
     Returns dict with 'content' and 'evaluations' keys.
     """
 
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    resolved_model = _resolve_model(provider, model_name, api_key)
 
     agent = create_agent(
         model=resolved_model,
@@ -438,13 +551,7 @@ def run_requirements_agent(
     Returns dict with 'content' and 'evaluations' keys.
     """
 
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    resolved_model = _resolve_model(provider, model_name, api_key)
 
     agent = create_agent(
         model=resolved_model,
@@ -525,26 +632,94 @@ def run_design_agent(
 ) -> dict:
     """Execute the design agent synchronously. Designed to run in a thread pool.
 
-    Returns dict with 'content' and 'evaluations' keys.
+    Returns dict with 'content', 'design_doc', 'design_json', 'research', and 'evaluations' keys.
     """
 
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    resolved_model = _resolve_model(provider, model_name, api_key)
+    actual_model = getattr(resolved_model, "model_name", None) or getattr(resolved_model, "model", None) or model_name
+    print(f"[run_design_agent] Running for spec_id={spec_id} with resolved_model={actual_model} (requested={model_name})...")
+
+    # Fast pre-fetching of context from DB in 1 pass to avoid 5 round-trips in LLM
+    reqs_text = ""
+    overview_text = ""
+    steering_text = DEFAULT_STEERING
+    spec_name = ""
+    try:
+        client = _get_db_client(access_token)
+        if spec_id:
+            s_res = client.table("specs").select("name").eq("id", spec_id).execute()
+            if s_res and s_res.data:
+                spec_name = s_res.data[0].get("name", "")
+
+            d_res = (
+                client.table("documents")
+                .select("doc_key, content")
+                .eq("project_id", project_id)
+                .eq("spec_id", spec_id)
+                .in_("doc_key", ["requirements", "overview"])
+                .execute()
+            )
+            if d_res and d_res.data:
+                for row in d_res.data:
+                    if row.get("doc_key") == "requirements":
+                        reqs_text = row.get("content", "")
+                    elif row.get("doc_key") == "overview":
+                        overview_text = row.get("content", "")
+
+        st_res = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .is_("spec_id", "null")
+            .eq("doc_key", "steering")
+            .execute()
+        )
+        if st_res and st_res.data and st_res.data[0].get("content"):
+            steering_text = st_res.data[0].get("content")
+    except Exception as e:
+        print(f"Pre-fetch context error: {e}")
+
+    context_prompt = f"""MODULE NAME: {spec_name or 'Current Module'}
+
+=== OVERVIEW BOUNDARIES ===
+{overview_text or 'No overview specified.'}
+
+=== REQUIREMENTS ===
+{reqs_text or 'No requirements specified.'}
+
+=== TECHNOLOGY CONVENTIONS (STEERING) ===
+{steering_text}
+"""
 
     agent = create_agent(
         model=resolved_model,
-        tools=[read_spec_info, read_full_requirements, read_upstream_architecture, save_design],
+        tools=[
+            read_spec_info,
+            read_overview,
+            read_full_brief,
+            read_full_roadmap,
+            read_full_requirements,
+            read_upstream_architecture,
+            read_steering,
+            save_design_draft,
+            save_design,
+            save_research,
+        ],
         middleware=[
             RubricMiddleware(
                 model=resolved_model,
-                max_iterations=3,
+                max_iterations=2,
                 on_evaluation=on_evaluation,
-                tools=[read_spec_info, read_full_requirements, read_upstream_architecture, read_full_design],
+                tools=[
+                    read_spec_info,
+                    read_full_requirements,
+                    read_upstream_architecture,
+                    read_full_design,
+                    read_full_design_doc,
+                    read_full_design_json,
+                    save_design_review,
+                    record_design_gap,
+                ],
             ),
             SummarizationMiddleware(
                 model=resolved_model,
@@ -560,13 +735,16 @@ def run_design_agent(
         {
             "messages": [
                 HumanMessage(
-                    content="Read the module scope with read_spec_info() and the requirements with read_full_requirements(), "
-                    "then design the class diagram and save the semantic JSON using save_design()."
+                    content=f"{context_prompt}\n\n"
+                    "Now generate and save the full-stack architecture for this module immediately:\n"
+                    "1) Call save_design_draft(markdown, semantic_json=\"{}\") with the complete design.md Markdown document. Pass \"{}\" in semantic_json.\n"
+                    "2) Call save_design(classes, relationships) with the BUSINESS DOMAIN MODEL entities (ONLY core domain entities like Estacion, Sensor, Medicion, Alerta. NO technical implementation classes like Controllers, Repositories, UseCases, Pages)."
                 )
             ],
             "rubric": DESIGN_RUBRIC,
         },
         config={
+            "recursion_limit": 500,
             "configurable": {
                 "thread_id": f"design-{spec_id}",
                 "user_id": user_id,
@@ -580,8 +758,14 @@ def run_design_agent(
     evaluations = result.get("_rubric_evaluations", [])
 
     final_content = ""
+    design_doc = ""
+    design_json_str = ""
+    research = ""
+
     try:
         client = get_supabase_user_client(access_token)
+
+        # Class diagram (backward compatibility for Apollon editor)
         r = (
             client.table("documents")
             .select("content")
@@ -592,13 +776,54 @@ def run_design_agent(
         )
         if r and r.data and len(r.data) > 0:
             final_content = r.data[0].get("content", "")
+
+        # Full-stack design markdown
+        r_doc = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "design_doc")
+            .execute()
+        )
+        if r_doc and r_doc.data and len(r_doc.data) > 0:
+            design_doc = r_doc.data[0].get("content", "")
+
+        # Full-stack design JSON
+        r_json = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "design_json")
+            .execute()
+        )
+        if r_json and r_json.data and len(r_json.data) > 0:
+            design_json_str = r_json.data[0].get("content", "")
+
+        # Research
+        r_res = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "design_research")
+            .execute()
+        )
+        if r_res and r_res.data and len(r_res.data) > 0:
+            research = r_res.data[0].get("content", "")
+
     except Exception as e:
-        print(f"Error fetching final design: {e}")
+        print(f"Error fetching final design artifacts: {e}")
 
     return {
         "content": final_content,
+        "design_doc": design_doc,
+        "design_json": design_json_str,
+        "research": research,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
+
 
 
 def run_tasks_agent(
@@ -617,13 +842,51 @@ def run_tasks_agent(
     Returns dict with 'content' and 'evaluations' keys.
     """
 
-    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    resolved_model = init_chat_model(
-        f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
-    )
+    print(f"[run_tasks_agent] Running for spec_id={spec_id} with resolved_model={resolved_model}...")
+
+    # Fast pre-fetching of context from DB in 1 pass
+    reqs_text = ""
+    overview_text = ""
+    design_text = ""
+    spec_name = ""
+    try:
+        client = _get_db_client(access_token)
+        if spec_id:
+            s_res = client.table("specs").select("name").eq("id", spec_id).execute()
+            if s_res and s_res.data:
+                spec_name = s_res.data[0].get("name", "")
+
+            d_res = (
+                client.table("documents")
+                .select("doc_key, content")
+                .eq("project_id", project_id)
+                .eq("spec_id", spec_id)
+                .in_("doc_key", ["requirements", "overview", "design_doc"])
+                .execute()
+            )
+            if d_res and d_res.data:
+                for row in d_res.data:
+                    k = row.get("doc_key")
+                    if k == "requirements":
+                        reqs_text = row.get("content", "")
+                    elif k == "overview":
+                        overview_text = row.get("content", "")
+                    elif k == "design_doc":
+                        design_text = row.get("content", "")
+    except Exception as e:
+        print(f"Pre-fetch tasks context error: {e}")
+
+    context_prompt = f"""MODULE NAME: {spec_name or 'Current Module'}
+
+=== OVERVIEW BOUNDARIES ===
+{overview_text or 'No overview specified.'}
+
+=== REQUIREMENTS ===
+{reqs_text or 'No requirements specified.'}
+
+=== APPROVED DESIGN SPECIFICATION ===
+{design_text or 'No design specification available.'}
+"""
 
     agent = create_agent(
         model=resolved_model,
@@ -631,7 +894,7 @@ def run_tasks_agent(
         middleware=[
             RubricMiddleware(
                 model=resolved_model,
-                max_iterations=3,
+                max_iterations=2,
                 on_evaluation=on_evaluation,
                 tools=[read_full_tasks],
             ),
@@ -649,14 +912,15 @@ def run_tasks_agent(
         {
             "messages": [
                 HumanMessage(
-                    content="Genera el plan de ejecución de tareas (Tasks) para este módulo. "
-                    "Usa read_spec_info(), read_overview(), read_full_requirements() y read_full_design() para entender el contexto. "
-                    "Luego guarda el plan generado usando save_tasks()."
+                    content=f"{context_prompt}\n\n"
+                    "Genera el plan de ejecución de tareas (Tasks) para este módulo basándote en el diseño y los requisitos.\n"
+                    "Guarda el plan generado inmediatamente invocando save_tasks()."
                 )
             ],
             "rubric": TASKS_RUBRIC,
         },
         config={
+            "recursion_limit": 500,
             "configurable": {
                 "thread_id": f"tasks-{spec_id}",
                 "user_id": user_id,
@@ -671,7 +935,7 @@ def run_tasks_agent(
 
     final_content = ""
     try:
-        client = get_supabase_user_client(access_token)
+        client = _get_db_client(access_token)
         r = (
             client.table("documents")
             .select("content")

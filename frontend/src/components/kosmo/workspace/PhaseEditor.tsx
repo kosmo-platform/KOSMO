@@ -81,7 +81,7 @@ export function PhaseEditor({ projectId, specId, scopeKey, doc, fileName, specNa
     extensions: [
       StarterKit,
       Link.configure({ openOnClick: false }),
-      Table.configure({ resizable: true }),
+      Table.configure({ resizable: false }),
       TableRow,
       TableHeader,
       TableCell,
@@ -402,14 +402,26 @@ export function phaseInitialHtml(doc: DocKey, specName?: string | null, variantI
     const perSpec = specName ? variant.requirementsBySpec?.[specName] : undefined;
     return perSpec ?? variant.requirementsHtml;
   }
-  if (doc === "design") {
+  if (doc === "design" || doc === "design_doc") {
     return `
-      <h1>Design · ${spec}</h1>
-      <p><em>Contenido pendiente de generación.</em></p>
+      <h1>Diseño Full-Stack · ${spec}</h1>
+      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+    `;
+  }
+  if (doc === "design_research") {
+    return `
+      <h1>Investigación & Decisiones (ADRs)</h1>
+      <p><em>Sin investigaciones ni decisiones de diseño alternativas registradas para ${spec}.</em></p>
+    `;
+  }
+  if (doc === "design_json") {
+    return `
+      <h1>Arquitectura Semántica (JSON)</h1>
+      <p><em>Contenido semántico pendiente de generación.</em></p>
     `;
   }
   return `
-    <h1>Tasks · ${spec}</h1>
+    <h1>${doc} · ${spec}</h1>
     <p><em>Contenido pendiente de generación.</em></p>
   `;
 }

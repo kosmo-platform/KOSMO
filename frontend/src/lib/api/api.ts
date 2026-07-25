@@ -177,6 +177,7 @@ export function streamDiscovery(
   onComplete: (data: Record<string, unknown>) => void,
   onError: (error: any) => void,
   specId?: string | null,
+  onStatus?: (status: string) => void,
 ): AbortController {
   const controller = new AbortController();
   const url = `${BACKEND_URL}/api/v1/agents/projects/${projectId}/generate/stream`;
@@ -221,6 +222,13 @@ export function streamDiscovery(
             const data = line.slice(6);
             if (eventType === "rubric_evaluation") {
               try { onEvaluation(JSON.parse(data)); } catch {}
+            } else if (eventType === "status" || eventType === "thinking") {
+              try {
+                const parsed = JSON.parse(data);
+                if (onStatus) onStatus(parsed.message || data);
+              } catch {
+                if (onStatus) onStatus(data);
+              }
             } else if (eventType === "complete") {
               try {
                 const parsed = JSON.parse(data);

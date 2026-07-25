@@ -9,7 +9,7 @@ import type {
 export const MAX_PROJECTS = 3;
 
 export const PROVIDERS: Record<ProviderKey | "github", { label: string; models?: string[]; keyUrl: string; keyPrefix: string }> = {
-  deepseek: { label: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"], keyUrl: "https://platform.deepseek.com/api_keys", keyPrefix: "sk-" },
+  deepseek: { label: "DeepSeek", models: ["deepseek-v4-flash", "deepseek-v4-pro"], keyUrl: "https://platform.deepseek.com/api_keys", keyPrefix: "sk-" },
   google: { label: "Google (Gemini)", models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"], keyUrl: "https://aistudio.google.com/apikey", keyPrefix: "AIza" },
   openai: { label: "OpenAI", models: ["gpt-4o", "gpt-4o-mini", "o1", "o3-mini"], keyUrl: "https://platform.openai.com/api-keys", keyPrefix: "sk-" },
   anthropic: { label: "Anthropic (Claude)", models: ["claude-opus-4", "claude-sonnet-4", "claude-3.7-sonnet", "claude-3.5-haiku"], keyUrl: "https://console.anthropic.com/keys", keyPrefix: "sk-ant-" },
@@ -218,6 +218,7 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 - **Sin Dependencias Ocultas**: Si una tarea requiere una configuración de base de datos o de framework, esto debe ser explícitamente una tarea separada al inicio.
 `,
   "tasks.reviewer": `# Tasks · Revisor\n\nRevisas el plan: estimaciones razonables, dependencias claras, sin tareas duplicadas.\n`,
+  code: `# Generador de Código\n\nGeneras código de producción limpio y funcional.\n`,
 };
 
 export const ALL_AGENT_SLOTS: AgentSlotKey[] = [
@@ -254,7 +255,12 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
   specs: { label: "Especificaciones", sub: "Especificaciones del producto", file: "specs.md", icon: Layers },
   overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Search },
   requirements: { label: "Requirements", sub: "Requerimientos", file: "requirements.md", icon: ClipboardList },
-  design: { label: "Design", sub: "Diseño", file: "design.md", icon: Layers },
+  design: { label: "Design", sub: "Diseño (Diagrama UML)", file: "design.md", icon: Layers },
+  design_doc: { label: "Diseño Full-Stack", sub: "Documento de Arquitectura", file: "design.md", icon: Compass },
+  design_json: { label: "Arquitectura JSON", sub: "Especificación Semántica", file: "design.json", icon: Layers },
+  design_research: { label: "Investigación", sub: "ADRs y Decisiones", file: "research.md", icon: Compass },
+  design_review: { label: "Revisión de Rúbrica", sub: "Evaluación de Diseño", file: "review.json", icon: ClipboardList },
+  steering: { label: "Convenciones", sub: "Convenciones Tecnológicas", file: "steering.md", icon: Map },
   tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
   code: { label: "Code", sub: "Generación de código", file: "src/", icon: Terminal },
 };

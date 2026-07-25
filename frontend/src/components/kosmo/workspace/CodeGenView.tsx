@@ -43,7 +43,7 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
 
     try {
       const provider = agents.code?.provider || "deepseek";
-      const model = agents.code?.model || "deepseek-chat";
+      const model = agents.code?.model || "deepseek-v4-flash";
 
       let repoName: string | undefined = undefined;
       try {

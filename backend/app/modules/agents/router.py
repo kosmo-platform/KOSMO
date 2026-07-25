@@ -85,6 +85,10 @@ async def generate_discovery_stream(
 
         def on_eval(evaluation: dict):
             """Called by RubricMiddleware in the worker thread. Thread-safe bridge to async."""
+            iter_num = evaluation.get("iteration", 0) + 1
+            res_str = evaluation.get("result", "unknown")
+            expl = evaluation.get("explanation", "")
+            print(f"📊 [RUBRIC EVALUATION] Iteración {iter_num}: Resultado='{res_str}' | {expl}")
             loop.call_soon_threadsafe(
                 queue.put_nowait,
                 {"event": "rubric_evaluation", "data": evaluation},
@@ -125,26 +129,29 @@ async def generate_discovery_stream(
             if await request.is_disconnected():
                 future.cancel()
                 break
-                
+
             try:
                 data = await asyncio.wait_for(queue.get(), timeout=0.2)
                 event = data["event"]
                 payload = data["data"]
-                # Serialize evaluations for SSE
-                serialized = {
-                    "iteration": payload.get("iteration", 0),
-                    "result": payload.get("result", "unknown"),
-                    "explanation": payload.get("explanation", ""),
-                    "criteria": [
-                        {
-                            "name": c.get("name", ""),
-                            "passed": c.get("passed", False),
-                            "gap": c.get("gap"),
-                        }
-                        for c in payload.get("criteria", [])
-                    ],
-                }
-                yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
+                if event == "rubric_evaluation":
+                    # Serialize evaluations for SSE
+                    serialized = {
+                        "iteration": payload.get("iteration", 0),
+                        "result": payload.get("result", "unknown"),
+                        "explanation": payload.get("explanation", ""),
+                        "criteria": [
+                            {
+                                "name": c.get("name", ""),
+                                "passed": c.get("passed", False),
+                                "gap": c.get("gap"),
+                            }
+                            for c in payload.get("criteria", [])
+                        ],
+                    }
+                    yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
+                else:
+                    yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
             except asyncio.TimeoutError:
                 yield ": keepalive\n\n"
 
@@ -153,6 +160,8 @@ async def generate_discovery_stream(
             result = future.result()
             if doc_key == "specs":
                 yield f"event: complete\ndata: {json.dumps({'specs': result.get('specs', [])})}\n\n"
+            elif doc_key == "design":
+                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'design_doc': result.get('design_doc', ''), 'design_json': result.get('design_json', ''), 'research': result.get('research', '')})}\n\n"
             else:
                 yield f"event: complete\ndata: {json.dumps({'content': result.get('content', '')})}\n\n"
         except Exception as exc:

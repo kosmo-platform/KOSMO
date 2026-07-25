@@ -1,3 +1,5 @@
+import app.db.supabase  # Apply SSL configuration early
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 

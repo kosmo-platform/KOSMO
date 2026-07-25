@@ -50,7 +50,7 @@ import { DocOutline } from "@/components/kosmo/workspace/DocOutline";
 import { PhaseEditor, phaseInitialHtml } from "@/components/kosmo/workspace/PhaseEditor";
 import { VibeChat } from "@/components/kosmo/workspace/VibeChat";
 import { AgentWorkingModal } from "@/components/kosmo/workspace/AgentWorkingModal";
-import { ApollonDesignEditor } from "@/components/kosmo/workspace/ApollonDesignEditor";
+import { DesignPhaseView } from "@/components/kosmo/workspace/DesignPhaseView";
 import { CodeGenView } from "@/components/kosmo/workspace/CodeGenView";
 import { SpecsOverview } from "@/components/kosmo/workspace/SpecsOverview";
 import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
@@ -327,7 +327,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                   onGenerated={() => setGenerated({ [docKey(slot.specId, "code")]: true })}
                 />
               ) : slot.doc === "design" ? (
-                <ApollonDesignEditor
+                <DesignPhaseView
                   key={editorKey}
                   projectId={projectId}
                   specId={slot.specId}

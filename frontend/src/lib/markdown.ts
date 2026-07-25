@@ -16,37 +16,121 @@ export function mdInline(s: string) {
 export function mdToHtml(md: string): string {
   const lines = md.split("\n");
   let html = "";
-  let inUl = false, inOl = false, inCode = false;
+  let inUl = false, inOl = false, inCode = false, inTable = false;
+  let codeLang = "";
   const codeBuf: string[] = [];
+  let tableRows: string[][] = [];
+
   const closeLists = () => {
     if (inUl) { html += "</ul>"; inUl = false; }
     if (inOl) { html += "</ol>"; inOl = false; }
   };
+
+  const flushTable = () => {
+    if (!inTable || tableRows.length === 0) {
+      inTable = false;
+      tableRows = [];
+      return;
+    }
+    const validRows = tableRows.filter(
+      (row) => !row.every((cell) => /^[:\-\s]+$/.test(cell.trim()))
+    );
+    if (validRows.length === 0) {
+      inTable = false;
+      tableRows = [];
+      return;
+    }
+
+    const numCols = validRows[0].length;
+    const colIsShort = new Array(numCols).fill(true);
+    for (let c = 0; c < numCols; c++) {
+      for (let r = 0; r < validRows.length; r++) {
+        const text = (validRows[r][c] || "").trim();
+        const rawText = text.replace(/`|\*\*|\*/g, "");
+        if (rawText.length > 18) {
+          colIsShort[c] = false;
+          break;
+        }
+      }
+    }
+
+    html += '<table class="w-full table-auto border-collapse border border-slate-200 my-4 text-sm shadow-xs rounded-lg overflow-hidden">';
+    const header = validRows[0];
+    html += '<thead><tr class="bg-slate-100/90 border-b border-slate-300">';
+    for (let c = 0; c < header.length; c++) {
+      const h = header[c];
+      const shortCls = colIsShort[c] ? " whitespace-nowrap w-px" : "";
+      html += `<th class="px-4 py-2.5 text-left font-semibold text-slate-800 border border-slate-200 bg-slate-100 align-top${shortCls}">${mdInline(h.trim())}</th>`;
+    }
+    html += '</tr></thead><tbody>';
+    for (let i = 1; i < validRows.length; i++) {
+      html += `<tr class="${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'} border-b border-slate-200 hover:bg-indigo-50/30">`;
+      for (let c = 0; c < validRows[i].length; c++) {
+        const cell = validRows[i][c];
+        const shortCls = colIsShort[c] ? " whitespace-nowrap w-px" : "";
+        html += `<td class="px-4 py-2.5 text-slate-700 border border-slate-200 align-top${shortCls}">${mdInline(cell.trim())}</td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+    inTable = false;
+    tableRows = [];
+  };
+
   for (const raw of lines) {
     if (raw.startsWith("```")) {
       if (inCode) {
-        html += `<pre>${escapeHtml(codeBuf.join("\n"))}</pre>`;
+        const langAttr = codeLang ? ` class="language-${codeLang}"` : "";
+        html += `<pre><code${langAttr}>${escapeHtml(codeBuf.join("\n"))}</code></pre>`;
         codeBuf.length = 0;
         inCode = false;
+        codeLang = "";
       } else {
         closeLists();
+        flushTable();
         inCode = true;
+        codeLang = raw.slice(3).trim().toLowerCase();
       }
       continue;
     }
-    if (inCode) { codeBuf.push(raw); continue; }
+    if (inCode) {
+      codeBuf.push(raw);
+      continue;
+    }
+
     const line = raw.trimEnd();
-    if (!line) { closeLists(); continue; }
+
+    if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
+      closeLists();
+      if (!inTable) {
+        inTable = true;
+        tableRows = [];
+      }
+      const cells = line.trim().slice(1, -1).split("|");
+      tableRows.push(cells);
+      continue;
+    } else if (inTable) {
+      flushTable();
+    }
+
+    if (!line) {
+      closeLists();
+      flushTable();
+      continue;
+    }
+
     let m: RegExpMatchArray | null;
     if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
       closeLists();
+      flushTable();
       const lvl = m[1].length;
       html += `<h${lvl}>${mdInline(m[2])}</h${lvl}>`;
       continue;
     }
     if ((m = line.match(/^[-*]\s+(.*)$/))) {
       if (inOl) { html += "</ol>"; inOl = false; }
-      
+      flushTable();
+
       let isTask = false;
       let isChecked = false;
       let text = m[1];
@@ -57,11 +141,11 @@ export function mdToHtml(md: string): string {
         text = taskMatch[2];
       }
 
-      if (!inUl) { 
-        html += isTask ? '<ul data-type="taskList">' : "<ul>"; 
-        inUl = true; 
+      if (!inUl) {
+        html += isTask ? '<ul data-type="taskList">' : "<ul>";
+        inUl = true;
       }
-      
+
       if (isTask) {
         html += `<li data-type="taskItem" data-checked="${isChecked}"><label><input type="checkbox" ${isChecked ? 'checked="checked"' : ''}><span></span></label><div><p>${mdInline(text)}</p></div></li>`;
       } else {
@@ -71,20 +155,28 @@ export function mdToHtml(md: string): string {
     }
     if ((m = line.match(/^\d+\.\s+(.*)$/))) {
       if (inUl) { html += "</ul>"; inUl = false; }
+      flushTable();
       if (!inOl) { html += "<ol>"; inOl = true; }
       html += `<li>${mdInline(m[1])}</li>`;
       continue;
     }
     if (line.startsWith("> ")) {
       closeLists();
+      flushTable();
       html += `<blockquote>${mdInline(line.slice(2))}</blockquote>`;
       continue;
     }
     closeLists();
+    flushTable();
     html += `<p>${mdInline(line)}</p>`;
   }
-  if (inCode) html += `<pre>${escapeHtml(codeBuf.join("\n"))}</pre>`;
+
+  if (inCode) {
+    const langAttr = codeLang ? ` class="language-${codeLang}"` : "";
+    html += `<pre><code${langAttr}>${escapeHtml(codeBuf.join("\n"))}</code></pre>`;
+  }
   closeLists();
+  flushTable();
   return html;
 }
 

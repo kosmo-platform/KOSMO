@@ -136,7 +136,18 @@ export function AgentWorkingModal({
   const [sseFinished, setSseFinished] = useState(false);
   const [sseContent, setSseContent] = useState<string | null>(null);
   const [sseError, setSseError] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<string>("Iniciando agente y cargando contexto…");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+
+  // Timer effect
+  useEffect(() => {
+    if (sseFinished || sseError) return;
+    const interval = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [sseFinished, sseError]);
 
   // Mock state
   const mockIterations = SCRIPTS[mode];
@@ -177,6 +188,8 @@ export function AgentWorkingModal({
     setSseError(null);
     setSseEvaluations([]);
     setSseContent("");
+    setElapsedSeconds(0);
+    setLiveStatus("Iniciando agente y procesando requisitos…");
 
     // Debounce to prevent React 18 StrictMode from firing two concurrent backend agents
     const timer = setTimeout(() => {
@@ -188,6 +201,7 @@ export function AgentWorkingModal({
         sseDocKey || "brief",
         (evaluation) => {
           setSseEvaluations((prev) => [...prev, evaluation]);
+          setLiveStatus("Evaluando rúbrica y criterios de calidad…");
         },
         (data) => {
           if (sseDocKey === "specs") {
@@ -196,12 +210,16 @@ export function AgentWorkingModal({
             setSseContent((data.content as string) || "");
           }
           setSseFinished(true);
+          setLiveStatus("Generación completada exitosamente.");
         },
         (error) => {
           setSseError(error);
           setSseFinished(true);
         },
-        sseSpecId
+        sseSpecId,
+        (msg) => {
+          setLiveStatus(msg);
+        }
       );
       abortRef.current = ctrl;
     }, 200);
@@ -235,8 +253,13 @@ export function AgentWorkingModal({
             {sseError ? <AlertTriangle className="h-4 w-4" /> : finished ? <CheckCircle2 className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           </div>
           <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-slate-800 tracking-tight">
-              {sseError ? t('workspace.errorGeneric', 'Error de Generación') : finished ? t('workspace.proposalReady', 'Propuesta lista') : `${verb}…`}
+            <h3 className="text-sm font-semibold text-slate-800 tracking-tight flex items-center gap-2">
+              <span>{sseError ? t('workspace.errorGeneric', 'Error de Generación') : finished ? t('workspace.proposalReady', 'Propuesta lista') : `${verb}…`}</span>
+              {!finished && !sseError && (
+                <span className="text-[11px] font-mono bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full border border-indigo-100">
+                  {Math.floor(elapsedSeconds / 60).toString().padStart(2, '0')}:{(elapsedSeconds % 60).toString().padStart(2, '0')}s
+                </span>
+              )}
             </h3>
             <p className="text-xs text-muted-foreground truncate">{toLabel}</p>
           </div>
@@ -319,6 +342,18 @@ export function AgentWorkingModal({
                 );
               })}
 
+              {sseError && (
+                <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-900 dark:text-red-200 text-xs space-y-2 my-2">
+                  <div className="flex items-center gap-2 font-semibold text-red-700 dark:text-red-400">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Error durante la generación de la propuesta</span>
+                  </div>
+                  <p className="leading-relaxed font-mono text-[11px] bg-white/60 dark:bg-black/20 p-2 rounded border border-red-200/50">
+                    {typeof sseError === "object" ? (sseError as any)?.message || JSON.stringify(sseError) : sseError}
+                  </p>
+                </div>
+              )}
+
               {!sseFinished && !sseError && (
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground pl-1 pt-2">
                   <span className="inline-flex gap-0.5">
@@ -329,8 +364,6 @@ export function AgentWorkingModal({
                   {sseEvaluations.length === 0 ? "Creador escribiendo…" : sseEvaluations.length % 2 === 0 ? "Creador escribiendo…" : "Revisor analizando…"}
                 </div>
               )}
-
-
             </>
           ) : mode === "generate" && sseToken && sseProjectId ? (
             /* ── Error: Discovery should use SSE but provider/model missing ── */

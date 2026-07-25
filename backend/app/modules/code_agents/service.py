@@ -63,7 +63,7 @@ class CodeAgentService:
 
             keys = self.api_keys_service.get_keys(access_token, user_id)
             provider = request.provider or "deepseek"
-            model_name = request.model or ("deepseek-chat" if provider == "deepseek" else "gpt-4o")
+            model_name = request.model or ("deepseek-v4-flash" if provider == "deepseek" else "gpt-4o")
             api_key = keys.get(provider)
             if not api_key:
                 raise ValueError(f"No API key configured for {provider}")
@@ -83,7 +83,7 @@ class CodeAgentService:
                 f"{provider}:{model_name}", api_key=api_key
             )
             # Cheaper LLM for verification steps (no creativity needed)
-            verify_model = "deepseek-chat" if provider == "deepseek" else "gpt-4o-mini"
+            verify_model = "deepseek-v4-flash" if provider == "deepseek" else "gpt-4o-mini"
             verify_llm = init_chat_model(
                 f"{provider}:{verify_model}", api_key=api_key
             )
@@ -687,11 +687,13 @@ class CodeAgentService:
                 routes_txt = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
                 api_ts = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
 
-                backend_paths = set()
+                backend_patterns = set()
                 for line in routes_txt.split("\n"):
                     m = _re.match(r"@router\.\w+\s*\(\s*['\"]([^'\"]+)", line.strip())
                     if m:
-                        backend_paths.add(m.group(1))
+                        raw_p = m.group(1).split("?")[0].rstrip("/")
+                        norm_p = _re.sub(r"\{[^}]+\}", "{param}", raw_p)
+                        backend_patterns.add(norm_p)
 
                 all_paths = _re.findall(
                     r"""request<[^>]+>\s*\(\s*['\"`]([^'\"`]+)""", api_ts
@@ -701,16 +703,19 @@ class CodeAgentService:
                     clean = p.strip()
                     if clean.startswith(f"/{spec_folder}/"):
                         clean = clean[len(f"/{spec_folder}/"):]
+                    elif clean.startswith(f"/api/{spec_folder}/"):
+                        clean = clean[len(f"/api/{spec_folder}/"):]
                     clean = clean.split("?")[0].rstrip("/")
-                    clean = _re.sub(r"\$\{(\w+)\}", r"{\1}", clean)
-                    if clean and clean not in backend_paths:
+                    norm_clean = _re.sub(r"\$\{[^}]+\}", "{param}", clean)
+                    norm_clean = _re.sub(r"\{[^}]+\}", "{param}", norm_clean)
+                    if norm_clean and norm_clean not in backend_patterns:
                         wrong.append(p)
 
                 if wrong:
                     errors.append(
                         f"[api-paths] Paths in api.ts NOT found in routes.py.\n"
                         f"  Wrong paths: {wrong[:5]}\n"
-                        f"  Valid from routes.py: {sorted(backend_paths)[:10]}\n"
+                        f"  Valid from routes.py: {sorted(backend_patterns)[:10]}\n"
                         f"  FIX: make api.ts paths match routes.py route patterns."
                     )
 

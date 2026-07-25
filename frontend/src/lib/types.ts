@@ -2,7 +2,20 @@
 
 export type Theme = "light" | "dark";
 
-export type DocKey = "brief" | "roadmap" | "specs" | "overview" | "requirements" | "design" | "tasks" | "code";
+export type DocKey =
+  | "brief"
+  | "roadmap"
+  | "specs"
+  | "overview"
+  | "requirements"
+  | "design"
+  | "design_doc"
+  | "design_json"
+  | "design_research"
+  | "design_review"
+  | "steering"
+  | "tasks"
+  | "code";
 
 export type View =
   | { kind: "home" }

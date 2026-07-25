@@ -159,20 +159,113 @@ REQUIREMENTS_RUBRIC = """
 - Los requisitos se centran en comportamiento y reglas de negocio, no en diseño de UI.
 """
 
-DESIGN_CREATOR_TEMPLATE = """## Reglas de Formato
-- Mínimo 5 clases de dominio en total (NO clases técnicas como Manager, Controller, Service)
-- Si aplica, usa enumeraciones con 2+ literales
-- Nombres sin tildes, eñes ni caracteres especiales
+DESIGN_CREATOR_TEMPLATE = """# Documento de Diseño Full-Stack: {{Nombre del Módulo}}
+
+## Resumen
+- **Módulo**: {{Nombre del Módulo}}
+- **Valor entregado**: {{2-3 oraciones describiendo el valor entregado}}
+
+### Objetivos
+- {{Objetivo 1}}
+- {{Objetivo 2}}
+
+### No objetivos
+- {{Capacidad excluida}}
+
+## Compromisos de Frontera
+### Este módulo posee
+- {{Capacidad o datos bajo propiedad de este módulo}}
+
+### Fuera de frontera
+- {{Capacidad adyacente no implementada}}
+
+### Dependencias permitidas
+- {{Modulo o servicio upstream}} — {{Restricción}}
+
+## Arquitectura Full-Stack
+```mermaid
+graph LR
+    Browser --> WebUI
+    WebUI --> Api
+    Api --> UseCase
+    UseCase --> Repository
+    Repository --> Database
+```
+
+| Capa | Elementos | Decisión y responsabilidad |
+|---|---|---|
+| Frontend | {{rutas y componentes}} | {{responsabilidad}} |
+| API / Backend | {{handlers y casos de uso}} | {{responsabilidad}} |
+| Dominio | {{entidades y políticas}} | {{responsabilidad}} |
+| Datos | {{tablas y migraciones}} | {{responsabilidad}} |
+
+## Experiencia Web
+| Ruta | Usuario y objetivo | Componentes | Datos / acciones | Estados obligatorios | Requisitos |
+|---|---|---|---|---|---|
+| {{/ruta}} | {{rol y objetivo}} | {{componentes}} | {{queries/mutations}} | loading, empty, error, success | {{1.1, 1.2}} |
+
+## Componentes y Contratos
+| ID | Tipo | Responsabilidad | Entradas / Salidas | Dependencias | Requisitos |
+|---|---|---|---|---|---|
+| {{id}} | page | ui_component | api_endpoint | use_case | {{responsabilidad}} | {{contrato}} | {{ids}} | {{1.1}} |
+
+## API y Contratos Compartidos
+| Operación | Método y ruta | Autorización | Entrada | Éxito | Errores |
+|---|---|---|---|---|---|
+| {{op_id}} | POST /api/... | {{policy}} | {{schema}} | {{schema, 200}} | {{error, 400}} |
+
+## Modelo de Datos
+| Entidad | Atributos e identificador | Relaciones | Invariantes | Propietario |
+|---|---|---|---|---|
+| {{entidad}} | {{atributos}} | {{relaciones}} | {{reglas}} | {{spec}} |
+
+## Seguridad, Errores y Observabilidad
+- Autenticación: {{mecanismo}}
+- Autorización: {{policy}}
+- Errores: {{envolvente}}
+
+## Plan de Archivos
+| Ruta | Crear / modificar | Responsabilidad única | Componente |
+|---|---|---|---|
+| frontend/... | crear | {{responsabilidad}} | {{component-id}} |
+| backend/... | crear | {{responsabilidad}} | {{component-id}} |
+
+## Estructura de Directorios
+```
+{{árbol visual de la jerarquía de archivos y carpetas usando ├──, └──, │ con comentario de responsabilidad}}
+```
+
+## Trazabilidad de Requisitos
+| Requisito | Elementos frontend | Elementos backend / datos | Contratos / flujos | Pruebas |
+|---|---|---|---|---|
+| 1.1 | {{ids}} | {{ids}} | {{ids}} | {{test_ids}} |
+
+## Estrategia de Pruebas
+| ID | Nivel | Comportamiento verificable | Elementos | Requisitos |
+|---|---|---|---|---|
+| test-01 | unit | integration | e2e | {{comportamiento}} | {{componentes}} | {{1.1}} |
 """
 
 DESIGN_RUBRIC = """
-- ¿Hay al menos 5 clases de dominio?
-- ¿Cada clase tiene atributos relevantes para los requisitos?
-- ¿Los tipos de relaciones (ClassInheritance, ClassComposition, etc.) son válidos y lógicos?
-- ¿Los nombres de clases no tienen tildes ni caracteres especiales?
-- ¿El diseño cubre exhaustivamente las entidades mencionadas en los requisitos del módulo?
-- CRÍTICO: Usa `read_upstream_architecture` y verifica que las clases reutilizadas del upstream conserven exactamente TODOS los atributos y métodos que tenían originalmente, más los nuevos de este módulo. Rechaza el diseño si se omitieron atributos antiguos.
+CHECKS MECÁNICOS (Obligatorios):
+- El agente llamó a save_design_draft con un JSON válido contra design.schema.json
+- El JSON contiene el campo directory_structure con la representación en árbol del proyecto
+- Cada ID de criterio de requisitos (ej: 1.1, 1.2) aparece en la matriz de trazabilidad y en la sección de requisitos
+- Cada ruta web declara sus 4 estados obligatorios (loading, empty, error, success)
+- Existe al menos un endpoint API backend definido con request, response y errores
+- Cada entidad de datos declara su propietario (owner) e invariantes
+- El agente llamó a save_design pasando las clases y relaciones UML derivadas del modelo de datos
+
+EVALUACIÓN SEMÁNTICA (Umbral ≥ 85/100):
+- Frontera y alcance (20 pts): límites claros sin solapamiento con otros módulos
+- Cobertura y trazabilidad (20 pts): todo requisito mapea a componentes UI/backend y a pruebas
+- Diseño web y UX (15 pts): rutas, componentes y estados de pantalla completos
+- Backend y contratos (15 pts): endpoints, casos de uso y validación sin ambigüedades
+- Datos y consistencia (10 pts): entidades, campos, invariantes y migraciones claras
+- Seguridad y operación (10 pts): auth, autorización y manejo de errores definidos
+- Ejecutabilidad (10 pts): plan de archivos y estructura de directorios concisos y paralelizables
 """
+
 
 TASKS_CREATOR_TEMPLATE = """## Formato del Documento
 
