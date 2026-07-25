@@ -4,7 +4,7 @@ import {
   Plus, Loader2, Link as LinkIcon,
   FileText, History, Settings2,
   ExternalLink, RefreshCw, Square, CheckSquare, Clock,
-  CheckCircle2, AlertCircle
+  CheckCircle2, AlertCircle, Rocket
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocal } from "@/hooks/use-local";
@@ -623,8 +623,20 @@ export function GitPanelModal({ projectId, projectName, onClose, onOpenSettings 
                     )}
                   </button>
                 ))}
-                {/* Push/Pull quick actions in tab bar */}
+                {/* Push/Pull/Deploy quick actions in tab bar */}
                 <div className="ml-auto flex items-center gap-1.5 py-1.5">
+                  {linkedRepo && (
+                    <a
+                      href={`https://render.com/deploy?repo=https://github.com/${linkedRepo.full_name}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Desplegar en Render con 1-Click"
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors"
+                    >
+                      <Rocket className="h-3 w-3 text-indigo-600" />
+                      Render
+                    </a>
+                  )}
                   <button onClick={doPull} disabled={isPulling || isPushing} title="Pull desde GitHub"
                     className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors">
                     {isPulling ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowDownToLine className="h-3 w-3" />}

@@ -77,17 +77,29 @@ class GitHubService:
         base_url = f"https://api.github.com/repos/{payload.repo_name}"
         
         try:
+            # Check if repo exists; if not, create it
+            repo_resp = httpx.get(base_url, headers=headers)
+            if repo_resp.status_code == 404:
+                owner, repo_name = payload.repo_name.split("/")
+                self.create_repo(access_token, user_id, name=repo_name, private=False, description="KOSMO Generated App")
+
             # 1. Get latest commit SHA for branch
             ref_resp = httpx.get(f"{base_url}/git/ref/heads/{payload.branch}", headers=headers)
-            if ref_resp.status_code == 404:
-                raise http_error(f"Branch {payload.branch} not found. Ensure the repository is initialized.", status_code=400)
-            ref_resp.raise_for_status()
-            latest_commit_sha = ref_resp.json()["object"]["sha"]
+            
+            is_empty_repo = False
+            latest_commit_sha = None
+            base_tree_sha = None
 
-            # 2. Get base tree SHA
-            commit_resp = httpx.get(f"{base_url}/git/commits/{latest_commit_sha}", headers=headers)
-            commit_resp.raise_for_status()
-            base_tree_sha = commit_resp.json()["tree"]["sha"]
+            if ref_resp.status_code == 404:
+                is_empty_repo = True
+            else:
+                ref_resp.raise_for_status()
+                latest_commit_sha = ref_resp.json()["object"]["sha"]
+
+                # 2. Get base tree SHA
+                commit_resp = httpx.get(f"{base_url}/git/commits/{latest_commit_sha}", headers=headers)
+                commit_resp.raise_for_status()
+                base_tree_sha = commit_resp.json()["tree"]["sha"]
 
             # 3. Create tree with new files
             tree = []
@@ -99,34 +111,50 @@ class GitHubService:
                     "content": file.content
                 })
             
+            tree_payload = {"tree": tree}
+            if base_tree_sha:
+                tree_payload["base_tree"] = base_tree_sha
+
             tree_resp = httpx.post(
                 f"{base_url}/git/trees",
                 headers=headers,
-                json={"base_tree": base_tree_sha, "tree": tree}
+                json=tree_payload
             )
             tree_resp.raise_for_status()
             new_tree_sha = tree_resp.json()["sha"]
 
             # 4. Create commit
+            commit_payload = {
+                "message": payload.message,
+                "tree": new_tree_sha,
+            }
+            if latest_commit_sha:
+                commit_payload["parents"] = [latest_commit_sha]
+            else:
+                commit_payload["parents"] = []
+
             create_commit_resp = httpx.post(
                 f"{base_url}/git/commits",
                 headers=headers,
-                json={
-                    "message": payload.message,
-                    "tree": new_tree_sha,
-                    "parents": [latest_commit_sha]
-                }
+                json=commit_payload
             )
             create_commit_resp.raise_for_status()
             new_commit_sha = create_commit_resp.json()["sha"]
             new_commit_url = create_commit_resp.json()["html_url"]
 
-            # 5. Update branch reference
-            update_ref_resp = httpx.patch(
-                f"{base_url}/git/refs/heads/{payload.branch}",
-                headers=headers,
-                json={"sha": new_commit_sha}
-            )
+            # 5. Update or create branch reference
+            if is_empty_repo:
+                update_ref_resp = httpx.post(
+                    f"{base_url}/git/refs",
+                    headers=headers,
+                    json={"ref": f"refs/heads/{payload.branch}", "sha": new_commit_sha}
+                )
+            else:
+                update_ref_resp = httpx.patch(
+                    f"{base_url}/git/refs/heads/{payload.branch}",
+                    headers=headers,
+                    json={"sha": new_commit_sha}
+                )
             update_ref_resp.raise_for_status()
 
             return {

@@ -9,6 +9,7 @@ class CodeGenerationRequest(BaseModel):
     spec_name: Optional[str] = Field(None, description="Display name of the spec")
     provider: Optional[str] = Field(None, description="LLM provider")
     model: Optional[str] = Field(None, description="Model name")
+    repo_name: Optional[str] = Field(None, description="GitHub repository name to push to")
 
 
 class CodeAcceptRequest(BaseModel):

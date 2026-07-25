@@ -42,6 +42,7 @@ Stack: FastAPI, SQLAlchemy 2.0 async, aiosqlite, Pydantic v2
    - List endpoints return RAW ARRAYS: [XxxResponse.model_validate(r) for r in results]
    - Uniqueness checks: SKU, barcode, name → HTTPException(409).
    - CSV import: POST with UploadFile, csv.DictReader, create/update by SKU.
+   - ALL query parameters in GET endpoints MUST have default values (e.g. search: Optional[str] = None, skip: int = 0, limit: int = 50, estado: Optional[str] = None). NEVER make query params required without defaults (= None or = default_val), otherwise FastAPI returns 422 Unprocessable Entity.
    - Status values: 'active' / 'inactive' (lowercase). Filter with EXACT match.
    - Do NOT create routes for auto-managed entities: StockThreshold,
      ModificationHistory, ExpirationConfig, ProductImportReport, ImportError.

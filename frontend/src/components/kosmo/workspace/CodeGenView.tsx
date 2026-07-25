@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  CheckCircle2, Globe, Sparkles, Terminal, Cpu, GitCommit, RefreshCw, X,
+  CheckCircle2, Globe, Sparkles, Terminal, Cpu, GitCommit, RefreshCw, X, Rocket,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useProjectAgents } from "@/hooks/use-agents";
@@ -19,6 +19,7 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
   const [streamBuffer, setStreamBuffer] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [backendUrl, setBackendUrl] = useState<string | null>(null);
+  const [githubRepo, setGithubRepo] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
 
@@ -44,7 +45,19 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
       const provider = agents.code?.provider || "deepseek";
       const model = agents.code?.model || "deepseek-chat";
 
+      let repoName: string | undefined = undefined;
+      try {
+        const storedRepo = localStorage.getItem(`kosmo.project.${projectId}.git.repo`);
+        if (storedRepo) {
+          const parsed = JSON.parse(storedRepo);
+          repoName = parsed?.full_name;
+        }
+      } catch {}
+
       setLog(prev => [...prev, `Agent: ${provider} / ${model}`]);
+      if (repoName) {
+        setLog(prev => [...prev, `Linked Repo: ${repoName}`]);
+      }
 
       const backendUrl = import.meta.env.VITE_BACKEND_URL || "http://localhost:8000";
       const response = await fetch(
@@ -60,6 +73,7 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
             spec_name: specName ?? undefined,
             provider,
             model,
+            repo_name: repoName,
           }),
         }
       );
@@ -113,6 +127,9 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
                   if (event.backend_url) {
                     setBackendUrl(event.backend_url);
                   }
+                  if (event.github_repo) {
+                    setGithubRepo(event.github_repo);
+                  }
                   onGenerated?.();
                 }
               } catch {
@@ -128,6 +145,13 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
       setGenerating(false);
     }
   };
+
+  const activeRepo = githubRepo || (() => {
+    try {
+      const stored = localStorage.getItem(`kosmo.project.${projectId}.git.repo`);
+      return stored ? JSON.parse(stored)?.full_name : null;
+    } catch { return null; }
+  })();
 
   return (
     <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
@@ -178,13 +202,25 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
           <div className="text-xs text-muted-foreground max-w-md">
             The agent reads <span className="font-medium text-slate-700">requirements.md</span> and <span className="font-medium text-slate-700">design.md</span>, then generates a full-stack app in a local sandbox. Preview at <span className="font-medium text-slate-700">localhost:5173</span>.
           </div>
-          <button
-            onClick={generate}
-            disabled={generating}
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Sparkles className="h-4 w-4" /> Generate Code
-          </button>
+          <div className="flex items-center gap-3">
+            {activeRepo && (
+              <a
+                href={`https://render.com/deploy?repo=https://github.com/${activeRepo}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 shadow-sm hover:bg-indigo-100 transition-colors"
+              >
+                <Rocket className="h-4 w-4 text-indigo-600" /> Desplegar en Render
+              </a>
+            )}
+            <button
+              onClick={generate}
+              disabled={generating}
+              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Sparkles className="h-4 w-4" /> Generate Code
+            </button>
+          </div>
         </div>
       </div>
 
@@ -245,20 +281,30 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <h4 className="text-sm font-bold text-emerald-800 flex items-center gap-2">
-                        <CheckCircle2 className="h-5 w-5" /> Code Generated Successfully!
+                        <CheckCircle2 className="h-5 w-5" /> Code Generated & Pushed Successfully!
                       </h4>
                       <p className="text-xs text-emerald-600 mt-2 leading-relaxed max-w-lg">
-                        The application is running in a local sandbox. Open the links below to test it. The sandbox will be cleaned up when you close KOSMO.
+                        The application is running in a local sandbox and the mapped code with render.yaml has been pushed to GitHub.
                       </p>
                     </div>
                   </div>
-                  <div className="mt-5 flex items-center gap-3 pt-4 border-t border-emerald-200/50">
+                  <div className="mt-5 flex flex-wrap items-center gap-3 pt-4 border-t border-emerald-200/50">
+                    {activeRepo && (
+                      <a
+                        href={`https://render.com/deploy?repo=https://github.com/${activeRepo}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors"
+                      >
+                        <Rocket className="h-4 w-4" /> Desplegar en Render
+                      </a>
+                    )}
                     {previewUrl && (
                       <a
                         href={previewUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 rounded-md bg-white border border-emerald-300 px-5 py-2.5 text-sm font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 transition-colors"
+                        className="inline-flex items-center gap-2 rounded-md bg-white border border-emerald-300 px-4 py-2.5 text-sm font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 transition-colors"
                       >
                         <Globe className="h-4 w-4" /> Open App (Frontend)
                       </a>
@@ -268,7 +314,7 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
                         href={backendUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 rounded-md bg-white border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-100 transition-colors"
+                        className="inline-flex items-center gap-2 rounded-md bg-white border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-100 transition-colors"
                       >
                         <Globe className="h-4 w-4" /> API Docs (Swagger)
                       </a>

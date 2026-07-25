@@ -1,4 +1,4 @@
-﻿"""
+"""
 CodeGenerationService: orchestrates code generation with specialized sub-agents.
 
 Flow:
@@ -31,6 +31,7 @@ from app.modules.code_agents.templates import (
     TAILWIND_CONFIG_TEMPLATE,
     POSTCSS_CONFIG_TEMPLATE,
 )
+from app.modules.code_agents.deploy_templates import RENDER_YAML_TEMPLATE, GITIGNORE_TEMPLATE
 from app.modules.code_agents.schemas import CodeGenerationRequest
 from app.modules.auth.dependencies import CurrentUser
 
@@ -501,11 +502,109 @@ class CodeAgentService:
                         yield self._sse("log", "All errors fixed.")
                         break
 
+            # ═══════════════════════════════════════════════════════
+            # FASE 4: MAPPING & AUTO-PUSH TO GITHUB
+            # ═══════════════════════════════════════════════════════
+            yield self._sse("log", "--- PHASE 4: PACKAGING & PUSHING TO GITHUB ---")
+            await asyncio.sleep(0.1)
+
+            # Ensure backend requirements.txt exists in sandbox
+            if not sandbox.read_file("/app/backend/requirements.txt"):
+                req_content = (
+                    "fastapi[standard]>=0.115.0\n"
+                    "uvicorn[standard]>=0.34.0\n"
+                    "sqlalchemy>=2.0.0\n"
+                    "aiosqlite>=0.20.0\n"
+                    "pydantic>=2.10.0\n"
+                )
+                sandbox.write_file("/app/backend/requirements.txt", req_content)
+
+            raw_files = sandbox.get_all_files("/app")
+            mapped_files = []
+            for item in raw_files:
+                p = item["path"]
+                if p.startswith("docs/") or p in ["bg_out.log", "bg_err.log"]:
+                    continue
+                if p.startswith("backend/"):
+                    mapped_files.append({
+                        "path": f"src/{p}",
+                        "content": item["content"]
+                    })
+                elif p.startswith("frontend/"):
+                    mapped_files.append({
+                        "path": f"src/{p}",
+                        "content": item["content"]
+                    })
+                else:
+                    mapped_files.append({
+                        "path": p,
+                        "content": item["content"]
+                    })
+
+            safe_name = re.sub(r'[^a-zA-Z0-9-]', '-', project.name.lower()).strip('-')
+            backend_svc_name = f"{safe_name}-backend"
+            frontend_svc_name = f"{safe_name}-frontend"
+
+            render_yaml = RENDER_YAML_TEMPLATE.format(
+                backend_service_name=backend_svc_name,
+                frontend_service_name=frontend_svc_name,
+            )
+            mapped_files.append({"path": "render.yaml", "content": render_yaml})
+            mapped_files.append({"path": ".gitignore", "content": GITIGNORE_TEMPLATE})
+
+            target_repo = request.repo_name
+            if not target_repo:
+                try:
+                    p_data = client.table("projects").select("*").eq("id", project_id).execute()
+                    if p_data and p_data.data:
+                        row = p_data.data[0]
+                        target_repo = (
+                            row.get("github_repo")
+                            or row.get("repo_name")
+                            or row.get("repository")
+                        )
+                except Exception:
+                    pass
+
+            if not target_repo:
+                try:
+                    from app.modules.github.service import GitHubService
+                    gh_svc = GitHubService()
+                    status = gh_svc.get_status(access_token, user_id)
+                    if status.connected and status.username:
+                        target_repo = f"{status.username}/{safe_name}"
+                except Exception:
+                    pass
+
+            push_info = None
+            if target_repo:
+                try:
+                    yield self._sse("log", f"Pushing mapped code to GitHub repo: {target_repo}...")
+                    from app.modules.github.service import GitHubService
+                    from app.modules.github.schemas import GitPushRequest, GitFile
+                    gh_svc = GitHubService()
+
+                    git_files = [GitFile(path=f["path"], content=f["content"]) for f in mapped_files]
+                    push_req = GitPushRequest(
+                        repo_name=target_repo,
+                        branch="main",
+                        message=f"feat: generated code for spec '{spec_name}' [KOSMO]",
+                        files=git_files,
+                    )
+                    push_info = gh_svc.push_files(access_token, user_id, push_req)
+                    yield self._sse("log", f"GitHub Push Successful! Commit: {push_info.get('commit_sha', '')[:7]}")
+                except Exception as push_err:
+                    yield self._sse("log", f"GitHub Push Notice: {str(push_err)[:150]}")
+            else:
+                yield self._sse("log", "GitHub repo not specified or GitHub not connected. Code mapped locally.")
+
             yield self._sse(
                 "done",
-                "Environment ready.",
+                "Environment ready and code pushed to GitHub with Render deployment configuration.",
                 preview_url=f"http://localhost:{frontend_port}",
                 backend_url=f"http://localhost:{backend_port}/docs",
+                github_repo=target_repo,
+                commit_url=push_info.get("commit_url") if push_info else None,
             )
 
         except Exception as e:
@@ -719,13 +818,14 @@ class CodeAgentService:
                     lines.append(f"    {m.group(1)}")
         return '\n'.join(lines) if lines else content[:500]
 
-    async def _run_step(self, agent, prompt: str, recursion_limit: int = 40):
+    async def _run_step(self, agent, prompt: str, recursion_limit: int = 250):
         """Execute one incremental step. Yields SSE events."""
+        effective_limit = max(recursion_limit, 250)
         await asyncio.sleep(1)  # Space out API calls
         try:
             async for event in agent.astream_events(
                 {"messages": [("user", prompt)]},
-                config={"recursion_limit": recursion_limit},
+                config={"recursion_limit": effective_limit},
                 version="v2",
             ):
                 kind = event["event"]

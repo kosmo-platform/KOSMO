@@ -29,10 +29,26 @@ async def generate_code(
             project_id=project_id,
             request=request,
         )
-        return StreamingResponse(generator, media_type="text/event-stream")
+        return StreamingResponse(
+            generator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
     except Exception as e:
         import traceback
         err = traceback.format_exc()
         async def error_gen():
             yield f"data: {json.dumps({'type': 'error', 'message': f'{str(e)[:500]}'})}\n\n"
-        return StreamingResponse(error_gen(), media_type="text/event-stream")
+        return StreamingResponse(
+            error_gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )

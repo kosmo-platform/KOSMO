@@ -56,6 +56,15 @@ class AbstractSandbox(ABC):
         """Destroy sandbox: kill processes, remove temp files."""
         ...
 
+    @abstractmethod
+    def get_all_files(
+        self,
+        base_path: str = "/app",
+        exclude_dirs: Optional[list[str]] = None,
+    ) -> list[dict[str, str]]:
+        """Retrieve all text files under base_path."""
+        ...
+
 
 class LocalSandbox(AbstractSandbox):
     """Sandbox using tempfile for isolation and subprocess for command execution."""
@@ -142,3 +151,47 @@ class LocalSandbox(AbstractSandbox):
             except Exception:
                 pass
         shutil.rmtree(self._root, ignore_errors=True)
+
+    def get_all_files(
+        self,
+        base_path: str = "/app",
+        exclude_dirs: Optional[list[str]] = None,
+    ) -> list[dict[str, str]]:
+        if exclude_dirs is None:
+            exclude_dirs = [
+                ".git",
+                "node_modules",
+                ".venv",
+                "venv",
+                "__pycache__",
+                "dist",
+                ".tanstack",
+                ".vite",
+                ".lovable",
+            ]
+
+        exclude_set = set(exclude_dirs)
+        full_base = self._resolve(base_path)
+        result = []
+
+        if not os.path.exists(full_base):
+            return result
+
+        for root, dirs, files in os.walk(full_base):
+            dirs[:] = [d for d in dirs if d not in exclude_set]
+
+            for file in files:
+                if file in exclude_set or file.endswith((".log", ".pyc", ".pyo")):
+                    continue
+
+                full_path = os.path.join(root, file)
+                rel_path = os.path.relpath(full_path, full_base).replace("\\", "/")
+
+                try:
+                    with open(full_path, "r", encoding="utf-8") as f:
+                        content = f.read()
+                    result.append({"path": rel_path, "content": content})
+                except Exception:
+                    pass
+
+        return result
