@@ -3,29 +3,116 @@ import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
-  FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
-  CheckCircle2, Circle, Github, Cpu, AlertTriangle, Globe, Wrench,
-  BarChart3, Box, GitBranch, Bot, MoreHorizontal, Edit3, Eye, Search,
-  Zap, Folder, FolderOpen, Terminal, Sun, Moon, MessageSquare, X, ArrowRight,
-  Bold, Italic, Strikethrough, Code, Heading1, Heading2, List, ListOrdered,
-  Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
-  Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
-  ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2, Map,
+  Home,
+  Briefcase,
+  ChevronRight,
+  ChevronDown,
+  Settings,
+  LogOut,
+  User,
+  FileText,
+  Layers,
+  ListChecks,
+  Compass,
+  Send,
+  Sparkles,
+  Plus,
+  CheckCircle2,
+  Circle,
+  Github,
+  Cpu,
+  AlertTriangle,
+  Globe,
+  Wrench,
+  BarChart3,
+  Box,
+  GitBranch,
+  Bot,
+  MoreHorizontal,
+  Edit3,
+  Eye,
+  Search,
+  Zap,
+  Folder,
+  FolderOpen,
+  Terminal,
+  Sun,
+  Moon,
+  MessageSquare,
+  X,
+  ArrowRight,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Heading1,
+  Heading2,
+  List,
+  ListOrdered,
+  Quote,
+  Code2,
+  Minus,
+  Table as TableIcon,
+  Link as LinkIcon,
+  Undo2,
+  Redo2,
+  Copy,
+  Download,
+  Maximize2,
+  Wand2,
+  RefreshCw,
+  Save,
+  PanelLeft,
+  ClipboardList,
+  Brain,
+  Lock,
+  GitCommit,
+  GitMerge,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Trash2,
+  FileCode2,
+  Map,
 } from "lucide-react";
 import type {
-  AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
-  ProjectMeta, ProjectStatus, ProviderKey, SpecRef, StageKey, View,
+  AgentSlotKey,
+  AgentSpec,
+  AgentsConfig,
+  ApiKeys,
+  DocKey,
+  ProjectMeta,
+  ProjectStatus,
+  ProviderKey,
+  SpecRef,
+  StageKey,
+  View,
 } from "@/lib/types";
 import {
-  AGENT_SLOT_LABELS, ALL_AGENT_SLOTS, DEFAULT_AGENTS, DEFAULT_KEYS,
-  DEFAULT_PROMPTS, DEFAULT_SPECS, DOCS, MAX_PROJECTS, PROJECTS, PROVIDERS,
-  SPEC_DOCS, STAGE_COLORS, STAGES,
+  AGENT_SLOT_LABELS,
+  ALL_AGENT_SLOTS,
+  DEFAULT_AGENTS,
+  DEFAULT_KEYS,
+  DEFAULT_PROMPTS,
+  DEFAULT_SPECS,
+  DOCS,
+  MAX_PROJECTS,
+  PROJECTS,
+  PROVIDERS,
+  SPEC_DOCS,
+  STAGE_COLORS,
+  STAGES,
 } from "@/lib/constants";
 import {
-  DELETED_KEY, KEYS_KEY, PREFS_KEY, docKey, generatedKey, openSpecsKey,
-  projectAgentsKey, projectNameKey, promptKey, specsKey,
+  DELETED_KEY,
+  KEYS_KEY,
+  PREFS_KEY,
+  docKey,
+  generatedKey,
+  openSpecsKey,
+  projectAgentsKey,
+  projectNameKey,
+  promptKey,
+  specsKey,
 } from "@/lib/storage";
 import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
@@ -33,43 +120,96 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
-  useDeletedProjects, useGenerated, useProjectDisplayName,
-  useProjectSpecs, useVisibleProjects,
+  useDeletedProjects,
+  useGenerated,
+  useProjectDisplayName,
+  useProjectSpecs,
+  useVisibleProjects,
 } from "@/hooks/use-project";
 
-export function SidebarProjectRow({ project, isOpen, onToggle }: { project: ProjectMeta; isOpen: boolean; onToggle: () => void }) {
+export function SidebarProjectRow({
+  project,
+  isOpen,
+  onToggle,
+}: {
+  project: ProjectMeta;
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
   const name = useProjectDisplayName(project);
   return (
     <button
       onClick={onToggle}
       className="group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium text-slate-700 hover:bg-white hover:shadow-sm"
     >
-      {isOpen ? <ChevronDown className="h-3.5 w-3.5 text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
-      {isOpen ? <FolderOpen className="h-4 w-4 text-indigo-500" /> : <Folder className="h-4 w-4 text-slate-400" />}
+      {isOpen ? (
+        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+      ) : (
+        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+      )}
+      {isOpen ? (
+        <FolderOpen className="h-4 w-4 text-indigo-500" />
+      ) : (
+        <Folder className="h-4 w-4 text-slate-400" />
+      )}
       <span className="truncate">{name}</span>
     </button>
   );
 }
 
-export function SidebarItem({ icon: Icon, label, active, onClick }: { icon: any; label: string; active?: boolean; onClick?: () => void }) {
+export function SidebarItem({
+  icon: Icon,
+  label,
+  active,
+  onClick,
+}: {
+  icon: any;
+  label: string;
+  active?: boolean;
+  onClick?: () => void;
+}) {
   return (
-    <button onClick={onClick} className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm ${active ? "bg-card text-indigo-700 font-medium shadow-sm" : "text-slate-700 hover:bg-white"}`}>
+    <button
+      onClick={onClick}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm ${active ? "bg-card text-indigo-700 font-medium shadow-sm" : "text-slate-700 hover:bg-white"}`}
+    >
       <Icon className={`h-4 w-4 ${active ? "text-indigo-600" : "text-muted-foreground"}`} />
       <span>{label}</span>
     </button>
   );
 }
 
-export function MenuItem({ icon: Icon, label, onClick }: { icon: any; label: string; onClick?: () => void }) {
+export function MenuItem({
+  icon: Icon,
+  label,
+  onClick,
+}: {
+  icon: any;
+  label: string;
+  onClick?: () => void;
+}) {
   return (
-    <button onClick={onClick} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+    <button
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+    >
       <Icon className="h-4 w-4 text-muted-foreground" />
       <span>{label}</span>
     </button>
   );
 }
 
-export function KpiCard({ icon: Icon, label, value, sub }: { icon: any; label: string; value: string; sub?: string }) {
+export function KpiCard({
+  icon: Icon,
+  label,
+  value,
+  sub,
+}: {
+  icon: any;
+  label: string;
+  value: string;
+  sub?: string;
+}) {
   return (
     <Card>
       <div className="flex items-center gap-2 text-muted-foreground text-xs">
@@ -81,7 +221,17 @@ export function KpiCard({ icon: Icon, label, value, sub }: { icon: any; label: s
   );
 }
 
-export function Donut({ size, stroke, segments, centerLabel }: { size: number; stroke: number; segments: { start: number; end: number; color: string }[]; centerLabel?: string }) {
+export function Donut({
+  size,
+  stroke,
+  segments,
+  centerLabel,
+}: {
+  size: number;
+  stroke: number;
+  segments: { start: number; end: number; color: string }[];
+  centerLabel?: string;
+}) {
   const r = (size - stroke) / 2;
   const c = size / 2;
   const circ = 2 * Math.PI * r;
@@ -96,7 +246,9 @@ export function Donut({ size, stroke, segments, centerLabel }: { size: number; s
         {segments.map((s, i) => (
           <circle
             key={i}
-            cx={c} cy={c} r={r}
+            cx={c}
+            cy={c}
+            r={r}
             fill="none"
             stroke={s.color}
             strokeWidth={stroke}
@@ -121,14 +273,29 @@ export function fmtTokens(n: number) {
   return String(n);
 }
 
-export function MissingKeyHint({ provider, onOpenApiKeys }: { provider: ProviderKey; onOpenApiKeys?: () => void }) {
+export function MissingKeyHint({
+  provider,
+  onOpenApiKeys,
+}: {
+  provider: ProviderKey;
+  onOpenApiKeys?: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <div className="mt-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
       <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-      <span className="flex-1 text-[11px] text-amber-800">{t("globalSettings.missingKeyAlert", "Falta API Key de {{provider}}", { provider: PROVIDERS[provider].label })}</span>
+      <span className="flex-1 text-[11px] text-amber-800">
+        {t("globalSettings.missingKeyAlert", "Falta API Key de {{provider}}", {
+          provider: PROVIDERS[provider].label,
+        })}
+      </span>
       {onOpenApiKeys && (
-        <button onClick={onOpenApiKeys} className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700">{t("globalSettings.add", "Agregar")}</button>
+        <button
+          onClick={onOpenApiKeys}
+          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700"
+        >
+          {t("globalSettings.add", "Agregar")}
+        </button>
       )}
     </div>
   );
@@ -147,8 +314,13 @@ export function PromptEditButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-
-export function ProjectTree({ projectId, view, onPick, onSettings, disabled = false }: {
+export function ProjectTree({
+  projectId,
+  view,
+  onPick,
+  onSettings,
+  disabled = false,
+}: {
   projectId: string;
   view: View;
   onPick: (specId: string | null, doc: DocKey) => void;
@@ -159,9 +331,15 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
   const [specs] = useProjectSpecs(projectId);
   const [generated, , { isLoaded: generatedLoaded }] = useGenerated(projectId);
   const [specsRootOpen, setSpecsRootOpen] = useState(true);
-  const [openSpecs, setOpenSpecs] = useLocal<Record<string, boolean>>(`kosmo.project.${projectId}.openSpecs`, Object.fromEntries(specs.map((s) => [s.id, true])));
+  const [openSpecs, setOpenSpecs] = useLocal<Record<string, boolean>>(
+    `kosmo.project.${projectId}.openSpecs`,
+    Object.fromEntries(specs.map((s) => [s.id, true])),
+  );
   const isActive = (specId: string | null, doc: DocKey) =>
-    view.kind === "workspace" && view.projectId === projectId && view.specId === specId && view.doc === doc;
+    view.kind === "workspace" &&
+    view.projectId === projectId &&
+    view.specId === specId &&
+    view.doc === doc;
   const activeSettings = view.kind === "project-settings" && view.projectId === projectId;
 
   useEffect(() => {
@@ -188,7 +366,7 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
         className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "brief") ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-600 hover:bg-white"}`}
       >
         <Compass className="h-3.5 w-3.5" />
-        <span className="truncate">{t('workspace.discovery')}</span>
+        <span className="truncate">{t("workspace.discovery")}</span>
       </button>
 
       {/* Roadmap (project-level) */}
@@ -198,7 +376,7 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
         className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "roadmap") ? "bg-sky-50 text-sky-700 font-medium" : "text-slate-600 hover:bg-white"}`}
       >
         <Map className="h-3.5 w-3.5" />
-        <span className="truncate">{t('workspace.roadmap', 'Roadmap')}</span>
+        <span className="truncate">{t("workspace.roadmap", "Roadmap")}</span>
       </button>
 
       {/* Especificaciones (Root) */}
@@ -212,16 +390,24 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
           disabled={disabled}
           className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] ${isActive(null, "specs") ? "bg-violet-50 text-violet-700 font-medium" : "text-slate-700 hover:bg-white"}`}
         >
-          {specsRootOpen ? <ChevronDown className="h-3 w-3 text-slate-400" /> : <ChevronRight className="h-3 w-3 text-slate-400" />}
+          {specsRootOpen ? (
+            <ChevronDown className="h-3 w-3 text-slate-400" />
+          ) : (
+            <ChevronRight className="h-3 w-3 text-slate-400" />
+          )}
           <Layers className="h-3.5 w-3.5 text-violet-500" />
-          <span className="truncate">{t('workspace.specs')}</span>
-          <span className="ml-auto text-[10px] text-slate-400 group-hover:text-slate-500">{specs.length > 0 ? `${specs.length}` : ""}</span>
+          <span className="truncate">{t("workspace.specs")}</span>
+          <span className="ml-auto text-[10px] text-slate-400 group-hover:text-slate-500">
+            {specs.length > 0 ? `${specs.length}` : ""}
+          </span>
         </button>
 
         {specsRootOpen && (
           <div className="ml-4 border-l border-border pl-2">
             {specs.length === 0 && (
-              <div className="px-2 py-1.5 text-[11px] italic text-slate-400">{t('workspace.generateFromSpecs', 'Genera specs desde Especificaciones')}</div>
+              <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
+                {t("workspace.generateFromSpecs", "Genera specs desde Especificaciones")}
+              </div>
             )}
             {specs.map((s) => {
               const open = !!openSpecs[s.id];
@@ -231,7 +417,11 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
                     onClick={() => setOpenSpecs({ ...openSpecs, [s.id]: !open })}
                     className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-white"
                   >
-                    {open ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" /> : <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />}
+                    {open ? (
+                      <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+                    )}
                     <Box className="h-3 w-3 shrink-0 text-violet-500" />
                     <span className="truncate">{s.name}</span>
                   </button>
@@ -248,7 +438,9 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
                             onClick={() => onPick(s.id, d)}
                             className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] ${active ? "bg-indigo-50 text-indigo-700 font-medium" : isGen ? "text-slate-600 hover:bg-white" : "text-slate-400 hover:bg-white"}`}
                           >
-                            <Icon className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`} />
+                            <Icon
+                              className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}
+                            />
                             <span className="truncate">{t(`workspace.${d}`, D.label)}</span>
                           </button>
                         );
@@ -282,21 +474,54 @@ export function ProjectTree({ projectId, view, onPick, onSettings, disabled = fa
   );
 }
 
-export function IconBtn({ children, title, onClick }: { children: React.ReactNode; title: string; onClick?: () => void }) {
+export function IconBtn({
+  children,
+  title,
+  onClick,
+}: {
+  children: React.ReactNode;
+  title: string;
+  onClick?: () => void;
+}) {
   return (
-    <button title={title} onClick={onClick} className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-800">
+    <button
+      title={title}
+      onClick={onClick}
+      className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-800"
+    >
       {children}
     </button>
   );
 }
-export function ToolBtn({ children, title, onClick, active, disabled }: { children: React.ReactNode; title: string; onClick?: () => void; active?: boolean; disabled?: boolean }) {
+export function ToolBtn({
+  children,
+  title,
+  onClick,
+  active,
+  disabled,
+}: {
+  children: React.ReactNode;
+  title: string;
+  onClick?: () => void;
+  active?: boolean;
+  disabled?: boolean;
+}) {
   return (
-    <button type="button" title={title} onMouseDown={(e) => e.preventDefault()} onClick={onClick} disabled={disabled} className={`grid h-7 w-7 place-items-center rounded-md transition-colors ${active ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm'} ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}>
+    <button
+      type="button"
+      title={title}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      disabled={disabled}
+      className={`grid h-7 w-7 place-items-center rounded-md transition-colors ${active ? "bg-indigo-100 text-indigo-700" : "text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm"} ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
+    >
       {children}
     </button>
   );
 }
-export function ToolDiv() { return <span className="mx-1 h-5 w-px bg-slate-200" />; }
+export function ToolDiv() {
+  return <span className="mx-1 h-5 w-px bg-slate-200" />;
+}
 
 export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -307,8 +532,15 @@ export function Section({ title, children }: { title: string; children: React.Re
   );
 }
 
-
-export function Tree({ depth, icon, children }: { depth: number; icon: "folder" | "file"; children: React.ReactNode }) {
+export function Tree({
+  depth,
+  icon,
+  children,
+}: {
+  depth: number;
+  icon: "folder" | "file";
+  children: React.ReactNode;
+}) {
   return (
     <div className="flex items-center gap-2" style={{ paddingLeft: depth * 16 }}>
       <span className="text-muted-foreground">{icon === "folder" ? "▸" : "·"}</span>
@@ -317,7 +549,15 @@ export function Tree({ depth, icon, children }: { depth: number; icon: "folder" 
   );
 }
 
-export function DiagramBox({ title, sub, tone }: { title: string; sub: string; tone: "indigo" | "violet" | "slate" | "emerald" }) {
+export function DiagramBox({
+  title,
+  sub,
+  tone,
+}: {
+  title: string;
+  sub: string;
+  tone: "indigo" | "violet" | "slate" | "emerald";
+}) {
   const tones: Record<string, string> = {
     indigo: "from-indigo-500/10 to-indigo-500/5 border-indigo-200 text-indigo-900",
     violet: "from-violet-500/10 to-violet-500/5 border-violet-200 text-violet-900",
@@ -325,7 +565,9 @@ export function DiagramBox({ title, sub, tone }: { title: string; sub: string; t
     emerald: "from-emerald-500/10 to-emerald-500/5 border-emerald-200 text-emerald-900",
   };
   return (
-    <button className={`rounded-lg border bg-gradient-to-br ${tones[tone]} p-4 text-left hover:shadow-md transition`}>
+    <button
+      className={`rounded-lg border bg-gradient-to-br ${tones[tone]} p-4 text-left hover:shadow-md transition`}
+    >
       <div className="text-sm font-semibold">{title}</div>
       <div className="text-xs opacity-70">{sub}</div>
     </button>
@@ -342,14 +584,33 @@ export function Arrow() {
 }
 
 export function Dot({ delay = "0ms" }: { delay?: string }) {
-  return <span className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce" style={{ animationDelay: delay }} />;
+  return (
+    <span
+      className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce"
+      style={{ animationDelay: delay }}
+    />
+  );
 }
 
 /* ============== PRIMITIVES ============== */
-export function InnerSidebar({ title, tabs, active, onSelect, tabLabels }: { title: string; tabs: string[]; active: string; onSelect: (t: string) => void; tabLabels?: Record<string, string> }) {
+export function InnerSidebar({
+  title,
+  tabs,
+  active,
+  onSelect,
+  tabLabels,
+}: {
+  title: string;
+  tabs: string[];
+  active: string;
+  onSelect: (t: string) => void;
+  tabLabels?: Record<string, string>;
+}) {
   return (
     <div className="w-60 shrink-0 border-r border-border bg-slate-50 px-3 py-6">
-      <div className="px-2 mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">{title}</div>
+      <div className="px-2 mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+        {title}
+      </div>
       <nav className="space-y-0.5">
         {tabs.map((t) => (
           <button
@@ -368,19 +629,45 @@ export function InnerSidebar({ title, tabs, active, onSelect, tabLabels }: { tit
 
 export function iconFor(t: string) {
   const map: Record<string, any> = {
-    General: Wrench, Standards: Box, Integrations: Github, "Global Monitoring": BarChart3,
-    Monitoring: BarChart3, "API Keys": Cpu,
-    "Danger Zone": AlertTriangle, Repository: GitBranch, "Coding Agents": Bot,
+    General: Wrench,
+    Standards: Box,
+    Integrations: Github,
+    "Global Monitoring": BarChart3,
+    Monitoring: BarChart3,
+    "API Keys": Cpu,
+    "Danger Zone": AlertTriangle,
+    Repository: GitBranch,
+    "Coding Agents": Bot,
   };
   const I = map[t] || Settings;
   return <I className="h-4 w-4 text-muted-foreground" />;
 }
 
-export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <div className={`rounded-xl border border-border bg-card p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${className}`}>{children}</div>;
+export function Card({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-xl border border-border bg-card p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${className}`}
+    >
+      {children}
+    </div>
+  );
 }
 
-export function CardHeader({ title, hint, icon: Icon }: { title: string; hint?: string; icon?: any }) {
+export function CardHeader({
+  title,
+  hint,
+  icon: Icon,
+}: {
+  title: string;
+  hint?: string;
+  icon?: any;
+}) {
   return (
     <div className="flex items-center justify-between">
       <div className="flex items-center gap-2">
@@ -392,7 +679,13 @@ export function CardHeader({ title, hint, icon: Icon }: { title: string; hint?: 
   );
 }
 
-export function Badge({ children, tone = "slate" }: { children: React.ReactNode; tone?: "slate" | "green" | "red" | "amber" | "indigo" }) {
+export function Badge({
+  children,
+  tone = "slate",
+}: {
+  children: React.ReactNode;
+  tone?: "slate" | "green" | "red" | "amber" | "indigo";
+}) {
   const tones: Record<string, string> = {
     slate: "bg-slate-100 text-slate-600 border-border",
     green: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -400,7 +693,13 @@ export function Badge({ children, tone = "slate" }: { children: React.ReactNode;
     amber: "bg-amber-50 text-amber-700 border-amber-200",
     indigo: "bg-indigo-50 text-indigo-700 border-indigo-200",
   };
-  return <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}>{children}</span>;
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}
+    >
+      {children}
+    </span>
+  );
 }
 
 export function Stat({ label, value, trend }: { label: string; value: string; trend: string }) {
@@ -415,8 +714,8 @@ export function Stat({ label, value, trend }: { label: string; value: string; tr
   );
 }
 
-
-export const inputCls = "w-full rounded-md border border-border bg-card px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500";
+export const inputCls =
+  "w-full rounded-md border border-border bg-card px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500";
 export function PField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
@@ -430,7 +729,9 @@ export function PlaceholderCard({ title }: { title: string }) {
   return (
     <Card>
       <div className="text-sm text-slate-600">{title}</div>
-      <div className="mt-4 h-32 rounded-lg border border-dashed border-border grid place-items-center text-xs text-slate-400">Coming soon</div>
+      <div className="mt-4 h-32 rounded-lg border border-dashed border-border grid place-items-center text-xs text-slate-400">
+        Coming soon
+      </div>
     </Card>
   );
 }
@@ -443,8 +744,23 @@ export function TerminalLog({ lines }: { lines: string[] }) {
   }, [lines.join("|")]);
   return (
     <div className="mt-4 rounded-lg bg-slate-900 text-slate-100 p-4 font-mono text-[12px] leading-6">
-      <div className="flex items-center gap-1.5 mb-2 text-slate-400 text-[11px]"><Terminal className="h-3 w-3" /> oauth.log</div>
-      {shown.map((l, i) => <div key={i} className={l.startsWith("✓") ? "text-emerald-400" : l.startsWith("→") ? "text-indigo-300" : "text-slate-300"}>{l}</div>)}
+      <div className="flex items-center gap-1.5 mb-2 text-slate-400 text-[11px]">
+        <Terminal className="h-3 w-3" /> oauth.log
+      </div>
+      {shown.map((l, i) => (
+        <div
+          key={i}
+          className={
+            l.startsWith("✓")
+              ? "text-emerald-400"
+              : l.startsWith("→")
+                ? "text-indigo-300"
+                : "text-slate-300"
+          }
+        >
+          {l}
+        </div>
+      ))}
       <span className="inline-block h-3 w-2 bg-slate-100 animate-pulse align-middle" />
     </div>
   );
@@ -466,5 +782,3 @@ export function StatusBadge({ status }: { status: ProjectStatus }) {
   if (status === "paused") return <Badge tone="amber">En pausa</Badge>;
   return <Badge tone="slate">Archivado</Badge>;
 }
-
-

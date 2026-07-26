@@ -10,8 +10,7 @@
 import { apiClient } from "./client";
 
 const BACKEND_URL =
-  (import.meta.env.VITE_BACKEND_URL as string | undefined) ??
-  "http://localhost:8000";
+  (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "http://localhost:8000";
 
 // ─── Types (mirror backend Pydantic schemas) ──────────────────────────────
 
@@ -69,10 +68,7 @@ export async function fetchMe(token: string): Promise<ProfileResponse> {
 }
 
 /** PATCH /auth/me – update display_name */
-export async function updateMe(
-  token: string,
-  display_name: string
-): Promise<ProfileResponse> {
+export async function updateMe(token: string, display_name: string): Promise<ProfileResponse> {
   return apiClient.patch<ProfileResponse>("/auth/me", { display_name }, token);
 }
 
@@ -87,54 +83,37 @@ export async function listProjects(token: string): Promise<ProjectResponse[]> {
 /** POST /projects – create a new project */
 export async function createProject(
   token: string,
-  body: ProjectCreateBody
+  body: ProjectCreateBody,
 ): Promise<ProjectResponse> {
   return apiClient.post<ProjectResponse>("/projects", body, token);
 }
 
 /** GET /projects/:id – get a single project */
-export async function getProject(
-  token: string,
-  projectId: string
-): Promise<ProjectResponse> {
+export async function getProject(token: string, projectId: string): Promise<ProjectResponse> {
   return apiClient.get<ProjectResponse>(`/projects/${projectId}`, token);
 }
 
 /** GET /projects/:id/specs – get specs for a project */
-export async function fetchSpecs(
-  token: string,
-  projectId: string
-): Promise<any[]> {
+export async function fetchSpecs(token: string, projectId: string): Promise<any[]> {
   return apiClient.get<any[]>(`/projects/${projectId}/specs`, token);
 }
 
 /** GET /projects/:id/documents – get all documents for a project */
-export async function fetchDocuments(
-  token: string,
-  projectId: string
-): Promise<any[]> {
+export async function fetchDocuments(token: string, projectId: string): Promise<any[]> {
   return apiClient.get<any[]>(`/projects/${projectId}/documents`, token);
 }
-
 
 /** PATCH /projects/:id – update a project */
 export async function updateProject(
   token: string,
   projectId: string,
-  body: ProjectUpdateBody
+  body: ProjectUpdateBody,
 ): Promise<ProjectResponse> {
-  return apiClient.patch<ProjectResponse>(
-    `/projects/${projectId}`,
-    body,
-    token
-  );
+  return apiClient.patch<ProjectResponse>(`/projects/${projectId}`, body, token);
 }
 
 /** DELETE /projects/:id – soft-delete a project */
-export async function deleteProject(
-  token: string,
-  projectId: string
-): Promise<void> {
+export async function deleteProject(token: string, projectId: string): Promise<void> {
   await apiClient.delete(`/projects/${projectId}`, token);
 }
 
@@ -161,7 +140,7 @@ export async function getAgentConfigs(token: string): Promise<AgentConfigRespons
 export async function saveAgentConfig(
   token: string,
   slotKey: string,
-  body: { provider: string; model: string; system_prompt: string }
+  body: { provider: string; model: string; system_prompt: string },
 ): Promise<{ slot_key: string; status: string }> {
   return apiClient.put(`/agents/configs/${slotKey}`, body, token);
 }
@@ -195,13 +174,18 @@ export function streamDiscovery(
       if (!response.ok) {
         const text = await response.text();
         let detail = text;
-        try { detail = JSON.parse(text).detail; } catch {}
+        try {
+          detail = JSON.parse(text).detail;
+        } catch {}
         onError(detail);
         return;
       }
 
       const reader = response.body?.getReader();
-      if (!reader) { onError("No response body"); return; }
+      if (!reader) {
+        onError("No response body");
+        return;
+      }
 
       const decoder = new TextDecoder();
       let buffer = "";
@@ -221,7 +205,9 @@ export function streamDiscovery(
           } else if (line.startsWith("data: ")) {
             const data = line.slice(6);
             if (eventType === "rubric_evaluation") {
-              try { onEvaluation(JSON.parse(data)); } catch {}
+              try {
+                onEvaluation(JSON.parse(data));
+              } catch {}
             } else if (eventType === "status" || eventType === "thinking") {
               try {
                 const parsed = JSON.parse(data);
@@ -239,7 +225,9 @@ export function streamDiscovery(
               try {
                 const parsed = JSON.parse(data);
                 onError(parsed.error || "Unknown error");
-              } catch { onError("Unknown error"); }
+              } catch {
+                onError("Unknown error");
+              }
               return;
             }
           }

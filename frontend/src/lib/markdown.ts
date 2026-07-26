@@ -16,14 +16,23 @@ export function mdInline(s: string) {
 export function mdToHtml(md: string): string {
   const lines = md.split("\n");
   let html = "";
-  let inUl = false, inOl = false, inCode = false, inTable = false;
+  let inUl = false,
+    inOl = false,
+    inCode = false,
+    inTable = false;
   let codeLang = "";
   const codeBuf: string[] = [];
   let tableRows: string[][] = [];
 
   const closeLists = () => {
-    if (inUl) { html += "</ul>"; inUl = false; }
-    if (inOl) { html += "</ol>"; inOl = false; }
+    if (inUl) {
+      html += "</ul>";
+      inUl = false;
+    }
+    if (inOl) {
+      html += "</ol>";
+      inOl = false;
+    }
   };
 
   const flushTable = () => {
@@ -33,7 +42,7 @@ export function mdToHtml(md: string): string {
       return;
     }
     const validRows = tableRows.filter(
-      (row) => !row.every((cell) => /^[:\-\s]+$/.test(cell.trim()))
+      (row) => !row.every((cell) => /^[:\-\s]+$/.test(cell.trim())),
     );
     if (validRows.length === 0) {
       inTable = false;
@@ -54,7 +63,8 @@ export function mdToHtml(md: string): string {
       }
     }
 
-    html += '<table class="w-full table-auto border-collapse border border-slate-200 my-4 text-sm shadow-xs rounded-lg overflow-hidden">';
+    html +=
+      '<table class="w-full table-auto border-collapse border border-slate-200 my-4 text-sm shadow-xs rounded-lg overflow-hidden">';
     const header = validRows[0];
     html += '<thead><tr class="bg-slate-100/90 border-b border-slate-300">';
     for (let c = 0; c < header.length; c++) {
@@ -62,17 +72,17 @@ export function mdToHtml(md: string): string {
       const shortCls = colIsShort[c] ? " whitespace-nowrap w-px" : "";
       html += `<th class="px-4 py-2.5 text-left font-semibold text-slate-800 border border-slate-200 bg-slate-100 align-top${shortCls}">${mdInline(h.trim())}</th>`;
     }
-    html += '</tr></thead><tbody>';
+    html += "</tr></thead><tbody>";
     for (let i = 1; i < validRows.length; i++) {
-      html += `<tr class="${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'} border-b border-slate-200 hover:bg-indigo-50/30">`;
+      html += `<tr class="${i % 2 === 0 ? "bg-white" : "bg-slate-50/50"} border-b border-slate-200 hover:bg-indigo-50/30">`;
       for (let c = 0; c < validRows[i].length; c++) {
         const cell = validRows[i][c];
         const shortCls = colIsShort[c] ? " whitespace-nowrap w-px" : "";
         html += `<td class="px-4 py-2.5 text-slate-700 border border-slate-200 align-top${shortCls}">${mdInline(cell.trim())}</td>`;
       }
-      html += '</tr>';
+      html += "</tr>";
     }
-    html += '</tbody></table>';
+    html += "</tbody></table>";
     inTable = false;
     tableRows = [];
   };
@@ -128,7 +138,10 @@ export function mdToHtml(md: string): string {
       continue;
     }
     if ((m = line.match(/^[-*]\s+(.*)$/))) {
-      if (inOl) { html += "</ol>"; inOl = false; }
+      if (inOl) {
+        html += "</ol>";
+        inOl = false;
+      }
       flushTable();
 
       let isTask = false;
@@ -137,7 +150,7 @@ export function mdToHtml(md: string): string {
       const taskMatch = text.match(/^\[([ xX])\]\s+(.*)$/);
       if (taskMatch) {
         isTask = true;
-        isChecked = taskMatch[1].toLowerCase() === 'x';
+        isChecked = taskMatch[1].toLowerCase() === "x";
         text = taskMatch[2];
       }
 
@@ -147,16 +160,22 @@ export function mdToHtml(md: string): string {
       }
 
       if (isTask) {
-        html += `<li data-type="taskItem" data-checked="${isChecked}"><label><input type="checkbox" ${isChecked ? 'checked="checked"' : ''}><span></span></label><div><p>${mdInline(text)}</p></div></li>`;
+        html += `<li data-type="taskItem" data-checked="${isChecked}"><label><input type="checkbox" ${isChecked ? 'checked="checked"' : ""}><span></span></label><div><p>${mdInline(text)}</p></div></li>`;
       } else {
         html += `<li>${mdInline(text)}</li>`;
       }
       continue;
     }
     if ((m = line.match(/^\d+\.\s+(.*)$/))) {
-      if (inUl) { html += "</ul>"; inUl = false; }
+      if (inUl) {
+        html += "</ul>";
+        inUl = false;
+      }
       flushTable();
-      if (!inOl) { html += "<ol>"; inOl = true; }
+      if (!inOl) {
+        html += "<ol>";
+        inOl = true;
+      }
       html += `<li>${mdInline(m[1])}</li>`;
       continue;
     }
@@ -184,7 +203,10 @@ export function htmlToMd(root: HTMLElement): string {
   const inline = (el: Node): string => {
     let s = "";
     el.childNodes.forEach((n) => {
-      if (n.nodeType === 3) { s += (n as Text).data; return; }
+      if (n.nodeType === 3) {
+        s += (n as Text).data;
+        return;
+      }
       if (n.nodeType !== 1) return;
       const e = n as HTMLElement;
       const t = e.tagName.toLowerCase();
@@ -192,7 +214,8 @@ export function htmlToMd(root: HTMLElement): string {
       else if (t === "em" || t === "i") s += `*${inline(e)}*`;
       else if (t === "code") s += `\`${e.textContent ?? ""}\``;
       else if (t === "br") s += "\n";
-      else if (t === "a") s += `[${inline(e)}](${(e as HTMLAnchorElement).getAttribute("href") ?? ""})`;
+      else if (t === "a")
+        s += `[${inline(e)}](${(e as HTMLAnchorElement).getAttribute("href") ?? ""})`;
       else s += inline(e);
     });
     return s;
@@ -202,41 +225,61 @@ export function htmlToMd(root: HTMLElement): string {
     nodes.forEach((n) => {
       if (n.nodeType === 3) {
         const t = (n as Text).data;
-        if (t.trim()) { out.push(t.trim()); out.push(""); }
+        if (t.trim()) {
+          out.push(t.trim());
+          out.push("");
+        }
         return;
       }
       if (n.nodeType !== 1) return;
       const el = n as HTMLElement;
       const tag = el.tagName.toLowerCase();
       if (/^h[1-6]$/.test(tag)) {
-        out.push("#".repeat(+tag[1]) + " " + inline(el)); out.push("");
+        out.push("#".repeat(+tag[1]) + " " + inline(el));
+        out.push("");
       } else if (tag === "p") {
-        out.push(inline(el)); out.push("");
+        out.push(inline(el));
+        out.push("");
       } else if (tag === "ul") {
-        Array.from(el.children).filter((c) => c.tagName === "LI").forEach((li) => {
-          const isTask = li.hasAttribute("data-type") && li.getAttribute("data-type") === "taskItem";
-          const isChecked = li.getAttribute("data-checked") === "true";
-          const prefix = isTask ? (isChecked ? "- [x] " : "- [ ] ") : "- ";
-          out.push(prefix + inline(li as HTMLElement));
-        });
+        Array.from(el.children)
+          .filter((c) => c.tagName === "LI")
+          .forEach((li) => {
+            const isTask =
+              li.hasAttribute("data-type") && li.getAttribute("data-type") === "taskItem";
+            const isChecked = li.getAttribute("data-checked") === "true";
+            const prefix = isTask ? (isChecked ? "- [x] " : "- [ ] ") : "- ";
+            out.push(prefix + inline(li as HTMLElement));
+          });
         out.push("");
       } else if (tag === "ol") {
         let i = 1;
-        Array.from(el.children).filter((c) => c.tagName === "LI").forEach((li) => out.push(`${i++}. ` + inline(li as HTMLElement)));
+        Array.from(el.children)
+          .filter((c) => c.tagName === "LI")
+          .forEach((li) => out.push(`${i++}. ` + inline(li as HTMLElement)));
         out.push("");
       } else if (tag === "blockquote") {
-        out.push("> " + inline(el)); out.push("");
+        out.push("> " + inline(el));
+        out.push("");
       } else if (tag === "pre") {
-        out.push("```"); out.push(el.textContent ?? ""); out.push("```"); out.push("");
+        out.push("```");
+        out.push(el.textContent ?? "");
+        out.push("```");
+        out.push("");
       } else if (tag === "div" || tag === "section" || tag === "article") {
         walk(el.childNodes);
       } else if (tag === "br") {
         // ignore
       } else {
-        out.push(inline(el)); out.push("");
+        out.push(inline(el));
+        out.push("");
       }
     });
   };
   walk(root.childNodes);
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  return (
+    out
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim() + "\n"
+  );
 }

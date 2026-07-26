@@ -1,5 +1,14 @@
 import { useState, useEffect, useRef } from "react";
-import { Cpu, Trash2, RefreshCw, CheckCircle2, XCircle, ExternalLink, Copy, CopyCheck } from "lucide-react";
+import {
+  Cpu,
+  Trash2,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  ExternalLink,
+  Copy,
+  CopyCheck,
+} from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
 import { PROVIDERS } from "@/lib/constants";
 import { Badge } from "@/components/kosmo/common";
@@ -52,7 +61,10 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       setMode("view");
       setTestResult(null);
     } catch (err: any) {
-      setTestResult({ ok: false, error: err?.message ?? t("globalSettings.errorSave", "Error al guardar") });
+      setTestResult({
+        ok: false,
+        error: err?.message ?? t("globalSettings.errorSave", "Error al guardar"),
+      });
     } finally {
       setSaving(false);
     }
@@ -70,7 +82,10 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       const result = await onTest(key);
       setTestResult(result);
     } catch (err: any) {
-      setTestResult({ ok: false, error: err?.message ?? t("globalSettings.errorTest", "Error al probar conexión") });
+      setTestResult({
+        ok: false,
+        error: err?.message ?? t("globalSettings.errorTest", "Error al probar conexión"),
+      });
     } finally {
       setTesting(false);
     }
@@ -84,7 +99,10 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       setMode("view");
       setTestResult(null);
     } catch (err: any) {
-      setTestResult({ ok: false, error: err?.message ?? t("globalSettings.errorDelete", "Error al eliminar") });
+      setTestResult({
+        ok: false,
+        error: err?.message ?? t("globalSettings.errorDelete", "Error al eliminar"),
+      });
     } finally {
       setDeleting(false);
     }
@@ -162,7 +180,11 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
               className="grid h-9 w-9 place-items-center rounded-md border border-border hover:bg-slate-50 text-slate-500"
               title={t("globalSettings.copyClipboard", "Copiar al portapapeles")}
             >
-              {copied ? <CopyCheck className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+              {copied ? (
+                <CopyCheck className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
             </button>
           )}
         </div>
@@ -186,7 +208,11 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
               className="grid h-9 w-9 place-items-center rounded-md border border-border hover:bg-slate-50 text-slate-500"
               title={t("globalSettings.copyClipboard", "Copiar al portapapeles")}
             >
-              {copied ? <CopyCheck className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+              {copied ? (
+                <CopyCheck className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
             </button>
           )}
         </div>
@@ -194,18 +220,32 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
 
       {/* Format hint */}
       <p className="text-[11px] text-slate-400 mb-2">
-        {t("globalSettings.expectedFormat", "Formato esperado:")} <code className="text-slate-500">{info.keyPrefix}...</code>
+        {t("globalSettings.expectedFormat", "Formato esperado:")}{" "}
+        <code className="text-slate-500">{info.keyPrefix}...</code>
       </p>
 
       {/* Test result */}
       {testResult && (
-        <div className={`mb-3 rounded-md p-3 text-sm flex items-start gap-2 ${testResult.ok ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : "border border-red-200 bg-red-50 text-red-700"}`}>
-          {testResult.ok ? <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" /> : <XCircle className="h-4 w-4 shrink-0 mt-0.5" />}
+        <div
+          className={`mb-3 rounded-md p-3 text-sm flex items-start gap-2 ${testResult.ok ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : "border border-red-200 bg-red-50 text-red-700"}`}
+        >
+          {testResult.ok ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+          ) : (
+            <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          )}
           <div className="min-w-0">
-            <p className="font-medium">{testResult.ok ? t("globalSettings.connSuccess", "Conexión exitosa") : t("globalSettings.connError", "Error de conexión")}</p>
+            <p className="font-medium">
+              {testResult.ok
+                ? t("globalSettings.connSuccess", "Conexión exitosa")
+                : t("globalSettings.connError", "Error de conexión")}
+            </p>
             {testResult.error && <p className="text-xs mt-0.5 break-words">{testResult.error}</p>}
           </div>
-          <button onClick={() => setTestResult(null)} className="shrink-0 opacity-60 hover:opacity-100">
+          <button
+            onClick={() => setTestResult(null)}
+            className="shrink-0 opacity-60 hover:opacity-100"
+          >
             <XCircle className="h-4 w-4" />
           </button>
         </div>
@@ -244,7 +284,11 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
         {mode === "view" && hasSavedKey ? (
           <>
             <button
-              onClick={() => { setMode("edit"); setTestResult(null); hideRevealed(); }}
+              onClick={() => {
+                setMode("edit");
+                setTestResult(null);
+                hideRevealed();
+              }}
               className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
             >
               {t("globalSettings.replace", "Reemplazar")}
@@ -254,7 +298,11 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
               disabled={revealing}
               className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40"
             >
-              {revealing ? "..." : revealedKey ? t("globalSettings.hide", "Ocultar") : t("globalSettings.reveal", "Revelar")}
+              {revealing
+                ? "..."
+                : revealedKey
+                  ? t("globalSettings.hide", "Ocultar")
+                  : t("globalSettings.reveal", "Revelar")}
             </button>
             <button
               onClick={() => setShowDeleteConfirm(true)}
@@ -275,7 +323,11 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
             </button>
             {mode === "edit" && (
               <button
-                onClick={() => { setMode("view"); setDraft(savedKey); setTestResult(null); }}
+                onClick={() => {
+                  setMode("view");
+                  setDraft(savedKey);
+                  setTestResult(null);
+                }}
                 className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
               >
                 {t("common.cancel", "Cancelar")}
@@ -290,10 +342,15 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
         <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 flex items-start gap-2">
           <div className="flex-1">
             <p className="text-xs font-medium text-red-700">
-              {t("globalSettings.deleteKeyPrompt", "¿Eliminar API Key de {{label}}?", { label: info.label })}
+              {t("globalSettings.deleteKeyPrompt", "¿Eliminar API Key de {{label}}?", {
+                label: info.label,
+              })}
             </p>
             <p className="text-[11px] text-red-600 mt-0.5">
-              {t("globalSettings.deleteKeyWarning", "Los agentes configurados con este proveedor dejarán de funcionar hasta que agregues una nueva key.")}
+              {t(
+                "globalSettings.deleteKeyWarning",
+                "Los agentes configurados con este proveedor dejarán de funcionar hasta que agregues una nueva key.",
+              )}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">

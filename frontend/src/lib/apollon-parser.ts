@@ -1,4 +1,4 @@
-import dagre from 'dagre';
+import dagre from "dagre";
 
 export interface SemanticClass {
   name: string;
@@ -26,11 +26,11 @@ export function parseApollonDesign(jsonStr: string) {
     // Attempt to extract JSON if it's wrapped in markdown code blocks
     const match = jsonStr.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
     let extracted = match ? match[1] : null;
-    
+
     // If no code blocks, attempt to find the outermost curly braces
     if (!extracted) {
-      const startIdx = jsonStr.indexOf('{');
-      const endIdx = jsonStr.lastIndexOf('}');
+      const startIdx = jsonStr.indexOf("{");
+      const endIdx = jsonStr.lastIndexOf("}");
       if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
         extracted = jsonStr.substring(startIdx, endIdx + 1);
       }
@@ -59,21 +59,21 @@ export function parseApollonDesign(jsonStr: string) {
   const edges: any[] = [];
 
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'TB', ranksep: 80, nodesep: 100 });
+  g.setGraph({ rankdir: "TB", ranksep: 80, nodesep: 100 });
   g.setDefaultEdgeLabel(() => ({}));
 
   for (const c of semantic.classes || []) {
     const classId = crypto.randomUUID();
     classIdMap.set(c.name, classId);
 
-    const methods = (c.methods || []).map(m => ({ id: crypto.randomUUID(), name: m }));
-    const attributes = (c.attributes || []).map(a => ({ id: crypto.randomUUID(), name: a }));
+    const methods = (c.methods || []).map((m) => ({ id: crypto.randomUUID(), name: m }));
+    const attributes = (c.attributes || []).map((a) => ({ id: crypto.randomUUID(), name: a }));
 
     const maxTextLen = Math.max(
       c.name.length,
-      ...methods.map(m => m.name.length),
-      ...attributes.map(a => a.name.length),
-      15 // Minimum width buffer
+      ...methods.map((m) => m.name.length),
+      ...attributes.map((a) => a.name.length),
+      15, // Minimum width buffer
     );
     const width = Math.max(160, maxTextLen * 8);
     const height = 40 + (methods.length + attributes.length) * 30;
@@ -90,20 +90,20 @@ export function parseApollonDesign(jsonStr: string) {
         name: c.name,
         stereotype: c.stereotype || undefined,
         attributes,
-        methods
+        methods,
       },
-      measured: { width, height }
+      measured: { width, height },
     });
   }
 
   for (const r of semantic.relationships || []) {
     const sourceId = classIdMap.get(r.source);
     const targetId = classIdMap.get(r.target);
-    
+
     if (sourceId && targetId) {
       const edgeId = crypto.randomUUID();
       g.setEdge(sourceId, targetId, { id: edgeId });
-      
+
       edges.push({
         id: edgeId,
         source: sourceId,
@@ -111,7 +111,7 @@ export function parseApollonDesign(jsonStr: string) {
         type: r.type || "ClassUnidirectional",
         sourceHandle: "bottom",
         targetHandle: "top",
-        data: { points: [] }
+        data: { points: [] },
       });
     }
   }
@@ -123,7 +123,7 @@ export function parseApollonDesign(jsonStr: string) {
     if (dagreNode) {
       node.position = {
         x: dagreNode.x - dagreNode.width / 2,
-        y: dagreNode.y - dagreNode.height / 2
+        y: dagreNode.y - dagreNode.height / 2,
       };
     }
   }
@@ -135,6 +135,6 @@ export function parseApollonDesign(jsonStr: string) {
     title: "AI Generated Class Diagram",
     nodes,
     edges,
-    assessments: {}
+    assessments: {},
   };
 }

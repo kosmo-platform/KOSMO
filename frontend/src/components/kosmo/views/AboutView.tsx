@@ -1,6 +1,17 @@
 import {
-  Sparkles, Github, Heart, GraduationCap, Scale, FileText, Layers, Bot,
-  ShieldCheck, Mail, ExternalLink, Code2, Wand2,
+  Sparkles,
+  Github,
+  Heart,
+  GraduationCap,
+  Scale,
+  FileText,
+  Layers,
+  Bot,
+  ShieldCheck,
+  Mail,
+  ExternalLink,
+  Code2,
+  Wand2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -14,8 +25,7 @@ export function AboutView() {
           <div
             className="pointer-events-none absolute inset-0 opacity-[0.15]"
             style={{
-              backgroundImage:
-                "radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1px)",
+              backgroundImage: "radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1px)",
               backgroundSize: "20px 20px",
             }}
           />
@@ -25,10 +35,15 @@ export function AboutView() {
               <Sparkles className="h-6 w-6" />
             </div>
             <div className="flex-1">
-              <div className="text-[11px] uppercase tracking-[0.18em] text-white/70">{t("about.label", "Acerca de")}</div>
+              <div className="text-[11px] uppercase tracking-[0.18em] text-white/70">
+                {t("about.label", "Acerca de")}
+              </div>
               <h1 className="mt-1 text-4xl font-semibold tracking-tight">KOSMO</h1>
               <p className="mt-3 text-base text-white/85 max-w-2xl">
-                {t("about.desc", "Plataforma de Spec-Driven Development y Vibe Modeling que orquesta agentes IA para llevar tus ideas desde el descubrimiento hasta el código.")}
+                {t(
+                  "about.desc",
+                  "Plataforma de Spec-Driven Development y Vibe Modeling que orquesta agentes IA para llevar tus ideas desde el descubrimiento hasta el código.",
+                )}
               </p>
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-white/15 backdrop-blur border border-white/20 px-2.5 py-1 text-[11px] font-medium">
@@ -54,13 +69,22 @@ export function AboutView() {
           <section className="rounded-xl border border-border bg-card p-6 shadow-sm">
             <div className="flex items-center gap-2 text-indigo-700">
               <GraduationCap className="h-4 w-4" />
-              <h2 className="text-sm font-semibold tracking-wide uppercase">{t("about.university", "Universidad")}</h2>
+              <h2 className="text-sm font-semibold tracking-wide uppercase">
+                {t("about.university", "Universidad")}
+              </h2>
             </div>
             <div className="mt-3">
-              <div className="text-lg font-semibold tracking-tight">{t("about.universityName", "Escuela Politécnica Nacional")}</div>
-              <div className="text-sm text-muted-foreground">{t("about.universityShort", "EPN · Quito, Ecuador")}</div>
+              <div className="text-lg font-semibold tracking-tight">
+                {t("about.universityName", "Escuela Politécnica Nacional")}
+              </div>
+              <div className="text-sm text-muted-foreground">
+                {t("about.universityShort", "EPN · Quito, Ecuador")}
+              </div>
               <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                {t("about.universityDesc", "Proyecto desarrollado en el marco de la Facultad de Ingeniería en Sistemas como exploración aplicada de metodologías SDD, Vibe Modeling y agentes de IA generativa.")}
+                {t(
+                  "about.universityDesc",
+                  "Proyecto desarrollado en el marco de la Facultad de Ingeniería en Sistemas como exploración aplicada de metodologías SDD, Vibe Modeling y agentes de IA generativa.",
+                )}
               </p>
               <a
                 href="https://www.epn.edu.ec"
@@ -77,13 +101,18 @@ export function AboutView() {
           <section className="rounded-xl border border-border bg-card p-6 shadow-sm">
             <div className="flex items-center gap-2 text-indigo-700">
               <Scale className="h-4 w-4" />
-              <h2 className="text-sm font-semibold tracking-wide uppercase">{t("about.licenseTitle", "Licencia MIT")}</h2>
+              <h2 className="text-sm font-semibold tracking-wide uppercase">
+                {t("about.licenseTitle", "Licencia MIT")}
+              </h2>
             </div>
             <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-              {t("about.licenseDesc", "KOSMO se distribuye bajo licencia MIT. Eres libre de usar, copiar, modificar, fusionar, publicar, distribuir y sublicenciar el código, siempre que se conserve el aviso de copyright.")}
+              {t(
+                "about.licenseDesc",
+                "KOSMO se distribuye bajo licencia MIT. Eres libre de usar, copiar, modificar, fusionar, publicar, distribuir y sublicenciar el código, siempre que se conserve el aviso de copyright.",
+              )}
             </p>
             <pre className="mt-3 rounded-md border border-border bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600 font-mono whitespace-pre-wrap">
-{`MIT License
+              {`MIT License
 
 Copyright (c) ${new Date().getFullYear()} KOSMO — EPN
 
@@ -99,7 +128,9 @@ restriction…`}
         <section className="mt-4 rounded-xl border border-border bg-card p-6 shadow-sm">
           <div className="flex items-center gap-2 text-indigo-700">
             <Code2 className="h-4 w-4" />
-            <h2 className="text-sm font-semibold tracking-wide uppercase">{t("about.techStack", "Stack tecnológico")}</h2>
+            <h2 className="text-sm font-semibold tracking-wide uppercase">
+              {t("about.techStack", "Stack tecnológico")}
+            </h2>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {[
@@ -113,7 +144,9 @@ restriction…`}
               { k: t("about.deploy", "Deploy"), v: "Edge · Cloudflare Workers" },
             ].map((s) => (
               <div key={s.k} className="rounded-lg border border-border bg-slate-50/60 px-3 py-2.5">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">{s.k}</div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                  {s.k}
+                </div>
                 <div className="mt-0.5 text-sm text-slate-700">{s.v}</div>
               </div>
             ))}
@@ -123,11 +156,31 @@ restriction…`}
         {/* Features mini-grid */}
         <section className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {[
-            { icon: FileText, k: t("about.featLiveSpecs", "Specs vivas"), d: t("about.featLiveSpecsDesc", "Brief → Requirements → Tasks.") },
-            { icon: Layers, k: t("about.featUml", "Diseño UML"), d: t("about.featUmlDesc", "Editor de diagramas integrado.") },
-            { icon: Bot, k: t("about.featAgents", "Agentes por etapa"), d: t("about.featAgentsDesc", "Creador y revisor configurables.") },
-            { icon: Wand2, k: t("about.featVibe", "Vibe Modeling"), d: t("about.featVibeDesc", "Itera diseño y código por intención.") },
-            { icon: ShieldCheck, k: t("about.featByok", "Bring your own key"), d: t("about.featByokDesc", "Tus credenciales, tu control.") },
+            {
+              icon: FileText,
+              k: t("about.featLiveSpecs", "Specs vivas"),
+              d: t("about.featLiveSpecsDesc", "Brief → Requirements → Tasks."),
+            },
+            {
+              icon: Layers,
+              k: t("about.featUml", "Diseño UML"),
+              d: t("about.featUmlDesc", "Editor de diagramas integrado."),
+            },
+            {
+              icon: Bot,
+              k: t("about.featAgents", "Agentes por etapa"),
+              d: t("about.featAgentsDesc", "Creador y revisor configurables."),
+            },
+            {
+              icon: Wand2,
+              k: t("about.featVibe", "Vibe Modeling"),
+              d: t("about.featVibeDesc", "Itera diseño y código por intención."),
+            },
+            {
+              icon: ShieldCheck,
+              k: t("about.featByok", "Bring your own key"),
+              d: t("about.featByokDesc", "Tus credenciales, tu control."),
+            },
           ].map((f) => (
             <div key={f.k} className="rounded-xl border border-border bg-card p-4 shadow-sm">
               <div className="grid h-9 w-9 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
@@ -143,12 +196,20 @@ restriction…`}
         <section className="mt-4 rounded-xl border border-border bg-card p-6 shadow-sm">
           <div className="flex items-center gap-2 text-indigo-700">
             <Heart className="h-4 w-4" />
-            <h2 className="text-sm font-semibold tracking-wide uppercase">{t("about.credits", "Créditos")}</h2>
+            <h2 className="text-sm font-semibold tracking-wide uppercase">
+              {t("about.credits", "Créditos")}
+            </h2>
           </div>
           <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-            {t("about.creditsDesc", "Diseño, ingeniería y especificación de KOSMO por el equipo de estudiantes e investigadores de la")}{" "}
+            {t(
+              "about.creditsDesc",
+              "Diseño, ingeniería y especificación de KOSMO por el equipo de estudiantes e investigadores de la",
+            )}{" "}
             <strong>{t("about.creditsEpn", "Escuela Politécnica Nacional")}</strong>.{" "}
-            {t("about.creditsThanks", "Gracias al cuerpo docente que acompañó el proceso de exploración del paradigma SDD y la práctica de Vibe Modeling.")}
+            {t(
+              "about.creditsThanks",
+              "Gracias al cuerpo docente que acompañó el proceso de exploración del paradigma SDD y la práctica de Vibe Modeling.",
+            )}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <a
@@ -169,7 +230,9 @@ restriction…`}
         </section>
 
         <p className="mt-8 text-center text-[11px] text-muted-foreground">
-          {t("about.madeIn", "Hecho en Quito · © {{year}} KOSMO", { year: new Date().getFullYear() })}
+          {t("about.madeIn", "Hecho en Quito · © {{year}} KOSMO", {
+            year: new Date().getFullYear(),
+          })}
         </p>
       </div>
     </div>

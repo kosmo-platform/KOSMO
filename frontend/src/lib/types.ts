@@ -25,13 +25,26 @@ export type View =
   | { kind: "about" }
   | { kind: "global-settings"; tab: string }
   | { kind: "project-settings"; projectId: string; tab: string }
-  | { kind: "workspace"; projectId: string; specId: string | null; doc: DocKey; autoStartBrief?: boolean };
+  | {
+      kind: "workspace";
+      projectId: string;
+      specId: string | null;
+      doc: DocKey;
+      autoStartBrief?: boolean;
+    };
 
 export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic" | "github";
 
 export type AgentSpec = { provider: ProviderKey; model: string };
 
-export type StageKey = "discovery" | "roadmap" | "specs" | "overview" | "requirements" | "design" | "tasks";
+export type StageKey =
+  | "discovery"
+  | "roadmap"
+  | "specs"
+  | "overview"
+  | "requirements"
+  | "design"
+  | "tasks";
 
 export type StageAgents = { creator: AgentSpec; reviewer: AgentSpec };
 
@@ -50,11 +63,7 @@ export type AgentsConfig = {
 
 export type ApiKeys = Record<ProviderKey, string>;
 
-export type AgentSlotKey =
-  | "clarifier"
-  | `${StageKey}.creator`
-  | `${StageKey}.reviewer`
-  | "code";
+export type AgentSlotKey = "clarifier" | `${StageKey}.creator` | `${StageKey}.reviewer` | "code";
 
 export type SpecRef = { id: string; name: string; description?: string };
 

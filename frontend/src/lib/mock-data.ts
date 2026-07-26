@@ -405,184 +405,201 @@ Eres un revisor de diagramas de clases en formato Apollon JSON. Verificas hechos
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const MOCK_DESIGN_JSON: Record<string, any> = {
-  "id": "df6e2d57-8603-456b-977a-6e4a2a5023ff",
-  "version": "4.0.0",
-  "title": "Class Diagram",
-  "type": "ClassDiagram",
-  "nodes": [
+  id: "df6e2d57-8603-456b-977a-6e4a2a5023ff",
+  version: "4.0.0",
+  title: "Class Diagram",
+  type: "ClassDiagram",
+  nodes: [
     {
-      "id": "c91f791f-8670-49a7-b3e6-b1c267812c82",
-      "width": 340,
-      "height": 130,
-      "type": "class",
-      "position": { "x": -600, "y": 40 },
-      "data": {
-        "name": "Administrador",
-        "methods": [
-          { "id": "4b12947f-679e-4fa1-a151-e71cf91bd6ec", "name": "+ gestionarPaciente(paciente: Paciente): bool" }
+      id: "c91f791f-8670-49a7-b3e6-b1c267812c82",
+      width: 340,
+      height: 130,
+      type: "class",
+      position: { x: -600, y: 40 },
+      data: {
+        name: "Administrador",
+        methods: [
+          {
+            id: "4b12947f-679e-4fa1-a151-e71cf91bd6ec",
+            name: "+ gestionarPaciente(paciente: Paciente): bool",
+          },
         ],
-        "attributes": [
-          { "id": "95ec1475-273c-4b8c-9e58-bf1e64f0b3fd", "name": "+ contacto: str" },
-          { "id": "99f2f8eb-59d5-4608-8c3b-db45606fe009", "name": "+ nombre: str" }
-        ]
-      },
-      "measured": { "width": 340, "height": 130 }
-    },
-    {
-      "id": "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
-      "width": 290,
-      "height": 130,
-      "type": "class",
-      "position": { "x": -390, "y": 365 },
-      "data": {
-        "name": "Paciente",
-        "methods": [
-          { "id": "119bdf8a-e691-4ae7-bbd9-9ea9fa223a03", "name": "+ agendarCita(cita: CitaMedica): bool" }
+        attributes: [
+          { id: "95ec1475-273c-4b8c-9e58-bf1e64f0b3fd", name: "+ contacto: str" },
+          { id: "99f2f8eb-59d5-4608-8c3b-db45606fe009", name: "+ nombre: str" },
         ],
-        "attributes": [
-          { "id": "277d71c1-8a28-48c9-9ecb-cd33ebd44c40", "name": "+ contacto: str" },
-          { "id": "264cfc6e-f7a1-4ce3-9f65-9a9a361449aa", "name": "+ nombre: str" }
-        ]
       },
-      "measured": { "width": 290, "height": 130 }
+      measured: { width: 340, height: 130 },
     },
     {
-      "id": "1817c31d-efc8-48af-9cf0-51c52abe1ef0",
-      "width": 190,
-      "height": 70,
-      "type": "class",
-      "position": { "x": -715, "y": 395 },
-      "data": {
-        "name": "HistorialCitas",
-        "methods": [],
-        "attributes": [
-          { "id": "a98983d0-c221-4727-8f10-209908bd094c", "name": "+ listaCitas: CitaMedica" }
-        ]
-      },
-      "measured": { "width": 190, "height": 70 }
-    },
-    {
-      "id": "36b2b73e-99b7-4c03-9667-c3c6f7027a8a",
-      "width": 390,
-      "height": 160,
-      "type": "class",
-      "position": { "x": -235, "y": -45 },
-      "data": {
-        "name": "CitaMedica",
-        "methods": [
-          { "id": "51c1fba3-350f-42ee-a118-0eef2ff134e4", "name": "notificarCambio(metodo: MetodoNotificacion): bool" }
+      id: "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
+      width: 290,
+      height: 130,
+      type: "class",
+      position: { x: -390, y: 365 },
+      data: {
+        name: "Paciente",
+        methods: [
+          {
+            id: "119bdf8a-e691-4ae7-bbd9-9ea9fa223a03",
+            name: "+ agendarCita(cita: CitaMedica): bool",
+          },
         ],
-        "attributes": [
-          { "id": "5a5b3deb-5116-49f5-80bb-53562ed417a4", "name": "+ estado: EstadoCita" },
-          { "id": "9650142b-c295-4082-b140-0b58fe79da47", "name": "+ fecha: datetime" },
-          { "id": "08924100-10b2-44f5-a2f7-d2102fd2660f", "name": "+ medico: Medico" }
-        ]
-      },
-      "measured": { "width": 390, "height": 160 }
-    },
-    {
-      "id": "299d5950-adad-4422-be9d-9a5e94c5af40",
-      "width": 320,
-      "height": 160,
-      "type": "class",
-      "position": { "x": -45, "y": 340 },
-      "data": {
-        "name": "Medico",
-        "methods": [
-          { "id": "6da05a91-27bb-4d2d-ae82-c4049afd48e4", "name": "enviarRecordatorio(cita: CitaMedica): bool" }
+        attributes: [
+          { id: "277d71c1-8a28-48c9-9ecb-cd33ebd44c40", name: "+ contacto: str" },
+          { id: "264cfc6e-f7a1-4ce3-9f65-9a9a361449aa", name: "+ nombre: str" },
         ],
-        "attributes": [
-          { "id": "f409f7d6-fc7e-4aed-941d-e5dcd1fd3df1", "name": "+ disponibilidad: str" },
-          { "id": "faf37418-c5c6-4826-a1c4-1723c9e0a910", "name": "+ email: str" },
-          { "id": "f0c36ed9-1bbc-44bd-be97-1cbcc5d356c2", "name": "+ nombre: str" }
-        ]
       },
-      "measured": { "width": 320, "height": 160 }
+      measured: { width: 290, height: 130 },
     },
     {
-      "id": "4b976fba-671b-47c8-b793-5a5f8e91e13b",
-      "width": 160,
-      "height": 140,
-      "type": "class",
-      "position": { "x": 290, "y": -45 },
-      "data": {
-        "name": "EstadoCita",
-        "stereotype": "Enumeration",
-        "methods": [],
-        "attributes": [
-          { "id": "6f86fbf7-ecb4-454a-9bae-a539a0bbbb18", "name": "AGENDADA" },
-          { "id": "86bb0146-dc21-42d8-aa1d-4aa9af821ad2", "name": "CANCELADA" },
-          { "id": "05872067-ccf6-45ec-b801-1ba367ee34cd", "name": "COMPLETADA " }
-        ]
+      id: "1817c31d-efc8-48af-9cf0-51c52abe1ef0",
+      width: 190,
+      height: 70,
+      type: "class",
+      position: { x: -715, y: 395 },
+      data: {
+        name: "HistorialCitas",
+        methods: [],
+        attributes: [
+          { id: "a98983d0-c221-4727-8f10-209908bd094c", name: "+ listaCitas: CitaMedica" },
+        ],
       },
-      "measured": { "width": 160, "height": 140 }
+      measured: { width: 190, height: 70 },
     },
     {
-      "id": "bf9ced3c-e955-4c5e-9c4e-f861800afc93",
-      "width": 170,
-      "height": 110,
-      "type": "class",
-      "position": { "x": 295, "y": 155 },
-      "data": {
-        "name": "MetodoNotificacion",
-        "stereotype": "Enumeration",
-        "methods": [],
-        "attributes": [
-          { "id": "4d43ffd3-9d40-463c-9e78-2a4ca861f3c1", "name": "EMAIL" },
-          { "id": "8c4f0240-122e-495d-8411-2597e91a144f", "name": "PUSH" }
-        ]
+      id: "36b2b73e-99b7-4c03-9667-c3c6f7027a8a",
+      width: 390,
+      height: 160,
+      type: "class",
+      position: { x: -235, y: -45 },
+      data: {
+        name: "CitaMedica",
+        methods: [
+          {
+            id: "51c1fba3-350f-42ee-a118-0eef2ff134e4",
+            name: "notificarCambio(metodo: MetodoNotificacion): bool",
+          },
+        ],
+        attributes: [
+          { id: "5a5b3deb-5116-49f5-80bb-53562ed417a4", name: "+ estado: EstadoCita" },
+          { id: "9650142b-c295-4082-b140-0b58fe79da47", name: "+ fecha: datetime" },
+          { id: "08924100-10b2-44f5-a2f7-d2102fd2660f", name: "+ medico: Medico" },
+        ],
       },
-      "measured": { "width": 170, "height": 110 }
-    }
+      measured: { width: 390, height: 160 },
+    },
+    {
+      id: "299d5950-adad-4422-be9d-9a5e94c5af40",
+      width: 320,
+      height: 160,
+      type: "class",
+      position: { x: -45, y: 340 },
+      data: {
+        name: "Medico",
+        methods: [
+          {
+            id: "6da05a91-27bb-4d2d-ae82-c4049afd48e4",
+            name: "enviarRecordatorio(cita: CitaMedica): bool",
+          },
+        ],
+        attributes: [
+          { id: "f409f7d6-fc7e-4aed-941d-e5dcd1fd3df1", name: "+ disponibilidad: str" },
+          { id: "faf37418-c5c6-4826-a1c4-1723c9e0a910", name: "+ email: str" },
+          { id: "f0c36ed9-1bbc-44bd-be97-1cbcc5d356c2", name: "+ nombre: str" },
+        ],
+      },
+      measured: { width: 320, height: 160 },
+    },
+    {
+      id: "4b976fba-671b-47c8-b793-5a5f8e91e13b",
+      width: 160,
+      height: 140,
+      type: "class",
+      position: { x: 290, y: -45 },
+      data: {
+        name: "EstadoCita",
+        stereotype: "Enumeration",
+        methods: [],
+        attributes: [
+          { id: "6f86fbf7-ecb4-454a-9bae-a539a0bbbb18", name: "AGENDADA" },
+          { id: "86bb0146-dc21-42d8-aa1d-4aa9af821ad2", name: "CANCELADA" },
+          { id: "05872067-ccf6-45ec-b801-1ba367ee34cd", name: "COMPLETADA " },
+        ],
+      },
+      measured: { width: 160, height: 140 },
+    },
+    {
+      id: "bf9ced3c-e955-4c5e-9c4e-f861800afc93",
+      width: 170,
+      height: 110,
+      type: "class",
+      position: { x: 295, y: 155 },
+      data: {
+        name: "MetodoNotificacion",
+        stereotype: "Enumeration",
+        methods: [],
+        attributes: [
+          { id: "4d43ffd3-9d40-463c-9e78-2a4ca861f3c1", name: "EMAIL" },
+          { id: "8c4f0240-122e-495d-8411-2597e91a144f", name: "PUSH" },
+        ],
+      },
+      measured: { width: 170, height: 110 },
+    },
   ],
-  "edges": [
+  edges: [
     {
-      "id": "43c48bed-7042-4165-8769-a47412bdf200",
-      "source": "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
-      "target": "36b2b73e-99b7-4c03-9667-c3c6f7027a8a",
-      "type": "ClassBidirectional",
-      "sourceHandle": "top-mid-right",
-      "targetHandle": "bottom-left",
-      "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "0 .. *", "points": [] }
+      id: "43c48bed-7042-4165-8769-a47412bdf200",
+      source: "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
+      target: "36b2b73e-99b7-4c03-9667-c3c6f7027a8a",
+      type: "ClassBidirectional",
+      sourceHandle: "top-mid-right",
+      targetHandle: "bottom-left",
+      data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "0 .. *", points: [] },
     },
     {
-      "id": "497db6f9-1bfc-48a7-b664-99260c9547af",
-      "source": "299d5950-adad-4422-be9d-9a5e94c5af40",
-      "target": "36b2b73e-99b7-4c03-9667-c3c6f7027a8a",
-      "type": "ClassBidirectional",
-      "sourceHandle": "top",
-      "targetHandle": "bottom-right",
-      "data": {
-        "points": [
-          { "x": 115, "y": 339 },
-          { "x": 115, "y": 228 },
-          { "x": 75, "y": 228 },
-          { "x": 75, "y": 116 }
+      id: "497db6f9-1bfc-48a7-b664-99260c9547af",
+      source: "299d5950-adad-4422-be9d-9a5e94c5af40",
+      target: "36b2b73e-99b7-4c03-9667-c3c6f7027a8a",
+      type: "ClassBidirectional",
+      sourceHandle: "top",
+      targetHandle: "bottom-right",
+      data: {
+        points: [
+          { x: 115, y: 339 },
+          { x: 115, y: 228 },
+          { x: 75, y: 228 },
+          { x: 75, y: 116 },
         ],
-        "targetMultiplicity": "0 .. *",
-        "sourceMultiplicity": "1 .. 1"
-      }
+        targetMultiplicity: "0 .. *",
+        sourceMultiplicity: "1 .. 1",
+      },
     },
     {
-      "id": "48da5d7f-250e-441e-9801-bc9b5519884d",
-      "source": "1817c31d-efc8-48af-9cf0-51c52abe1ef0",
-      "target": "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
-      "type": "ClassBidirectional",
-      "sourceHandle": "right",
-      "targetHandle": "left-between-mid-bottom-center",
-      "data": { "sourceMultiplicity": "1 .. 1", "targetRole": "", "targetMultiplicity": "0 .. *", "points": [] }
+      id: "48da5d7f-250e-441e-9801-bc9b5519884d",
+      source: "1817c31d-efc8-48af-9cf0-51c52abe1ef0",
+      target: "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
+      type: "ClassBidirectional",
+      sourceHandle: "right",
+      targetHandle: "left-between-mid-bottom-center",
+      data: {
+        sourceMultiplicity: "1 .. 1",
+        targetRole: "",
+        targetMultiplicity: "0 .. *",
+        points: [],
+      },
     },
     {
-      "id": "4f67452d-bc77-432c-b98f-a5286c3d294c",
-      "source": "c91f791f-8670-49a7-b3e6-b1c267812c82",
-      "target": "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
-      "type": "ClassBidirectional",
-      "sourceHandle": "bottom-right",
-      "targetHandle": "top-left",
-      "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "0 .. *", "points": [] }
-    }
+      id: "4f67452d-bc77-432c-b98f-a5286c3d294c",
+      source: "c91f791f-8670-49a7-b3e6-b1c267812c82",
+      target: "56dc934b-20ff-41a5-a9ad-05faf0a0df0b",
+      type: "ClassBidirectional",
+      sourceHandle: "bottom-right",
+      targetHandle: "top-left",
+      data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "0 .. *", points: [] },
+    },
   ],
-  "assessments": {}
+  assessments: {},
 };
 
 /* ================================================================
@@ -595,10 +612,7 @@ export const MOCK2_PROJECT_NAME = "Plataforma de intercambio de libros";
 export const MOCK2_PROJECT_DESCRIPTION =
   "Plataforma comunitaria para que lectores descubran, presten e intercambien libros físicos de forma segura cerca de su zona";
 
-export const MOCK2_SPEC_NAMES = [
-  "Catálogo y descubrimiento",
-  "Préstamos e intercambios",
-];
+export const MOCK2_SPEC_NAMES = ["Catálogo y descubrimiento", "Préstamos e intercambios"];
 
 export const MOCK2_BRIEF_HTML = `
 <h1>LibroSwap</h1>
@@ -772,238 +786,261 @@ export const MOCK2_REQUIREMENTS_BY_SPEC: Record<string, string> = {
 // Compat: documento agregado (no usado per-spec pero exportado para retro-compat).
 export const MOCK2_REQUIREMENTS_HTML = MOCK2_REQUIREMENTS_BY_SPEC["Catálogo y descubrimiento"];
 
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const MOCK2_DESIGN_BY_SPEC: Record<string, Record<string, any>> = {
   "Catálogo y descubrimiento": {
-    "id": "ca7a106f-de5c-4b00-9111-1aa1aa1aa1aa",
-    "version": "4.0.0",
-    "title": "Class Diagram",
-    "type": "ClassDiagram",
-    "nodes": [
+    id: "ca7a106f-de5c-4b00-9111-1aa1aa1aa1aa",
+    version: "4.0.0",
+    title: "Class Diagram",
+    type: "ClassDiagram",
+    nodes: [
       {
-        "id": "a1111111-1111-4111-8111-111111111111",
-        "width": 300, "height": 160, "type": "class",
-        "position": { "x": -400, "y": 0 },
-        "data": {
-          "name": "Lector",
-          "methods": [
-            { "id": "a1111111-1111-4111-8111-111111111112", "name": "+ publicarLibro(libro: Libro): bool" }
+        id: "a1111111-1111-4111-8111-111111111111",
+        width: 300,
+        height: 160,
+        type: "class",
+        position: { x: -400, y: 0 },
+        data: {
+          name: "Lector",
+          methods: [
+            {
+              id: "a1111111-1111-4111-8111-111111111112",
+              name: "+ publicarLibro(libro: Libro): bool",
+            },
           ],
-          "attributes": [
-            { "id": "a1111111-1111-4111-8111-111111111113", "name": "+ nombre: str" },
-            { "id": "a1111111-1111-4111-8111-111111111114", "name": "+ email: str" }
-          ]
+          attributes: [
+            { id: "a1111111-1111-4111-8111-111111111113", name: "+ nombre: str" },
+            { id: "a1111111-1111-4111-8111-111111111114", name: "+ email: str" },
+          ],
         },
-        "measured": { "width": 300, "height": 160 }
+        measured: { width: 300, height: 160 },
       },
       {
-        "id": "b2222222-2222-4222-8222-222222222222",
-        "width": 320, "height": 180, "type": "class",
-        "position": { "x": 0, "y": 0 },
-        "data": {
-          "name": "Libro",
-          "methods": [
-            { "id": "b2222222-2222-4222-8222-222222222223", "name": "+ marcarDisponible(estado: EstadoLibro): bool" }
+        id: "b2222222-2222-4222-8222-222222222222",
+        width: 320,
+        height: 180,
+        type: "class",
+        position: { x: 0, y: 0 },
+        data: {
+          name: "Libro",
+          methods: [
+            {
+              id: "b2222222-2222-4222-8222-222222222223",
+              name: "+ marcarDisponible(estado: EstadoLibro): bool",
+            },
           ],
-          "attributes": [
-            { "id": "b2222222-2222-4222-8222-222222222224", "name": "+ titulo: str" },
-            { "id": "b2222222-2222-4222-8222-222222222225", "name": "+ autor: str" },
-            { "id": "b2222222-2222-4222-8222-222222222226", "name": "+ genero: str" },
-            { "id": "b2222222-2222-4222-8222-222222222227", "name": "+ estado: EstadoLibro" }
-          ]
+          attributes: [
+            { id: "b2222222-2222-4222-8222-222222222224", name: "+ titulo: str" },
+            { id: "b2222222-2222-4222-8222-222222222225", name: "+ autor: str" },
+            { id: "b2222222-2222-4222-8222-222222222226", name: "+ genero: str" },
+            { id: "b2222222-2222-4222-8222-222222222227", name: "+ estado: EstadoLibro" },
+          ],
         },
-        "measured": { "width": 320, "height": 180 }
+        measured: { width: 320, height: 180 },
       },
       {
-        "id": "e5555555-5555-4555-8555-555555555555",
-        "width": 280, "height": 150, "type": "class",
-        "position": { "x": -400, "y": 280 },
-        "data": {
-          "name": "Ubicacion",
-          "methods": [
-            { "id": "e5555555-5555-4555-8555-555555555558", "name": "+ enRadio(km: float): bool" }
+        id: "e5555555-5555-4555-8555-555555555555",
+        width: 280,
+        height: 150,
+        type: "class",
+        position: { x: -400, y: 280 },
+        data: {
+          name: "Ubicacion",
+          methods: [
+            { id: "e5555555-5555-4555-8555-555555555558", name: "+ enRadio(km: float): bool" },
           ],
-          "attributes": [
-            { "id": "e5555555-5555-4555-8555-555555555556", "name": "+ barrio: str" },
-            { "id": "e5555555-5555-4555-8555-555555555557", "name": "+ radioKm: float" }
-          ]
+          attributes: [
+            { id: "e5555555-5555-4555-8555-555555555556", name: "+ barrio: str" },
+            { id: "e5555555-5555-4555-8555-555555555557", name: "+ radioKm: float" },
+          ],
         },
-        "measured": { "width": 280, "height": 150 }
+        measured: { width: 280, height: 150 },
       },
       {
-        "id": "f6666666-6666-4666-8666-666666666666",
-        "width": 220, "height": 150, "type": "class",
-        "position": { "x": 0, "y": 280 },
-        "data": {
-          "name": "EstadoLibro",
-          "stereotype": "Enumeration",
-          "methods": [],
-          "attributes": [
-            { "id": "f6666666-6666-4666-8666-666666666667", "name": "DISPONIBLE" },
-            { "id": "f6666666-6666-4666-8666-666666666668", "name": "PRESTADO" },
-            { "id": "f6666666-6666-4666-8666-666666666669", "name": "RESERVADO" }
-          ]
+        id: "f6666666-6666-4666-8666-666666666666",
+        width: 220,
+        height: 150,
+        type: "class",
+        position: { x: 0, y: 280 },
+        data: {
+          name: "EstadoLibro",
+          stereotype: "Enumeration",
+          methods: [],
+          attributes: [
+            { id: "f6666666-6666-4666-8666-666666666667", name: "DISPONIBLE" },
+            { id: "f6666666-6666-4666-8666-666666666668", name: "PRESTADO" },
+            { id: "f6666666-6666-4666-8666-666666666669", name: "RESERVADO" },
+          ],
         },
-        "measured": { "width": 220, "height": 150 }
-      }
+        measured: { width: 220, height: 150 },
+      },
     ],
-    "edges": [
+    edges: [
       {
-        "id": "11111111-aaaa-4aaa-8aaa-111111111111",
-        "source": "a1111111-1111-4111-8111-111111111111",
-        "target": "b2222222-2222-4222-8222-222222222222",
-        "type": "ClassBidirectional",
-        "sourceHandle": "right",
-        "targetHandle": "left",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "0 .. *", "points": [] }
+        id: "11111111-aaaa-4aaa-8aaa-111111111111",
+        source: "a1111111-1111-4111-8111-111111111111",
+        target: "b2222222-2222-4222-8222-222222222222",
+        type: "ClassBidirectional",
+        sourceHandle: "right",
+        targetHandle: "left",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "0 .. *", points: [] },
       },
       {
-        "id": "22222222-aaaa-4aaa-8aaa-222222222222",
-        "source": "b2222222-2222-4222-8222-222222222222",
-        "target": "f6666666-6666-4666-8666-666666666666",
-        "type": "ClassBidirectional",
-        "sourceHandle": "bottom",
-        "targetHandle": "top",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "1 .. 1", "points": [] }
+        id: "22222222-aaaa-4aaa-8aaa-222222222222",
+        source: "b2222222-2222-4222-8222-222222222222",
+        target: "f6666666-6666-4666-8666-666666666666",
+        type: "ClassBidirectional",
+        sourceHandle: "bottom",
+        targetHandle: "top",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "1 .. 1", points: [] },
       },
       {
-        "id": "33333333-aaaa-4aaa-8aaa-333333333333",
-        "source": "a1111111-1111-4111-8111-111111111111",
-        "target": "e5555555-5555-4555-8555-555555555555",
-        "type": "ClassBidirectional",
-        "sourceHandle": "bottom",
-        "targetHandle": "top",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "1 .. 1", "points": [] }
-      }
+        id: "33333333-aaaa-4aaa-8aaa-333333333333",
+        source: "a1111111-1111-4111-8111-111111111111",
+        target: "e5555555-5555-4555-8555-555555555555",
+        type: "ClassBidirectional",
+        sourceHandle: "bottom",
+        targetHandle: "top",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "1 .. 1", points: [] },
+      },
     ],
-    "assessments": {}
+    assessments: {},
   },
   "Préstamos e intercambios": {
-    "id": "9b2cc3e5-1d2f-4b80-8c4d-2c3d4e5f6a7b",
-    "version": "4.0.0",
-    "title": "Class Diagram",
-    "type": "ClassDiagram",
-    "nodes": [
+    id: "9b2cc3e5-1d2f-4b80-8c4d-2c3d4e5f6a7b",
+    version: "4.0.0",
+    title: "Class Diagram",
+    type: "ClassDiagram",
+    nodes: [
       {
-        "id": "a1111111-1111-4111-8111-111111111111",
-        "width": 300, "height": 160, "type": "class",
-        "position": { "x": -500, "y": 0 },
-        "data": {
-          "name": "Lector",
-          "methods": [
-            { "id": "a1111111-1111-4111-8111-111111111112", "name": "+ solicitarPrestamo(libro: Libro): bool" }
+        id: "a1111111-1111-4111-8111-111111111111",
+        width: 300,
+        height: 160,
+        type: "class",
+        position: { x: -500, y: 0 },
+        data: {
+          name: "Lector",
+          methods: [
+            {
+              id: "a1111111-1111-4111-8111-111111111112",
+              name: "+ solicitarPrestamo(libro: Libro): bool",
+            },
           ],
-          "attributes": [
-            { "id": "a1111111-1111-4111-8111-111111111113", "name": "+ nombre: str" },
-            { "id": "a1111111-1111-4111-8111-111111111115", "name": "+ reputacion: float" }
-          ]
-        },
-        "measured": { "width": 300, "height": 160 }
-      },
-      {
-        "id": "c3333333-3333-4333-8333-333333333333",
-        "width": 340, "height": 180, "type": "class",
-        "position": { "x": -100, "y": 0 },
-        "data": {
-          "name": "Prestamo",
-          "methods": [
-            { "id": "c3333333-3333-4333-8333-333333333334", "name": "+ aceptar(): bool" },
-            { "id": "c3333333-3333-4333-8333-333333333338", "name": "+ registrarDevolucion(): bool" }
+          attributes: [
+            { id: "a1111111-1111-4111-8111-111111111113", name: "+ nombre: str" },
+            { id: "a1111111-1111-4111-8111-111111111115", name: "+ reputacion: float" },
           ],
-          "attributes": [
-            { "id": "c3333333-3333-4333-8333-333333333335", "name": "+ fechaInicio: datetime" },
-            { "id": "c3333333-3333-4333-8333-333333333336", "name": "+ fechaDevolucion: datetime" },
-            { "id": "c3333333-3333-4333-8333-333333333337", "name": "+ estado: EstadoPrestamo" }
-          ]
         },
-        "measured": { "width": 340, "height": 180 }
+        measured: { width: 300, height: 160 },
       },
       {
-        "id": "d4444444-4444-4444-8444-444444444444",
-        "width": 280, "height": 160, "type": "class",
-        "position": { "x": -500, "y": 280 },
-        "data": {
-          "name": "Resena",
-          "methods": [],
-          "attributes": [
-            { "id": "d4444444-4444-4444-8444-444444444445", "name": "+ puntuacion: int" },
-            { "id": "d4444444-4444-4444-8444-444444444446", "name": "+ comentario: str" },
-            { "id": "d4444444-4444-4444-8444-444444444447", "name": "+ fecha: datetime" }
-          ]
+        id: "c3333333-3333-4333-8333-333333333333",
+        width: 340,
+        height: 180,
+        type: "class",
+        position: { x: -100, y: 0 },
+        data: {
+          name: "Prestamo",
+          methods: [
+            { id: "c3333333-3333-4333-8333-333333333334", name: "+ aceptar(): bool" },
+            { id: "c3333333-3333-4333-8333-333333333338", name: "+ registrarDevolucion(): bool" },
+          ],
+          attributes: [
+            { id: "c3333333-3333-4333-8333-333333333335", name: "+ fechaInicio: datetime" },
+            { id: "c3333333-3333-4333-8333-333333333336", name: "+ fechaDevolucion: datetime" },
+            { id: "c3333333-3333-4333-8333-333333333337", name: "+ estado: EstadoPrestamo" },
+          ],
         },
-        "measured": { "width": 280, "height": 160 }
+        measured: { width: 340, height: 180 },
       },
       {
-        "id": "07777777-7777-4777-8777-777777777777",
-        "width": 240, "height": 160, "type": "class",
-        "position": { "x": -100, "y": 280 },
-        "data": {
-          "name": "EstadoPrestamo",
-          "stereotype": "Enumeration",
-          "methods": [],
-          "attributes": [
-            { "id": "07777777-7777-4777-8777-777777777778", "name": "PENDIENTE" },
-            { "id": "07777777-7777-4777-8777-777777777779", "name": "ACTIVO" },
-            { "id": "07777777-7777-4777-8777-77777777777a", "name": "DEVUELTO" },
-            { "id": "07777777-7777-4777-8777-77777777777b", "name": "VENCIDO" }
-          ]
+        id: "d4444444-4444-4444-8444-444444444444",
+        width: 280,
+        height: 160,
+        type: "class",
+        position: { x: -500, y: 280 },
+        data: {
+          name: "Resena",
+          methods: [],
+          attributes: [
+            { id: "d4444444-4444-4444-8444-444444444445", name: "+ puntuacion: int" },
+            { id: "d4444444-4444-4444-8444-444444444446", name: "+ comentario: str" },
+            { id: "d4444444-4444-4444-8444-444444444447", name: "+ fecha: datetime" },
+          ],
         },
-        "measured": { "width": 240, "height": 160 }
-      }
+        measured: { width: 280, height: 160 },
+      },
+      {
+        id: "07777777-7777-4777-8777-777777777777",
+        width: 240,
+        height: 160,
+        type: "class",
+        position: { x: -100, y: 280 },
+        data: {
+          name: "EstadoPrestamo",
+          stereotype: "Enumeration",
+          methods: [],
+          attributes: [
+            { id: "07777777-7777-4777-8777-777777777778", name: "PENDIENTE" },
+            { id: "07777777-7777-4777-8777-777777777779", name: "ACTIVO" },
+            { id: "07777777-7777-4777-8777-77777777777a", name: "DEVUELTO" },
+            { id: "07777777-7777-4777-8777-77777777777b", name: "VENCIDO" },
+          ],
+        },
+        measured: { width: 240, height: 160 },
+      },
     ],
-    "edges": [
+    edges: [
       {
-        "id": "11111111-bbbb-4bbb-8bbb-111111111111",
-        "source": "a1111111-1111-4111-8111-111111111111",
-        "target": "c3333333-3333-4333-8333-333333333333",
-        "type": "ClassBidirectional",
-        "sourceHandle": "right",
-        "targetHandle": "left",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "0 .. *", "points": [] }
+        id: "11111111-bbbb-4bbb-8bbb-111111111111",
+        source: "a1111111-1111-4111-8111-111111111111",
+        target: "c3333333-3333-4333-8333-333333333333",
+        type: "ClassBidirectional",
+        sourceHandle: "right",
+        targetHandle: "left",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "0 .. *", points: [] },
       },
       {
-        "id": "22222222-bbbb-4bbb-8bbb-222222222222",
-        "source": "c3333333-3333-4333-8333-333333333333",
-        "target": "07777777-7777-4777-8777-777777777777",
-        "type": "ClassBidirectional",
-        "sourceHandle": "bottom",
-        "targetHandle": "top",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "1 .. 1", "points": [] }
+        id: "22222222-bbbb-4bbb-8bbb-222222222222",
+        source: "c3333333-3333-4333-8333-333333333333",
+        target: "07777777-7777-4777-8777-777777777777",
+        type: "ClassBidirectional",
+        sourceHandle: "bottom",
+        targetHandle: "top",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "1 .. 1", points: [] },
       },
       {
-        "id": "33333333-bbbb-4bbb-8bbb-333333333333",
-        "source": "c3333333-3333-4333-8333-333333333333",
-        "target": "d4444444-4444-4444-8444-444444444444",
-        "type": "ClassBidirectional",
-        "sourceHandle": "bottom-left",
-        "targetHandle": "top-right",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "0 .. 2", "points": [] }
+        id: "33333333-bbbb-4bbb-8bbb-333333333333",
+        source: "c3333333-3333-4333-8333-333333333333",
+        target: "d4444444-4444-4444-8444-444444444444",
+        type: "ClassBidirectional",
+        sourceHandle: "bottom-left",
+        targetHandle: "top-right",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "0 .. 2", points: [] },
       },
       {
-        "id": "44444444-bbbb-4bbb-8bbb-444444444444",
-        "source": "a1111111-1111-4111-8111-111111111111",
-        "target": "d4444444-4444-4444-8444-444444444444",
-        "type": "ClassBidirectional",
-        "sourceHandle": "bottom",
-        "targetHandle": "top",
-        "data": { "sourceMultiplicity": "1 .. 1", "targetMultiplicity": "0 .. *", "points": [] }
-      }
+        id: "44444444-bbbb-4bbb-8bbb-444444444444",
+        source: "a1111111-1111-4111-8111-111111111111",
+        target: "d4444444-4444-4444-8444-444444444444",
+        type: "ClassBidirectional",
+        sourceHandle: "bottom",
+        targetHandle: "top",
+        data: { sourceMultiplicity: "1 .. 1", targetMultiplicity: "0 .. *", points: [] },
+      },
     ],
-    "assessments": {}
-  }
+    assessments: {},
+  },
 };
 
 // Compat: design agregado por defecto = primera spec.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const MOCK2_DESIGN_JSON: Record<string, any> = MOCK2_DESIGN_BY_SPEC["Catálogo y descubrimiento"];
-
+export const MOCK2_DESIGN_JSON: Record<string, any> =
+  MOCK2_DESIGN_BY_SPEC["Catálogo y descubrimiento"];
 
 /* ================================================================
  * MOCK_VARIANTS — registro central de variantes
  * ================================================================ */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type MockVariant = {
   name: string;
   description: string;
@@ -1025,7 +1062,9 @@ export const MOCK_VARIANTS: MockVariant[] = [
     name: MOCK_PROJECT_NAME,
     description: MOCK_PROJECT_DESCRIPTION,
     specNames: [MOCK_SPEC_NAME],
-    specDescriptions: ["Módulo principal para agendamiento, reprogramación y recordatorios automáticos de citas médicas."],
+    specDescriptions: [
+      "Módulo principal para agendamiento, reprogramación y recordatorios automáticos de citas médicas.",
+    ],
     briefHtml: MOCK_BRIEF_HTML,
     requirementsHtml: MOCK_REQUIREMENTS_HTML,
     designJson: MOCK_DESIGN_JSON,
@@ -1036,7 +1075,7 @@ export const MOCK_VARIANTS: MockVariant[] = [
     specNames: MOCK2_SPEC_NAMES,
     specDescriptions: [
       "Módulo para gestionar la biblioteca personal de cada lector y buscar libros geolocalizados por zona.",
-      "Módulo para coordinar solicitudes de préstamo, entregas, recordatorios de devolución y sistema de reputación."
+      "Módulo para coordinar solicitudes de préstamo, entregas, recordatorios de devolución y sistema de reputación.",
     ],
     briefHtml: MOCK2_BRIEF_HTML,
     requirementsHtml: MOCK2_REQUIREMENTS_HTML,
@@ -1045,7 +1084,6 @@ export const MOCK_VARIANTS: MockVariant[] = [
     designBySpec: MOCK2_DESIGN_BY_SPEC,
   },
 ];
-
 
 /** Encuentra el índice de variante cuyo spec coincide con alguno de los nombres dados. */
 export function variantIndexFromSpecNames(specNames: string[]): number {

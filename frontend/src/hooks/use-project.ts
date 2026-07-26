@@ -98,7 +98,7 @@ export function useUpdateProject(projectId: string) {
 
   return useMutation({
     mutationFn: async (
-      patch: Partial<{ name: string; description: string; tags: string[]; status: ProjectStatus }>
+      patch: Partial<{ name: string; description: string; tags: string[]; status: ProjectStatus }>,
     ) => {
       if (!token) throw new Error("not authenticated");
       await updateProject(token, projectId, patch);
@@ -120,7 +120,7 @@ export function useDeletedProjects() {
       await deleteProject(token, last);
       qc.invalidateQueries({ queryKey: ["projects", user.id] });
     },
-    [qc, user, token] // eslint-disable-line react-hooks/exhaustive-deps
+    [qc, user, token],
   );
 
   return [[] as string[], setDeleted] as const;
@@ -133,7 +133,7 @@ import { useLocal } from "./use-local";
 export function useProjectSpecs(_projectId: string) {
   const [specs, setSpecs] = useLocal<SpecRef[]>(`kosmo.mock.specs.${_projectId}`, []);
   const { session } = useAuth();
-  
+
   useEffect(() => {
     if (!session?.access_token || !_projectId) return;
     fetchSpecs(session.access_token, _projectId)
@@ -142,12 +142,15 @@ export function useProjectSpecs(_projectId: string) {
           setSpecs(data);
         }
       })
-      .catch(err => console.error("Failed to fetch specs:", err));
+      .catch((err) => console.error("Failed to fetch specs:", err));
   }, [_projectId, session?.access_token, setSpecs]);
 
-  const updateSpecs = useCallback(async (next: SpecRef[]) => {
-    setSpecs(next);
-  }, [setSpecs]);
+  const updateSpecs = useCallback(
+    async (next: SpecRef[]) => {
+      setSpecs(next);
+    },
+    [setSpecs],
+  );
 
   return [specs, updateSpecs] as const;
 }
@@ -155,37 +158,42 @@ export function useProjectSpecs(_projectId: string) {
 // ─── Generated phases (mock data persistido localmente) ──
 
 export function useGenerated(_projectId: string) {
-  const [generated, setGenerated] = useLocal<Record<string, boolean>>(`kosmo.mock.generated.${_projectId}`, {});
+  const [generated, setGenerated] = useLocal<Record<string, boolean>>(
+    `kosmo.mock.generated.${_projectId}`,
+    {},
+  );
   const { session } = useAuth();
 
   useEffect(() => {
     if (!session?.access_token || !_projectId) return;
-    
+
     // Fetch all documents for this project to accurately reflect the 'generated' status in the UI
     fetchDocuments(session.access_token, _projectId)
       .then((docs) => {
         if (docs && docs.length > 0) {
           const next: Record<string, boolean> = {};
-          docs.forEach(doc => {
+          docs.forEach((doc) => {
             if (doc.generated) {
               const key = doc.spec_id ? `${doc.spec_id}.${doc.doc_key}` : doc.doc_key;
               next[key] = true;
             }
           });
-          
+
           if (Object.keys(next).length > 0) {
-            setGenerated(prev => ({ ...prev, ...next }));
+            setGenerated((prev) => ({ ...prev, ...next }));
           }
         }
       })
-      .catch(err => console.error("Failed to fetch documents:", err));
+      .catch((err) => console.error("Failed to fetch documents:", err));
   }, [_projectId, session?.access_token, setGenerated]);
 
-  const updateGenerated = useCallback(async (next: Record<string, boolean>) => {
-    // Cuando actualizamos, hacemos merge para no perder el estado anterior
-    setGenerated((prev) => ({ ...prev, ...next }));
-  }, [setGenerated]);
+  const updateGenerated = useCallback(
+    async (next: Record<string, boolean>) => {
+      // Cuando actualizamos, hacemos merge para no perder el estado anterior
+      setGenerated((prev) => ({ ...prev, ...next }));
+    },
+    [setGenerated],
+  );
 
   return [generated, updateGenerated, { isLoaded: true }] as const;
 }
-

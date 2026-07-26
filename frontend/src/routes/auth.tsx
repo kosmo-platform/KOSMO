@@ -1,6 +1,16 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Sparkles, Eye, EyeOff, FileText, Layers, Bot, ShieldCheck, Wand2, ChevronDown } from "lucide-react";
+import {
+  Sparkles,
+  Eye,
+  EyeOff,
+  FileText,
+  Layers,
+  Bot,
+  ShieldCheck,
+  Wand2,
+  ChevronDown,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/use-auth";
@@ -32,7 +42,9 @@ function AuthPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErr(null); setInfo(null); setBusy(true);
+    setErr(null);
+    setInfo(null);
+    setBusy(true);
     try {
       let session: AuthSessionResponse;
       if (mode === "login") {
@@ -63,8 +75,8 @@ function AuthPage() {
       let msg = e?.message || e || t("auth.errorGeneric", "Error desconocido");
       if (typeof msg === "string" && msg.toLowerCase().includes("failed to fetch")) {
         msg = t(
-          "auth.networkError", 
-          "No se pudo establecer conexión con el servidor. Por favor, verifica tu conexión a internet o intenta de nuevo en unos minutos."
+          "auth.networkError",
+          "No se pudo establecer conexión con el servidor. Por favor, verifica tu conexión a internet o intenta de nuevo en unos minutos.",
         );
       }
       setErr(String(msg));
@@ -74,8 +86,12 @@ function AuthPage() {
   };
 
   const forgot = async () => {
-    setErr(null); setInfo(null);
-    if (!email) { setErr(t("auth.enterEmailToReset", "Ingresa tu correo para recuperar la contraseña.")); return; }
+    setErr(null);
+    setInfo(null);
+    if (!email) {
+      setErr(t("auth.enterEmailToReset", "Ingresa tu correo para recuperar la contraseña."));
+      return;
+    }
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: window.location.origin,
     });
@@ -91,8 +107,7 @@ function AuthPage() {
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.18]"
           style={{
-            backgroundImage:
-              "radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1px)",
+            backgroundImage: "radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1px)",
             backgroundSize: "22px 22px",
           }}
         />
@@ -106,18 +121,28 @@ function AuthPage() {
           </div>
           <div>
             <div className="text-xl font-semibold tracking-tight">KOSMO</div>
-            <div className="text-[11px] uppercase tracking-[0.18em] text-white/70">Spec-Driven Development</div>
+            <div className="text-[11px] uppercase tracking-[0.18em] text-white/70">
+              Spec-Driven Development
+            </div>
           </div>
         </div>
 
         <div className="relative flex-1 flex items-center justify-center">
           <div className="max-w-md text-center">
             <h1 className="text-5xl font-semibold leading-[1.05] tracking-tight">
-              {t("auth.heroTitlePrefix", "De una ")}<span className="italic font-light">{t("auth.heroTitleIdea", "idea")}</span>{t("auth.heroTitleTo", " al ")}<span className="italic font-light">{t("auth.heroTitleCode", "código")}</span>{t("auth.heroTitleSuffix", ",")}
-              <br /> {t("auth.heroTitleSuffix2", "con ")}<span className="text-white/90">{t("auth.heroTitleAgents", "agentes IA.")}</span>
+              {t("auth.heroTitlePrefix", "De una ")}
+              <span className="italic font-light">{t("auth.heroTitleIdea", "idea")}</span>
+              {t("auth.heroTitleTo", " al ")}
+              <span className="italic font-light">{t("auth.heroTitleCode", "código")}</span>
+              {t("auth.heroTitleSuffix", ",")}
+              <br /> {t("auth.heroTitleSuffix2", "con ")}
+              <span className="text-white/90">{t("auth.heroTitleAgents", "agentes IA.")}</span>
             </h1>
             <p className="mt-6 text-base text-white/80 mx-auto max-w-sm">
-              {t("auth.heroDesc", "KOSMO orquesta el ciclo SDD y la práctica de Vibe Modeling — descubrimiento, requisitos, diseño y tareas — en un solo espacio colaborativo.")}
+              {t(
+                "auth.heroDesc",
+                "KOSMO orquesta el ciclo SDD y la práctica de Vibe Modeling — descubrimiento, requisitos, diseño y tareas — en un solo espacio colaborativo.",
+              )}
             </p>
 
             <div className="mt-8 grid grid-cols-2 gap-3 mx-auto max-w-sm">
@@ -128,7 +153,10 @@ function AuthPage() {
                 { icon: Wand2, label: t("auth.featVibe", "Vibe Modeling") },
                 { icon: ShieldCheck, label: t("auth.featControl", "Tu API key, tu control") },
               ].map((f) => (
-                <div key={f.label} className="flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 backdrop-blur px-3 py-2 text-xs text-left">
+                <div
+                  key={f.label}
+                  className="flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 backdrop-blur px-3 py-2 text-xs text-left"
+                >
                   <f.icon className="h-3.5 w-3.5 text-white/80 shrink-0" />
                   <span className="text-white/90 font-medium">{f.label}</span>
                 </div>
@@ -138,7 +166,9 @@ function AuthPage() {
         </div>
 
         <div className="relative text-[11px] text-white/60">
-          {t("auth.copyright", "© {{year}} KOSMO · Proyecto académico EPN", { year: new Date().getFullYear() })}
+          {t("auth.copyright", "© {{year}} KOSMO · Proyecto académico EPN", {
+            year: new Date().getFullYear(),
+          })}
         </div>
       </div>
 
@@ -158,7 +188,13 @@ function AuthPage() {
                   }}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-100 ${i18n.language === "es" ? "bg-slate-50 font-medium text-slate-900" : "text-slate-600"}`}
                 >
-                  <img src="https://flagcdn.com/w20/es.png" srcSet="https://flagcdn.com/w40/es.png 2x" width="20" alt="ES" className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]" />
+                  <img
+                    src="https://flagcdn.com/w20/es.png"
+                    srcSet="https://flagcdn.com/w40/es.png 2x"
+                    width="20"
+                    alt="ES"
+                    className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
+                  />
                   <span>Español</span>
                 </button>
                 <button
@@ -169,7 +205,13 @@ function AuthPage() {
                   }}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-100 ${i18n.language === "en" ? "bg-slate-50 font-medium text-slate-900" : "text-slate-600"}`}
                 >
-                  <img src="https://flagcdn.com/w20/us.png" srcSet="https://flagcdn.com/w40/us.png 2x" width="20" alt="US" className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]" />
+                  <img
+                    src="https://flagcdn.com/w20/us.png"
+                    srcSet="https://flagcdn.com/w40/us.png 2x"
+                    width="20"
+                    alt="US"
+                    className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
+                  />
                   <span>English</span>
                 </button>
               </div>
@@ -179,7 +221,21 @@ function AuthPage() {
             onClick={() => setLangOpen((v) => !v)}
             className={`flex items-center justify-center gap-1 h-8 px-2 rounded-md border border-border text-xs shadow-sm transition ${langOpen ? "bg-slate-100 text-slate-900" : "bg-card text-slate-700 hover:bg-slate-50"}`}
           >
-            <img src={i18n.language === "es" ? "https://flagcdn.com/w20/es.png" : "https://flagcdn.com/w20/us.png"} srcSet={i18n.language === "es" ? "https://flagcdn.com/w40/es.png 2x" : "https://flagcdn.com/w40/us.png 2x"} width="20" alt={i18n.language?.toUpperCase() || "EN"} className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]" />
+            <img
+              src={
+                i18n.language === "es"
+                  ? "https://flagcdn.com/w20/es.png"
+                  : "https://flagcdn.com/w20/us.png"
+              }
+              srcSet={
+                i18n.language === "es"
+                  ? "https://flagcdn.com/w40/es.png 2x"
+                  : "https://flagcdn.com/w40/us.png 2x"
+              }
+              width="20"
+              alt={i18n.language?.toUpperCase() || "EN"}
+              className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
+            />
             <ChevronDown className="h-3 w-3 text-slate-400" />
           </button>
         </div>
@@ -194,7 +250,9 @@ function AuthPage() {
           </div>
 
           <h2 className="text-3xl font-semibold tracking-tight">
-            {mode === "login" ? t("auth.welcomeBack", "Bienvenido de vuelta") : t("auth.createAccountTitle", "Crea tu cuenta")}
+            {mode === "login"
+              ? t("auth.welcomeBack", "Bienvenido de vuelta")
+              : t("auth.createAccountTitle", "Crea tu cuenta")}
           </h2>
           <p className="mt-2 text-sm text-slate-500">
             {mode === "login"
@@ -205,7 +263,9 @@ function AuthPage() {
           <form onSubmit={submit} className="mt-7 space-y-4">
             {mode === "register" && (
               <div>
-                <label className="block text-sm font-medium text-slate-800 mb-1.5">{t("auth.fullName", "Nombre completo")}</label>
+                <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                  {t("auth.fullName", "Nombre completo")}
+                </label>
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -215,7 +275,9 @@ function AuthPage() {
               </div>
             )}
             <div>
-              <label className="block text-sm font-medium text-slate-800 mb-1.5">{t("auth.emailLabel", "Correo electrónico")}</label>
+              <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                {t("auth.emailLabel", "Correo electrónico")}
+              </label>
               <input
                 type="email"
                 required
@@ -227,7 +289,9 @@ function AuthPage() {
             </div>
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-sm font-medium text-slate-800">{t("auth.passwordLabel", "Contraseña")}</label>
+                <label className="block text-sm font-medium text-slate-800">
+                  {t("auth.passwordLabel", "Contraseña")}
+                </label>
               </div>
               <div className="relative">
                 <input
@@ -252,14 +316,26 @@ function AuthPage() {
 
             {mode === "login" && (
               <div className="flex justify-end mt-2">
-                <button type="button" onClick={forgot} className="text-xs font-medium text-indigo-600 hover:text-indigo-500">
+                <button
+                  type="button"
+                  onClick={forgot}
+                  className="text-xs font-medium text-indigo-600 hover:text-indigo-500"
+                >
                   {t("auth.forgotPassword", "¿Olvidaste tu contraseña?")}
                 </button>
               </div>
             )}
 
-            {err && <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">{err}</div>}
-            {info && <div className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700">{info}</div>}
+            {err && (
+              <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                {err}
+              </div>
+            )}
+            {info && (
+              <div className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700">
+                {info}
+              </div>
+            )}
 
             <div className="pt-2">
               <button
@@ -282,14 +358,28 @@ function AuthPage() {
             {mode === "login" ? (
               <>
                 {t("auth.noAccount", "¿No tienes una cuenta?")}{" "}
-                <button onClick={() => { setMode("register"); setErr(null); setInfo(null); }} className="font-semibold text-indigo-600 hover:text-indigo-500">
+                <button
+                  onClick={() => {
+                    setMode("register");
+                    setErr(null);
+                    setInfo(null);
+                  }}
+                  className="font-semibold text-indigo-600 hover:text-indigo-500"
+                >
                   {t("auth.registerFree", "Regístrate gratis")}
                 </button>
               </>
             ) : (
               <>
                 {t("auth.hasAccount", "¿Ya tienes una cuenta?")}{" "}
-                <button onClick={() => { setMode("login"); setErr(null); setInfo(null); }} className="font-semibold text-indigo-600 hover:text-indigo-500">
+                <button
+                  onClick={() => {
+                    setMode("login");
+                    setErr(null);
+                    setInfo(null);
+                  }}
+                  className="font-semibold text-indigo-600 hover:text-indigo-500"
+                >
                   {t("auth.loginNow", "Inicia sesión")}
                 </button>
               </>

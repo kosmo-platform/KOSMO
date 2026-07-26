@@ -1,29 +1,115 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
-  FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
-  CheckCircle2, Circle, Github, Cpu, AlertTriangle, Globe, Wrench,
-  BarChart3, Box, GitBranch, Bot, MoreHorizontal, Edit3, Eye, Search,
-  Zap, Folder, FolderOpen, Terminal, Sun, Moon, MessageSquare, X, ArrowRight,
-  Bold, Italic, Strikethrough, Code, Heading1, Heading2, List, ListOrdered,
-  Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
-  Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
-  ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2,
+  Home,
+  Briefcase,
+  ChevronRight,
+  ChevronDown,
+  Settings,
+  LogOut,
+  User,
+  FileText,
+  Layers,
+  ListChecks,
+  Compass,
+  Send,
+  Sparkles,
+  Plus,
+  CheckCircle2,
+  Circle,
+  Github,
+  Cpu,
+  AlertTriangle,
+  Globe,
+  Wrench,
+  BarChart3,
+  Box,
+  GitBranch,
+  Bot,
+  MoreHorizontal,
+  Edit3,
+  Eye,
+  Search,
+  Zap,
+  Folder,
+  FolderOpen,
+  Terminal,
+  Sun,
+  Moon,
+  MessageSquare,
+  X,
+  ArrowRight,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Heading1,
+  Heading2,
+  List,
+  ListOrdered,
+  Quote,
+  Code2,
+  Minus,
+  Table as TableIcon,
+  Link as LinkIcon,
+  Undo2,
+  Redo2,
+  Copy,
+  Download,
+  Maximize2,
+  Wand2,
+  RefreshCw,
+  Save,
+  PanelLeft,
+  ClipboardList,
+  Brain,
+  Lock,
+  GitCommit,
+  GitMerge,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Trash2,
+  FileCode2,
 } from "lucide-react";
 import type {
-  AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
-  ProjectMeta, ProjectStatus, ProviderKey, SpecRef, StageKey, View,
+  AgentSlotKey,
+  AgentSpec,
+  AgentsConfig,
+  ApiKeys,
+  DocKey,
+  ProjectMeta,
+  ProjectStatus,
+  ProviderKey,
+  SpecRef,
+  StageKey,
+  View,
 } from "@/lib/types";
 import {
-  AGENT_SLOT_LABELS, ALL_AGENT_SLOTS, DEFAULT_AGENTS, DEFAULT_KEYS,
-  DEFAULT_PROMPTS, DEFAULT_SPECS, DOCS, MAX_PROJECTS, PROJECTS, PROVIDERS,
-  SPEC_DOCS, STAGE_COLORS, STAGES,
+  AGENT_SLOT_LABELS,
+  ALL_AGENT_SLOTS,
+  DEFAULT_AGENTS,
+  DEFAULT_KEYS,
+  DEFAULT_PROMPTS,
+  DEFAULT_SPECS,
+  DOCS,
+  MAX_PROJECTS,
+  PROJECTS,
+  PROVIDERS,
+  SPEC_DOCS,
+  STAGE_COLORS,
+  STAGES,
 } from "@/lib/constants";
 import {
-  DELETED_KEY, KEYS_KEY, PREFS_KEY, docKey, generatedKey, openSpecsKey,
-  projectAgentsKey, projectNameKey, promptKey, specsKey,
+  DELETED_KEY,
+  KEYS_KEY,
+  PREFS_KEY,
+  docKey,
+  generatedKey,
+  openSpecsKey,
+  projectAgentsKey,
+  projectNameKey,
+  promptKey,
+  specsKey,
 } from "@/lib/storage";
 import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
@@ -31,21 +117,63 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
-  useDeletedProjects, useGenerated, useProjectDisplayName,
-  useProjectSpecs, useVisibleProjects, useProjectById,
+  useDeletedProjects,
+  useGenerated,
+  useProjectDisplayName,
+  useProjectSpecs,
+  useVisibleProjects,
+  useProjectById,
 } from "@/hooks/use-project";
 
 import {
-  Card, CardHeader, Badge, Stat, KpiCard, Donut, fmtTokens, MissingKeyHint,
-  PromptEditButton, IconBtn, ToolBtn, ToolDiv, Section, Tree, DiagramBox,
-  Arrow, Dot, InnerSidebar, iconFor, TerminalLog, timeAgo, PField,
-  PlaceholderCard, StatusBadge, inputCls, SidebarProjectRow, SidebarItem,
-  MenuItem, ProjectTree,
+  Card,
+  CardHeader,
+  Badge,
+  Stat,
+  KpiCard,
+  Donut,
+  fmtTokens,
+  MissingKeyHint,
+  PromptEditButton,
+  IconBtn,
+  ToolBtn,
+  ToolDiv,
+  Section,
+  Tree,
+  DiagramBox,
+  Arrow,
+  Dot,
+  InnerSidebar,
+  iconFor,
+  TerminalLog,
+  timeAgo,
+  PField,
+  PlaceholderCard,
+  StatusBadge,
+  inputCls,
+  SidebarProjectRow,
+  SidebarItem,
+  MenuItem,
+  ProjectTree,
 } from "@/components/kosmo/common";
 
-import { CodingAgentsTab, ProjectMonitoring, AgentRow, AgentPicker, AgentPickerInner, PromptEditorModal, buildUsage } from "@/components/kosmo/agents";
+import {
+  CodingAgentsTab,
+  ProjectMonitoring,
+  AgentRow,
+  AgentPicker,
+  AgentPickerInner,
+  PromptEditorModal,
+  buildUsage,
+} from "@/components/kosmo/agents";
 
-export function ProjectDangerZone({ projectId, onDeleted }: { projectId: string; onDeleted: () => void }) {
+export function ProjectDangerZone({
+  projectId,
+  onDeleted,
+}: {
+  projectId: string;
+  onDeleted: () => void;
+}) {
   const project = useProjectById(projectId);
   const [deleted, setDeleted] = useDeletedProjects();
   const [confirm, setConfirm] = useState("");
@@ -58,10 +186,12 @@ export function ProjectDangerZone({ projectId, onDeleted }: { projectId: string;
   return (
     <div className="max-w-3xl">
       <Card className="border-red-200 bg-red-50/40">
-        <h3 className="font-semibold flex items-center gap-2 text-red-700"><AlertTriangle className="h-4 w-4" /> Zona peligrosa</h3>
+        <h3 className="font-semibold flex items-center gap-2 text-red-700">
+          <AlertTriangle className="h-4 w-4" /> Zona peligrosa
+        </h3>
         <p className="mt-2 text-sm text-red-700/80">
-          Eliminar este proyecto borrará todas sus specs, documentos, configuración de agentes y prompts asociados.
-          Esta acción no se puede deshacer.
+          Eliminar este proyecto borrará todas sus specs, documentos, configuración de agentes y
+          prompts asociados. Esta acción no se puede deshacer.
         </p>
         <div className="mt-5">
           <label className="text-xs font-medium text-red-700">
@@ -87,4 +217,3 @@ export function ProjectDangerZone({ projectId, onDeleted }: { projectId: string;
     </div>
   );
 }
-

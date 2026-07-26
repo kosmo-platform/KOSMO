@@ -5,7 +5,12 @@ import { DEFAULT_PROMPTS } from "@/lib/constants";
 import { apiClient } from "@/lib/api/client";
 import type { AgentSlotKey } from "@/lib/types";
 
-const BACKEND_SLOTS = new Set(["discovery.creator", "discovery.reviewer", "specs.creator", "specs.reviewer"]);
+const BACKEND_SLOTS = new Set([
+  "discovery.creator",
+  "discovery.reviewer",
+  "specs.creator",
+  "specs.reviewer",
+]);
 
 export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) {
   const qc = useQueryClient();
@@ -28,9 +33,7 @@ export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) 
     initialData: { configs: {} },
   });
 
-  const backendPrompt = isBackendSlot
-    ? backendData?.configs?.[slot]?.system_prompt
-    : undefined;
+  const backendPrompt = isBackendSlot ? backendData?.configs?.[slot]?.system_prompt : undefined;
 
   const fallback = DEFAULT_PROMPTS[slot] ?? "";
 

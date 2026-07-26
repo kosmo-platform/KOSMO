@@ -1,29 +1,115 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
-  FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
-  CheckCircle2, Circle, Github, Cpu, AlertTriangle, Globe, Wrench,
-  BarChart3, Box, GitBranch, Bot, MoreHorizontal, Edit3, Eye, Search,
-  Zap, Folder, FolderOpen, Terminal, Sun, Moon, MessageSquare, X, ArrowRight,
-  Bold, Italic, Strikethrough, Code, Heading1, Heading2, List, ListOrdered,
-  Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
-  Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
-  ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2,
+  Home,
+  Briefcase,
+  ChevronRight,
+  ChevronDown,
+  Settings,
+  LogOut,
+  User,
+  FileText,
+  Layers,
+  ListChecks,
+  Compass,
+  Send,
+  Sparkles,
+  Plus,
+  CheckCircle2,
+  Circle,
+  Github,
+  Cpu,
+  AlertTriangle,
+  Globe,
+  Wrench,
+  BarChart3,
+  Box,
+  GitBranch,
+  Bot,
+  MoreHorizontal,
+  Edit3,
+  Eye,
+  Search,
+  Zap,
+  Folder,
+  FolderOpen,
+  Terminal,
+  Sun,
+  Moon,
+  MessageSquare,
+  X,
+  ArrowRight,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Heading1,
+  Heading2,
+  List,
+  ListOrdered,
+  Quote,
+  Code2,
+  Minus,
+  Table as TableIcon,
+  Link as LinkIcon,
+  Undo2,
+  Redo2,
+  Copy,
+  Download,
+  Maximize2,
+  Wand2,
+  RefreshCw,
+  Save,
+  PanelLeft,
+  ClipboardList,
+  Brain,
+  Lock,
+  GitCommit,
+  GitMerge,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Trash2,
+  FileCode2,
 } from "lucide-react";
 import type {
-  AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
-  ProjectMeta, ProjectStatus, ProviderKey, SpecRef, StageKey, View,
+  AgentSlotKey,
+  AgentSpec,
+  AgentsConfig,
+  ApiKeys,
+  DocKey,
+  ProjectMeta,
+  ProjectStatus,
+  ProviderKey,
+  SpecRef,
+  StageKey,
+  View,
 } from "@/lib/types";
 import {
-  AGENT_SLOT_LABELS, ALL_AGENT_SLOTS, DEFAULT_AGENTS, DEFAULT_KEYS,
-  DEFAULT_PROMPTS, DEFAULT_SPECS, DOCS, MAX_PROJECTS, PROJECTS, PROVIDERS,
-  SPEC_DOCS, STAGE_COLORS, STAGES,
+  AGENT_SLOT_LABELS,
+  ALL_AGENT_SLOTS,
+  DEFAULT_AGENTS,
+  DEFAULT_KEYS,
+  DEFAULT_PROMPTS,
+  DEFAULT_SPECS,
+  DOCS,
+  MAX_PROJECTS,
+  PROJECTS,
+  PROVIDERS,
+  SPEC_DOCS,
+  STAGE_COLORS,
+  STAGES,
 } from "@/lib/constants";
 import {
-  DELETED_KEY, KEYS_KEY, PREFS_KEY, docKey, generatedKey, openSpecsKey,
-  projectAgentsKey, projectNameKey, promptKey, specsKey,
+  DELETED_KEY,
+  KEYS_KEY,
+  PREFS_KEY,
+  docKey,
+  generatedKey,
+  openSpecsKey,
+  projectAgentsKey,
+  projectNameKey,
+  promptKey,
+  specsKey,
 } from "@/lib/storage";
 import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
@@ -31,19 +117,54 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
-  useDeletedProjects, useGenerated, useProjectDisplayName,
-  useProjectSpecs, useVisibleProjects,
+  useDeletedProjects,
+  useGenerated,
+  useProjectDisplayName,
+  useProjectSpecs,
+  useVisibleProjects,
 } from "@/hooks/use-project";
 
 import {
-  Card, CardHeader, Badge, Stat, KpiCard, Donut, fmtTokens, MissingKeyHint,
-  PromptEditButton, IconBtn, ToolBtn, ToolDiv, Section, Tree, DiagramBox,
-  Arrow, Dot, InnerSidebar, iconFor, TerminalLog, timeAgo, PField,
-  PlaceholderCard, StatusBadge, inputCls, SidebarProjectRow, SidebarItem,
-  MenuItem, ProjectTree,
+  Card,
+  CardHeader,
+  Badge,
+  Stat,
+  KpiCard,
+  Donut,
+  fmtTokens,
+  MissingKeyHint,
+  PromptEditButton,
+  IconBtn,
+  ToolBtn,
+  ToolDiv,
+  Section,
+  Tree,
+  DiagramBox,
+  Arrow,
+  Dot,
+  InnerSidebar,
+  iconFor,
+  TerminalLog,
+  timeAgo,
+  PField,
+  PlaceholderCard,
+  StatusBadge,
+  inputCls,
+  SidebarProjectRow,
+  SidebarItem,
+  MenuItem,
+  ProjectTree,
 } from "@/components/kosmo/common";
 
-export function PromptEditorModal({ scope, slot, onClose }: { scope: "global" | string; slot: AgentSlotKey; onClose: () => void }) {
+export function PromptEditorModal({
+  scope,
+  slot,
+  onClose,
+}: {
+  scope: "global" | string;
+  slot: AgentSlotKey;
+  onClose: () => void;
+}) {
   const [stored, setStored] = usePromptTemplate(scope, slot);
   const editorRef = useRef<HTMLDivElement>(null);
   const seedRef = useRef<string>("");
@@ -96,22 +217,42 @@ export function PromptEditorModal({ scope, slot, onClose }: { scope: "global" | 
             <span className="text-[11px] text-slate-400 truncate">
               · {AGENT_SLOT_LABELS[slot]} · {scope === "global" ? "global" : `project · ${scope}`}
             </span>
-            {isDefault ? <Badge tone="slate">Default</Badge> : <Badge tone="indigo">Personalizado</Badge>}
+            {isDefault ? (
+              <Badge tone="slate">Default</Badge>
+            ) : (
+              <Badge tone="indigo">Personalizado</Badge>
+            )}
             {dirty && <Badge tone="amber">Sin guardar</Badge>}
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={onRestore} title="Restaurar default" className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+            <button
+              onClick={onRestore}
+              title="Restaurar default"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
               <RefreshCw className="h-3.5 w-3.5" /> Restaurar
             </button>
             <div className="mx-1 h-5 w-px bg-slate-200" />
-            <IconBtn title="Copiar" onClick={() => navigator.clipboard?.writeText(editorRef.current?.innerText || "")}><Copy className="h-4 w-4" /></IconBtn>
+            <IconBtn
+              title="Copiar"
+              onClick={() => navigator.clipboard?.writeText(editorRef.current?.innerText || "")}
+            >
+              <Copy className="h-4 w-4" />
+            </IconBtn>
             {dirty && (
-              <button onClick={onSave} className="ml-1 inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+              <button
+                onClick={onSave}
+                className="ml-1 inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+              >
                 <Save className="h-3.5 w-3.5" /> Guardar
               </button>
             )}
             <div className="mx-1 h-5 w-px bg-slate-200" />
-            <button onClick={onClose} title="Cerrar" className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-800">
+            <button
+              onClick={onClose}
+              title="Cerrar"
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-800"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -119,23 +260,57 @@ export function PromptEditorModal({ scope, slot, onClose }: { scope: "global" | 
 
         {/* Toolbar — same as PhaseEditor */}
         <div className="flex items-center gap-0.5 border-b border-border bg-slate-50/60 px-3 py-1.5 overflow-x-auto shrink-0">
-          <ToolBtn title="Deshacer" onClick={() => exec("undo")}><Undo2 className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Rehacer" onClick={() => exec("redo")}><Redo2 className="h-4 w-4" /></ToolBtn>
+          <ToolBtn title="Deshacer" onClick={() => exec("undo")}>
+            <Undo2 className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Rehacer" onClick={() => exec("redo")}>
+            <Redo2 className="h-4 w-4" />
+          </ToolBtn>
           <ToolDiv />
-          <ToolBtn title="Negrita" onClick={() => exec("bold")}><Bold className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Itálica" onClick={() => exec("italic")}><Italic className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Tachado" onClick={() => exec("strikeThrough")}><Strikethrough className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Código inline" onClick={() => exec("formatBlock", "pre")}><Code className="h-4 w-4" /></ToolBtn>
+          <ToolBtn title="Negrita" onClick={() => exec("bold")}>
+            <Bold className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Itálica" onClick={() => exec("italic")}>
+            <Italic className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Tachado" onClick={() => exec("strikeThrough")}>
+            <Strikethrough className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Código inline" onClick={() => exec("formatBlock", "pre")}>
+            <Code className="h-4 w-4" />
+          </ToolBtn>
           <ToolDiv />
-          <ToolBtn title="Heading 1" onClick={() => exec("formatBlock", "h1")}><Heading1 className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Heading 2" onClick={() => exec("formatBlock", "h2")}><Heading2 className="h-4 w-4" /></ToolBtn>
+          <ToolBtn title="Heading 1" onClick={() => exec("formatBlock", "h1")}>
+            <Heading1 className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Heading 2" onClick={() => exec("formatBlock", "h2")}>
+            <Heading2 className="h-4 w-4" />
+          </ToolBtn>
           <ToolDiv />
-          <ToolBtn title="Lista" onClick={() => exec("insertUnorderedList")}><List className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Lista numerada" onClick={() => exec("insertOrderedList")}><ListOrdered className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Cita" onClick={() => exec("formatBlock", "blockquote")}><Quote className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Bloque código" onClick={() => exec("formatBlock", "pre")}><Code2 className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Separador" onClick={() => exec("insertHorizontalRule")}><Minus className="h-4 w-4" /></ToolBtn>
-          <ToolBtn title="Enlace" onClick={() => { const url = prompt("URL"); if (url) exec("createLink", url); }}><LinkIcon className="h-4 w-4" /></ToolBtn>
+          <ToolBtn title="Lista" onClick={() => exec("insertUnorderedList")}>
+            <List className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Lista numerada" onClick={() => exec("insertOrderedList")}>
+            <ListOrdered className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Cita" onClick={() => exec("formatBlock", "blockquote")}>
+            <Quote className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Bloque código" onClick={() => exec("formatBlock", "pre")}>
+            <Code2 className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn title="Separador" onClick={() => exec("insertHorizontalRule")}>
+            <Minus className="h-4 w-4" />
+          </ToolBtn>
+          <ToolBtn
+            title="Enlace"
+            onClick={() => {
+              const url = prompt("URL");
+              if (url) exec("createLink", url);
+            }}
+          >
+            <LinkIcon className="h-4 w-4" />
+          </ToolBtn>
         </div>
 
         {/* Editor surface — internal scroll keeps header/toolbar fixed */}
@@ -152,4 +327,3 @@ export function PromptEditorModal({ scope, slot, onClose }: { scope: "global" | 
     </div>
   );
 }
-

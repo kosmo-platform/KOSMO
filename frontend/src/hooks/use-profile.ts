@@ -22,7 +22,7 @@ export function useProfile() {
         name: profile.display_name ?? user!.email?.split("@")[0] ?? "",
         email: profile.email ?? user!.email ?? "",
         role: profile.role ?? "user",
-        bio: (user!.user_metadata as Record<string, unknown>)?.bio as string ?? "",
+        bio: ((user!.user_metadata as Record<string, unknown>)?.bio as string) ?? "",
       };
     },
     initialData: empty,
@@ -34,7 +34,7 @@ export function useProfile() {
       if (!user || !token) return;
       await updateMe(token, next.name);
     },
-    [qc, user, token] // eslint-disable-line react-hooks/exhaustive-deps
+    [qc, user, token], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   return [data ?? empty, setProfile] as const;

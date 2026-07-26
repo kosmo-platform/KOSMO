@@ -1,29 +1,116 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  Home, Briefcase, ChevronRight, ChevronDown, Settings, LogOut, User,
-  FileText, Layers, ListChecks, Compass, Send, Sparkles, Plus,
-  CheckCircle2, Circle, Github, Cpu, AlertTriangle, Globe, Wrench,
-  BarChart3, Box, GitBranch, Bot, MoreHorizontal, Edit3, Eye, Search,
-  Zap, Folder, FolderOpen, Terminal, Sun, Moon, MessageSquare, X, ArrowRight,
-  Bold, Italic, Strikethrough, Code, Heading1, Heading2, List, ListOrdered,
-  Quote, Code2, Minus, Table as TableIcon, Link as LinkIcon, Undo2, Redo2,
-  Copy, Download, Maximize2, Wand2, RefreshCw, Save, PanelLeft,
-  ClipboardList, Brain, Lock, GitCommit, GitMerge, ArrowDownToLine, ArrowUpFromLine,
-  Trash2, FileCode2, Map,
+  Home,
+  Briefcase,
+  ChevronRight,
+  ChevronDown,
+  Settings,
+  LogOut,
+  User,
+  FileText,
+  Layers,
+  ListChecks,
+  Compass,
+  Send,
+  Sparkles,
+  Plus,
+  CheckCircle2,
+  Circle,
+  Github,
+  Cpu,
+  AlertTriangle,
+  Globe,
+  Wrench,
+  BarChart3,
+  Box,
+  GitBranch,
+  Bot,
+  MoreHorizontal,
+  Edit3,
+  Eye,
+  Search,
+  Zap,
+  Folder,
+  FolderOpen,
+  Terminal,
+  Sun,
+  Moon,
+  MessageSquare,
+  X,
+  ArrowRight,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Heading1,
+  Heading2,
+  List,
+  ListOrdered,
+  Quote,
+  Code2,
+  Minus,
+  Table as TableIcon,
+  Link as LinkIcon,
+  Undo2,
+  Redo2,
+  Copy,
+  Download,
+  Maximize2,
+  Wand2,
+  RefreshCw,
+  Save,
+  PanelLeft,
+  ClipboardList,
+  Brain,
+  Lock,
+  GitCommit,
+  GitMerge,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Trash2,
+  FileCode2,
+  Map,
 } from "lucide-react";
 import type {
-  AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
-  ProjectMeta, ProjectStatus, ProviderKey, SpecRef, StageKey, View,
+  AgentSlotKey,
+  AgentSpec,
+  AgentsConfig,
+  ApiKeys,
+  DocKey,
+  ProjectMeta,
+  ProjectStatus,
+  ProviderKey,
+  SpecRef,
+  StageKey,
+  View,
 } from "@/lib/types";
 import {
-  AGENT_SLOT_LABELS, ALL_AGENT_SLOTS, DEFAULT_AGENTS, DEFAULT_KEYS,
-  DEFAULT_PROMPTS, DEFAULT_SPECS, DOCS, MAX_PROJECTS, PROJECTS, PROVIDERS,
-  SPEC_DOCS, STAGE_COLORS, STAGES,
+  AGENT_SLOT_LABELS,
+  ALL_AGENT_SLOTS,
+  DEFAULT_AGENTS,
+  DEFAULT_KEYS,
+  DEFAULT_PROMPTS,
+  DEFAULT_SPECS,
+  DOCS,
+  MAX_PROJECTS,
+  PROJECTS,
+  PROVIDERS,
+  SPEC_DOCS,
+  STAGE_COLORS,
+  STAGES,
 } from "@/lib/constants";
 import {
-  DELETED_KEY, KEYS_KEY, PREFS_KEY, docKey, generatedKey, openSpecsKey,
-  projectAgentsKey, projectNameKey, promptKey, specsKey,
+  DELETED_KEY,
+  KEYS_KEY,
+  PREFS_KEY,
+  docKey,
+  generatedKey,
+  openSpecsKey,
+  projectAgentsKey,
+  projectNameKey,
+  promptKey,
+  specsKey,
 } from "@/lib/storage";
 import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
@@ -34,16 +121,44 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTranslation } from "react-i18next";
 import { MOCK_VARIANTS } from "@/lib/mock-data";
 import {
-  useDeletedProjects, useGenerated, useProjectDisplayName,
-  useProjectSpecs, useVisibleProjects, useProjectById,
+  useDeletedProjects,
+  useGenerated,
+  useProjectDisplayName,
+  useProjectSpecs,
+  useVisibleProjects,
+  useProjectById,
 } from "@/hooks/use-project";
 
 import {
-  Card, CardHeader, Badge, Stat, KpiCard, Donut, fmtTokens, MissingKeyHint,
-  PromptEditButton, IconBtn, ToolBtn, ToolDiv, Section, Tree, DiagramBox,
-  Arrow, Dot, InnerSidebar, iconFor, TerminalLog, timeAgo, PField,
-  PlaceholderCard, StatusBadge, inputCls, SidebarProjectRow, SidebarItem,
-  MenuItem, ProjectTree,
+  Card,
+  CardHeader,
+  Badge,
+  Stat,
+  KpiCard,
+  Donut,
+  fmtTokens,
+  MissingKeyHint,
+  PromptEditButton,
+  IconBtn,
+  ToolBtn,
+  ToolDiv,
+  Section,
+  Tree,
+  DiagramBox,
+  Arrow,
+  Dot,
+  InnerSidebar,
+  iconFor,
+  TerminalLog,
+  timeAgo,
+  PField,
+  PlaceholderCard,
+  StatusBadge,
+  inputCls,
+  SidebarProjectRow,
+  SidebarItem,
+  MenuItem,
+  ProjectTree,
 } from "@/components/kosmo/common";
 
 import { DocOutline } from "@/components/kosmo/workspace/DocOutline";
@@ -57,19 +172,44 @@ import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
 
 export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
 
-
 export function buildSequence(specs: SpecRef[]): DocSlot[] {
   const seq: DocSlot[] = [
     { specId: null, specName: null, doc: "brief" },
     { specId: null, specName: null, doc: "roadmap" },
     { specId: null, specName: null, doc: "specs" },
   ];
-  for (const s of specs) for (const d of SPEC_DOCS) seq.push({ specId: s.id, specName: s.name, doc: d });
+  for (const s of specs)
+    for (const d of SPEC_DOCS) seq.push({ specId: s.id, specName: s.name, doc: d });
   return seq;
 }
 
-
-export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNav, onHome, chatOpen, onToggleChat, onCloseChat, gitOpen, onToggleGit, onOpenSettings }: { projectId: string; specId: string | null; doc: DocKey; autoStartBrief?: boolean; onNav: (specId: string | null, doc: DocKey) => void; onHome: () => void; chatOpen: boolean; onToggleChat: () => void; onCloseChat: () => void; gitOpen: boolean; onToggleGit: () => void; onOpenSettings?: () => void }) {
+export function Workspace({
+  projectId,
+  specId,
+  doc,
+  autoStartBrief = false,
+  onNav,
+  onHome,
+  chatOpen,
+  onToggleChat,
+  onCloseChat,
+  gitOpen,
+  onToggleGit,
+  onOpenSettings,
+}: {
+  projectId: string;
+  specId: string | null;
+  doc: DocKey;
+  autoStartBrief?: boolean;
+  onNav: (specId: string | null, doc: DocKey) => void;
+  onHome: () => void;
+  chatOpen: boolean;
+  onToggleChat: () => void;
+  onCloseChat: () => void;
+  gitOpen: boolean;
+  onToggleGit: () => void;
+  onOpenSettings?: () => void;
+}) {
   const { session } = useAuth();
   const { t } = useTranslation();
   const token = session?.access_token ?? null;
@@ -77,7 +217,13 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
   const project = useProjectById(projectId);
   const [specs] = useProjectSpecs(projectId);
   const [generated, setGenerated, { isLoaded: generatedLoaded }] = useGenerated(projectId);
-  const [working, setWorking] = useState<null | { specId: string | null; doc: DocKey; mode: "generate" | "regenerate" | "generate-specs"; toLabel: string; navigateOnDone?: boolean }>(null);
+  const [working, setWorking] = useState<null | {
+    specId: string | null;
+    doc: DocKey;
+    mode: "generate" | "regenerate" | "generate-specs";
+    toLabel: string;
+    navigateOnDone?: boolean;
+  }>(null);
   const [outlineOpen, setOutlineOpen] = useState<boolean>(true);
   const [editorKey, setEditorKey] = useState(0);
   const autoStartedRef = useRef<string | null>(null);
@@ -90,7 +236,10 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
     if (!autoStartBrief) return;
     if (!generatedLoaded) return;
     if (autoStartedRef.current === projectId) return;
-    if (generated["brief"]) { autoStartedRef.current = projectId; return; }
+    if (generated["brief"]) {
+      autoStartedRef.current = projectId;
+      return;
+    }
     if (working) return;
     if (doc !== "brief" || specId !== null) return;
     autoStartedRef.current = projectId;
@@ -102,7 +251,6 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
     });
   }, [projectId, autoStartBrief, generated, generatedLoaded, working, doc, specId]);
 
-
   const seq = buildSequence(specs);
   const idx = seq.findIndex((x) => x.specId === specId && x.doc === doc);
   const slot = seq[idx] ?? seq[0];
@@ -111,12 +259,24 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
 
   const currentKey = docKey(slot.specId, slot.doc);
   const isGenerated = generatedLoaded && !!generated[currentKey];
-  const nextGenerated = generatedLoaded && next ? !!generated[docKey(next.specId, next.doc)] : false;
+  const nextGenerated =
+    generatedLoaded && next ? !!generated[docKey(next.specId, next.doc)] : false;
 
-  const startGenerate = (target: DocSlot, mode: "generate" | "regenerate", navigateOnDone = false) => {
+  const startGenerate = (
+    target: DocSlot,
+    mode: "generate" | "regenerate",
+    navigateOnDone = false,
+  ) => {
     console.log(
       "[Workspace] startGenerate",
-      JSON.stringify({ doc: target.doc, mode, hasToken: !!token, projectId, provider: agents.discovery.creator.provider, model: agents.discovery.creator.model }),
+      JSON.stringify({
+        doc: target.doc,
+        mode,
+        hasToken: !!token,
+        projectId,
+        provider: agents.discovery.creator.provider,
+        model: agents.discovery.creator.model,
+      }),
     );
     const label = `${DOCS[target.doc].sub}${target.specName ? ` · ${target.specName}` : ""}`;
     setWorking({ specId: target.specId, doc: target.doc, mode, toLabel: label, navigateOnDone });
@@ -130,9 +290,7 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
 
   // Stepper context: 5 spec-level steps (Overview → Requirements → Design → Tasks → Code)
   const specStepDocs: DocKey[] = SPEC_DOCS;
-  const contextSpec = slot.specId
-    ? specs.find((s) => s.id === slot.specId) ?? null
-    : null;
+  const contextSpec = slot.specId ? (specs.find((s) => s.id === slot.specId) ?? null) : null;
   const specStepActiveIdx = isSpecPhase ? specStepDocs.indexOf(slot.doc) : -1;
   const discoveryGenerated = generatedLoaded && !!generated["brief"];
   const roadmapGenerated = generatedLoaded && !!generated["roadmap"];
@@ -143,9 +301,16 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
       <div className="border-b border-border px-6 pt-4 pb-3">
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <button onClick={onHome} className="hover:text-indigo-600 hover:underline">{t("workspace.projectsBreadcrumb", "Projects")}</button>
+          <button onClick={onHome} className="hover:text-indigo-600 hover:underline">
+            {t("workspace.projectsBreadcrumb", "Projects")}
+          </button>
           <ChevronRight className="h-3 w-3" />
-          <button onClick={() => onNav(null, "brief")} className="hover:text-indigo-600 hover:underline">{project.name}</button>
+          <button
+            onClick={() => onNav(null, "brief")}
+            className="hover:text-indigo-600 hover:underline"
+          >
+            {project.name}
+          </button>
           {contextSpec && (
             <>
               <ChevronRight className="h-3 w-3" />
@@ -157,13 +322,16 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
               </button>
             </>
           )}
-          <ChevronRight className="h-3 w-3" /><span className="text-foreground font-medium">{DOCS[slot.doc].label}</span>
+          <ChevronRight className="h-3 w-3" />
+          <span className="text-foreground font-medium">{DOCS[slot.doc].label}</span>
         </div>
         {/* Title + Git button */}
         <div className="mt-2 flex items-start justify-between gap-4">
           <h1 className="text-xl font-semibold tracking-tight">
             {project.name}
-            {contextSpec && <span className="ml-2 text-slate-400 font-normal text-lg">/ {contextSpec.name}</span>}
+            {contextSpec && (
+              <span className="ml-2 text-slate-400 font-normal text-lg">/ {contextSpec.name}</span>
+            )}
           </h1>
           {(() => {
             // Read linked repo from localStorage
@@ -181,14 +349,16 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
             return (
               <button
                 onClick={onToggleGit}
-                title={t('workspace.openGit')}
+                title={t("workspace.openGit")}
                 className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shrink-0 transition-colors ${
                   repoName
                     ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
                     : "border-border bg-card text-slate-700 hover:bg-slate-50 hover:border-slate-300"
                 }`}
               >
-                <GitBranch className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`} />
+                <GitBranch
+                  className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`}
+                />
                 {repoName || "Git"}
               </button>
             );
@@ -206,13 +376,20 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                 <Compass className="h-4 w-4" />
               </div>
               <div className="text-left flex-1 min-w-0">
-                <div className="text-sm font-medium text-indigo-900">{t('workspace.discovery')}</div>
-                <div className="text-[11px] text-slate-400">{t('workspace.discovery')} · Brief</div>
+                <div className="text-sm font-medium text-indigo-900">
+                  {t("workspace.discovery")}
+                </div>
+                <div className="text-[11px] text-slate-400">{t("workspace.discovery")} · Brief</div>
               </div>
-              {discoveryGenerated
-                ? <Badge tone="green"><CheckCircle2 className="h-3 w-3 mr-1" /> {t('status.completed')}</Badge>
-                : <Badge tone="slate"><Circle className="h-3 w-3 mr-1" /> {t('status.pending')}</Badge>
-              }
+              {discoveryGenerated ? (
+                <Badge tone="green">
+                  <CheckCircle2 className="h-3 w-3 mr-1" /> {t("status.completed")}
+                </Badge>
+              ) : (
+                <Badge tone="slate">
+                  <Circle className="h-3 w-3 mr-1" /> {t("status.pending")}
+                </Badge>
+              )}
             </button>
           </>
         )}
@@ -227,13 +404,22 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
               <Map className="h-4 w-4" />
             </div>
             <div className="text-left flex-1 min-w-0">
-              <div className="text-sm font-medium text-sky-900">{t('workspace.roadmap', 'Roadmap')}</div>
-              <div className="text-[11px] text-slate-400">{t('workspace.roadmap', 'Plan Maestro')}</div>
+              <div className="text-sm font-medium text-sky-900">
+                {t("workspace.roadmap", "Roadmap")}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {t("workspace.roadmap", "Plan Maestro")}
+              </div>
             </div>
-            {roadmapGenerated
-              ? <Badge tone="green"><CheckCircle2 className="h-3 w-3 mr-1" /> {t('status.completed')}</Badge>
-              : <Badge tone="slate"><Circle className="h-3 w-3 mr-1" /> {t('status.pending')}</Badge>
-            }
+            {roadmapGenerated ? (
+              <Badge tone="green">
+                <CheckCircle2 className="h-3 w-3 mr-1" /> {t("status.completed")}
+              </Badge>
+            ) : (
+              <Badge tone="slate">
+                <Circle className="h-3 w-3 mr-1" /> {t("status.pending")}
+              </Badge>
+            )}
           </button>
         )}
 
@@ -247,13 +433,18 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
               <Layers className="h-4 w-4" />
             </div>
             <div className="text-left flex-1 min-w-0">
-              <div className="text-sm font-medium text-violet-900">{t('workspace.specs')}</div>
-              <div className="text-[11px] text-slate-400">{t('workspace.specs')}</div>
+              <div className="text-sm font-medium text-violet-900">{t("workspace.specs")}</div>
+              <div className="text-[11px] text-slate-400">{t("workspace.specs")}</div>
             </div>
-            {specs.length > 0
-              ? <Badge tone="green"><CheckCircle2 className="h-3 w-3 mr-1" /> {specs.length}</Badge>
-              : <Badge tone="slate"><Circle className="h-3 w-3 mr-1" /> {t('status.pending')}</Badge>
-            }
+            {specs.length > 0 ? (
+              <Badge tone="green">
+                <CheckCircle2 className="h-3 w-3 mr-1" /> {specs.length}
+              </Badge>
+            ) : (
+              <Badge tone="slate">
+                <Circle className="h-3 w-3 mr-1" /> {t("status.pending")}
+              </Badge>
+            )}
           </button>
         )}
 
@@ -261,54 +452,70 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
         {isSpecPhase && contextSpec && (
           <div className="mt-4">
             <div className="flex items-center">
-            {specStepDocs.map((dk, i) => {
-              const D = DOCS[dk];
-              const Icon = D.icon;
-              const active = i === specStepActiveIdx;
-              const stepKey = docKey(slot.specId, dk);
-              const isGen = generatedLoaded && !!generated[stepKey];
-              const done = isGen && !active;
-              return (
-                <div key={dk} className="flex items-center flex-1">
-                  <button
-                    onClick={() => onNav(slot.specId, dk)}
-                    className="flex items-center gap-2 group"
-                  >
-                    <div className={`grid h-9 w-9 place-items-center rounded-xl border transition ${
-                      active
-                        ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
-                        : done
-                          ? "bg-emerald-500 border-emerald-500 text-white shadow-sm"
-                          : "bg-card border-border text-slate-400 group-hover:border-slate-400 group-hover:text-slate-600"
-                    }`}>
-                      {done ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
-                    </div>
-                    <div className="text-left">
-                      <div className={`text-sm font-medium ${active ? "text-foreground" : "text-slate-600"}`}>{t(`workspace.${dk}`, D.label)}</div>
-                      <div className="text-[11px] text-slate-400">{t(`workspace.${dk}_sub`, D.sub)}</div>
-                    </div>
-                  </button>
-                  {i < specStepDocs.length - 1 && (
-                    <div className={`mx-3 flex-1 h-px ${
-                      isGen && (generatedLoaded && !!generated[docKey(slot.specId, specStepDocs[i + 1])])
-                        ? "bg-emerald-500"
-                        : "bg-slate-200"
-                    }`} />
-                  )}
-                </div>
-              );
-            })}
+              {specStepDocs.map((dk, i) => {
+                const D = DOCS[dk];
+                const Icon = D.icon;
+                const active = i === specStepActiveIdx;
+                const stepKey = docKey(slot.specId, dk);
+                const isGen = generatedLoaded && !!generated[stepKey];
+                const done = isGen && !active;
+                return (
+                  <div key={dk} className="flex items-center flex-1">
+                    <button
+                      onClick={() => onNav(slot.specId, dk)}
+                      className="flex items-center gap-2 group"
+                    >
+                      <div
+                        className={`grid h-9 w-9 place-items-center rounded-xl border transition ${
+                          active
+                            ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
+                            : done
+                              ? "bg-emerald-500 border-emerald-500 text-white shadow-sm"
+                              : "bg-card border-border text-slate-400 group-hover:border-slate-400 group-hover:text-slate-600"
+                        }`}
+                      >
+                        {done ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                      </div>
+                      <div className="text-left">
+                        <div
+                          className={`text-sm font-medium ${active ? "text-foreground" : "text-slate-600"}`}
+                        >
+                          {t(`workspace.${dk}`, D.label)}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {t(`workspace.${dk}_sub`, D.sub)}
+                        </div>
+                      </div>
+                    </button>
+                    {i < specStepDocs.length - 1 && (
+                      <div
+                        className={`mx-3 flex-1 h-px ${
+                          isGen &&
+                          generatedLoaded &&
+                          !!generated[docKey(slot.specId, specStepDocs[i + 1])]
+                            ? "bg-emerald-500"
+                            : "bg-slate-200"
+                        }`}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
-
       </div>
 
       {/* Split: outline | editor | chat */}
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col border-r border-border">
           <div className="flex-1 min-h-0 flex px-4 py-6 gap-5 overflow-hidden">
-            {outlineOpen && slot.doc !== "code" && slot.doc !== "design" && slot.doc !== "specs" && <DocOutline key={`${currentKey}-${editorKey}`} editorScope={currentKey} />}
+            {outlineOpen &&
+              slot.doc !== "code" &&
+              slot.doc !== "design" &&
+              slot.doc !== "specs" && (
+                <DocOutline key={`${currentKey}-${editorKey}`} editorScope={currentKey} />
+              )}
             <div className="flex-1 min-w-0 min-h-0">
               {slot.doc === "specs" ? (
                 <SpecsOverview
@@ -317,7 +524,14 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                   generated={generated}
                   generatedLoaded={generatedLoaded}
                   onNavigateSpec={(sId, dk) => onNav(sId, dk)}
-                  onGenerateSpecs={() => setWorking({ specId: null, doc: "brief", mode: "generate-specs", toLabel: "Especificaciones del Producto" })}
+                  onGenerateSpecs={() =>
+                    setWorking({
+                      specId: null,
+                      doc: "brief",
+                      mode: "generate-specs",
+                      toLabel: "Especificaciones del Producto",
+                    })
+                  }
                 />
               ) : slot.doc === "code" ? (
                 <CodeGenView
@@ -362,7 +576,10 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
           {/* Phase advance bar */}
           <div className="border-t border-border bg-white/80 backdrop-blur px-8 py-3 flex items-center justify-between">
             <div className="text-xs text-muted-foreground">
-              <span className="text-slate-700 font-medium">{t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}{slot.specName ? ` · ${slot.specName}` : ""}</span>
+              <span className="text-slate-700 font-medium">
+                {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
+                {slot.specName ? ` · ${slot.specName}` : ""}
+              </span>
             </div>
             <div className="flex items-center gap-2">
               {/* Contextual actions: Chat for Specs */}
@@ -371,23 +588,29 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                   onClick={onToggleChat}
                   className={`inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium transition-colors ${chatOpen ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-card text-slate-600 hover:bg-slate-50 hover:border-slate-300"}`}
                 >
-                  <MessageSquare className="h-3.5 w-3.5" /> {t('workspace.chat')}
+                  <MessageSquare className="h-3.5 w-3.5" /> {t("workspace.chat")}
                 </button>
               )}
-              
+
               {/* Generate / Next buttons */}
               {!generatedLoaded ? (
-                <button disabled className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-slate-400 cursor-not-allowed">
-                  {t('workspace.loadingState')}
+                <button
+                  disabled
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
+                >
+                  {t("workspace.loadingState")}
                 </button>
               ) : !agents.configured ? (
                 <div className="flex items-center gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md font-medium">
                     <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                    {t('workspace.configureAgents')}
+                    {t("workspace.configureAgents")}
                   </div>
-                  <button disabled className="inline-flex items-center gap-1.5 rounded-md bg-indigo-300 px-3.5 py-1.5 text-xs font-semibold text-white cursor-not-allowed">
-                    <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generateWithAI')}
+                  <button
+                    disabled
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-300 px-3.5 py-1.5 text-xs font-semibold text-white cursor-not-allowed"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateWithAI")}
                   </button>
                 </div>
               ) : isDiscovery ? (
@@ -397,14 +620,15 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generateDiscovery')}
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateDiscovery")}
                   </button>
                 ) : (
                   <button
                     onClick={() => onNav(null, "roadmap")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
-                    {t('workspace.goToRoadmap', 'Ir a Roadmap')} <ArrowRight className="h-3.5 w-3.5" />
+                    {t("workspace.goToRoadmap", "Ir a Roadmap")}{" "}
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )
               ) : isRoadmap ? (
@@ -414,55 +638,65 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generate')} {t('workspace.roadmap')}
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
+                    {t("workspace.roadmap")}
                   </button>
                 ) : (
                   <button
                     onClick={() => onNav(null, "specs")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
-                    {t('workspace.goToSpecs')} <ArrowRight className="h-3.5 w-3.5" />
+                    {t("workspace.goToSpecs")} <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )
               ) : isSpecsView ? (
                 /* Specs view: Generar specs → Ir al primer módulo */
                 specs.length === 0 ? (
                   <button
-                    onClick={() => setWorking({ specId: null, doc: "brief", mode: "generate-specs", toLabel: t('workspace.productSpecs') })}
+                    onClick={() =>
+                      setWorking({
+                        specId: null,
+                        doc: "brief",
+                        mode: "generate-specs",
+                        toLabel: t("workspace.productSpecs"),
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generateSpecsWithAI')}
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateSpecsWithAI")}
                   </button>
                 ) : (
                   <button
                     onClick={() => onNav(specs[0].id, "requirements")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
-                    {t('workspace.goToFirstModule')} <ArrowRight className="h-3.5 w-3.5" />
+                    {t("workspace.goToFirstModule")} <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )
+              ) : /* Spec phases */
+              !isGenerated ? (
+                <button
+                  onClick={() => startGenerate(slot, "generate")}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
+                  {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
+                </button>
               ) : (
-                /* Spec phases */
-                !isGenerated ? (
-                  <button
-                    onClick={() => startGenerate(slot, "generate")}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> {t('workspace.generate')} {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
-                  </button>
-                ) : (
-                  <>
-                    <span className="text-xs text-slate-400 italic mr-2">{t('workspace.useAiChatForMods')}</span>
-                    {next && (
-                      <button
-                        onClick={() => onNav(next.specId, next.doc)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
-                      >
-                        {t('workspace.nextPhase')} {t(`workspace.${next.doc}`, DOCS[next.doc].label)} <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </>
-                )
+                <>
+                  <span className="text-xs text-slate-400 italic mr-2">
+                    {t("workspace.useAiChatForMods")}
+                  </span>
+                  {next && (
+                    <button
+                      onClick={() => onNav(next.specId, next.doc)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
+                    >
+                      {t("workspace.nextPhase")} {t(`workspace.${next.doc}`, DOCS[next.doc].label)}{" "}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -471,159 +705,189 @@ export function Workspace({ projectId, specId, doc, autoStartBrief = false, onNa
         {/* Chatbot */}
         {chatOpen && <VibeChat onClose={onCloseChat} />}
       </div>
-      {working && (() => {
-        let isSSE = false;
-        let sseProvider;
-        let sseModel;
-        let sseDocKey;
+      {working &&
+        (() => {
+          let isSSE = false;
+          let sseProvider;
+          let sseModel;
+          let sseDocKey;
 
-        if (working.mode === "generate-specs") {
-          isSSE = true;
-          sseProvider = agents.specs.creator.provider;
-          sseModel = agents.specs.creator.model;
-          sseDocKey = "specs";
-        } else if (working.doc === "brief") {
-          isSSE = true;
-          sseProvider = agents.discovery.creator.provider;
-          sseModel = agents.discovery.creator.model;
-          sseDocKey = "brief";
-        } else if (working.doc === "roadmap") {
-          isSSE = true;
-          sseProvider = agents.roadmap.creator.provider;
-          sseModel = agents.roadmap.creator.model;
-          sseDocKey = "roadmap";
-        } else if (working.doc === "overview") {
-          isSSE = true;
-          sseProvider = agents.overview.creator.provider;
-          sseModel = agents.overview.creator.model;
-          sseDocKey = "overview";
-        } else if (working.doc === "requirements") {
-          isSSE = true;
-          sseProvider = agents.requirements.creator.provider;
-          sseModel = agents.requirements.creator.model;
-          sseDocKey = "requirements";
-        } else if (working.doc === "design") {
-          isSSE = true;
-          sseProvider = agents.design.creator.provider;
-          sseModel = agents.design.creator.model;
-          sseDocKey = "design";
-        } else if (working.doc === "tasks") {
-          isSSE = true;
-          sseProvider = agents.tasks.creator.provider;
-          sseModel = agents.tasks.creator.model;
-          sseDocKey = "tasks";
-        }
+          if (working.mode === "generate-specs") {
+            isSSE = true;
+            sseProvider = agents.specs.creator.provider;
+            sseModel = agents.specs.creator.model;
+            sseDocKey = "specs";
+          } else if (working.doc === "brief") {
+            isSSE = true;
+            sseProvider = agents.discovery.creator.provider;
+            sseModel = agents.discovery.creator.model;
+            sseDocKey = "brief";
+          } else if (working.doc === "roadmap") {
+            isSSE = true;
+            sseProvider = agents.roadmap.creator.provider;
+            sseModel = agents.roadmap.creator.model;
+            sseDocKey = "roadmap";
+          } else if (working.doc === "overview") {
+            isSSE = true;
+            sseProvider = agents.overview.creator.provider;
+            sseModel = agents.overview.creator.model;
+            sseDocKey = "overview";
+          } else if (working.doc === "requirements") {
+            isSSE = true;
+            sseProvider = agents.requirements.creator.provider;
+            sseModel = agents.requirements.creator.model;
+            sseDocKey = "requirements";
+          } else if (working.doc === "design") {
+            isSSE = true;
+            sseProvider = agents.design.creator.provider;
+            sseModel = agents.design.creator.model;
+            sseDocKey = "design";
+          } else if (working.doc === "tasks") {
+            isSSE = true;
+            sseProvider = agents.tasks.creator.provider;
+            sseModel = agents.tasks.creator.model;
+            sseDocKey = "tasks";
+          }
 
-        return (
-          <AgentWorkingModal
-            mode={working.mode}
-            toLabel={working.toLabel}
-            sseToken={isSSE ? token : null}
-            sseProjectId={isSSE ? projectId : undefined}
-            sseProvider={isSSE ? sseProvider : undefined}
-            sseModel={isSSE ? sseModel : undefined}
-            sseDocKey={isSSE ? sseDocKey : undefined}
-            sseSpecId={working.specId}
-            onDone={async (content?: string) => {
-              const variantIdx = (() => {
-                let hash = 0;
-                for (let i = 0; i < projectId.length; i++) {
-                  hash = ((hash << 5) - hash + projectId.charCodeAt(i)) | 0;
-                }
-                return Math.abs(hash) % MOCK_VARIANTS.length;
-              })();
-              const variant = MOCK_VARIANTS[variantIdx];
-
-              if (working.mode === "generate-specs") {
-                if (content) {
-                  // Real SSE data: parse specs list
-                  try {
-                    const specsList = JSON.parse(content);
-                    if (Array.isArray(specsList)) {
-                      const specsWithIds = specsList.map((s, i) => ({
-                        id: s.id || `spec-${projectId}-${Date.now()}-${i}`,
-                        name: s.name || s.titulo || "Módulo Sin Nombre",
-                        description: s.description || s.descripcion || "",
-                      }));
-                      const key = `kosmo.mock.specs.${projectId}`;
-                      localStorage.setItem(key, JSON.stringify(specsWithIds));
-                      window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: specsWithIds } }));
-                      
-                      // Mark specs as generated
-                      setGenerated({ specs: true });
-                      setEditorKey(k => k + 1);
-                    }
-                  } catch {}
-                } else {
-                  // Mock fallback
-                  const newSpecs = variant.specNames.map((name, i) => ({
-                    id: `mock-spec-${projectId}-${i}`,
-                    name,
-                    description: variant.specDescriptions?.[i],
-                  }));
-                  window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: `kosmo.mock.specs.${projectId}`, value: newSpecs } }));
-                  localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(newSpecs));
-                }
-              } else {
-                const generatedKey = docKey(working.specId, working.doc);
-                
-                // Si content es un string vacío, significa que falló el backend. No marcar como generado.
-                // Si content es undefined, significa que es Mock Mode, sí marcar.
-                if (content !== "") {
-                  setGenerated({ [generatedKey]: true });
-                }
-
-                // Save real content from SSE, or fall back to mock
-                if (content && ["brief", "roadmap", "overview", "requirements", "tasks"].includes(working.doc)) {
-                  const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
-                  localStorage.setItem(phaseStorageKey, mdToHtml(content));
-                  // Despachamos evento local para PhaseEditor por si no remonta
-                  window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key: phaseStorageKey, value: mdToHtml(content) } }));
-                  setEditorKey(k => k + 1);
-                } else if (working.doc === "design") {
-                  const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
-                  if (content) {
-                    try {
-                      const { parseApollonDesign } = await import("@/lib/apollon-parser");
-                      const parsed = parseApollonDesign(content);
-                      const parsedStr = JSON.stringify(parsed);
-                      localStorage.setItem(storageKey, parsedStr);
-                      // Overwrite the semantic JSON in the DB with the actual Apollon JSON
-                      import("@/lib/api/client").then(({ apiClient }) => {
-                        apiClient.put(
-                          `/projects/${projectId}/documents/design`,
-                          { content: parsedStr, spec_id: working.specId || null },
-                          token
-                        ).catch(console.error);
-                      });
-                    } catch (err) {
-                      console.error("Failed to parse AI design JSON", err);
-                      // In case of error, we remove the key so it falls back to the blank diagram
-                      localStorage.removeItem(storageKey);
-                    }
-                  } else if (content === undefined) {
-                    // Only save mock diagram in Mock Mode (when content is undefined)
-                    const specName = specs.find(s => s.id === working.specId)?.name;
-                    const perSpecDesign = specName ? variant.designBySpec?.[specName] : undefined;
-                    localStorage.setItem(storageKey, JSON.stringify(perSpecDesign ?? Object.values(variant.designBySpec ?? {})[0] ?? {}));
+          return (
+            <AgentWorkingModal
+              mode={working.mode}
+              toLabel={working.toLabel}
+              sseToken={isSSE ? token : null}
+              sseProjectId={isSSE ? projectId : undefined}
+              sseProvider={isSSE ? sseProvider : undefined}
+              sseModel={isSSE ? sseModel : undefined}
+              sseDocKey={isSSE ? sseDocKey : undefined}
+              sseSpecId={working.specId}
+              onDone={async (content?: string) => {
+                const variantIdx = (() => {
+                  let hash = 0;
+                  for (let i = 0; i < projectId.length; i++) {
+                    hash = ((hash << 5) - hash + projectId.charCodeAt(i)) | 0;
                   }
-                  setEditorKey(k => k + 1);
-                } else if (working.doc !== "code") {
-                  const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
-                  const specName = specs.find(s => s.id === working.specId)?.name;
-                  localStorage.setItem(phaseStorageKey, phaseInitialHtml(working.doc, specName, variantIdx));
-                }
-              }
+                  return Math.abs(hash) % MOCK_VARIANTS.length;
+                })();
+                const variant = MOCK_VARIANTS[variantIdx];
 
-              if (working.navigateOnDone) onNav(working.specId, working.doc);
-              setWorking(null);
-            }}
-            onCancel={() => setWorking(null)}
-          />
-        );
-      })()}
-      {gitOpen && <GitPanelModal projectId={projectId} projectName={project.name} onClose={onToggleGit} onOpenSettings={onOpenSettings} />}
+                if (working.mode === "generate-specs") {
+                  if (content) {
+                    // Real SSE data: parse specs list
+                    try {
+                      const specsList = JSON.parse(content);
+                      if (Array.isArray(specsList)) {
+                        const specsWithIds = specsList.map((s, i) => ({
+                          id: s.id || `spec-${projectId}-${Date.now()}-${i}`,
+                          name: s.name || s.titulo || "Módulo Sin Nombre",
+                          description: s.description || s.descripcion || "",
+                        }));
+                        const key = `kosmo.mock.specs.${projectId}`;
+                        localStorage.setItem(key, JSON.stringify(specsWithIds));
+                        window.dispatchEvent(
+                          new CustomEvent("kosmo:local", { detail: { key, value: specsWithIds } }),
+                        );
+
+                        // Mark specs as generated
+                        setGenerated({ specs: true });
+                        setEditorKey((k) => k + 1);
+                      }
+                    } catch {}
+                  } else {
+                    // Mock fallback
+                    const newSpecs = variant.specNames.map((name, i) => ({
+                      id: `mock-spec-${projectId}-${i}`,
+                      name,
+                      description: variant.specDescriptions?.[i],
+                    }));
+                    window.dispatchEvent(
+                      new CustomEvent("kosmo:local", {
+                        detail: { key: `kosmo.mock.specs.${projectId}`, value: newSpecs },
+                      }),
+                    );
+                    localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(newSpecs));
+                  }
+                } else {
+                  const generatedKey = docKey(working.specId, working.doc);
+
+                  // Si content es un string vacío, significa que falló el backend. No marcar como generado.
+                  // Si content es undefined, significa que es Mock Mode, sí marcar.
+                  if (content !== "") {
+                    setGenerated({ [generatedKey]: true });
+                  }
+
+                  // Save real content from SSE, or fall back to mock
+                  if (
+                    content &&
+                    ["brief", "roadmap", "overview", "requirements", "tasks"].includes(working.doc)
+                  ) {
+                    const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
+                    localStorage.setItem(phaseStorageKey, mdToHtml(content));
+                    // Despachamos evento local para PhaseEditor por si no remonta
+                    window.dispatchEvent(
+                      new CustomEvent("kosmo:local", {
+                        detail: { key: phaseStorageKey, value: mdToHtml(content) },
+                      }),
+                    );
+                    setEditorKey((k) => k + 1);
+                  } else if (working.doc === "design") {
+                    const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
+                    if (content) {
+                      try {
+                        const { parseApollonDesign } = await import("@/lib/apollon-parser");
+                        const parsed = parseApollonDesign(content);
+                        const parsedStr = JSON.stringify(parsed);
+                        localStorage.setItem(storageKey, parsedStr);
+                        // Overwrite the semantic JSON in the DB with the actual Apollon JSON
+                        import("@/lib/api/client").then(({ apiClient }) => {
+                          apiClient
+                            .put(
+                              `/projects/${projectId}/documents/design`,
+                              { content: parsedStr, spec_id: working.specId || null },
+                              token,
+                            )
+                            .catch(console.error);
+                        });
+                      } catch (err) {
+                        console.error("Failed to parse AI design JSON", err);
+                        // In case of error, we remove the key so it falls back to the blank diagram
+                        localStorage.removeItem(storageKey);
+                      }
+                    } else if (content === undefined) {
+                      // Only save mock diagram in Mock Mode (when content is undefined)
+                      const specName = specs.find((s) => s.id === working.specId)?.name;
+                      const perSpecDesign = specName ? variant.designBySpec?.[specName] : undefined;
+                      localStorage.setItem(
+                        storageKey,
+                        JSON.stringify(
+                          perSpecDesign ?? Object.values(variant.designBySpec ?? {})[0] ?? {},
+                        ),
+                      );
+                    }
+                    setEditorKey((k) => k + 1);
+                  } else if (working.doc !== "code") {
+                    const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
+                    const specName = specs.find((s) => s.id === working.specId)?.name;
+                    localStorage.setItem(
+                      phaseStorageKey,
+                      phaseInitialHtml(working.doc, specName, variantIdx),
+                    );
+                  }
+                }
+
+                if (working.navigateOnDone) onNav(working.specId, working.doc);
+                setWorking(null);
+              }}
+              onCancel={() => setWorking(null)}
+            />
+          );
+        })()}
+      {gitOpen && (
+        <GitPanelModal
+          projectId={projectId}
+          projectName={project.name}
+          onClose={onToggleGit}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
     </div>
   );
 }
-

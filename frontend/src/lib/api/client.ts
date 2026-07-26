@@ -10,8 +10,7 @@
 import i18n from "@/i18n";
 
 const BACKEND_URL =
-  (import.meta.env.VITE_BACKEND_URL as string | undefined) ??
-  "http://localhost:8000";
+  (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "http://localhost:8000";
 
 const API_PREFIX = "/api/v1";
 
@@ -23,7 +22,7 @@ type RequestOptions = {
 async function request<T>(
   method: string,
   path: string,
-  { token, body }: RequestOptions = {}
+  { token, body }: RequestOptions = {},
 ): Promise<T> {
   const url = `${BACKEND_URL}${API_PREFIX}${path}`;
 
@@ -48,12 +47,14 @@ async function request<T>(
         if (typeof json.detail === "string") {
           detail = json.detail;
         } else if (Array.isArray(json.detail)) {
-          detail = json.detail.map((err: any) => {
-            const key = `apiErrors.${err.type}`;
-            const translated = i18n.t(key, err.ctx || {});
-            if (translated !== key) return translated;
-            return err.msg || JSON.stringify(err);
-          }).join(" \n");
+          detail = json.detail
+            .map((err: any) => {
+              const key = `apiErrors.${err.type}`;
+              const translated = i18n.t(key, err.ctx || {});
+              if (translated !== key) return translated;
+              return err.msg || JSON.stringify(err);
+            })
+            .join(" \n");
         } else {
           detail = JSON.stringify(json.detail);
         }
@@ -73,8 +74,7 @@ async function request<T>(
 }
 
 export const apiClient = {
-  get: <T>(path: string, token?: string | null) =>
-    request<T>("GET", path, { token }),
+  get: <T>(path: string, token?: string | null) => request<T>("GET", path, { token }),
 
   post: <T>(path: string, body: unknown, token?: string | null) =>
     request<T>("POST", path, { token, body }),
@@ -82,8 +82,7 @@ export const apiClient = {
   patch: <T>(path: string, body: unknown, token?: string | null) =>
     request<T>("PATCH", path, { token, body }),
 
-  delete: <T = void>(path: string, token?: string | null) =>
-    request<T>("DELETE", path, { token }),
+  delete: <T = void>(path: string, token?: string | null) => request<T>("DELETE", path, { token }),
 
   put: <T>(path: string, body: unknown, token?: string | null) =>
     request<T>("PUT", path, { token, body }),

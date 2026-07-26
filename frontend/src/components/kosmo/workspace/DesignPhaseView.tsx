@@ -37,7 +37,10 @@ export function DesignPhaseView({
     setLoadingDoc(true);
     const specQuery = specId ? `?spec_id=${specId}` : "";
     apiClient
-      .get<{ content: string | null }>(`/projects/${projectId}/documents/design_doc${specQuery}`, token)
+      .get<{ content: string | null }>(
+        `/projects/${projectId}/documents/design_doc${specQuery}`,
+        token,
+      )
       .then((res) => {
         if (res?.content) {
           setDesignDocContent(res.content);
@@ -137,7 +140,9 @@ function DirectoryTreeTab({ content, loading }: { content: string; loading: bool
       <div className="h-full grid place-items-center bg-card text-card-foreground">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-7 w-7 text-indigo-500 animate-spin" />
-          <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Cargando árbol de directorios…</span>
+          <span className="text-sm font-medium text-slate-600 dark:text-slate-400">
+            Cargando árbol de directorios…
+          </span>
         </div>
       </div>
     );
@@ -158,9 +163,12 @@ function DirectoryTreeTab({ content, loading }: { content: string; loading: bool
     return (
       <div className="h-full flex flex-col items-center justify-center p-6 text-center bg-card text-card-foreground">
         <FolderTree className="h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
-        <h3 className="text-base font-semibold text-slate-700 dark:text-slate-200">Sin estructura de directorios</h3>
+        <h3 className="text-base font-semibold text-slate-700 dark:text-slate-200">
+          Sin estructura de directorios
+        </h3>
         <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
-          Genera el diseño del módulo para visualizar la jerarquía y responsabilidad de archivos del proyecto.
+          Genera el diseño del módulo para visualizar la jerarquía y responsabilidad de archivos del
+          proyecto.
         </p>
       </div>
     );

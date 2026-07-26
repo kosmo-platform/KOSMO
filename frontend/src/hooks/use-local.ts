@@ -58,9 +58,12 @@ export function useLocal<T>(key: string, initial: T) {
   useEffect(() => {
     // Protección vital: NUNCA guardamos si el estado en memoria no le pertenece a la llave actual.
     if (state.key !== key) return;
-    if (fromSync.current) { fromSync.current = false; return; }
-    
-    try { 
+    if (fromSync.current) {
+      fromSync.current = false;
+      return;
+    }
+
+    try {
       if (typeof window !== "undefined") {
         localStorage.setItem(key, JSON.stringify(state.v));
       }
@@ -68,7 +71,9 @@ export function useLocal<T>(key: string, initial: T) {
     try {
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("kosmo:local", { detail: { key, value: state.v } }));
-        window.dispatchEvent(new StorageEvent("storage", { key, newValue: JSON.stringify(state.v) }));
+        window.dispatchEvent(
+          new StorageEvent("storage", { key, newValue: JSON.stringify(state.v) }),
+        );
       }
     } catch {}
   }, [key, state]);
@@ -78,14 +83,17 @@ export function useLocal<T>(key: string, initial: T) {
   initialRef.current = initial;
 
   // Wrapper para exponer la misma firma del hook antiguo pero con identidad de función estable
-  const setV = useCallback((newV: T | ((prev: T) => T)) => {
-    setState((prev) => {
-      // Si por alguna razón asíncrona se llama cuando prev.key ya no es key, aseguramos operar sobre el inicial.
-      const currentV = prev.key === key ? prev.v : initialRef.current;
-      const nextV = typeof newV === 'function' ? (newV as (prev: T) => T)(currentV) : newV;
-      return { key, v: nextV };
-    });
-  }, [key]);
+  const setV = useCallback(
+    (newV: T | ((prev: T) => T)) => {
+      setState((prev) => {
+        // Si por alguna razón asíncrona se llama cuando prev.key ya no es key, aseguramos operar sobre el inicial.
+        const currentV = prev.key === key ? prev.v : initialRef.current;
+        const nextV = typeof newV === "function" ? (newV as (prev: T) => T)(currentV) : newV;
+        return { key, v: nextV };
+      });
+    },
+    [key],
+  );
 
   return [v, setV] as const;
 }

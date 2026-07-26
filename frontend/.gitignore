@@ -19,8 +19,8 @@
 # --- DEPENDENCIAS Y CACHÉ ---
 node_modules/
 .buns/
-# Oculta la caché interna que genera Vite (se ve en tu captura bajo .vite\deps)
 .vite/
+.eslintcache
 
 # --- ARCHIVOS DE LOGS Y ERRORES ---
 logs

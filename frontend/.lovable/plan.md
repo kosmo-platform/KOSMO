@@ -7,6 +7,7 @@ Convertir el prototipo (hoy 100% localStorage y datos quemados) en un MVP funcio
 ## Alcance: qué es real vs. qué se queda mock
 
 ### Real (backend Lovable Cloud + Postgres + Auth)
+
 - **Auth**: registro, login, logout con email/password. Sesión persistente.
 - **Proyectos**: CRUD por usuario, límite real de 3, soft-delete, renombrar, status (active/paused/archived).
 - **Specs**: CRUD por proyecto, nombre, orden.
@@ -17,6 +18,7 @@ Convertir el prototipo (hoy 100% localStorage y datos quemados) en un MVP funcio
 - **Marca `agents.configured`** por workspace.
 
 ### Mock / quemado (sin cambios funcionales reales)
+
 - Contenido markdown de las fases (Discovery/Requirements/Design/Tasks): plantillas locales que ya existen, se "guardan" en memoria/local.
 - "Generación" de fase = animación del `AgentWorkingModal` + marcar `generated=true` en DB.
 - Monitoreo de costos/tokens, dashboards de Home, actividad reciente.

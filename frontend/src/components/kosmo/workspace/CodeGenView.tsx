@@ -1,13 +1,26 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  CheckCircle2, Globe, Sparkles, Terminal, Cpu, GitCommit, RefreshCw, X, Rocket,
+  CheckCircle2,
+  Globe,
+  Sparkles,
+  Terminal,
+  Cpu,
+  GitCommit,
+  RefreshCw,
+  X,
+  Rocket,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useProjectAgents } from "@/hooks/use-agents";
 import type { AgentsConfig, ProviderKey } from "@/lib/types";
 
-export function CodeGenView({ projectId, specId, specName, onGenerated }: {
+export function CodeGenView({
+  projectId,
+  specId,
+  specName,
+  onGenerated,
+}: {
   projectId: string;
   specId: string | null;
   specName: string | null;
@@ -68,33 +81,30 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
         }
       } catch {}
 
-      setLog(prev => [...prev, `Agent: ${provider} / ${model}`]);
+      setLog((prev) => [...prev, `Agent: ${provider} / ${model}`]);
       if (targetDir.trim()) {
-        setLog(prev => [...prev, `Target Folder: ${targetDir.trim()}`]);
+        setLog((prev) => [...prev, `Target Folder: ${targetDir.trim()}`]);
       }
       if (repoName) {
-        setLog(prev => [...prev, `Linked Repo: ${repoName}`]);
+        setLog((prev) => [...prev, `Linked Repo: ${repoName}`]);
       }
 
       const backendUrl = import.meta.env.VITE_BACKEND_URL || "http://localhost:8000";
-      const response = await fetch(
-        `${backendUrl}/api/v1/code-agent/${projectId}/generate`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            spec_id: specId ?? "root",
-            spec_name: specName ?? undefined,
-            provider,
-            model,
-            repo_name: repoName,
-            target_dir: targetDir.trim() || undefined,
-          }),
-        }
-      );
+      const response = await fetch(`${backendUrl}/api/v1/code-agent/${projectId}/generate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          spec_id: specId ?? "root",
+          spec_name: specName ?? undefined,
+          provider,
+          model,
+          repo_name: repoName,
+          target_dir: targetDir.trim() || undefined,
+        }),
+      });
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
@@ -120,25 +130,25 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
               try {
                 const event = JSON.parse(dataStr);
                 if (event.type === "log") {
-                  setStreamBuffer(prev => {
+                  setStreamBuffer((prev) => {
                     if (prev.trim()) {
-                      setLog(l => [...l, prev.trim()]);
+                      setLog((l) => [...l, prev.trim()]);
                     }
                     return "";
                   });
-                  setLog(prev => [...prev, event.message]);
+                  setLog((prev) => [...prev, event.message]);
                 } else if (event.type === "stream") {
-                  setStreamBuffer(prev => prev + event.message);
+                  setStreamBuffer((prev) => prev + event.message);
                 } else if (event.type === "error") {
-                  setLog(prev => [...prev, `ERROR: ${event.message}`]);
+                  setLog((prev) => [...prev, `ERROR: ${event.message}`]);
                 } else if (event.type === "done") {
-                  setStreamBuffer(prev => {
+                  setStreamBuffer((prev) => {
                     if (prev.trim()) {
-                      setLog(l => [...l, prev.trim()]);
+                      setLog((l) => [...l, prev.trim()]);
                     }
                     return "";
                   });
-                  setLog(prev => [...prev, `READY: ${event.message}`]);
+                  setLog((prev) => [...prev, `READY: ${event.message}`]);
                   if (event.preview_url) {
                     setPreviewUrl(event.preview_url);
                   }
@@ -158,18 +168,22 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
         }
       }
     } catch (err: any) {
-      setLog(prev => [...prev, `CONNECTION ERROR: ${err.message}`]);
+      setLog((prev) => [...prev, `CONNECTION ERROR: ${err.message}`]);
     } finally {
       setGenerating(false);
     }
   };
 
-  const activeRepo = githubRepo || (() => {
-    try {
-      const stored = localStorage.getItem(`kosmo.project.${projectId}.git.repo`);
-      return stored ? JSON.parse(stored)?.full_name : null;
-    } catch { return null; }
-  })();
+  const activeRepo =
+    githubRepo ||
+    (() => {
+      try {
+        const stored = localStorage.getItem(`kosmo.project.${projectId}.git.repo`);
+        return stored ? JSON.parse(stored)?.full_name : null;
+      } catch {
+        return null;
+      }
+    })();
 
   return (
     <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
@@ -200,7 +214,8 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
             className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Los archivos del proyecto (backend, frontend, docs) se escribirán y persistirán directamente en esta ruta de tu disco local.
+            Los archivos del proyecto (backend, frontend, docs) se escribirán y persistirán
+            directamente en esta ruta de tu disco local.
           </p>
         </div>
 
@@ -212,20 +227,27 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
             <div className="flex-1 min-w-0">
               <h3 className="text-sm font-semibold">Technology Stack</h3>
               <p className="mt-1 text-xs text-muted-foreground max-w-xl">
-                Code is generated and executed in a local sandbox. No cloud dependencies. KOSMO uses the following base technologies:
+                Code is generated and executed in a local sandbox. No cloud dependencies. KOSMO uses
+                the following base technologies:
               </p>
               <div className="mt-4 grid gap-3 md:grid-cols-3">
                 <div className="rounded-md border border-slate-200 bg-white p-3">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Frontend</div>
-                  <div className="mt-1 text-xs font-semibold text-slate-700">React · Vite · TS · TailwindCSS v4</div>
+                  <div className="mt-1 text-xs font-semibold text-slate-700">
+                    React · Vite · TS · TailwindCSS v4
+                  </div>
                 </div>
                 <div className="rounded-md border border-slate-200 bg-white p-3">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Backend</div>
-                  <div className="mt-1 text-xs font-semibold text-slate-700">FastAPI · Python · SQLAlchemy</div>
+                  <div className="mt-1 text-xs font-semibold text-slate-700">
+                    FastAPI · Python · SQLAlchemy
+                  </div>
                 </div>
                 <div className="rounded-md border border-slate-200 bg-white p-3">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Database</div>
-                  <div className="mt-1 text-xs font-semibold text-slate-700">SQLite (aiosqlite)</div>
+                  <div className="mt-1 text-xs font-semibold text-slate-700">
+                    SQLite (aiosqlite)
+                  </div>
                 </div>
               </div>
             </div>
@@ -234,7 +256,10 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
 
         <div className="flex items-center justify-between mt-6 border-t border-border pt-5">
           <div className="text-xs text-muted-foreground max-w-md">
-            The agent reads <span className="font-medium text-slate-700">requirements.md</span> and <span className="font-medium text-slate-700">design.md</span>, then generates a full-stack app in a local sandbox. Preview at <span className="font-medium text-slate-700">localhost:5173</span>.
+            The agent reads <span className="font-medium text-slate-700">requirements.md</span> and{" "}
+            <span className="font-medium text-slate-700">design.md</span>, then generates a
+            full-stack app in a local sandbox. Preview at{" "}
+            <span className="font-medium text-slate-700">localhost:5173</span>.
           </div>
           <div className="flex items-center gap-3">
             {activeRepo && (
@@ -290,10 +315,13 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
                   <div
                     key={i}
                     className={
-                      l.startsWith("READY") ? "text-emerald-400 font-semibold"
-                      : l.startsWith("ERROR") ? "text-red-400 font-semibold"
-                      : l.startsWith("Tool:") ? "text-slate-400"
-                      : "text-slate-400"
+                      l.startsWith("READY")
+                        ? "text-emerald-400 font-semibold"
+                        : l.startsWith("ERROR")
+                          ? "text-red-400 font-semibold"
+                          : l.startsWith("Tool:")
+                            ? "text-slate-400"
+                            : "text-slate-400"
                     }
                   >
                     {l}
@@ -318,7 +346,8 @@ export function CodeGenView({ projectId, specId, specName, onGenerated }: {
                         <CheckCircle2 className="h-5 w-5" /> Code Generated & Pushed Successfully!
                       </h4>
                       <p className="text-xs text-emerald-600 mt-2 leading-relaxed max-w-lg">
-                        The application is running in a local sandbox and the mapped code with render.yaml has been pushed to GitHub.
+                        The application is running in a local sandbox and the mapped code with
+                        render.yaml has been pushed to GitHub.
                       </p>
                     </div>
                   </div>

@@ -20,10 +20,7 @@ export function useAgentPrefs() {
     enabled: !!token,
     staleTime: 60_000,
     queryFn: async () => {
-      return apiClient.get<{ configs: Record<string, BackendConfig> }>(
-        "/agents/configs",
-        token,
-      );
+      return apiClient.get<{ configs: Record<string, BackendConfig> }>("/agents/configs", token);
     },
     initialData: { configs: {} },
   });
@@ -134,8 +131,8 @@ function mergeBackendToAgents(configs: Record<string, BackendConfig>, keys: ApiK
       allHaveKeys = false;
     }
 
-  if (slotKey === "clarifier") {
-    result.clarifier = { provider: cfg.provider as ProviderKey, model: cfg.model };
+    if (slotKey === "clarifier") {
+      result.clarifier = { provider: cfg.provider as ProviderKey, model: cfg.model };
     } else if (slotKey === "code") {
       result.code = { provider: cfg.provider as ProviderKey, model: cfg.model };
     } else {
@@ -171,7 +168,10 @@ function getSpecBySlotKey(
     if (stage in agents) {
       const stageAgents = agents[stage as keyof typeof agents];
       if (typeof stageAgents === "object" && stageAgents && which in stageAgents) {
-        return (stageAgents as Record<string, { provider: string; model: string }>)[which] as { provider: ProviderKey; model: string };
+        return (stageAgents as Record<string, { provider: string; model: string }>)[which] as {
+          provider: ProviderKey;
+          model: string;
+        };
       }
     }
   }
@@ -180,25 +180,28 @@ function getSpecBySlotKey(
 
 function getChangedSlots(before: AgentsConfig, after: AgentsConfig): AgentSlotKey[] {
   const changed: AgentSlotKey[] = [];
-  const stages = ["discovery", "roadmap", "specs", "overview", "requirements", "design", "tasks"] as const;
+  const stages = [
+    "discovery",
+    "roadmap",
+    "specs",
+    "overview",
+    "requirements",
+    "design",
+    "tasks",
+  ] as const;
   const whiches = ["creator", "reviewer"] as const;
 
   for (const [key, get] of [
     ["clarifier", (a: AgentsConfig) => a.clarifier] as const,
     ["code", (a: AgentsConfig) => a.code] as const,
     ...stages.flatMap((stage) =>
-      whiches.map(
-        (which) => [`${stage}.${which}`, (a: AgentsConfig) => a[stage][which]] as const,
-      ),
+      whiches.map((which) => [`${stage}.${which}`, (a: AgentsConfig) => a[stage][which]] as const),
     ),
   ]) {
     const sk = key as AgentSlotKey;
     const beforeSpec = get(before);
     const afterSpec = get(after);
-    if (
-      beforeSpec.provider !== afterSpec.provider ||
-      beforeSpec.model !== afterSpec.model
-    ) {
+    if (beforeSpec.provider !== afterSpec.provider || beforeSpec.model !== afterSpec.model) {
       changed.push(sk);
     }
   }
@@ -208,7 +211,15 @@ function getChangedSlots(before: AgentsConfig, after: AgentsConfig): AgentSlotKe
 
 function agentsToBackendConfigs(agents: AgentsConfig): { configs: Record<string, BackendConfig> } {
   const configs: Record<string, BackendConfig> = {};
-  const stages = ["discovery", "roadmap", "specs", "overview", "requirements", "design", "tasks"] as const;
+  const stages = [
+    "discovery",
+    "roadmap",
+    "specs",
+    "overview",
+    "requirements",
+    "design",
+    "tasks",
+  ] as const;
   const whiches = ["creator", "reviewer"] as const;
 
   if (agents.clarifier.provider) {

@@ -1,57 +1,174 @@
-import {
-  ClipboardList, Compass, Layers, ListChecks, Terminal, Map, Search
-} from "lucide-react";
+import { ClipboardList, Compass, Layers, ListChecks, Terminal, Map, Search } from "lucide-react";
 import type {
-  AgentSlotKey, AgentSpec, AgentsConfig, ApiKeys, DocKey,
-  ProjectMeta, ProviderKey, SpecRef, StageAgents, StageKey,
+  AgentSlotKey,
+  AgentSpec,
+  AgentsConfig,
+  ApiKeys,
+  DocKey,
+  ProjectMeta,
+  ProviderKey,
+  SpecRef,
+  StageAgents,
+  StageKey,
 } from "./types";
 
 export const MAX_PROJECTS = 3;
 
-export const PROVIDERS: Record<ProviderKey | "github", { label: string; models?: string[]; keyUrl: string; keyPrefix: string }> = {
-  deepseek: { label: "DeepSeek", models: ["deepseek-v4-flash", "deepseek-v4-pro"], keyUrl: "https://platform.deepseek.com/api_keys", keyPrefix: "sk-" },
-  google: { label: "Google (Gemini)", models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"], keyUrl: "https://aistudio.google.com/apikey", keyPrefix: "AIza" },
-  openai: { label: "OpenAI", models: ["gpt-4o", "gpt-4o-mini", "o1", "o3-mini"], keyUrl: "https://platform.openai.com/api-keys", keyPrefix: "sk-" },
-  anthropic: { label: "Anthropic (Claude)", models: ["claude-opus-4", "claude-sonnet-4", "claude-3.7-sonnet", "claude-3.5-haiku"], keyUrl: "https://console.anthropic.com/keys", keyPrefix: "sk-ant-" },
-  github: { label: "GitHub (PAT)", keyUrl: "https://github.com/settings/personal-access-tokens", keyPrefix: "ghp_" },
+export const PROVIDERS: Record<
+  ProviderKey | "github",
+  { label: string; models?: string[]; keyUrl: string; keyPrefix: string }
+> = {
+  deepseek: {
+    label: "DeepSeek",
+    models: ["deepseek-v4-flash", "deepseek-v4-pro"],
+    keyUrl: "https://platform.deepseek.com/api_keys",
+    keyPrefix: "sk-",
+  },
+  google: {
+    label: "Google (Gemini)",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"],
+    keyUrl: "https://aistudio.google.com/apikey",
+    keyPrefix: "AIza",
+  },
+  openai: {
+    label: "OpenAI",
+    models: ["gpt-4o", "gpt-4o-mini", "o1", "o3-mini"],
+    keyUrl: "https://platform.openai.com/api-keys",
+    keyPrefix: "sk-",
+  },
+  anthropic: {
+    label: "Anthropic (Claude)",
+    models: ["claude-opus-4", "claude-sonnet-4", "claude-3.7-sonnet", "claude-3.5-haiku"],
+    keyUrl: "https://console.anthropic.com/keys",
+    keyPrefix: "sk-ant-",
+  },
+  github: {
+    label: "GitHub (PAT)",
+    keyUrl: "https://github.com/settings/personal-access-tokens",
+    keyPrefix: "ghp_",
+  },
 };
 
 export const STAGES: { key: StageKey; label: string; sub: string; icon: any }[] = [
   { key: "discovery", label: "Descubrimiento", sub: "Brief inicial y contexto.", icon: Compass },
   { key: "roadmap", label: "Roadmap", sub: "Arquitectura y dependencias.", icon: Map },
-  { key: "specs", label: "Especificaciones", sub: "Módulos funcionales del producto.", icon: Layers },
+  {
+    key: "specs",
+    label: "Especificaciones",
+    sub: "Módulos funcionales del producto.",
+    icon: Layers,
+  },
   { key: "overview", label: "Overview", sub: "Brief de la especificación", icon: Search },
   { key: "requirements", label: "Requerimientos", sub: "Requisitos", icon: ClipboardList },
   { key: "design", label: "Diseño", sub: "Arquitectura y modelos.", icon: Layers },
   { key: "tasks", label: "Tareas", sub: "Plan de ejecución", icon: ListChecks },
 ];
 
-export const STAGE_COLORS: Record<StageKey, { bg: string; text: string; border: string; ring: string; iconBg: string; dot: string }> = {
-  discovery:    { bg: "bg-indigo-50",  text: "text-indigo-700",  border: "border-indigo-200",  ring: "ring-indigo-200",  iconBg: "bg-indigo-100 text-indigo-700",  dot: "bg-indigo-500"  },
-  roadmap:      { bg: "bg-fuchsia-50", text: "text-fuchsia-700", border: "border-fuchsia-200", ring: "ring-fuchsia-200", iconBg: "bg-fuchsia-100 text-fuchsia-700", dot: "bg-fuchsia-500" },
-  specs:        { bg: "bg-violet-50",  text: "text-violet-700",  border: "border-violet-200",  ring: "ring-violet-200",  iconBg: "bg-violet-100 text-violet-700",  dot: "bg-violet-500"  },
-  overview:     { bg: "bg-orange-50",  text: "text-orange-700",  border: "border-orange-200",  ring: "ring-orange-200",  iconBg: "bg-orange-100 text-orange-700",  dot: "bg-orange-500"  },
-  requirements: { bg: "bg-sky-50",     text: "text-sky-700",     border: "border-sky-200",     ring: "ring-sky-200",     iconBg: "bg-sky-100 text-sky-700",         dot: "bg-sky-500"     },
-  design:       { bg: "bg-emerald-50", text: "text-emerald-700", border: "border-emerald-200", ring: "ring-emerald-200", iconBg: "bg-emerald-100 text-emerald-700", dot: "bg-emerald-500" },
-  tasks:        { bg: "bg-amber-50",   text: "text-amber-700",   border: "border-amber-200",   ring: "ring-amber-200",   iconBg: "bg-amber-100 text-amber-700",     dot: "bg-amber-500"   },
+export const STAGE_COLORS: Record<
+  StageKey,
+  { bg: string; text: string; border: string; ring: string; iconBg: string; dot: string }
+> = {
+  discovery: {
+    bg: "bg-indigo-50",
+    text: "text-indigo-700",
+    border: "border-indigo-200",
+    ring: "ring-indigo-200",
+    iconBg: "bg-indigo-100 text-indigo-700",
+    dot: "bg-indigo-500",
+  },
+  roadmap: {
+    bg: "bg-fuchsia-50",
+    text: "text-fuchsia-700",
+    border: "border-fuchsia-200",
+    ring: "ring-fuchsia-200",
+    iconBg: "bg-fuchsia-100 text-fuchsia-700",
+    dot: "bg-fuchsia-500",
+  },
+  specs: {
+    bg: "bg-violet-50",
+    text: "text-violet-700",
+    border: "border-violet-200",
+    ring: "ring-violet-200",
+    iconBg: "bg-violet-100 text-violet-700",
+    dot: "bg-violet-500",
+  },
+  overview: {
+    bg: "bg-orange-50",
+    text: "text-orange-700",
+    border: "border-orange-200",
+    ring: "ring-orange-200",
+    iconBg: "bg-orange-100 text-orange-700",
+    dot: "bg-orange-500",
+  },
+  requirements: {
+    bg: "bg-sky-50",
+    text: "text-sky-700",
+    border: "border-sky-200",
+    ring: "ring-sky-200",
+    iconBg: "bg-sky-100 text-sky-700",
+    dot: "bg-sky-500",
+  },
+  design: {
+    bg: "bg-emerald-50",
+    text: "text-emerald-700",
+    border: "border-emerald-200",
+    ring: "ring-emerald-200",
+    iconBg: "bg-emerald-100 text-emerald-700",
+    dot: "bg-emerald-500",
+  },
+  tasks: {
+    bg: "bg-amber-50",
+    text: "text-amber-700",
+    border: "border-amber-200",
+    ring: "ring-amber-200",
+    iconBg: "bg-amber-100 text-amber-700",
+    dot: "bg-amber-500",
+  },
 };
 
 const mkStage = (creator: AgentSpec, reviewer: AgentSpec): StageAgents => ({ creator, reviewer });
 
 export const DEFAULT_AGENTS: AgentsConfig = {
   clarifier: { provider: "" as ProviderKey, model: "" },
-  discovery: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
-  roadmap: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
-  specs: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
-  overview: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
-  requirements: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
-  design: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
-  tasks: mkStage({ provider: "" as ProviderKey, model: "" }, { provider: "" as ProviderKey, model: "" }),
+  discovery: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
+  roadmap: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
+  specs: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
+  overview: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
+  requirements: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
+  design: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
+  tasks: mkStage(
+    { provider: "" as ProviderKey, model: "" },
+    { provider: "" as ProviderKey, model: "" },
+  ),
   code: { provider: "" as ProviderKey, model: "" },
   configured: false,
 };
 
-export const DEFAULT_KEYS: ApiKeys = { deepseek: "", google: "", openai: "", anthropic: "", github: "" };
+export const DEFAULT_KEYS: ApiKeys = {
+  deepseek: "",
+  google: "",
+  openai: "",
+  anthropic: "",
+  github: "",
+};
 
 export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
   clarifier: "Clarificador",
@@ -69,7 +186,7 @@ export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
   "design.reviewer": "Design · Revisor",
   "tasks.creator": "Tasks · Creador",
   "tasks.reviewer": "Tasks · Revisor",
-  "code": "Generador de Código",
+  code: "Generador de Código",
 };
 
 export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
@@ -223,13 +340,20 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 
 export const ALL_AGENT_SLOTS: AgentSlotKey[] = [
   "clarifier",
-  "discovery.creator", "discovery.reviewer",
-  "roadmap.creator", "roadmap.reviewer",
-  "specs.creator", "specs.reviewer",
-  "overview.creator", "overview.reviewer",
-  "requirements.creator", "requirements.reviewer",
-  "design.creator", "design.reviewer",
-  "tasks.creator", "tasks.reviewer",
+  "discovery.creator",
+  "discovery.reviewer",
+  "roadmap.creator",
+  "roadmap.reviewer",
+  "specs.creator",
+  "specs.reviewer",
+  "overview.creator",
+  "overview.reviewer",
+  "requirements.creator",
+  "requirements.reviewer",
+  "design.creator",
+  "design.reviewer",
+  "tasks.creator",
+  "tasks.reviewer",
   "code",
 ];
 
@@ -244,7 +368,6 @@ export function pickSeedSpecs(_projectId?: string, usedNames: string[] = []): { 
   return MOCK_VARIANTS[idx].specNames.map((name) => ({ name }));
 }
 
-
 /** Templates legacy (vacíos, ya no se siembran datos en frontend). */
 export const DEFAULT_SPECS: Record<string, SpecRef[]> = {};
 export const PROJECTS: ProjectMeta[] = [];
@@ -252,15 +375,50 @@ export const PROJECTS: ProjectMeta[] = [];
 export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: any }> = {
   brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },
   roadmap: { label: "Roadmap", sub: "Master Plan", file: "roadmap.md", icon: Map },
-  specs: { label: "Especificaciones", sub: "Especificaciones del producto", file: "specs.md", icon: Layers },
+  specs: {
+    label: "Especificaciones",
+    sub: "Especificaciones del producto",
+    file: "specs.md",
+    icon: Layers,
+  },
   overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Search },
-  requirements: { label: "Requirements", sub: "Requerimientos", file: "requirements.md", icon: ClipboardList },
+  requirements: {
+    label: "Requirements",
+    sub: "Requerimientos",
+    file: "requirements.md",
+    icon: ClipboardList,
+  },
   design: { label: "Design", sub: "Diseño (Diagrama UML)", file: "design.md", icon: Layers },
-  design_doc: { label: "Diseño Full-Stack", sub: "Documento de Arquitectura", file: "design.md", icon: Compass },
-  design_json: { label: "Arquitectura JSON", sub: "Especificación Semántica", file: "design.json", icon: Layers },
-  design_research: { label: "Investigación", sub: "ADRs y Decisiones", file: "research.md", icon: Compass },
-  design_review: { label: "Revisión de Rúbrica", sub: "Evaluación de Diseño", file: "review.json", icon: ClipboardList },
-  steering: { label: "Convenciones", sub: "Convenciones Tecnológicas", file: "steering.md", icon: Map },
+  design_doc: {
+    label: "Diseño Full-Stack",
+    sub: "Documento de Arquitectura",
+    file: "design.md",
+    icon: Compass,
+  },
+  design_json: {
+    label: "Arquitectura JSON",
+    sub: "Especificación Semántica",
+    file: "design.json",
+    icon: Layers,
+  },
+  design_research: {
+    label: "Investigación",
+    sub: "ADRs y Decisiones",
+    file: "research.md",
+    icon: Compass,
+  },
+  design_review: {
+    label: "Revisión de Rúbrica",
+    sub: "Evaluación de Diseño",
+    file: "review.json",
+    icon: ClipboardList,
+  },
+  steering: {
+    label: "Convenciones",
+    sub: "Convenciones Tecnológicas",
+    file: "steering.md",
+    icon: Map,
+  },
   tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
   code: { label: "Code", sub: "Generación de código", file: "src/", icon: Terminal },
 };

@@ -23,7 +23,8 @@ export function MermaidRenderer({ chart, className = "" }: { chart: string; clas
     setLoading(true);
     setError(null);
 
-    mermaid.render(id, chart)
+    mermaid
+      .render(id, chart)
       .then(({ svg }) => {
         if (mounted) {
           setSvg(svg);
@@ -38,7 +39,9 @@ export function MermaidRenderer({ chart, className = "" }: { chart: string; clas
         }
       });
 
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, [chart]);
 
   if (error) {
@@ -51,7 +54,9 @@ export function MermaidRenderer({ chart, className = "" }: { chart: string; clas
   }
 
   return (
-    <div className={`my-4 flex flex-col items-center justify-center p-4 bg-slate-50/80 border border-slate-200 rounded-xl overflow-x-auto shadow-xs relative group ${className}`}>
+    <div
+      className={`my-4 flex flex-col items-center justify-center p-4 bg-slate-50/80 border border-slate-200 rounded-xl overflow-x-auto shadow-xs relative group ${className}`}
+    >
       <button
         onClick={() => setShowCode(!showCode)}
         className="absolute top-2 right-2 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-md transition-colors text-xs flex items-center gap-1"
