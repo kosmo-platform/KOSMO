@@ -1,0 +1,33 @@
+# KOSMO — Archivos generados localmente (no subir al repo)
+generated_projects/
+*.db
+supermercado.db
+patients.db
+app.db
+
+# Dependencias
+.venv/
+venv/
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+
+# Archivos de entorno
+.env
+.env.local
+.env.production
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Background logs del sandbox
+bg_out.log
+bg_err.log

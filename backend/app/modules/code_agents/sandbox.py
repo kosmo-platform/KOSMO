@@ -8,6 +8,7 @@ Use create_sandbox() factory to instantiate the correct implementation.
 """
 
 import os
+import shutil
 import subprocess
 from abc import ABC, abstractmethod
 from contextlib import suppress
@@ -83,6 +84,10 @@ class LocalSandbox(AbstractSandbox):
             self._is_temp = False
 
         os.makedirs(self._root, exist_ok=True)
+        # Clean previous generation to prevent residual files from different specs
+        prev_app = os.path.join(self._root, "app")
+        if os.path.isdir(prev_app):
+            shutil.rmtree(prev_app, ignore_errors=True)
         self._processes: list[subprocess.Popen] = []
         for d in [
             "/app/docs",

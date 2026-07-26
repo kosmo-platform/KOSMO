@@ -1,7 +1,8 @@
 """
-System prompt for code generation agents.
+System prompts for code generation agents.
 
-NOTE: This file has been superseded by subagent_specs.py.
-BACKEND_SYSTEM_PROMPT and FRONTEND_SYSTEM_PROMPT are now defined there.
+NOTE: This file is obsolete. System prompts are now defined in subagent_specs.py.
+The tech stack is defined in agents/tools.py as DEFAULT_STEERING and injected
+into the agents via the user message in service.py.
 This file is kept as a placeholder for future shared prompt utilities.
 """

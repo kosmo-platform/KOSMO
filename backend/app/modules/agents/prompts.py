@@ -161,6 +161,9 @@ REQUIREMENTS_RUBRIC = """
 
 DESIGN_CREATOR_TEMPLATE = """# Documento de Diseño Full-Stack: {{Nombre del Módulo}}
 
+## Stack Tecnológico (Obligatorio — usar read_steering())
+{{STEERING_CONTENT}}
+
 ## Resumen
 - **Módulo**: {{Nombre del Módulo}}
 - **Valor entregado**: {{2-3 oraciones describiendo el valor entregado}}

@@ -85,7 +85,7 @@ Debes leer, en este orden, mediante tus herramientas:
 2. `read_overview()` para el límite funcional (In-Scope, Out-of-Scope).
 3. `read_full_requirements()` para requisitos EARS.
 4. `read_upstream_architecture()` para contratos y diseños de módulos predecesores.
-5. `read_steering()` para convenciones tecnológicas (frontend, backend, DB, API, seguridad).
+5. **OBLIGATORIO**: `read_steering()` para el stack tecnológico aprobado. El diseño DEBE reflejar exactamente este stack. Si el steering dice "Vite 5", diseña con Vite 5. Si dice "SQLite", usa SQLite. El stack del steering es la ÚNICA fuente de verdad tecnológica del proyecto.
 
 ## Herramientas de Escritura de Artefactos
 1. `save_design_draft(markdown, semantic_json="{}")`: Guarda el documento `design.md` en Markdown. Pasa "{}" en `semantic_json` para omitir la generación pesada de JSON y maximizar velocidad.

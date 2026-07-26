@@ -161,6 +161,17 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         if "pip install" in cmd_lower and "npx" not in cmd_lower:
             return "pip install is handled automatically by the platform. Skip it."
 
+        # Block verify/debug commands that don't work in the sandbox
+        if not background and any(kw in cmd_lower for kw in [
+            "npm install", "npm run", "npx tsc", "npx vite", "npm build",
+            "node -e", "curl ", "tasklist", "netstat",
+        ]):
+            return (
+                "BLOCKED: npm/npx/vite/node/curl commands are not allowed during verification. "
+                "Use edit_file, write_file, read_file, or list_files instead. "
+                "The platform handles builds, installs, and server checks automatically."
+            )
+
         is_server = any(kw in command for kw in ["uvicorn ", "npm run dev", "npx vite", "vite "])
         if is_server:
             counter = _retry_counters[command[:60]]

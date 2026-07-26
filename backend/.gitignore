@@ -6,4 +6,5 @@ __pycache__/
 .env.local
 .pytest_cache/
 .ruff_cache/
+generated_projects/
 

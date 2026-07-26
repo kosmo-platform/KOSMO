@@ -47,36 +47,32 @@ def _get_design_schema():
 DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 
 ### Frontend
-- Framework: React con Next.js (App Router)
-- Lenguaje: TypeScript estricto (sin `any`)
-- Estilos: Tailwind CSS + shadcn/ui
-- Estado: React Query (TanStack Query) para estado del servidor
+- Framework: React 18 con Vite 5
+- Lenguaje: TypeScript estricto
+- Estilos: TailwindCSS v3
+- Iconos: lucide-react
+- Ruteo: react-router-dom@6
+- Estilo visual: rounded-2xl, shadow-sm, bg-slate-50, text-slate-900, transition-all
 
 ### Backend
-- Framework: FastAPI (Python 3.11+)
-- ORM / DB Client: Supabase Python SDK (postgrest-py)
-- Autenticación: Supabase Auth (JWT)
+- Framework: FastAPI
+- ORM: SQLAlchemy 2.0 async
+- Validación: Pydantic v2
 
 ### Base de Datos
-- Motor: PostgreSQL (Supabase hosted)
-- Migraciones: SQL scripts manuales versionados
-- Seguridad: Row-Level Security (RLS) en todas las tablas
+- Motor: SQLite (archivo local app.db)
+- Driver: aiosqlite
 
 ### API
 - Estilo: REST
 - Formato: JSON
-- Autenticación: Bearer Token (Supabase JWT)
-- Errores: Envolvente estándar `{ error: { code, message, status } }`
+- Autenticación: Sin auth (MVP local)
+- CORS: allow_origins=['*']
 
-### Seguridad
-- Autenticación de usuario: Supabase Auth
-- Autorización: RLS + verificación de ownership en endpoints
-- Datos sensibles: API keys encriptadas con Fernet
-
-### Pruebas
-- Backend: pytest
-- Frontend: Vitest + React Testing Library
-- E2E: Playwright (si aplica)
+### Entorno
+- Tipo: Prototipo local (MVP)
+- Sin autenticación, sin PostgreSQL, sin Supabase
+- Base de datos: SQLite local con SQLAlchemy + aiosqlite
 """
 
 

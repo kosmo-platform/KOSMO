@@ -10,7 +10,6 @@ Flow:
 import asyncio
 import json
 import re
-from contextlib import suppress
 
 _re = re
 import sys
@@ -22,6 +21,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage
 
 from app.db.supabase import get_supabase_user_client
+from app.modules.agents.tools import DEFAULT_STEERING
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.code_agents.deploy_templates import GITIGNORE_TEMPLATE, RENDER_YAML_TEMPLATE
@@ -61,6 +61,7 @@ class CodeAgentService:
         request: CodeGenerationRequest,
     ):
         sandbox = None
+        generation_success = False
         try:
             yield self._sse("log", "Initializing code generation environment...")
             await asyncio.sleep(0.1)
@@ -133,6 +134,7 @@ class CodeAgentService:
 
             reqs = ""
             design = ""
+            design_doc = ""
             if not request.spec_name:
                 yield self._sse("error", "spec_name is required from the frontend")
                 return
@@ -167,6 +169,8 @@ class CodeAgentService:
                         reqs = d["content"]
                     elif d["doc_key"] == "design":
                         design = d["content"]
+                    elif d["doc_key"] == "design_doc":
+                        design_doc = d["content"]
                     sandbox.write_file(f"/app/docs/{d['doc_key']}.md", d["content"])
 
             # Load upstream specs context (for specs with dependencies)
@@ -240,15 +244,21 @@ class CodeAgentService:
 
             # Backend agent: single invoke with all requirements (fresh context)
             backend_prompt = (
+                f"=== TECH STACK (follow this exactly) ===\n{DEFAULT_STEERING}\n\n"
                 f"Build the COMPLETE FastAPI backend for spec: {spec_name}\n"
                 f"The spec folder is: {spec_folder}\n"
                 f"Module path: /app/backend/{spec_folder}/\n\n"
                 f"=== DATABASE TEMPLATE (write EXACTLY to /app/backend/database.py) ===\n"
                 f"{database_template(db_name)}\n\n"
                 f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
-                f"=== SPEC DESIGN ===\n{design}\n\n"
+                f"=== FULL-STACK DESIGN (API endpoints, data model, components) ===\n"
+                f"Implement the API endpoints EXACTLY as specified in this design document.\n"
+                f"Use the EXACT paths, methods, request schemas, and response types from the API table.\n"
+                f"Do NOT invent different endpoints — implement what the design specifies.\n\n"
+                f"{design_doc}\n\n"
+                f"=== UML DOMAIN MODEL ===\n{design}\n\n"
                 f"main.py MUST include: from {spec_folder}.routes import router\n"
-                f"main.py MUST register: app.include_router(router, prefix='/api')\n"
+                f"main.py MUST register: app.include_router(router, prefix='/api/{spec_folder}')\n"
                 f"STOP after writing main.py. Platform handles install and imports automatically."
             )
             async for event in backend_agent.astream_events(
@@ -452,8 +462,13 @@ class CodeAgentService:
             await asyncio.sleep(0.1)
 
             frontend_prompt = (
+                f"=== TECH STACK AND STYLING (follow this exactly) ===\n{DEFAULT_STEERING}\n\n"
                 f"Build the COMPLETE React frontend for: {app_title}\n"
                 f"Project title for navbar and browser tab: {app_title}\n\n"
+                f"=== FULL-STACK DESIGN (web routes, components, API contracts) ===\n"
+                f"Use the web routes and component specs from this design document.\n"
+                f"Each web route specifies its path, components, and required states.\n\n"
+                f"{design_doc}\n\n"
                 f"=== BACKEND API CONTRACT (YOUR SOURCE OF TRUTH) ===\n"
                 f"This JSON contains EVERY backend endpoint with its EXACT path, query params,\n"
                 f"path params, body schema name, and response type. Use it EXACTLY.\n"
@@ -528,7 +543,24 @@ class CodeAgentService:
             except Exception as e:
                 yield self._sse("error", f"Error starting frontend: {str(e)[:100]}")
 
-            await asyncio.sleep(2)
+            # Wait for servers to be ready (retry loop, no fixed sleep waste)
+            yield self._sse("log", "--- Waiting for servers to be ready ---")
+            for attempt in range(4):
+                await asyncio.sleep(2)
+                try:
+                    r = sandbox.run_command(
+                        f"curl -s -m 2 -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{frontend_port}",
+                        cwd="/app", timeout=3,
+                    )
+                    if "200" in (r.stdout or ""):
+                        yield self._sse("log", f"Frontend ready on port {frontend_port}.")
+                        break
+                except Exception:
+                    pass
+                if attempt < 3:
+                    yield self._sse("log", f"Waiting for servers (attempt {attempt + 1}/4)...")
+            else:
+                yield self._sse("log", "Servers may still be starting. Continuing with verification.")
 
             # ─── SELF-VERIFY: Linters → errors → agent fixes (SWE-agent pattern) ───
             yield self._sse("log", "--- Running linters and verifying servers ---")
@@ -559,13 +591,19 @@ class CodeAgentService:
                         model=verify_llm,
                         tools=tools,
                         system_prompt=(
-                            "Fix specific errors ONE at a time. "
+                            "Fix REAL errors ONE at a time. Be conservative. "
                             "Use edit_file for TARGETED fixes (changing a single line). "
                             "Use write_file ONLY for creating new files that are missing. "
                             "If [vite] says file missing: CREATE it with write_file. "
-                            "If path wrong: FIX the path in the existing file with edit_file. "
+                            "CRITICAL — you are FORBIDDEN from using: run_command, npm, npx, "
+                            "vite, curl, node. These commands DO NOT work in the sandbox. "
+                            "CRITICAL — do NOT modify: package.json, vite.config.ts, "
+                            "tailwind.config.js, postcss.config.js, tsconfig.json, "
+                            "index.html, main.tsx. These files are already correct. "
+                            "Only use: edit_file, write_file, read_file, list_files. "
                             "Do NOT rewrite entire files for small fixes. "
-                            "Do NOT explore directories or run tsc/npm commands."
+                            "A false positive fix is WORSE than a missed error. "
+                            "If you're not 100% certain, SKIP it."
                         ),
                     )
                     async for sse in self._run_step(verify_agent, verify_msg, recursion_limit=40):
@@ -671,6 +709,8 @@ class CodeAgentService:
                     "log", "GitHub repo not specified or GitHub not connected. Code mapped locally."
                 )
 
+            generation_success = True
+
             yield self._sse(
                 "done",
                 "Environment ready and code pushed to GitHub with Render deployment configuration.",
@@ -682,6 +722,9 @@ class CodeAgentService:
 
         except Exception as e:
             yield self._sse("error", str(e))
+        finally:
+            if not generation_success and sandbox is not None:
+                sandbox.cleanup()
 
     def _collect_linter_errors(self, sandbox, backend_port, frontend_port) -> str:
         """Run linters + health checks. Return short error report with context per error.
@@ -940,10 +983,6 @@ class CodeAgentService:
                         yield self._sse("error", f"Tool error: {short}")
         except Exception as e:
             yield self._sse("error", f"Step failed: {str(e)[:200]}")
-        finally:
-            if sandbox is not None:
-                with suppress(Exception):
-                    sandbox.cleanup()
 
     def _sse(self, event_type: str, message: str, **extra) -> str:
         payload = {"type": event_type, "message": message, **extra}
