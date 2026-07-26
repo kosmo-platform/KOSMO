@@ -79,7 +79,7 @@ ROADMAP_CREATOR_TEMPLATE = """## Formato Requerido del Roadmap
 - **Interacciones de Usuario (Alto Nivel):**
   - {{Interacción 1: ...}}
   - {{Interacción N: ...}}
-- **Dependencias:** 
+- **Dependencias:**
   - **{{Nombre del Módulo 1}}**: {{Justificación breve de por qué se necesita este módulo antes.}}
 """
 

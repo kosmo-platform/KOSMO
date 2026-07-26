@@ -10,6 +10,7 @@ Flow:
 import asyncio
 import json
 import re
+from contextlib import suppress
 
 _re = re
 import sys
@@ -198,7 +199,6 @@ class CodeAgentService:
             # Create spec folder inside backend
             sandbox.run_command(f"mkdir -p /app/backend/{spec_folder}", cwd="/app")
             sandbox.write_file(f"/app/backend/{spec_folder}/__init__.py", "")
-            spec_path = f"/app/backend/{spec_folder}"
 
             sandbox.write_file(
                 "/app/docs/tech_stack.md",
@@ -541,7 +541,7 @@ class CodeAgentService:
                 yield self._sse("log", "Linter found issues. Agent will fix them...")
                 await asyncio.sleep(0.1)
 
-                for verify_attempt in range(2):
+                for _ in range(2):
                     verify_msg = (
                         f"Fix the errors found by the linter and health checks.\n\n"
                         f"The [vite] errors tell you: WHICH file has the broken import and WHAT is missing.\n"
@@ -942,10 +942,8 @@ class CodeAgentService:
             yield self._sse("error", f"Step failed: {str(e)[:200]}")
         finally:
             if sandbox is not None:
-                try:
+                with suppress(Exception):
                     sandbox.cleanup()
-                except Exception:
-                    pass
 
     def _sse(self, event_type: str, message: str, **extra) -> str:
         payload = {"type": event_type, "message": message, **extra}

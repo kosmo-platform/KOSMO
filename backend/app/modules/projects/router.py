@@ -61,10 +61,7 @@ def get_document(
         .eq("project_id", project_id)
         .eq("doc_key", doc_key)
     )
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     result = query.execute()
 
@@ -112,9 +109,7 @@ def update_document(
     if payload.spec_id:
         data["spec_id"] = payload.spec_id
 
-    result = (
-        client.table("documents").upsert(data, on_conflict="project_id,doc_key,spec_id").execute()
-    )
+    client.table("documents").upsert(data, on_conflict="project_id,doc_key,spec_id").execute()
     return {"status": "success"}
 
 

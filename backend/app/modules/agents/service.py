@@ -131,9 +131,8 @@ def _normalize_grader_json(data: dict) -> dict:
     has_fail = any(isinstance(c, dict) and not c.get("passed", True) for c in data["criteria"])
     if data["result"] == "satisfied" and has_fail:
         data["result"] = "needs_revision"
-    elif data["result"] == "needs_revision" and not has_fail:
-        if not data["criteria"]:
-            data["criteria"] = [{"name": "Review", "passed": False, "gap": data["explanation"]}]
+    elif data["result"] == "needs_revision" and not has_fail and not data["criteria"]:
+        data["criteria"] = [{"name": "Review", "passed": False, "gap": data["explanation"]}]
 
     return data
 

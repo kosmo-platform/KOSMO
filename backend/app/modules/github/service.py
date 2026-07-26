@@ -51,7 +51,7 @@ class GitHubService:
             response.raise_for_status()
             return [GitRepoInfo(**repo) for repo in response.json()]
         except Exception as e:
-            raise http_error(f"Error fetching repositories: {e!s}", status_code=500)
+            raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
 
     def create_repo(
         self, access_token: str, user_id: str, name: str, private: bool, description: str
@@ -76,9 +76,9 @@ class GitHubService:
             response.raise_for_status()
             return GitRepoInfo(**response.json())
         except httpx.HTTPStatusError as e:
-            raise http_error(f"GitHub Error: {e.response.text}", status_code=e.response.status_code)
+            raise http_error(f"GitHub Error: {e.response.text}", status_code=e.response.status_code) from e
         except Exception as e:
-            raise http_error(f"Error creating repository: {e!s}", status_code=500)
+            raise http_error(f"Error creating repository: {e!s}", status_code=500) from e
 
     def push_files(
         self, access_token: str, user_id: str, payload: GitPushRequest
@@ -94,7 +94,7 @@ class GitHubService:
             # Check if repo exists; if not, create it
             repo_resp = httpx.get(base_url, headers=headers)
             if repo_resp.status_code == 404:
-                owner, repo_name = payload.repo_name.split("/")
+                _owner, repo_name = payload.repo_name.split("/")
                 self.create_repo(
                     access_token,
                     user_id,
@@ -174,9 +174,9 @@ class GitHubService:
         except httpx.HTTPStatusError as e:
             raise http_error(
                 f"GitHub Push Error: {e.response.text}", status_code=e.response.status_code
-            )
+            ) from e
         except Exception as e:
-            raise http_error(f"Error pushing to GitHub: {e!s}", status_code=500)
+            raise http_error(f"Error pushing to GitHub: {e!s}", status_code=500) from e
 
     def list_commits(
         self, access_token: str, user_id: str, repo_name: str, branch: str = "main"
@@ -207,9 +207,9 @@ class GitHubService:
                 )
             return commits
         except httpx.HTTPStatusError as e:
-            raise http_error(f"GitHub Error: {e.response.text}", status_code=e.response.status_code)
+            raise http_error(f"GitHub Error: {e.response.text}", status_code=e.response.status_code) from e
         except Exception as e:
-            raise http_error(f"Error fetching commits: {e!s}", status_code=500)
+            raise http_error(f"Error fetching commits: {e!s}", status_code=500) from e
 
     def pull_files(
         self, access_token: str, user_id: str, repo_name: str, branch: str = "main"
@@ -235,8 +235,7 @@ class GitHubService:
             if tree_resp.status_code == 200:
                 tree = tree_resp.json().get("tree", [])
                 for item in tree:
-                    if item.get("type") == "blob" and item["path"].startswith("SDD/"):
-                        if item["path"] not in tracked_paths:
+                    if item.get("type") == "blob" and item["path"].startswith("SDD/") and item["path"] not in tracked_paths:
                             tracked_paths.append(item["path"])
         except Exception:
             pass

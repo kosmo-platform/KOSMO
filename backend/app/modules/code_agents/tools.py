@@ -150,8 +150,9 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
                 return f"BLOCKED: '{blocked}' is not allowed. Use write_file for editing."
 
         # Guard: block commands that don't see sandbox filesystem
-        if any(cmd_lower.startswith(kw) for kw in ["dir ", "ls ", "type ", "cat "]):
-            if "/app/" in command or "\\app\\" in command or "C:\\app\\" in command:
+        if any(cmd_lower.startswith(kw) for kw in ["dir ", "ls ", "type ", "cat "]) and (
+            "/app/" in command or "\\app\\" in command or "C:\\app\\" in command
+        ):
                 return (
                     "WARNING: 'dir/ls/type/cat' does NOT access sandbox files. "
                     "Use list_files() or read_file() instead. "

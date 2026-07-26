@@ -37,13 +37,11 @@ async def generate_code(
                 "X-Accel-Buffering": "no",
             },
         )
-    except Exception:
-        import traceback
-
-        err = traceback.format_exc()
+    except Exception as e:
+        msg = str(e)[:500]
 
         async def error_gen():
-            yield f"data: {json.dumps({'type': 'error', 'message': f'{str(e)[:500]}'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': f'{msg}'})}\n\n"
 
         return StreamingResponse(
             error_gen(),

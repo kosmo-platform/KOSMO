@@ -155,53 +155,6 @@ def read_full_brief() -> str:
 
 
 @tool
-def save_roadmap(content: str) -> str:
-    """Save the roadmap document. Pass the FULL markdown content
-    including all sections. This creates or updates the roadmap for the current project."""
-    if len(content) > 100_000:
-        return "Error: content too large (max 100,000 characters)."
-
-    ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": None,
-            "doc_key": "roadmap",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    return "Roadmap saved successfully."
-
-
-@tool
-def read_full_roadmap() -> str:
-    """Read the FULL saved roadmap content directly from the database.
-    Use this when you need to verify that all sections are present and complete."""
-    ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .is_("spec_id", "null")
-            .eq("doc_key", "roadmap")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
-    return "Error: could not read roadmap from database."
-
-
-@tool
 def create_specs(specs_json: str) -> str:
     """Create multiple specs from a JSON array. Each spec must have 'name' and 'description'.
     Example: [{"name":"Gestión de Inventario","description":"Los usuarios registran..."}]

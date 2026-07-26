@@ -10,6 +10,7 @@ Use create_sandbox() factory to instantiate the correct implementation.
 import os
 import subprocess
 from abc import ABC, abstractmethod
+from contextlib import suppress
 from dataclasses import dataclass
 
 
@@ -156,10 +157,8 @@ class LocalSandbox(AbstractSandbox):
     def cleanup(self) -> None:
         """Kill all spawned background processes."""
         for proc in self._processes:
-            try:
+            with suppress(Exception):
                 proc.terminate()
-            except Exception:
-                pass
         self._processes.clear()
 
     def get_all_files(

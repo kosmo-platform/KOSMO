@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import httpx
 
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
@@ -63,14 +65,14 @@ def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
 
 
 class ApiKeysService:
-    SMALL_MODELS = {
+    SMALL_MODELS: ClassVar[dict[str, str]] = {
         "openai": "gpt-4o-mini",
         "google": "gemini-1.5-flash",
         "anthropic": "claude-3-5-haiku",
         "deepseek": "deepseek-v4-flash",
     }
 
-    SLOTS = [
+    SLOTS: ClassVar[list[str]] = [
         "clarifier",
         "discovery.creator",
         "discovery.reviewer",
