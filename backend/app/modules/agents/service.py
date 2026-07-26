@@ -842,6 +842,7 @@ def run_tasks_agent(
     Returns dict with 'content' and 'evaluations' keys.
     """
 
+    resolved_model = _resolve_model(provider, model_name, api_key)
     print(f"[run_tasks_agent] Running for spec_id={spec_id} with resolved_model={resolved_model}...")
 
     # Fast pre-fetching of context from DB in 1 pass
