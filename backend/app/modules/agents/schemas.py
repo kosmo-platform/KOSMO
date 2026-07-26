@@ -20,8 +20,8 @@ class GenerateResponse(BaseModel):
 
 
 class AgentConfigRequest(BaseModel):
-    provider: str = Field(min_length=1, max_length=50)
-    model: str = Field(min_length=1, max_length=100)
+    provider: str = Field(min_length=0, max_length=50)
+    model: str = Field(min_length=0, max_length=100)
     system_prompt: str = Field(default="", max_length=10000)
 
 

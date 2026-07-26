@@ -2,13 +2,12 @@
 Sandbox abstraction for local code execution.
 
 Strategy pattern: AbstractSandbox defines the interface.
-LocalSandbox is the concrete implementation using tempfile + subprocess.
+LocalSandbox is the concrete implementation using a user-specified directory + subprocess.
 Tools receive AbstractSandbox via Dependency Injection — no coupling to concrete class.
+Use create_sandbox() factory to instantiate the correct implementation.
 """
 
 import os
-import shutil
-import tempfile
 import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -53,7 +52,7 @@ class AbstractSandbox(ABC):
 
     @abstractmethod
     def cleanup(self) -> None:
-        """Destroy sandbox: kill processes, remove temp files."""
+        """Release sandbox resources: kill spawned processes, close handles."""
         ...
 
     @abstractmethod
@@ -156,13 +155,13 @@ class LocalSandbox(AbstractSandbox):
         return sorted(os.listdir(full))
 
     def cleanup(self) -> None:
+        """Kill all spawned background processes."""
         for proc in self._processes:
             try:
                 proc.terminate()
             except Exception:
                 pass
-        if getattr(self, "_is_temp", False):
-            shutil.rmtree(self._root, ignore_errors=True)
+        self._processes.clear()
 
     def get_all_files(
         self,
@@ -207,3 +206,13 @@ class LocalSandbox(AbstractSandbox):
                     pass
 
         return result
+
+
+def create_sandbox(target_dir: Optional[str] = None) -> AbstractSandbox:
+    """Factory for sandbox implementations.
+
+    Returns LocalSandbox by default. Swap the concrete class here to switch
+    to a different backend (e.g. DockerSandbox, MicroVMSandbox) without
+    touching any client code — tools and agents depend only on AbstractSandbox.
+    """
+    return LocalSandbox(target_dir=target_dir)

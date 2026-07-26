@@ -127,7 +127,8 @@ function mergeBackendToAgents(configs: Record<string, BackendConfig>, keys: ApiK
   let allHaveKeys = true;
 
   for (const [slotKey, cfg] of Object.entries(configs)) {
-    if (!cfg?.provider || !cfg?.model) continue;
+    if (!cfg?.provider) continue;
+    if (!cfg?.model && slotKey !== "code") continue;
     hasAny = true;
     if (!keys[cfg.provider as keyof ApiKeys]) {
       allHaveKeys = false;

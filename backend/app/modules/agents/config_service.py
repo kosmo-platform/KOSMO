@@ -17,6 +17,11 @@ from app.modules.agents.prompts import (
 )
 
 DEFAULT_CONFIGS: dict[str, dict] = {
+    "code": {
+        "provider": "",
+        "model": "",
+        "system_prompt": "",
+    },
     "clarifier": {
         "provider": "",
         "model": "",

@@ -44,7 +44,7 @@ import {
 } from "@/components/kosmo/common";
 
 import { AgentRow } from "@/components/kosmo/agents/AgentRow";
-import { AgentPickerInner } from "@/components/kosmo/agents/AgentPicker";
+import { AgentPickerInner, buildProviderOptions } from "@/components/kosmo/agents/AgentPicker";
 import { PromptEditorModal } from "@/components/kosmo/agents/PromptEditorModal";
 import { useTranslation } from "react-i18next";
 
@@ -55,6 +55,9 @@ export function CodingAgentsTab({ agents, setAgents, scope, scopeId, onOpenApiKe
   const [editing, setEditing] = useState<AgentSlotKey | null>(null);
   const updateClarifier = (patch: Partial<AgentSpec>) => {
     setAgents({ ...agents, clarifier: { ...agents.clarifier, ...patch }, configured: true });
+  };
+  const updateCode = (patch: Partial<AgentSpec>) => {
+    setAgents({ ...agents, code: { ...agents.code, ...patch }, configured: true });
   };
   const updateStage = (stage: StageKey, which: "creator" | "reviewer", patch: Partial<AgentSpec>) => {
     setAgents({
@@ -97,6 +100,39 @@ export function CodingAgentsTab({ agents, setAgents, scope, scopeId, onOpenApiKe
             </button>
           </div>
           <AgentPickerInner spec={agents.clarifier} keys={keys} onChange={updateClarifier} onOpenApiKeys={onOpenApiKeys} />
+        </Card>
+      </div>
+
+      <div>
+        <div className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t("globalSettings.codeGen", "Generación de Código")}</div>
+        <Card>
+          <div className="flex items-center gap-3 mb-3">
+            <div className="grid h-9 w-9 place-items-center rounded-md bg-emerald-50 text-emerald-600"><Terminal className="h-4 w-4" /></div>
+            <div className="flex-1 min-w-0">
+              <div className="font-medium text-sm">{t("globalSettings.codeAgent", "Agente de Código")}</div>
+              <div className="text-xs text-muted-foreground">{t("globalSettings.codeAgentDesc", "Genera el código full-stack. El modelo lo selecciona automáticamente el backend.")}</div>
+            </div>
+            <button
+              onClick={() => setEditing("code")}
+              title={t("globalSettings.editPrompt", "Editar prompt del agente")}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <FileCode2 className="h-3 w-3" /> {t("globalSettings.prompt", "Prompt")}
+            </button>
+          </div>
+          <div>
+            <label className="text-[11px] font-medium text-muted-foreground">{t("globalSettings.provider", "Proveedor")}</label>
+            <select
+              value={agents.code?.provider || ""}
+              onChange={(e) => {
+                const p = e.target.value as ProviderKey;
+                updateCode({ provider: p, model: "" });
+              }}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
+            >
+              {buildProviderOptions(keys, agents.code?.provider || "", t)}
+            </select>
+          </div>
         </Card>
       </div>
 

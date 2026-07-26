@@ -5,11 +5,12 @@ Stack: React 18 + Vite 5 + TailwindCSS v3 + TypeScript 5
 (v3 is LLM-friendly — all training data covers it; v4 changed syntax)
 """
 
-DATABASE_TEMPLATE = """
+def database_template(db_name: str) -> str:
+    return f"""
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 
-DATABASE_URL = "sqlite+aiosqlite:///./patients.db"
+DATABASE_URL = "sqlite+aiosqlite:///./{db_name}.db"
 engine = create_async_engine(DATABASE_URL, echo=False)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 

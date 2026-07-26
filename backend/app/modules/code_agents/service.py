@@ -21,12 +21,12 @@ from deepagents.backends.state import StateBackend
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.projects.service import ProjectService
 from app.db.supabase import get_supabase_user_client
-from app.modules.code_agents.sandbox import LocalSandbox, AbstractSandbox
+from app.modules.code_agents.sandbox import create_sandbox
 from app.modules.code_agents.tools import get_code_agent_tools
 from app.modules.code_agents.subagent_specs import BACKEND_SYSTEM_PROMPT, FRONTEND_SYSTEM_PROMPT
 from app.modules.code_agents.handoff_schemas import BackendHandoff
 from app.modules.code_agents.templates import (
-    DATABASE_TEMPLATE,
+    database_template,
     VITE_CONFIG_TEMPLATE,
     INDEX_CSS_TEMPLATE,
     TAILWIND_CONFIG_TEMPLATE,
@@ -58,13 +58,21 @@ class CodeAgentService:
         project_id: str,
         request: CodeGenerationRequest,
     ):
+        sandbox = None
         try:
             yield self._sse("log", "Initializing code generation environment...")
             await asyncio.sleep(0.1)
 
             keys = self.api_keys_service.get_keys(access_token, user_id)
             provider = request.provider or "deepseek"
-            model_name = request.model or ("deepseek-v4-flash" if provider == "deepseek" else "gpt-4o")
+
+            BEST_MODEL = {
+                "deepseek": "deepseek-v4-flash",
+                "google": "gemini-2.5-flash",
+                "openai": "gpt-4o",
+                "anthropic": "claude-sonnet-4",
+            }
+            model_name = request.model or BEST_MODEL.get(provider, "gpt-4o")
             api_key = keys.get(provider)
             if not api_key:
                 raise ValueError(f"No API key configured for {provider}")
@@ -72,7 +80,7 @@ class CodeAgentService:
             yield self._sse("log", "Creating local sandbox...")
             await asyncio.sleep(0.1)
 
-            sandbox = LocalSandbox(target_dir=request.target_dir)
+            sandbox = create_sandbox(target_dir=request.target_dir)
 
             # Pick random non-conflicting ports (KOSMO uses 8000 and 5173)
             import random
@@ -134,6 +142,9 @@ class CodeAgentService:
             spec_name = request.spec_name
             self._spec_name = spec_name
             app_title = project.name
+            db_name = re.sub(r'[^a-z0-9_]', '', app_title.lower().replace(" ", "_").replace("-", "_"))
+            if not db_name or db_name[0].isdigit():
+                db_name = "app_" + db_name
             spec_folder = re.sub(r'[^a-z0-9_]', '', spec_name.lower().replace(" ", "_").replace("-", "_"))
             self._spec_folder = spec_folder
             if not spec_folder or spec_folder[0].isdigit():
@@ -218,7 +229,7 @@ class CodeAgentService:
                 f"The spec folder is: {spec_folder}\n"
                 f"Module path: /app/backend/{spec_folder}/\n\n"
                 f"=== DATABASE TEMPLATE (write EXACTLY to /app/backend/database.py) ===\n"
-                f"{DATABASE_TEMPLATE}\n\n"
+                f"{database_template(db_name)}\n\n"
                 f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
                 f"=== SPEC DESIGN ===\n{design}\n\n"
                 f"main.py MUST include: from {spec_folder}.routes import router\n"
@@ -879,6 +890,12 @@ class CodeAgentService:
                         yield self._sse("error", f"Tool error: {short}")
         except Exception as e:
             yield self._sse("error", f"Step failed: {str(e)[:200]}")
+        finally:
+            if sandbox is not None:
+                try:
+                    sandbox.cleanup()
+                except Exception:
+                    pass
 
     def _sse(self, event_type: str, message: str, **extra) -> str:
         payload = {"type": event_type, "message": message, **extra}
