@@ -20,6 +20,7 @@ def get_keys(current_user: CurrentUser = Depends(get_current_user)) -> ApiKeysRe
     service = ApiKeysService()
     keys = service.get_keys(current_user.access_token, current_user.id)
     from app.core.crypto import mask_key
+
     return ApiKeysResponse(keys={p: mask_key(v) for p, v in keys.items()})
 
 
@@ -29,7 +30,9 @@ def save_key(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ApiKeysResponse:
     service = ApiKeysService()
-    masked = service.save_key(current_user.access_token, current_user.id, payload.provider, payload.key)
+    masked = service.save_key(
+        current_user.access_token, current_user.id, payload.provider, payload.key
+    )
     return ApiKeysResponse(keys=masked)
 
 
@@ -71,6 +74,7 @@ def reveal_key(
 ) -> RevealResponse:
     if not payload.confirm:
         from app.core.errors import http_error
+
         raise http_error("Debes confirmar la acción (confirm: true)", status_code=400)
     service = ApiKeysService()
     key = service.reveal_key(current_user.access_token, current_user.id, provider)

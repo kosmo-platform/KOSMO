@@ -1,5 +1,3 @@
-from datetime import UTC, datetime
-
 from app.core.errors import http_error
 from app.db.supabase import get_supabase_user_client
 from app.modules.auth.dependencies import CurrentUser
@@ -28,7 +26,9 @@ class ProjectService:
         row = self._get_project_row(project_id, current_user)
         return ProjectResponse(**row)
 
-    def create_project(self, payload: ProjectCreateRequest, current_user: CurrentUser) -> ProjectResponse:
+    def create_project(
+        self, payload: ProjectCreateRequest, current_user: CurrentUser
+    ) -> ProjectResponse:
         client = get_supabase_user_client(current_user.access_token)
         project = {
             "owner_id": current_user.id,
@@ -36,11 +36,7 @@ class ProjectService:
             "description": payload.description.strip(),
             "tags": self._normalize_tags(payload.tags),
         }
-        result = (
-            client.table("projects")
-            .insert(project)
-            .execute()
-        )
+        result = client.table("projects").insert(project).execute()
         data = result.data[0] if result.data else None
         if data is None:
             raise http_error("Project was not created", status_code=500)

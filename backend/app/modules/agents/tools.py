@@ -5,8 +5,8 @@ User identity (user_id, project_id, access_token) is injected via
 LangGraph's config.configurable, not passed by the agent itself.
 """
 
-import json
 import difflib
+import json
 from pathlib import Path
 
 try:
@@ -14,11 +14,12 @@ try:
 except ImportError:
     jsonschema = None
 
-from langgraph.config import get_config
 from langchain_core.tools import tool
+from langgraph.config import get_config
 from pydantic import BaseModel, Field
 
-from app.db.supabase import get_supabase_user_client, get_supabase_admin_client
+from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
+
 
 def _get_db_client(ctx: dict):
     try:
@@ -26,12 +27,19 @@ def _get_db_client(ctx: dict):
     except Exception:
         return get_supabase_user_client(ctx.get("access_token", ""))
 
+
 _DESIGN_SCHEMA = None
+
 
 def _get_design_schema():
     global _DESIGN_SCHEMA
     if _DESIGN_SCHEMA is None:
-        schema_path = Path(__file__).resolve().parent.parent.parent.parent / "framework-design-kit" / "schemas" / "design.schema.json"
+        schema_path = (
+            Path(__file__).resolve().parent.parent.parent.parent
+            / "framework-design-kit"
+            / "schemas"
+            / "design.schema.json"
+        )
         _DESIGN_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
     return _DESIGN_SCHEMA
 
@@ -204,7 +212,7 @@ def create_specs(specs_json: str) -> str:
     try:
         specs = json.loads(specs_json)
     except json.JSONDecodeError:
-        return "Error: invalid JSON. Expected [{\"name\": \"...\", \"description\": \"...\"}]"
+        return 'Error: invalid JSON. Expected [{"name": "...", "description": "..."}]'
 
     if not isinstance(specs, list):
         return "Error: expected a JSON array"
@@ -219,12 +227,14 @@ def create_specs(specs_json: str) -> str:
             continue
         result = (
             client.table("specs")
-            .insert({
-                "project_id": ctx["project_id"],
-                "name": spec["name"],
-                "description": spec.get("description", ""),
-                "position": i,
-            })
+            .insert(
+                {
+                    "project_id": ctx["project_id"],
+                    "name": spec["name"],
+                    "description": spec.get("description", ""),
+                    "position": i,
+                }
+            )
             .execute()
         )
         if result and result.data:
@@ -239,11 +249,11 @@ def create_specs(specs_json: str) -> str:
         deps = spec.get("dependencies", [])
         if not isinstance(deps, list) or not deps:
             continue
-            
+
         spec_id = created_map.get(spec["name"])
         if not spec_id:
             continue
-            
+
         dep_ids = []
         for dep_name in deps:
             # Fuzzy matching to prevent missing dependencies due to LLM typos
@@ -251,7 +261,7 @@ def create_specs(specs_json: str) -> str:
             if matches:
                 matched_name = matches[0]
                 dep_ids.append(created_map[matched_name])
-                
+
         if dep_ids:
             client.table("specs").update({"dependencies": dep_ids}).eq("id", spec_id).execute()
 
@@ -279,9 +289,7 @@ def read_all_specs() -> str:
 
         lines = []
         for s in result.data:
-            lines.append(
-                f"## {s['name']} (position {s['position']})\n{s.get('description', '')}"
-            )
+            lines.append(f"## {s['name']} (position {s['position']})\n{s.get('description', '')}")
         return "\n\n".join(lines)
     except Exception:
         pass
@@ -294,7 +302,7 @@ def read_spec_info() -> str:
     ONLY on the interaction described for this specific module."""
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -308,9 +316,9 @@ def read_spec_info() -> str:
     )
     if not result or not result.data:
         return "Error: spec not found."
-    
+
     s = result.data
-    
+
     dep_text = "Ninguna."
     deps_uuids = s.get("dependencies")
     if deps_uuids and isinstance(deps_uuids, list) and len(deps_uuids) > 0:
@@ -319,7 +327,7 @@ def read_spec_info() -> str:
         if dep_res and dep_res.data:
             dep_names = [d["name"] for d in dep_res.data]
             dep_text = f"[{', '.join(dep_names)}]"
-            
+
     return f"Módulo: {s['name']}\nInteracción del usuario: {s['description']}\nDependencias Upstream: {dep_text}"
 
 
@@ -331,7 +339,7 @@ def save_overview(content: str) -> str:
 
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -356,18 +364,26 @@ def read_overview() -> str:
     Use this to understand the specific boundaries (In-Scope and Out-of-Scope) of the module."""
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
     try:
-        res = client.table("documents").select("content").eq("project_id", ctx["project_id"]).eq("spec_id", spec_id).eq("doc_key", "overview").maybe_single().execute()
+        res = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", ctx["project_id"])
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "overview")
+            .maybe_single()
+            .execute()
+        )
         if res and res.data and res.data.get("content"):
             return res.data["content"]
         return "Error: Overview document not found or empty."
     except Exception as e:
-        return f"Error reading overview: {str(e)}"
+        return f"Error reading overview: {e!s}"
 
 
 @tool
@@ -378,7 +394,7 @@ def save_requirements(content: str) -> str:
 
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -403,7 +419,7 @@ def read_full_requirements() -> str:
     Use this when you need to verify that all sections are present and complete."""
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -427,30 +443,45 @@ def read_full_requirements() -> str:
 class SemanticRelationship(BaseModel):
     source: str = Field(..., description="Nombre exacto de la clase origen")
     target: str = Field(..., description="Nombre exacto de la clase destino")
-    type: str = Field(..., description="Tipo de relación (ej. ClassInheritance, ClassAggregation, ClassComposition, ClassDependency, ClassUnidirectional, ClassBidirectional)")
+    type: str = Field(
+        ...,
+        description="Tipo de relación (ej. ClassInheritance, ClassAggregation, ClassComposition, ClassDependency, ClassUnidirectional, ClassBidirectional)",
+    )
+
 
 class SemanticClass(BaseModel):
     name: str = Field(..., description="Nombre de la clase")
     stereotype: str = Field("", description="Estereotipo (ej. Enumeration, Interface, Abstract)")
-    attributes: list[str] = Field(default_factory=list, description="Lista de atributos (ej. '+ id: String')")
-    methods: list[str] = Field(default_factory=list, description="Lista de métodos (ej. '+ operacion(): Void')")
+    attributes: list[str] = Field(
+        default_factory=list, description="Lista de atributos (ej. '+ id: String')"
+    )
+    methods: list[str] = Field(
+        default_factory=list, description="Lista de métodos (ej. '+ operacion(): Void')"
+    )
+
 
 @tool
 def save_design(classes: list[SemanticClass], relationships: list[SemanticRelationship]) -> str:
     """Save the design document for the current spec. Pass the lists of classes and relationships."""
-    print(f"📐 [AGENT TOOL] save_design invoked with {len(classes)} classes, {len(relationships)} relationships")
-    
-    content = json.dumps({
-        "classes": [c.model_dump() if hasattr(c, "model_dump") else c.dict() for c in classes],
-        "relationships": [r.model_dump() if hasattr(r, "model_dump") else r.dict() for r in relationships]
-    })
-    
+    print(
+        f"📐 [AGENT TOOL] save_design invoked with {len(classes)} classes, {len(relationships)} relationships"
+    )
+
+    content = json.dumps(
+        {
+            "classes": [c.model_dump() if hasattr(c, "model_dump") else c.dict() for c in classes],
+            "relationships": [
+                r.model_dump() if hasattr(r, "model_dump") else r.dict() for r in relationships
+            ],
+        }
+    )
+
     if len(content) > 100_000:
         return "Error: content too large (max 100,000 characters)."
 
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -475,7 +506,7 @@ def read_full_design() -> str:
     directly from the database."""
     ctx = _get_context()
     client = _get_db_client(ctx)
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -531,7 +562,7 @@ def read_full_roadmap() -> str:
     Use this to understand the planned modules and their dependencies."""
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
-    
+
     try:
         result = (
             client.table("documents")
@@ -550,26 +581,32 @@ def read_full_roadmap() -> str:
 
 @tool
 def read_upstream_requirements() -> str:
-    """Read the requirements of the specs that this spec depends on. 
+    """Read the requirements of the specs that this spec depends on.
     Use this to understand the existing business rules and terminology so you can extend them."""
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
-        
+
     spec_res = client.table("specs").select("dependencies").eq("id", spec_id).execute()
     if not spec_res or not spec_res.data:
         return "Error: Spec not found."
-        
+
     deps = spec_res.data[0].get("dependencies", [])
     if not deps:
         return "No upstream dependencies. You are a foundational spec. Define rules and terminology from scratch."
-        
-    reqs = client.table("documents").select("spec_id, content").in_("spec_id", deps).eq("doc_key", "requirements").execute()
+
+    reqs = (
+        client.table("documents")
+        .select("spec_id, content")
+        .in_("spec_id", deps)
+        .eq("doc_key", "requirements")
+        .execute()
+    )
     if not reqs or not reqs.data:
         return "Upstream dependencies found, but they have no requirements yet. You may proceed."
-        
+
     result = "=== UPSTREAM REQUIREMENTS ===\n\n"
     for r in reqs.data:
         result += f"{r['content']}\n\n---\n\n"
@@ -585,12 +622,15 @@ def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
     spec_id = ctx.get("spec_id") or ""
 
     if not semantic_json or semantic_json.strip() in ["", "{}"]:
-        semantic_json = json.dumps({
-            "schema_version": "1.0.0",
-            "spec_id": spec_id,
-            "summary": "Full-stack design specification",
-            "directory_structure": []
-        }, indent=2)
+        semantic_json = json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "spec_id": spec_id,
+                "summary": "Full-stack design specification",
+                "directory_structure": [],
+            },
+            indent=2,
+        )
     else:
         try:
             data = json.loads(semantic_json)
@@ -601,32 +641,41 @@ def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
                     data["spec_id"] = spec_id
                 semantic_json = json.dumps(data, indent=2)
         except Exception:
-            semantic_json = json.dumps({
-                "schema_version": "1.0.0",
-                "spec_id": spec_id,
-                "summary": "Full-stack design specification",
-                "directory_structure": []
-            }, indent=2)
+            semantic_json = json.dumps(
+                {
+                    "schema_version": "1.0.0",
+                    "spec_id": spec_id,
+                    "summary": "Full-stack design specification",
+                    "directory_structure": [],
+                },
+                indent=2,
+            )
 
     client = _get_db_client(ctx)
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert({
-        "project_id": ctx["project_id"],
-        "spec_id": spec_id,
-        "doc_key": "design_doc",
-        "content": markdown,
-        "generated": True,
-    }, on_conflict="project_id,spec_id,doc_key").execute()
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": "design_doc",
+            "content": markdown,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
 
-    client.table("documents").upsert({
-        "project_id": ctx["project_id"],
-        "spec_id": spec_id,
-        "doc_key": "design_json",
-        "content": semantic_json,
-        "generated": True,
-    }, on_conflict="project_id,spec_id,doc_key").execute()
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": "design_json",
+            "content": semantic_json,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
 
     print("  ✅ [SUCCESS] Design draft markdown saved successfully to database!")
     return "Design draft saved successfully (markdown + validated JSON)."
@@ -641,13 +690,16 @@ def save_research(content: str) -> str:
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert({
-        "project_id": ctx["project_id"],
-        "spec_id": spec_id,
-        "doc_key": "design_research",
-        "content": content,
-        "generated": True,
-    }, on_conflict="project_id,spec_id,doc_key").execute()
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": "design_research",
+            "content": content,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
 
     return "Research saved successfully."
 
@@ -662,13 +714,16 @@ def save_design_review(review_json: str) -> str:
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert({
-        "project_id": ctx["project_id"],
-        "spec_id": spec_id,
-        "doc_key": "design_review",
-        "content": review_json,
-        "generated": True,
-    }, on_conflict="project_id,spec_id,doc_key").execute()
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": "design_review",
+            "content": review_json,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
 
     return "Design review saved."
 
@@ -685,19 +740,24 @@ def record_design_gap(gap_description: str, requirement_refs: str) -> str:
     if not spec_id:
         return "Error: No spec_id in context."
 
-    gap_data = json.dumps({
-        "description": gap_description,
-        "requirement_refs": [r.strip() for r in requirement_refs.split(",")],
-        "status": "blocked",
-    })
+    gap_data = json.dumps(
+        {
+            "description": gap_description,
+            "requirement_refs": [r.strip() for r in requirement_refs.split(",")],
+            "status": "blocked",
+        }
+    )
 
-    client.table("documents").upsert({
-        "project_id": ctx["project_id"],
-        "spec_id": spec_id,
-        "doc_key": "design_review",
-        "content": gap_data,
-        "generated": True,
-    }, on_conflict="project_id,spec_id,doc_key").execute()
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": "design_review",
+            "content": gap_data,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
 
     return "Design gap recorded. The design is BLOCKED pending human decision."
 
@@ -821,7 +881,7 @@ def save_tasks(content: str) -> str:
 
     ctx = _get_context()
     client = _get_db_client(ctx)
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -847,7 +907,7 @@ def read_full_tasks() -> str:
     Use this when you need to review the existing tasks before modifying them."""
     ctx = _get_context()
     client = _get_db_client(ctx)
-    
+
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."

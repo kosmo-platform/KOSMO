@@ -10,17 +10,18 @@ SSL / Windows development note:
 """
 
 import os
+
+# ── SSL setup (Windows / local development SSL fix) ─────────────────────────
+import ssl
 from functools import lru_cache
 
 from supabase import Client, create_client
 
 from app.core.config import settings
 
-# ── SSL setup (Windows / local development SSL fix) ─────────────────────────
-import ssl
-
 try:
     import certifi as _certifi
+
     _ca_bundle = _certifi.where()
     os.environ["SSL_CERT_FILE"] = _ca_bundle
     os.environ["REQUESTS_CA_BUNDLE"] = _ca_bundle
@@ -46,17 +47,22 @@ except Exception as _e:
 # Patch httpx directly to disable SSL verification for local dev
 try:
     import httpx
+
     _orig_httpx_client_init = httpx.Client.__init__
+
     def _patched_httpx_client_init(self, *args, **kwargs):
         kwargs["verify"] = False
         _orig_httpx_client_init(self, *args, **kwargs)
+
     httpx.Client.__init__ = _patched_httpx_client_init
 
     if hasattr(httpx, "AsyncClient"):
         _orig_httpx_async_client_init = httpx.AsyncClient.__init__
+
         def _patched_httpx_async_client_init(self, *args, **kwargs):
             kwargs["verify"] = False
             _orig_httpx_async_client_init(self, *args, **kwargs)
+
         httpx.AsyncClient.__init__ = _patched_httpx_async_client_init
 except Exception:
     pass

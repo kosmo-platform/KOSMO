@@ -6,7 +6,6 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.errors import http_error
 from app.db.supabase import get_supabase_client
 
-
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -34,4 +33,3 @@ def get_current_user(
         raise http_error("Invalid or expired token", status_code=401)
 
     return CurrentUser(id=user.id, email=user.email, access_token=token)
-

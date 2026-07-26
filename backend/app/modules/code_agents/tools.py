@@ -7,14 +7,36 @@ requires ZERO changes to these tool definitions.
 """
 
 from collections import defaultdict
+
 from langchain_core.tools import tool
-from app.modules.code_agents.sandbox import AbstractSandbox, CommandResult
+
+from app.modules.code_agents.sandbox import AbstractSandbox
 
 BLOCKED_COMMANDS = [
-    "vim", "vi ", "nano", "emacs", "less ", "more ", "htop", "top ", "watch ",
-    "tail -f", "man ", "info ", "ssh ", "telnet ", "screen", "tmux",
-    "sudo ", "su ", "passwd", "chown", "chmod 777",
-    "echo ", "cat >", "cat>>",
+    "vim",
+    "vi ",
+    "nano",
+    "emacs",
+    "less ",
+    "more ",
+    "htop",
+    "top ",
+    "watch ",
+    "tail -f",
+    "man ",
+    "info ",
+    "ssh ",
+    "telnet ",
+    "screen",
+    "tmux",
+    "sudo ",
+    "su ",
+    "passwd",
+    "chown",
+    "chmod 777",
+    "echo ",
+    "cat >",
+    "cat>>",
 ]
 
 _retry_counters: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -72,8 +94,11 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         occurrences = content.count(old_string)
 
         if occurrences == 0:
-            if old_string.endswith("\n") and len(old_string) > 1 \
-               and content.endswith(old_string.rstrip("\n")):
+            if (
+                old_string.endswith("\n")
+                and len(old_string) > 1
+                and content.endswith(old_string.rstrip("\n"))
+            ):
                 return (
                     "Error: old_string ends with newline but the file does not. "
                     "Remove the trailing \\n from old_string and try again."
@@ -94,7 +119,8 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         if path.endswith(".py"):
             result = sandbox.run_command(
                 f"python -m flake8 --select=E,F --max-line-length=120 {path}",
-                cwd="/app", timeout=30,
+                cwd="/app",
+                timeout=30,
             )
             if result.stdout.strip():
                 messages.append(f"flake8 AFTER edit:\n{result.stdout.strip()}")
@@ -134,17 +160,13 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         if "pip install" in cmd_lower and "npx" not in cmd_lower:
             return "pip install is handled automatically by the platform. Skip it."
 
-        is_server = any(
-            kw in command for kw in ["uvicorn ", "npm run dev", "npx vite", "vite "]
-        )
+        is_server = any(kw in command for kw in ["uvicorn ", "npm run dev", "npx vite", "vite "])
         if is_server:
             counter = _retry_counters[command[:60]]
             counter["attempts"] += 1
             if counter["attempts"] >= 3:
                 _retry_counters[command[:60]]["attempts"] = 0
-                log_file = (
-                    "/tmp/backend.log" if "uvicorn" in command else "/tmp/frontend.log"
-                )
+                log_file = "/tmp/backend.log" if "uvicorn" in command else "/tmp/frontend.log"
                 return (
                     f"DOOM LOOP BLOCKED: You tried to start this server 3 times. "
                     f"Do NOT restart it. Instead:\n"
@@ -187,7 +209,7 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         to a file that was already created with write_file, without rewriting it.
         Flake8 checks Python files after appending.
         ALWAYS use absolute paths starting with /app/.
-        
+
         Example workflow:
         1. write_file('/app/backend/routes.py', 'imports... router = APIRouter()')
         2. append_file('/app/backend/routes.py', '@router.post("/products")...')
@@ -203,7 +225,8 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         if path.endswith(".py"):
             result = sandbox.run_command(
                 f"python -m flake8 --select=E,F --max-line-length=120 {path}",
-                cwd="/app", timeout=30,
+                cwd="/app",
+                timeout=30,
             )
             if result.stdout.strip():
                 messages.append(f"LINTER ERRORS in full file:\n{result.stdout.strip()}")
@@ -218,7 +241,7 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         after ALL generation is complete via the post-generation scan."""
         if path.endswith(".py"):
             result = sandbox.run_command(
-                f"python -m flake8 --select=E,F --max-line-length=120 /app/backend/",
+                "python -m flake8 --select=E,F --max-line-length=120 /app/backend/",
                 cwd="/app",
                 timeout=30,
             )

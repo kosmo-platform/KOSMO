@@ -27,7 +27,10 @@ PROVIDER_TEST_CONFIG: dict[str, dict] = {
     },
     "github": {
         "url": "https://api.github.com/user",
-        "headers": lambda key: {"Authorization": f"Bearer {key}", "Accept": "application/vnd.github.v3+json"},
+        "headers": lambda key: {
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/vnd.github.v3+json",
+        },
     },
 }
 
@@ -66,16 +69,23 @@ class ApiKeysService:
         "anthropic": "claude-3-5-haiku",
         "deepseek": "deepseek-v4-flash",
     }
-    
+
     SLOTS = [
         "clarifier",
-        "discovery.creator", "discovery.reviewer",
-        "roadmap.creator", "roadmap.reviewer",
-        "specs.creator", "specs.reviewer",
-        "overview.creator", "overview.reviewer",
-        "requirements.creator", "requirements.reviewer",
-        "design.creator", "design.reviewer",
-        "tasks.creator", "tasks.reviewer"
+        "discovery.creator",
+        "discovery.reviewer",
+        "roadmap.creator",
+        "roadmap.reviewer",
+        "specs.creator",
+        "specs.reviewer",
+        "overview.creator",
+        "overview.reviewer",
+        "requirements.creator",
+        "requirements.reviewer",
+        "design.creator",
+        "design.reviewer",
+        "tasks.creator",
+        "tasks.reviewer",
     ]
 
     def get_keys(self, access_token: str, user_id: str) -> dict[str, str]:
@@ -119,31 +129,44 @@ class ApiKeysService:
                 # We need to upsert all global slots
                 updates = []
                 for slot in self.SLOTS:
-                    updates.append({
-                        "user_id": user_id,
-                        "slot_key": slot,
-                        "provider": provider,
-                        "model": model,
-                        "system_prompt": "" # we don't want to override prompts if they exist, but upsert might. 
-                        # Actually, better to just let AgentConfigService handle the defaults, or we just insert it explicitly.
-                    })
+                    updates.append(
+                        {
+                            "user_id": user_id,
+                            "slot_key": slot,
+                            "provider": provider,
+                            "model": model,
+                            "system_prompt": "",  # we don't want to override prompts if they exist, but upsert might.
+                            # Actually, better to just let AgentConfigService handle the defaults, or we just insert it explicitly.
+                        }
+                    )
                 # Supabase upsert accepts lists!
                 # Wait, if we upsert with empty system_prompt, we overwrite user's prompts!
                 # Let's do a SELECT first to preserve system_prompts.
-                existing = client.table("agent_configs").select("slot_key,system_prompt").eq("user_id", user_id).execute()
-                prompts = {row["slot_key"]: row.get("system_prompt", "") for row in existing.data or []}
-                
+                existing = (
+                    client.table("agent_configs")
+                    .select("slot_key,system_prompt")
+                    .eq("user_id", user_id)
+                    .execute()
+                )
+                prompts = {
+                    row["slot_key"]: row.get("system_prompt", "") for row in existing.data or []
+                }
+
                 final_updates = []
                 for slot in self.SLOTS:
-                    final_updates.append({
-                        "user_id": user_id,
-                        "slot_key": slot,
-                        "provider": provider,
-                        "model": model,
-                        "system_prompt": prompts.get(slot, "")
-                    })
+                    final_updates.append(
+                        {
+                            "user_id": user_id,
+                            "slot_key": slot,
+                            "provider": provider,
+                            "model": model,
+                            "system_prompt": prompts.get(slot, ""),
+                        }
+                    )
                 if final_updates:
-                    client.table("agent_configs").upsert(final_updates, on_conflict="user_id,slot_key").execute()
+                    client.table("agent_configs").upsert(
+                        final_updates, on_conflict="user_id,slot_key"
+                    ).execute()
 
         return {p: mask_key(v) for p, v in current.items()}
 
@@ -165,25 +188,37 @@ class ApiKeysService:
         fallback_model = self.SMALL_MODELS.get(fallback_provider, "") if fallback_provider else ""
 
         # Find all agent_configs (global and local) that relied on the deleted provider
-        affected = client.table("agent_configs").select("slot_key,system_prompt").eq("user_id", user_id).eq("provider", provider).execute()
-        
+        affected = (
+            client.table("agent_configs")
+            .select("slot_key,system_prompt")
+            .eq("user_id", user_id)
+            .eq("provider", provider)
+            .execute()
+        )
+
         if affected.data:
             if fallback_provider:
                 # Update them to the fallback provider
                 updates = []
                 for row in affected.data:
-                    updates.append({
-                        "user_id": user_id,
-                        "slot_key": row["slot_key"],
-                        "provider": fallback_provider,
-                        "model": fallback_model,
-                        "system_prompt": row.get("system_prompt", "")
-                    })
-                client.table("agent_configs").upsert(updates, on_conflict="user_id,slot_key").execute()
+                    updates.append(
+                        {
+                            "user_id": user_id,
+                            "slot_key": row["slot_key"],
+                            "provider": fallback_provider,
+                            "model": fallback_model,
+                            "system_prompt": row.get("system_prompt", ""),
+                        }
+                    )
+                client.table("agent_configs").upsert(
+                    updates, on_conflict="user_id,slot_key"
+                ).execute()
             else:
                 # Delete them so they fall back to empty/Seleccionar
                 for row in affected.data:
-                    client.table("agent_configs").delete().eq("user_id", user_id).eq("slot_key", row["slot_key"]).execute()
+                    client.table("agent_configs").delete().eq("user_id", user_id).eq(
+                        "slot_key", row["slot_key"]
+                    ).execute()
 
         return {p: mask_key(v) for p, v in current.items()}
 
@@ -192,7 +227,9 @@ class ApiKeysService:
             return False, f"Proveedor no soportado: {provider}"
         return _test_provider_key(provider, key)
 
-    def test_saved_key(self, access_token: str, user_id: str, provider: str) -> tuple[bool, str | None]:
+    def test_saved_key(
+        self, access_token: str, user_id: str, provider: str
+    ) -> tuple[bool, str | None]:
         current = self.get_keys(access_token, user_id)
         key = current.get(provider, "")
         if not key:

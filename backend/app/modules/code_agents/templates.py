@@ -5,8 +5,10 @@ Stack: React 18 + Vite 5 + TailwindCSS v3 + TypeScript 5
 (v3 is LLM-friendly — all training data covers it; v4 changed syntax)
 """
 
+
 def database_template(db_name: str) -> str:
-    return f"""
+    return (
+        f"""
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 
@@ -22,10 +24,14 @@ class Base(DeclarativeBase):
 async def get_db():
     async with async_session() as session:
         yield session
-""".strip() + "\n"
+""".strip()
+        + "\n"
+    )
+
 
 # Vite 5 — no tailwindcss plugin (v3 uses PostCSS), no allowedHosts (Vite 5 doesn't require it)
-VITE_CONFIG_TEMPLATE = """
+VITE_CONFIG_TEMPLATE = (
+    """
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -38,7 +44,9 @@ export default defineConfig({
     },
   },
 })
-""".strip() + "\n"
+""".strip()
+    + "\n"
+)
 
 # TailwindCSS v3 — classic syntax that every LLM knows
 INDEX_CSS_TEMPLATE = """@tailwind base;

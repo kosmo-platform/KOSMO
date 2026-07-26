@@ -2,18 +2,18 @@
 
 from app.db.supabase import get_supabase_user_client
 from app.modules.agents.prompts import (
-    DISCOVERY_CREATOR_TEMPLATE,
-    DISCOVERY_RUBRIC,
-    SPECS_CREATOR_TEMPLATE,
-    SPECS_RUBRIC,
-    REQUIREMENTS_CREATOR_TEMPLATE,
-    REQUIREMENTS_RUBRIC,
     DESIGN_CREATOR_TEMPLATE,
     DESIGN_RUBRIC,
+    DISCOVERY_CREATOR_TEMPLATE,
+    DISCOVERY_RUBRIC,
     OVERVIEW_CREATOR_TEMPLATE,
     OVERVIEW_RUBRIC,
+    REQUIREMENTS_CREATOR_TEMPLATE,
+    REQUIREMENTS_RUBRIC,
     ROADMAP_CREATOR_TEMPLATE,
     ROADMAP_RUBRIC,
+    SPECS_CREATOR_TEMPLATE,
+    SPECS_RUBRIC,
 )
 
 DEFAULT_CONFIGS: dict[str, dict] = {
@@ -110,7 +110,9 @@ DEFAULT_RUBRICS: dict[str, str] = {
 
 
 class AgentConfigService:
-    def get_or_default(self, access_token: str, user_id: str, project_id: str | None = None) -> dict:
+    def get_or_default(
+        self, access_token: str, user_id: str, project_id: str | None = None
+    ) -> dict:
         client = get_supabase_user_client(access_token)
         result = (
             client.table("agent_configs")
@@ -121,19 +123,21 @@ class AgentConfigService:
 
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
         local_overrides = []
-        
-        for row in (result.data or []):
+
+        for row in result.data or []:
             sk = row["slot_key"]
             if sk.startswith("project_"):
                 if project_id and sk.startswith(f"project_{project_id}."):
                     local_overrides.append(row)
                 continue
-                
+
             if sk in merged:
                 merged[sk]["provider"] = row["provider"]
                 merged[sk]["model"] = row["model"]
-                merged[sk]["system_prompt"] = row["system_prompt"] or DEFAULT_CONFIGS.get(sk, {}).get("system_prompt", "")
-                
+                merged[sk]["system_prompt"] = row["system_prompt"] or DEFAULT_CONFIGS.get(
+                    sk, {}
+                ).get("system_prompt", "")
+
         if project_id:
             prefix = f"project_{project_id}."
             for row in local_overrides:

@@ -9,18 +9,25 @@ import asyncio
 import concurrent.futures
 import json
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from fastapi import HTTPException
 
+from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
 from app.modules.agents.schemas import (
     AgentConfigRequest,
     AgentConfigsResponse,
     GenerateRequest,
     PromptUpdateRequest,
 )
-from app.modules.agents.config_service import AgentConfigService, DEFAULT_RUBRICS
-from app.modules.agents.service import run_discovery_agent, run_roadmap_agent, run_specs_agent, run_overview_agent, run_requirements_agent, run_design_agent, run_tasks_agent
+from app.modules.agents.service import (
+    run_design_agent,
+    run_discovery_agent,
+    run_overview_agent,
+    run_requirements_agent,
+    run_roadmap_agent,
+    run_specs_agent,
+    run_tasks_agent,
+)
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 
@@ -28,6 +35,7 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 
 
 # ── SSE: Generate Discovery ─────────────────────────────────────
+
 
 @router.post("/projects/{project_id}/generate/stream")
 async def generate_discovery_stream(
@@ -69,7 +77,9 @@ async def generate_discovery_stream(
         slot_config = configs.get("discovery.creator", {})
 
     # Override provider/model from request body if provided
-    provider = (body.provider if body and body.provider else None) or slot_config.get("provider", "openai")
+    provider = (body.provider if body and body.provider else None) or slot_config.get(
+        "provider", "openai"
+    )
     model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
 
     api_key = keys.get(provider)
@@ -152,7 +162,7 @@ async def generate_discovery_stream(
                     yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
                 else:
                     yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 yield ": keepalive\n\n"
 
         # Agent finished
@@ -167,15 +177,34 @@ async def generate_discovery_stream(
         except Exception as exc:
             exc_str = str(exc).lower()
             err_dict = {"code": "unknown_error", "status": 500, "message": str(exc)}
-            if "402" in exc_str or "insufficient_quota" in exc_str or "insufficient balance" in exc_str:
-                err_dict = {"code": "insufficient_balance", "status": 402, "message": "Insufficient Balance"}
-            elif "401" in exc_str or "unauthorized" in exc_str or "invalid_api_key" in exc_str or "invalid api key" in exc_str:
+            if (
+                "402" in exc_str
+                or "insufficient_quota" in exc_str
+                or "insufficient balance" in exc_str
+            ):
+                err_dict = {
+                    "code": "insufficient_balance",
+                    "status": 402,
+                    "message": "Insufficient Balance",
+                }
+            elif (
+                "401" in exc_str
+                or "unauthorized" in exc_str
+                or "invalid_api_key" in exc_str
+                or "invalid api key" in exc_str
+            ):
                 err_dict = {"code": "invalid_key", "status": 401, "message": "Invalid API Key"}
             elif "429" in exc_str or "rate limit" in exc_str or "rate_limit" in exc_str:
                 err_dict = {"code": "rate_limit", "status": 429, "message": "Rate Limit Exceeded"}
-            elif "503" in exc_str or "502" in exc_str or "network" in exc_str or "connect" in exc_str or "timeout" in exc_str:
+            elif (
+                "503" in exc_str
+                or "502" in exc_str
+                or "network" in exc_str
+                or "connect" in exc_str
+                or "timeout" in exc_str
+            ):
                 err_dict = {"code": "network_error", "status": 503, "message": "Network Error"}
-                
+
             yield f"event: error\ndata: {json.dumps({'error': err_dict})}\n\n"
         finally:
             executor.shutdown(wait=False)
@@ -193,12 +222,14 @@ async def generate_discovery_stream(
 
 # ── Agent Config CRUD ───────────────────────────────────────────
 
+
 @router.get("/configs", response_model=AgentConfigsResponse)
 async def get_configs(
-    project_id: str | None = None,
-    current_user: CurrentUser = Depends(get_current_user)
+    project_id: str | None = None, current_user: CurrentUser = Depends(get_current_user)
 ):
-    configs = AgentConfigService().get_or_default(current_user.access_token, current_user.id, project_id)
+    configs = AgentConfigService().get_or_default(
+        current_user.access_token, current_user.id, project_id
+    )
     rubrics = dict(DEFAULT_RUBRICS)
     return AgentConfigsResponse(configs={**configs, "_rubrics": rubrics})
 
@@ -236,5 +267,6 @@ async def update_prompt(
 @router.get("/configs/defaults")
 async def get_defaults():
     from app.modules.agents.config_service import DEFAULT_CONFIGS
+
     rubrics = dict(DEFAULT_RUBRICS)
     return {"configs": DEFAULT_CONFIGS, "rubrics": rubrics}

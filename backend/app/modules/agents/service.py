@@ -4,47 +4,76 @@ Runs the discovery agent with RubricMiddleware for self-evaluated iteration.
 Executed synchronously in a background thread for SSE streaming support.
 """
 
-from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage, AIMessage
-from langchain.agents import create_agent
-
-from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.backends.state import StateBackend
+from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.middleware.summarization import SummarizationMiddleware
+from langchain.agents import create_agent
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import HumanMessage
 
-from app.db.supabase import get_supabase_user_client, get_supabase_admin_client
+from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
+
 
 def _get_db_client(access_token: str):
     try:
         return get_supabase_admin_client()
     except Exception:
         return get_supabase_user_client(access_token)
-from app.modules.agents.tools import (
-    get_project_info, save_brief, read_full_brief, create_specs, 
-    read_all_specs, read_spec_info, save_requirements, 
-    read_full_requirements, save_design, read_full_design, save_overview, read_overview,
-    save_roadmap, read_full_roadmap, save_tasks, read_full_tasks, read_upstream_architecture,
-    save_design_draft, save_research, save_design_review, record_design_gap, read_steering,
-    read_full_design_doc, read_full_design_json, DEFAULT_STEERING
-)
+
+
 from app.modules.agents.prompts import (
-    DISCOVERY_CREATOR_TEMPLATE, DISCOVERY_RUBRIC,
-    SPECS_CREATOR_TEMPLATE, SPECS_RUBRIC,
-    REQUIREMENTS_CREATOR_TEMPLATE, REQUIREMENTS_RUBRIC,
-    DESIGN_CREATOR_TEMPLATE, DESIGN_RUBRIC,
-    OVERVIEW_CREATOR_TEMPLATE, OVERVIEW_RUBRIC,
-    ROADMAP_CREATOR_TEMPLATE, ROADMAP_RUBRIC,
-    TASKS_CREATOR_TEMPLATE, TASKS_RUBRIC,
+    DESIGN_CREATOR_TEMPLATE,
+    DESIGN_RUBRIC,
+    DISCOVERY_CREATOR_TEMPLATE,
+    DISCOVERY_RUBRIC,
+    OVERVIEW_CREATOR_TEMPLATE,
+    OVERVIEW_RUBRIC,
+    REQUIREMENTS_CREATOR_TEMPLATE,
+    REQUIREMENTS_RUBRIC,
+    ROADMAP_CREATOR_TEMPLATE,
+    ROADMAP_RUBRIC,
+    SPECS_CREATOR_TEMPLATE,
+    SPECS_RUBRIC,
+    TASKS_CREATOR_TEMPLATE,
+    TASKS_RUBRIC,
 )
 from app.modules.agents.system_prompts import (
+    DESIGN_CREATOR_SYSTEM,
     DISCOVERY_CREATOR_SYSTEM,
-    ROADMAP_CREATOR_SYSTEM,
-    SPECS_CREATOR_SYSTEM,
     OVERVIEW_CREATOR_SYSTEM,
     REQUIREMENTS_CREATOR_SYSTEM,
-    DESIGN_CREATOR_SYSTEM,
+    ROADMAP_CREATOR_SYSTEM,
+    SPECS_CREATOR_SYSTEM,
     TASKS_CREATOR_SYSTEM,
 )
+from app.modules.agents.tools import (
+    DEFAULT_STEERING,
+    create_specs,
+    get_project_info,
+    read_all_specs,
+    read_full_brief,
+    read_full_design,
+    read_full_design_doc,
+    read_full_design_json,
+    read_full_requirements,
+    read_full_roadmap,
+    read_full_tasks,
+    read_overview,
+    read_spec_info,
+    read_steering,
+    read_upstream_architecture,
+    record_design_gap,
+    save_brief,
+    save_design,
+    save_design_draft,
+    save_design_review,
+    save_overview,
+    save_requirements,
+    save_research,
+    save_roadmap,
+    save_tasks,
+)
+
 LANGCHAIN_PROVIDER_MAP = {
     "google": "google_genai",
     "openai": "openai",
@@ -67,7 +96,9 @@ def _normalize_grader_json(data: dict) -> dict:
 
     # 2. Ensure explanation field (required by GraderResponse Pydantic model)
     if not data.get("explanation") or not isinstance(data["explanation"], str):
-        data["explanation"] = str(data.get("reason") or data.get("summary") or "Evaluation completed successfully.")
+        data["explanation"] = str(
+            data.get("reason") or data.get("summary") or "Evaluation completed successfully."
+        )
 
     # 3. Ensure criteria field (required by GraderResponse Pydantic model)
     criteria = data.get("criteria")
@@ -79,7 +110,13 @@ def _normalize_grader_json(data: dict) -> dict:
                 if isinstance(g, str):
                     criteria_list.append({"name": "Criterion", "passed": False, "gap": g})
                 elif isinstance(g, dict):
-                    criteria_list.append({"name": str(g.get("name", "Criterion")), "passed": False, "gap": str(g.get("gap", g))})
+                    criteria_list.append(
+                        {
+                            "name": str(g.get("name", "Criterion")),
+                            "passed": False,
+                            "gap": str(g.get("gap", g)),
+                        }
+                    )
         data["criteria"] = criteria_list
     else:
         clean_crit = []
@@ -104,6 +141,7 @@ def _normalize_grader_json(data: dict) -> dict:
 # Patch ChatDeepSeek to strip unsupported response_format parameter and clean JSON content
 try:
     import langchain_deepseek.chat_models as _ds
+
     _orig_deepseek_generate = _ds.ChatDeepSeek._generate
 
     def _patched_deepseek_generate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -116,7 +154,8 @@ try:
         for i, m in enumerate(messages):
             if hasattr(m, "tool_calls") and m.tool_calls:
                 has_tool_resp = (i + 1 < len(messages)) and (
-                    getattr(messages[i + 1], "type", None) == "tool" or hasattr(messages[i + 1], "tool_call_id")
+                    getattr(messages[i + 1], "type", None) == "tool"
+                    or hasattr(messages[i + 1], "tool_call_id")
                 )
                 if not has_tool_resp:
                     m_copy = m.copy()
@@ -128,16 +167,20 @@ try:
 
         orig_payload_fn = getattr(self, "_get_request_payload", None)
         if orig_payload_fn:
+
             def _clean_payload(*p_args, **p_kwargs):
                 p_kwargs.pop("response_format", None)
                 payload = orig_payload_fn(*p_args, **p_kwargs)
                 if isinstance(payload, dict):
                     payload.pop("response_format", None)
                 return payload
+
             self._get_request_payload = _clean_payload
 
         try:
-            res = _orig_deepseek_generate(self, messages, stop=stop, run_manager=run_manager, **kwargs)
+            res = _orig_deepseek_generate(
+                self, messages, stop=stop, run_manager=run_manager, **kwargs
+            )
             if res and hasattr(res, "generations"):
                 for gen in res.generations:
                     msg = getattr(gen, "message", None)
@@ -153,7 +196,11 @@ try:
                                 raw_json_str = match.group(0)
                                 try:
                                     parsed = json.loads(raw_json_str)
-                                    if isinstance(parsed, dict) and ("explanation" in parsed or "criteria" in parsed or "result" in parsed):
+                                    if isinstance(parsed, dict) and (
+                                        "explanation" in parsed
+                                        or "criteria" in parsed
+                                        or "result" in parsed
+                                    ):
                                         normalized = _normalize_grader_json(parsed)
                                         msg.content = json.dumps(normalized)
                                 except Exception:
@@ -475,9 +522,9 @@ def run_overview_agent(
                 model=resolved_model,
                 max_iterations=3,
                 on_evaluation=on_evaluation,
-                # Reviewer doesn't need to save, just read to verify if needed, 
+                # Reviewer doesn't need to save, just read to verify if needed,
                 # but usually it evaluates the direct output of the agent.
-                tools=[read_spec_info], 
+                tools=[read_spec_info],
             ),
             SummarizationMiddleware(
                 model=resolved_model,
@@ -636,8 +683,14 @@ def run_design_agent(
     """
 
     resolved_model = _resolve_model(provider, model_name, api_key)
-    actual_model = getattr(resolved_model, "model_name", None) or getattr(resolved_model, "model", None) or model_name
-    print(f"[run_design_agent] Running for spec_id={spec_id} with resolved_model={actual_model} (requested={model_name})...")
+    actual_model = (
+        getattr(resolved_model, "model_name", None)
+        or getattr(resolved_model, "model", None)
+        or model_name
+    )
+    print(
+        f"[run_design_agent] Running for spec_id={spec_id} with resolved_model={actual_model} (requested={model_name})..."
+    )
 
     # Fast pre-fetching of context from DB in 1 pass to avoid 5 round-trips in LLM
     reqs_text = ""
@@ -679,13 +732,13 @@ def run_design_agent(
     except Exception as e:
         print(f"Pre-fetch context error: {e}")
 
-    context_prompt = f"""MODULE NAME: {spec_name or 'Current Module'}
+    context_prompt = f"""MODULE NAME: {spec_name or "Current Module"}
 
 === OVERVIEW BOUNDARIES ===
-{overview_text or 'No overview specified.'}
+{overview_text or "No overview specified."}
 
 === REQUIREMENTS ===
-{reqs_text or 'No requirements specified.'}
+{reqs_text or "No requirements specified."}
 
 === TECHNOLOGY CONVENTIONS (STEERING) ===
 {steering_text}
@@ -737,7 +790,7 @@ def run_design_agent(
                 HumanMessage(
                     content=f"{context_prompt}\n\n"
                     "Now generate and save the full-stack architecture for this module immediately:\n"
-                    "1) Call save_design_draft(markdown, semantic_json=\"{}\") with the complete design.md Markdown document. Pass \"{}\" in semantic_json.\n"
+                    '1) Call save_design_draft(markdown, semantic_json="{}") with the complete design.md Markdown document. Pass "{}" in semantic_json.\n'
                     "2) Call save_design(classes, relationships) with the BUSINESS DOMAIN MODEL entities (ONLY core domain entities like Estacion, Sensor, Medicion, Alerta. NO technical implementation classes like Controllers, Repositories, UseCases, Pages)."
                 )
             ],
@@ -825,7 +878,6 @@ def run_design_agent(
     }
 
 
-
 def run_tasks_agent(
     project_id: str,
     user_id: str,
@@ -843,7 +895,9 @@ def run_tasks_agent(
     """
 
     resolved_model = _resolve_model(provider, model_name, api_key)
-    print(f"[run_tasks_agent] Running for spec_id={spec_id} with resolved_model={resolved_model}...")
+    print(
+        f"[run_tasks_agent] Running for spec_id={spec_id} with resolved_model={resolved_model}..."
+    )
 
     # Fast pre-fetching of context from DB in 1 pass
     reqs_text = ""
@@ -877,16 +931,16 @@ def run_tasks_agent(
     except Exception as e:
         print(f"Pre-fetch tasks context error: {e}")
 
-    context_prompt = f"""MODULE NAME: {spec_name or 'Current Module'}
+    context_prompt = f"""MODULE NAME: {spec_name or "Current Module"}
 
 === OVERVIEW BOUNDARIES ===
-{overview_text or 'No overview specified.'}
+{overview_text or "No overview specified."}
 
 === REQUIREMENTS ===
-{reqs_text or 'No requirements specified.'}
+{reqs_text or "No requirements specified."}
 
 === APPROVED DESIGN SPECIFICATION ===
-{design_text or 'No design specification available.'}
+{design_text or "No design specification available."}
 """
 
     agent = create_agent(
@@ -954,4 +1008,3 @@ def run_tasks_agent(
         "content": final_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
-

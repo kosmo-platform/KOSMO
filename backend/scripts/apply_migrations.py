@@ -6,7 +6,6 @@ from pathlib import Path
 import psycopg
 from dotenv import load_dotenv
 
-
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = ROOT / "migrations"
 

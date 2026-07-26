@@ -10,31 +10,32 @@ Flow:
 import asyncio
 import json
 import re
+
 _re = re
 import sys
-from langchain.chat_models import init_chat_model
-from langchain.agents import create_agent
-from langchain_core.messages import HumanMessage
-from deepagents.middleware.summarization import SummarizationMiddleware
-from deepagents.backends.state import StateBackend
 
-from app.modules.api_keys.service import ApiKeysService
-from app.modules.projects.service import ProjectService
+from deepagents.backends.state import StateBackend
+from deepagents.middleware.summarization import SummarizationMiddleware
+from langchain.agents import create_agent
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import HumanMessage
+
 from app.db.supabase import get_supabase_user_client
-from app.modules.code_agents.sandbox import create_sandbox
-from app.modules.code_agents.tools import get_code_agent_tools
-from app.modules.code_agents.subagent_specs import BACKEND_SYSTEM_PROMPT, FRONTEND_SYSTEM_PROMPT
-from app.modules.code_agents.handoff_schemas import BackendHandoff
-from app.modules.code_agents.templates import (
-    database_template,
-    VITE_CONFIG_TEMPLATE,
-    INDEX_CSS_TEMPLATE,
-    TAILWIND_CONFIG_TEMPLATE,
-    POSTCSS_CONFIG_TEMPLATE,
-)
-from app.modules.code_agents.deploy_templates import RENDER_YAML_TEMPLATE, GITIGNORE_TEMPLATE
-from app.modules.code_agents.schemas import CodeGenerationRequest
+from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
+from app.modules.code_agents.deploy_templates import GITIGNORE_TEMPLATE, RENDER_YAML_TEMPLATE
+from app.modules.code_agents.sandbox import create_sandbox
+from app.modules.code_agents.schemas import CodeGenerationRequest
+from app.modules.code_agents.subagent_specs import BACKEND_SYSTEM_PROMPT, FRONTEND_SYSTEM_PROMPT
+from app.modules.code_agents.templates import (
+    INDEX_CSS_TEMPLATE,
+    POSTCSS_CONFIG_TEMPLATE,
+    TAILWIND_CONFIG_TEMPLATE,
+    VITE_CONFIG_TEMPLATE,
+    database_template,
+)
+from app.modules.code_agents.tools import get_code_agent_tools
+from app.modules.projects.service import ProjectService
 
 
 class CodeAgentService:
@@ -66,13 +67,13 @@ class CodeAgentService:
             keys = self.api_keys_service.get_keys(access_token, user_id)
             provider = request.provider or "deepseek"
 
-            BEST_MODEL = {
+            best_model = {
                 "deepseek": "deepseek-v4-flash",
                 "google": "gemini-2.5-flash",
                 "openai": "gpt-4o",
                 "anthropic": "claude-sonnet-4",
             }
-            model_name = request.model or BEST_MODEL.get(provider, "gpt-4o")
+            model_name = request.model or best_model.get(provider, "gpt-4o")
             api_key = keys.get(provider)
             if not api_key:
                 raise ValueError(f"No API key configured for {provider}")
@@ -84,18 +85,15 @@ class CodeAgentService:
 
             # Pick random non-conflicting ports (KOSMO uses 8000 and 5173)
             import random
+
             backend_port = random.randint(12444, 12999)
             frontend_port = random.randint(13000, 13555)
             proxy_target = f"http://127.0.0.1:{backend_port}"
             yield self._sse("log", f"Using ports: backend={backend_port}, frontend={frontend_port}")
-            llm = init_chat_model(
-                f"{provider}:{model_name}", api_key=api_key
-            )
+            llm = init_chat_model(f"{provider}:{model_name}", api_key=api_key)
             # Cheaper LLM for verification steps (no creativity needed)
             verify_model = "deepseek-v4-flash" if provider == "deepseek" else "gpt-4o-mini"
-            verify_llm = init_chat_model(
-                f"{provider}:{verify_model}", api_key=api_key
-            )
+            verify_llm = init_chat_model(f"{provider}:{verify_model}", api_key=api_key)
             tools = get_code_agent_tools(sandbox)
 
             backend_agent = create_agent(
@@ -129,9 +127,7 @@ class CodeAgentService:
             yield self._sse("log", "Loading requirements and design...")
             await asyncio.sleep(0.1)
 
-            current_user = CurrentUser(
-                id=user_id, email=None, access_token=access_token
-            )
+            current_user = CurrentUser(id=user_id, email=None, access_token=access_token)
             project = self.projects_service.get_project(project_id, current_user)
 
             reqs = ""
@@ -142,10 +138,14 @@ class CodeAgentService:
             spec_name = request.spec_name
             self._spec_name = spec_name
             app_title = project.name
-            db_name = re.sub(r'[^a-z0-9_]', '', app_title.lower().replace(" ", "_").replace("-", "_"))
+            db_name = re.sub(
+                r"[^a-z0-9_]", "", app_title.lower().replace(" ", "_").replace("-", "_")
+            )
             if not db_name or db_name[0].isdigit():
                 db_name = "app_" + db_name
-            spec_folder = re.sub(r'[^a-z0-9_]', '', spec_name.lower().replace(" ", "_").replace("-", "_"))
+            spec_folder = re.sub(
+                r"[^a-z0-9_]", "", spec_name.lower().replace(" ", "_").replace("-", "_")
+            )
             self._spec_folder = spec_folder
             if not spec_folder or spec_folder[0].isdigit():
                 spec_folder = "spec_" + spec_folder
@@ -170,13 +170,20 @@ class CodeAgentService:
 
             # Load upstream specs context (for specs with dependencies)
             try:
-                dep_data = client.table("specs").select("dependencies").eq("id", request.spec_id).execute()
+                dep_data = (
+                    client.table("specs").select("dependencies").eq("id", request.spec_id).execute()
+                )
                 if dep_data and dep_data.data and dep_data.data[0].get("dependencies"):
                     dep_ids = dep_data.data[0]["dependencies"]
                     upstream_docs = "## UPSTREAM SPECS (already generated — use their endpoints, do NOT recreate):\n\n"
                     for dep_id in dep_ids:
-                        dep_docs = client.table("documents").select("doc_key,content") \
-                            .eq("project_id", project_id).eq("spec_id", dep_id).execute()
+                        dep_docs = (
+                            client.table("documents")
+                            .select("doc_key,content")
+                            .eq("project_id", project_id)
+                            .eq("spec_id", dep_id)
+                            .execute()
+                        )
                         if dep_docs and dep_docs.data:
                             dep_name = str(dep_id)[:8]
                             for d in dep_docs.data:
@@ -193,7 +200,10 @@ class CodeAgentService:
             sandbox.write_file(f"/app/backend/{spec_folder}/__init__.py", "")
             spec_path = f"/app/backend/{spec_folder}"
 
-            sandbox.write_file("/app/docs/tech_stack.md", "Frontend: React Vite TS Tailwind. Backend: FastAPI. DB: SQLite.")
+            sandbox.write_file(
+                "/app/docs/tech_stack.md",
+                "Frontend: React Vite TS Tailwind. Backend: FastAPI. DB: SQLite.",
+            )
 
             # ═══════════════════════════════════════════════════════
             # FASE 0: SCAFFOLDING (runs first, blocks until complete)
@@ -201,11 +211,14 @@ class CodeAgentService:
             yield self._sse("log", "--- SCAFFOLDING FRONTEND ---")
             await asyncio.sleep(0.1)
 
-            sandbox.run_command("npm create vite@5 . -- --template react-ts", cwd="/app/frontend", timeout=600)
+            sandbox.run_command(
+                "npm create vite@5 . -- --template react-ts", cwd="/app/frontend", timeout=600
+            )
             sandbox.run_command("npm install", cwd="/app/frontend", timeout=300)
             sandbox.run_command(
                 "npm install -D tailwindcss@3 postcss autoprefixer && npm install lucide-react react-router-dom@6",
-                cwd="/app/frontend", timeout=300,
+                cwd="/app/frontend",
+                timeout=300,
             )
             vite_config = VITE_CONFIG_TEMPLATE.replace("http://127.0.0.1:8000", proxy_target)
             sandbox.write_file("/app/frontend/vite.config.ts", vite_config)
@@ -213,7 +226,9 @@ class CodeAgentService:
             sandbox.write_file("/app/frontend/tailwind.config.js", TAILWIND_CONFIG_TEMPLATE)
             sandbox.write_file("/app/frontend/postcss.config.js", POSTCSS_CONFIG_TEMPLATE)
             index_html = sandbox.read_file("/app/frontend/index.html") or ""
-            index_html = re.sub(r"<title>.*?</title>", f"<title>{app_title}</title>", index_html, flags=re.DOTALL)
+            index_html = re.sub(
+                r"<title>.*?</title>", f"<title>{app_title}</title>", index_html, flags=re.DOTALL
+            )
             sandbox.write_file("/app/frontend/index.html", index_html)
             yield self._sse("log", "Frontend scaffolded.")
 
@@ -246,24 +261,28 @@ class CodeAgentService:
                     yield sse
             yield self._sse("log", "Backend agent completed.")
 
-
-
             # Install deps + verify backend imports (agent may have done pip, verify again)
             sandbox.run_command(
                 f"{sys.executable} -m pip install --quiet fastapi[standard] sqlalchemy aiosqlite pydantic",
-                cwd="/app/backend", timeout=300,
+                cwd="/app/backend",
+                timeout=300,
             )
             for _ in range(2):
                 r = sandbox.run_command(
                     f"{sys.executable} -c \"from main import app; print('IMPORTS OK')\"",
-                    cwd="/app/backend", timeout=30,
+                    cwd="/app/backend",
+                    timeout=30,
                 )
                 if r.exit_code == 0:
                     yield self._sse("log", "Backend imports verified OK.")
                     break
                 match = re.search(r"No module named '(\w+)'", r.stderr or "")
                 if match:
-                    sandbox.run_command(f"{sys.executable} -m pip install --quiet {match.group(1)}", cwd="/app/backend", timeout=60)
+                    sandbox.run_command(
+                        f"{sys.executable} -m pip install --quiet {match.group(1)}",
+                        cwd="/app/backend",
+                        timeout=60,
+                    )
                 else:
                     yield self._sse("error", f"Backend import failed:\n{(r.stderr or '')[:300]}")
                     break
@@ -300,7 +319,10 @@ class CodeAgentService:
                 for j in range(i + 1, min(i + 20, len(routes_lines))):
                     sig_line = routes_lines[j]
                     # Query param: name: Optional[type] = Query(
-                    qm = re.match(r"\s+(\w+):\s*(?:Optional\[(?:str|int|float|bool)\])\s*=\s*Query\(", sig_line)
+                    qm = re.match(
+                        r"\s+(\w+):\s*(?:Optional\[(?:str|int|float|bool)\])\s*=\s*Query\(",
+                        sig_line,
+                    )
                     if qm and qm.group(1) != "limit":
                         query_params.append(qm.group(1))
                     # Body schema: param: SchemaName,
@@ -311,15 +333,17 @@ class CodeAgentService:
                     if "AsyncSession" in sig_line or re.match(r"\s*\)\s*:\s*$", sig_line):
                         break
 
-                endpoints.append({
-                    "method": method,
-                    "path": raw_path,
-                    "full_url": f"/api{raw_path}",
-                    "path_params": path_params,
-                    "query_params": query_params,
-                    "body_schema": body_schema,
-                    "response_type": response_type,
-                })
+                endpoints.append(
+                    {
+                        "method": method,
+                        "path": raw_path,
+                        "full_url": f"/api{raw_path}",
+                        "path_params": path_params,
+                        "query_params": query_params,
+                        "body_schema": body_schema,
+                        "response_type": response_type,
+                    }
+                )
 
             entity_types = []
             schemas_detail = {}
@@ -357,46 +381,69 @@ class CodeAgentService:
                     entities[entity]["detail"] = ep
 
             suggested_pages = [
-                {"route": "/", "title": "Dashboard", "type": "dashboard",
-                 "description": "Overview with stats cards, recent items, and alerts"}
+                {
+                    "route": "/",
+                    "title": "Dashboard",
+                    "type": "dashboard",
+                    "description": "Overview with stats cards, recent items, and alerts",
+                }
             ]
             for entity, ops in sorted(entities.items()):
                 title = entity.replace("-", " ").replace("_", " ").title()
                 if ops["list"]:
-                    suggested_pages.append({
-                        "route": f"/{entity}", "title": title, "type": "list",
-                        "uses_endpoint": ops["list"]["path"]
-                    })
+                    suggested_pages.append(
+                        {
+                            "route": f"/{entity}",
+                            "title": title,
+                            "type": "list",
+                            "uses_endpoint": ops["list"]["path"],
+                        }
+                    )
                 if ops["create"]:
-                    suggested_pages.append({
-                        "route": f"/{entity}/new", "title": f"New {title.rstrip('s')}",
-                        "type": "form-create", "uses_endpoint": ops["create"]["path"],
-                        "body_schema": ops["create"]["body_schema"],
-                        "fields": schemas_detail.get(ops["create"]["body_schema"], [])
-                    })
+                    suggested_pages.append(
+                        {
+                            "route": f"/{entity}/new",
+                            "title": f"New {title.rstrip('s')}",
+                            "type": "form-create",
+                            "uses_endpoint": ops["create"]["path"],
+                            "body_schema": ops["create"]["body_schema"],
+                            "fields": schemas_detail.get(ops["create"]["body_schema"], []),
+                        }
+                    )
                 if ops["edit"]:
-                    suggested_pages.append({
-                        "route": f"/{entity}/:id/edit", "title": f"Edit {title.rstrip('s')}",
-                        "type": "form-edit", "uses_endpoint": ops["edit"]["path"],
-                        "body_schema": ops["edit"]["body_schema"],
-                        "fields": schemas_detail.get(ops["edit"]["body_schema"], [])
-                    })
+                    suggested_pages.append(
+                        {
+                            "route": f"/{entity}/:id/edit",
+                            "title": f"Edit {title.rstrip('s')}",
+                            "type": "form-edit",
+                            "uses_endpoint": ops["edit"]["path"],
+                            "body_schema": ops["edit"]["body_schema"],
+                            "fields": schemas_detail.get(ops["edit"]["body_schema"], []),
+                        }
+                    )
                 if ops["detail"]:
-                    suggested_pages.append({
-                        "route": f"/{entity}/:id", "title": f"{title.rstrip('s')} Detail",
-                        "type": "detail", "uses_endpoint": ops["detail"]["path"]
-                    })
+                    suggested_pages.append(
+                        {
+                            "route": f"/{entity}/:id",
+                            "title": f"{title.rstrip('s')} Detail",
+                            "type": "detail",
+                            "uses_endpoint": ops["detail"]["path"],
+                        }
+                    )
 
-            handoff_json = json.dumps({
-                "base_url": "/api",
-                "prefix": "/api",
-                "spec_folder": spec_folder,
-                "endpoints": endpoints,
-                "entity_types": entity_types,
-                "schemas_detail": schemas_detail,
-                "total_endpoints": len(endpoints),
-                "suggested_pages": suggested_pages,
-            }, indent=2)
+            handoff_json = json.dumps(
+                {
+                    "base_url": "/api",
+                    "prefix": "/api",
+                    "spec_folder": spec_folder,
+                    "endpoints": endpoints,
+                    "entity_types": entity_types,
+                    "schemas_detail": schemas_detail,
+                    "total_endpoints": len(endpoints),
+                    "suggested_pages": suggested_pages,
+                },
+                indent=2,
+            )
 
             # ═══════════════════════════════════════════════════════
             # FASE 2: FRONTEND AGENT (clean context, receives JSON handoff)
@@ -418,7 +465,7 @@ class CodeAgentService:
                 f"   For every endpoint in the JSON, use: request(prefix + path)\n"
                 f"   The request() helper prepends API_URL='/api' → full URL built correctly.\n"
                 f"3. QUERY PARAMS: ONLY use params from the 'query_params' array in the JSON.\n"
-                f"   If query_params is [\"status\"], send ONLY status.\n"
+                f'   If query_params is ["status"], send ONLY status.\n'
                 f"   Do NOT invent Spanish params (leida, tamano_pagina, dias_maximo, etc.).\n"
                 f"4. PATH PARAMS: if 'path_params' has [\"product_id\"], pass it as a function arg.\n"
                 f"5. BODY: if 'body_schema' is \"ProductCreate\", use JSON.stringify(data).\n"
@@ -442,7 +489,7 @@ class CodeAgentService:
                 f"tailwind.config.js, postcss.config.js, and index.html already configured.\n"
                 f"DO NOT run create-vite or npm install again.\n"
                 f"Generate: api.ts → components → pages → App.tsx\n"
-                f"App.tsx navbar MUST use EXACT title: \"{app_title}\"\n"
+                f'App.tsx navbar MUST use EXACT title: "{app_title}"\n'
                 f"DO NOT stop until all frontend files are created."
             )
             async for event in frontend_agent.astream_events(
@@ -491,7 +538,7 @@ class CodeAgentService:
             if not linter_report:
                 yield self._sse("log", "All checks passed. No errors found.")
             else:
-                yield self._sse("log", f"Linter found issues. Agent will fix them...")
+                yield self._sse("log", "Linter found issues. Agent will fix them...")
                 await asyncio.sleep(0.1)
 
                 for verify_attempt in range(2):
@@ -525,7 +572,9 @@ class CodeAgentService:
                         yield sse
                     await asyncio.sleep(1)
 
-                    linter_report = self._collect_linter_errors(sandbox, backend_port, frontend_port)
+                    linter_report = self._collect_linter_errors(
+                        sandbox, backend_port, frontend_port
+                    )
                     if not linter_report:
                         yield self._sse("log", "All errors fixed.")
                         break
@@ -553,23 +602,12 @@ class CodeAgentService:
                 p = item["path"]
                 if p.startswith("docs/") or p in ["bg_out.log", "bg_err.log"]:
                     continue
-                if p.startswith("backend/"):
-                    mapped_files.append({
-                        "path": f"src/{p}",
-                        "content": item["content"]
-                    })
-                elif p.startswith("frontend/"):
-                    mapped_files.append({
-                        "path": f"src/{p}",
-                        "content": item["content"]
-                    })
+                if p.startswith("backend/") or p.startswith("frontend/"):
+                    mapped_files.append({"path": f"src/{p}", "content": item["content"]})
                 else:
-                    mapped_files.append({
-                        "path": p,
-                        "content": item["content"]
-                    })
+                    mapped_files.append({"path": p, "content": item["content"]})
 
-            safe_name = re.sub(r'[^a-zA-Z0-9-]', '-', project.name.lower()).strip('-')
+            safe_name = re.sub(r"[^a-zA-Z0-9-]", "-", project.name.lower()).strip("-")
             backend_svc_name = f"{safe_name}-backend"
             frontend_svc_name = f"{safe_name}-frontend"
 
@@ -587,9 +625,7 @@ class CodeAgentService:
                     if p_data and p_data.data:
                         row = p_data.data[0]
                         target_repo = (
-                            row.get("github_repo")
-                            or row.get("repo_name")
-                            or row.get("repository")
+                            row.get("github_repo") or row.get("repo_name") or row.get("repository")
                         )
                 except Exception:
                     pass
@@ -597,6 +633,7 @@ class CodeAgentService:
             if not target_repo:
                 try:
                     from app.modules.github.service import GitHubService
+
                     gh_svc = GitHubService()
                     status = gh_svc.get_status(access_token, user_id)
                     if status.connected and status.username:
@@ -608,11 +645,14 @@ class CodeAgentService:
             if target_repo:
                 try:
                     yield self._sse("log", f"Pushing mapped code to GitHub repo: {target_repo}...")
+                    from app.modules.github.schemas import GitFile, GitPushRequest
                     from app.modules.github.service import GitHubService
-                    from app.modules.github.schemas import GitPushRequest, GitFile
+
                     gh_svc = GitHubService()
 
-                    git_files = [GitFile(path=f["path"], content=f["content"]) for f in mapped_files]
+                    git_files = [
+                        GitFile(path=f["path"], content=f["content"]) for f in mapped_files
+                    ]
                     push_req = GitPushRequest(
                         repo_name=target_repo,
                         branch="main",
@@ -620,11 +660,16 @@ class CodeAgentService:
                         files=git_files,
                     )
                     push_info = gh_svc.push_files(access_token, user_id, push_req)
-                    yield self._sse("log", f"GitHub Push Successful! Commit: {push_info.get('commit_sha', '')[:7]}")
+                    yield self._sse(
+                        "log",
+                        f"GitHub Push Successful! Commit: {push_info.get('commit_sha', '')[:7]}",
+                    )
                 except Exception as push_err:
                     yield self._sse("log", f"GitHub Push Notice: {str(push_err)[:150]}")
             else:
-                yield self._sse("log", "GitHub repo not specified or GitHub not connected. Code mapped locally.")
+                yield self._sse(
+                    "log", "GitHub repo not specified or GitHub not connected. Code mapped locally."
+                )
 
             yield self._sse(
                 "done",
@@ -645,6 +690,7 @@ class CodeAgentService:
         Uses Python file I/O (sandbox.read_file) instead of Unix commands (grep/head/sed)
         so the method works identically on Windows, Linux, and macOS."""
         import re as _re
+
         errors = []
 
         def _read_context(file_path: str, line_no: int, radius: int = 15) -> str:
@@ -689,20 +735,18 @@ class CodeAgentService:
         try:
             r = sandbox.run_command(
                 "npx tsc --noEmit --pretty false 2>&1",
-                cwd="/app/frontend", timeout=60,
+                cwd="/app/frontend",
+                timeout=60,
             )
             for line in (r.stdout or "").strip().split("\n"):
                 if "error TS" not in line:
                     continue
-                m = _re.match(r'^(.+?)\((\d+),\d+\):\s+error\s+TS\d+:\s+(.+)', line)
+                m = _re.match(r"^(.+?)\((\d+),\d+\):\s+error\s+TS\d+:\s+(.+)", line)
                 if m:
                     fp, ln, msg = m.group(1), int(m.group(2)), m.group(3)
                     full_path = f"/app/frontend/{fp}"
                     ctx = _read_context(full_path, ln)
-                    errors.append(
-                        f"[tsc] {fp}:{ln}\n  Message: {msg}\n"
-                        f"  Context:\n{ctx}"
-                    )
+                    errors.append(f"[tsc] {fp}:{ln}\n  Message: {msg}\n  Context:\n{ctx}")
             if len(errors) >= 20:
                 errors = errors[:20]
         except Exception:
@@ -710,7 +754,7 @@ class CodeAgentService:
 
         # ─── FRONTEND: api.ts path verification (unified check) ───
         try:
-            spec_folder = getattr(self, '_spec_folder', '')
+            spec_folder = getattr(self, "_spec_folder", "")
             if spec_folder:
                 routes_txt = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
                 api_ts = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
@@ -723,16 +767,14 @@ class CodeAgentService:
                         norm_p = _re.sub(r"\{[^}]+\}", "{param}", raw_p)
                         backend_patterns.add(norm_p)
 
-                all_paths = _re.findall(
-                    r"""request<[^>]+>\s*\(\s*['\"`]([^'\"`]+)""", api_ts
-                )
+                all_paths = _re.findall(r"""request<[^>]+>\s*\(\s*['\"`]([^'\"`]+)""", api_ts)
                 wrong = []
                 for p in all_paths:
                     clean = p.strip()
                     if clean.startswith(f"/{spec_folder}/"):
-                        clean = clean[len(f"/{spec_folder}/"):]
+                        clean = clean[len(f"/{spec_folder}/") :]
                     elif clean.startswith(f"/api/{spec_folder}/"):
-                        clean = clean[len(f"/api/{spec_folder}/"):]
+                        clean = clean[len(f"/api/{spec_folder}/") :]
                     clean = clean.split("?")[0].rstrip("/")
                     norm_clean = _re.sub(r"\$\{[^}]+\}", "{param}", clean)
                     norm_clean = _re.sub(r"\{[^}]+\}", "{param}", norm_clean)
@@ -747,8 +789,15 @@ class CodeAgentService:
                         f"  FIX: make api.ts paths match routes.py route patterns."
                     )
 
-                spanish_params = ["leida", "tamano_pagina", "dias_maximo", "pagina",
-                                  "por_pagina", "ordenar_por", "direccion"]
+                spanish_params = [
+                    "leida",
+                    "tamano_pagina",
+                    "dias_maximo",
+                    "pagina",
+                    "por_pagina",
+                    "ordenar_por",
+                    "direccion",
+                ]
                 for sp in spanish_params:
                     if sp in api_ts:
                         errors.append(
@@ -763,7 +812,8 @@ class CodeAgentService:
         try:
             r = sandbox.run_command(
                 f"curl -s -m 3 -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{frontend_port}",
-                cwd="/app", timeout=5,
+                cwd="/app",
+                timeout=5,
             )
             if "200" not in (r.stdout or ""):
                 errors.append(f"[frontend] Not responding on :{frontend_port}")
@@ -774,19 +824,17 @@ class CodeAgentService:
         try:
             r = sandbox.run_command(
                 "python -m flake8 --select=E,F --max-line-length=120 /app/backend/",
-                cwd="/app", timeout=30,
+                cwd="/app",
+                timeout=30,
             )
             for line in (r.stdout or "").strip().split("\n"):
                 if not line.strip():
                     continue
-                m = _re.match(r'^(.+?):(\d+):\d+:\s+(.+)', line)
+                m = _re.match(r"^(.+?):(\d+):\d+:\s+(.+)", line)
                 if m:
                     fp, ln, msg = m.group(1), int(m.group(2)), m.group(3)
                     ctx = _read_context(fp, ln)
-                    errors.append(
-                        f"[flake8] {fp}:{ln}\n  Message: {msg}\n"
-                        f"  Context:\n{ctx}"
-                    )
+                    errors.append(f"[flake8] {fp}:{ln}\n  Message: {msg}\n  Context:\n{ctx}")
         except Exception:
             pass
 
@@ -794,7 +842,8 @@ class CodeAgentService:
         try:
             r = sandbox.run_command(
                 f"curl -s -m 3 http://127.0.0.1:{backend_port}/api/health",
-                cwd="/app", timeout=5,
+                cwd="/app",
+                timeout=5,
             )
             if not r.stdout or '"status":"ok"' not in r.stdout.replace(" ", ""):
                 errors.append(f"[backend] Health check FAILED on :{backend_port}")
@@ -840,16 +889,17 @@ class CodeAgentService:
     def _summarize_python(content: str) -> str:
         """Extract class/function signatures + field names to reduce tokens."""
         import re as _re
+
         lines = []
-        for line in content.split('\n'):
+        for line in content.split("\n"):
             stripped = line.strip()
-            if _re.match(r'^(class |def )', stripped):
-                lines.append(stripped.rstrip(':'))
-            elif _re.match(r'^\s+\w+\s*=', stripped) and 'Column' in stripped:
-                m = _re.match(r'\s+(\w+)\s*=', stripped)
+            if _re.match(r"^(class |def )", stripped):
+                lines.append(stripped.rstrip(":"))
+            elif _re.match(r"^\s+\w+\s*=", stripped) and "Column" in stripped:
+                m = _re.match(r"\s+(\w+)\s*=", stripped)
                 if m:
                     lines.append(f"    {m.group(1)}")
-        return '\n'.join(lines) if lines else content[:500]
+        return "\n".join(lines) if lines else content[:500]
 
     async def _run_step(self, agent, prompt: str, recursion_limit: int = 250):
         """Execute one incremental step. Yields SSE events."""

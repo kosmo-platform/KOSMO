@@ -1,10 +1,15 @@
 from fastapi import APIRouter, Depends, Response, status
 
-from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.db.supabase import get_supabase_user_client
-from app.modules.projects.schemas import ProjectCreateRequest, ProjectListResponse, ProjectResponse, ProjectUpdateRequest, DocumentUpdateRequest
+from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.projects.schemas import (
+    DocumentUpdateRequest,
+    ProjectCreateRequest,
+    ProjectListResponse,
+    ProjectResponse,
+    ProjectUpdateRequest,
+)
 from app.modules.projects.service import ProjectService
-
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -29,7 +34,12 @@ def list_documents(
 ):
     """Get all documents for a project to check generated status."""
     client = get_supabase_user_client(current_user.access_token)
-    result = client.table("documents").select("doc_key,spec_id,generated").eq("project_id", project_id).execute()
+    result = (
+        client.table("documents")
+        .select("doc_key,spec_id,generated")
+        .eq("project_id", project_id)
+        .execute()
+    )
     if result and result.data:
         return result.data
     return []
@@ -44,13 +54,18 @@ def get_document(
 ):
     """Get a document. If spec_id is provided, gets the spec-level document (e.g. requirements), otherwise gets project-level document (e.g. brief)."""
     client = get_supabase_user_client(current_user.access_token)
-    
-    query = client.table("documents").select("content,generated").eq("project_id", project_id).eq("doc_key", doc_key)
+
+    query = (
+        client.table("documents")
+        .select("content,generated")
+        .eq("project_id", project_id)
+        .eq("doc_key", doc_key)
+    )
     if spec_id:
         query = query.eq("spec_id", spec_id)
     else:
         query = query.is_("spec_id", "null")
-        
+
     result = query.execute()
 
     if result and result.data and len(result.data) > 0:
@@ -70,14 +85,19 @@ def update_document(
 ):
     """Upsert a document's content."""
     client = get_supabase_user_client(current_user.access_token)
-    
+
     # We upsert based on project_id, doc_key and optionally spec_id
-    query = client.table("documents").select("generated").eq("project_id", project_id).eq("doc_key", doc_key)
+    query = (
+        client.table("documents")
+        .select("generated")
+        .eq("project_id", project_id)
+        .eq("doc_key", doc_key)
+    )
     if payload.spec_id:
         query = query.eq("spec_id", payload.spec_id)
     else:
         query = query.is_("spec_id", "null")
-        
+
     existing = query.execute()
     is_generated = False
     if existing and existing.data and len(existing.data) > 0:
@@ -91,9 +111,12 @@ def update_document(
     }
     if payload.spec_id:
         data["spec_id"] = payload.spec_id
-        
-    result = client.table("documents").upsert(data, on_conflict="project_id,doc_key,spec_id").execute()
+
+    result = (
+        client.table("documents").upsert(data, on_conflict="project_id,doc_key,spec_id").execute()
+    )
     return {"status": "success"}
+
 
 @router.get("/{project_id}/specs")
 def get_project_specs(
@@ -138,4 +161,3 @@ def delete_project(
 ) -> Response:
     ProjectService().delete_project(project_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-

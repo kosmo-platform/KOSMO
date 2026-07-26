@@ -1,14 +1,13 @@
 """FastAPI router for code generation endpoints."""
 
 import json
-import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
-from app.modules.code_agents.schemas import CodeGenerationRequest, CodeAcceptRequest
-from app.modules.code_agents.service import CodeAgentService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.code_agents.schemas import CodeGenerationRequest
+from app.modules.code_agents.service import CodeAgentService
 
 router = APIRouter(prefix="/code-agent", tags=["code-agent"])
 
@@ -38,11 +37,14 @@ async def generate_code(
                 "X-Accel-Buffering": "no",
             },
         )
-    except Exception as e:
+    except Exception:
         import traceback
+
         err = traceback.format_exc()
+
         async def error_gen():
             yield f"data: {json.dumps({'type': 'error', 'message': f'{str(e)[:500]}'})}\n\n"
+
         return StreamingResponse(
             error_gen(),
             media_type="text/event-stream",

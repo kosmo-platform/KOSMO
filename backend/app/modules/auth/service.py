@@ -1,7 +1,12 @@
 from app.core.errors import http_error
 from app.db.supabase import get_supabase_client, get_supabase_user_client
 from app.modules.auth.dependencies import CurrentUser
-from app.modules.auth.schemas import AuthSessionResponse, LoginRequest, ProfileResponse, RegisterRequest
+from app.modules.auth.schemas import (
+    AuthSessionResponse,
+    LoginRequest,
+    ProfileResponse,
+    RegisterRequest,
+)
 
 _PROFILE_SELECT = "id,email,display_name,avatar_url,role"
 
@@ -38,7 +43,7 @@ class AuthService:
                 id=response.user.id,
                 email=response.user.email,
                 display_name=payload.display_name,
-                role="user"
+                role="user",
             )
         return self._session_response(response.session, profile)
 

@@ -31,7 +31,9 @@ def decrypt_keys(ciphertext: str) -> dict[str, str]:
     try:
         return json.loads(_fernet().decrypt(ciphertext.encode()))
     except InvalidToken:
-        logger.warning("No se pudo desencriptar las claves API. Es posible que ENCRYPTION_KEY haya cambiado.")
+        logger.warning(
+            "No se pudo desencriptar las claves API. Es posible que ENCRYPTION_KEY haya cambiado."
+        )
         return {}
 
 

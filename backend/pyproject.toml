@@ -1,0 +1,41 @@
+[project]
+name = "kosmo-backend"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # Pyflakes (unused imports, undefined names, etc.)
+    "I",     # isort (import order)
+    "N",     # pep8-naming
+    "B",     # flake8-bugbear (common bugs)
+    "C4",    # flake8-comprehensions
+    "SIM",   # flake8-simplify
+    "T20",   # flake8-print (no prints in production)
+    "RUF",   # Ruff-specific rules
+    "UP",    # pyupgrade (modern Python syntax)
+]
+ignore = [
+    "E501",   # line-too-long (formatter handles this)
+    "B008",   # do not perform function calls in arg defaults (FastAPI Depends pattern)
+    "T201",   # allow print() anywhere (for now)
+    "T203",   # allow pprint anywhere
+]
+fixable = ["ALL"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"**/migrations/**" = ["F401", "E402"]
+"app/core/crypto.py" = ["E402"]
+"app/modules/agents/service.py" = ["E402"]
+"app/modules/code_agents/service.py" = ["E402", "F821"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

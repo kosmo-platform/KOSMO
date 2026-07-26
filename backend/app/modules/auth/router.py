@@ -1,9 +1,14 @@
 from fastapi import APIRouter, Depends
 
 from app.modules.auth.dependencies import CurrentUser, get_current_user
-from app.modules.auth.schemas import AuthSessionResponse, LoginRequest, ProfileResponse, ProfileUpdateRequest, RegisterRequest
+from app.modules.auth.schemas import (
+    AuthSessionResponse,
+    LoginRequest,
+    ProfileResponse,
+    ProfileUpdateRequest,
+    RegisterRequest,
+)
 from app.modules.auth.service import AuthService
-
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

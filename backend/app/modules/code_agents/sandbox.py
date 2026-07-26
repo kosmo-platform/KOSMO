@@ -11,7 +11,6 @@ import os
 import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass
@@ -30,7 +29,7 @@ class AbstractSandbox(ABC):
         ...
 
     @abstractmethod
-    def read_file(self, path: str) -> Optional[str]:
+    def read_file(self, path: str) -> str | None:
         """Read file content. Returns None if file does not exist."""
         ...
 
@@ -59,7 +58,7 @@ class AbstractSandbox(ABC):
     def get_all_files(
         self,
         base_path: str = "/app",
-        exclude_dirs: Optional[list[str]] = None,
+        exclude_dirs: list[str] | None = None,
     ) -> list[dict[str, str]]:
         """Retrieve all text files under base_path."""
         ...
@@ -68,14 +67,16 @@ class AbstractSandbox(ABC):
 class LocalSandbox(AbstractSandbox):
     """Sandbox using a user-specified directory or local workspace persistent directory."""
 
-    def __init__(self, target_dir: Optional[str] = None):
+    def __init__(self, target_dir: str | None = None):
         custom_dir = target_dir or os.getenv("KOSMO_OUTPUT_DIR") or os.getenv("KOSMO_CODE_DIR")
         if custom_dir and custom_dir.strip():
             self._root = os.path.abspath(custom_dir.strip())
             self._is_temp = False
         else:
             # Workspace root directory
-            backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            backend_dir = os.path.dirname(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            )
             workspace_root = os.path.dirname(backend_dir)
             self._root = os.path.join(workspace_root, "generated_projects")
             self._is_temp = False
@@ -101,10 +102,10 @@ class LocalSandbox(AbstractSandbox):
         with open(full, "w", encoding="utf-8") as f:
             f.write(content)
 
-    def read_file(self, path: str) -> Optional[str]:
+    def read_file(self, path: str) -> str | None:
         full = self._resolve(path)
         try:
-            with open(full, "r", encoding="utf-8") as f:
+            with open(full, encoding="utf-8") as f:
                 return f.read()
         except FileNotFoundError:
             return None
@@ -142,9 +143,7 @@ class LocalSandbox(AbstractSandbox):
                 text=True,
                 timeout=timeout,
             )
-            return CommandResult(
-                result.returncode, result.stdout or "", result.stderr or ""
-            )
+            return CommandResult(result.returncode, result.stdout or "", result.stderr or "")
         except subprocess.TimeoutExpired as e:
             return CommandResult(-1, "", f"Timeout ({timeout}s): {e}")
 
@@ -166,7 +165,7 @@ class LocalSandbox(AbstractSandbox):
     def get_all_files(
         self,
         base_path: str = "/app",
-        exclude_dirs: Optional[list[str]] = None,
+        exclude_dirs: list[str] | None = None,
     ) -> list[dict[str, str]]:
         if exclude_dirs is None:
             exclude_dirs = [
@@ -199,7 +198,7 @@ class LocalSandbox(AbstractSandbox):
                 rel_path = os.path.relpath(full_path, full_base).replace("\\", "/")
 
                 try:
-                    with open(full_path, "r", encoding="utf-8") as f:
+                    with open(full_path, encoding="utf-8") as f:
                         content = f.read()
                     result.append({"path": rel_path, "content": content})
                 except Exception:
@@ -208,7 +207,7 @@ class LocalSandbox(AbstractSandbox):
         return result
 
 
-def create_sandbox(target_dir: Optional[str] = None) -> AbstractSandbox:
+def create_sandbox(target_dir: str | None = None) -> AbstractSandbox:
     """Factory for sandbox implementations.
 
     Returns LocalSandbox by default. Swap the concrete class here to switch
