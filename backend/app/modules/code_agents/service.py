@@ -176,32 +176,49 @@ class CodeAgentService:
             if not design_doc:
                 yield self._sse("log", "WARNING: No design document (design_doc) found. Code generation will rely on requirements only.")
 
-            # Load upstream specs context (for specs with dependencies)
+            # Load accumulated context from all previously completed specs in project
+            upstream_docs = ""
             try:
-                dep_data = (
-                    client.table("specs").select("dependencies").eq("id", request.spec_id).execute()
+                specs_res = (
+                    client.table("specs")
+                    .select("id, name, position")
+                    .eq("project_id", project_id)
+                    .order("position")
+                    .execute()
                 )
-                if dep_data and dep_data.data and dep_data.data[0].get("dependencies"):
-                    dep_ids = dep_data.data[0]["dependencies"]
-                    upstream_docs = "## UPSTREAM SPECS (already generated — use their endpoints, do NOT recreate):\n\n"
-                    for dep_id in dep_ids:
+                if specs_res and specs_res.data:
+                    prev_spec_blocks = []
+                    for s_row in specs_res.data:
+                        s_id = s_row["id"]
+                        if s_id == request.spec_id:
+                            continue
                         dep_docs = (
                             client.table("documents")
-                            .select("doc_key,content")
+                            .select("doc_key, content")
                             .eq("project_id", project_id)
-                            .eq("spec_id", dep_id)
+                            .eq("spec_id", s_id)
+                            .in_("doc_key", ["requirements", "design_doc", "design"])
                             .execute()
                         )
                         if dep_docs and dep_docs.data:
-                            dep_name = str(dep_id)[:8]
-                            for d in dep_docs.data:
-                                if d["doc_key"] == "requirements":
-                                    upstream_docs += f"### Spec {dep_name} endpoints/entities:\n"
-                                    upstream_docs += d["content"][:1500] + "\n\n"
-                                    break
-                    sandbox.write_file("/app/docs/upstream_specs.md", upstream_docs)
-            except Exception:
-                pass
+                            doc_m = {d["doc_key"]: d["content"] for d in dep_docs.data}
+                            if doc_m.get("design_doc") or doc_m.get("design"):
+                                s_name = s_row.get("name", "Previous Spec")
+                                block = f"### Spec: {s_name} (ID: {s_id[:8]})\n"
+                                if "requirements" in doc_m:
+                                    block += f"Requirements:\n{doc_m['requirements'][:1000]}\n"
+                                if "design_doc" in doc_m:
+                                    block += f"Architecture & Endpoints:\n{doc_m['design_doc'][:1500]}\n"
+                                prev_spec_blocks.append(block)
+
+                    if prev_spec_blocks:
+                        upstream_docs = (
+                            "## ACCUMULATED PREVIOUS SPECS IN PROJECT (Use their existing endpoints, routes, models, and components — do NOT duplicate):\n\n"
+                            + "\n---\n".join(prev_spec_blocks)
+                        )
+                        sandbox.write_file("/app/docs/upstream_specs.md", upstream_docs)
+            except Exception as e:
+                print(f"Error loading accumulated specs for code generation: {e}")
 
             # Create spec folder inside backend
             sandbox.run_command(f"mkdir -p /app/backend/{spec_folder}", cwd="/app")
@@ -253,6 +270,8 @@ class CodeAgentService:
                 f"Module path: /app/backend/{spec_folder}/\n\n"
                 f"=== DATABASE TEMPLATE (write EXACTLY to /app/backend/database.py) ===\n"
                 f"{database_template(db_name)}\n\n"
+                f"=== PREVIOUS SPECS CONTEXT IN PROJECT ===\n"
+                f"{upstream_docs or 'Initial spec in project.'}\n\n"
                 f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
                 f"=== FULL-STACK DESIGN (API endpoints, data model, components) ===\n"
                 f"Implement the API endpoints EXACTLY as specified in this design document.\n"

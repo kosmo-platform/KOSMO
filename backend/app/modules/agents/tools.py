@@ -821,6 +821,97 @@ def read_upstream_architecture() -> str:
     return result
 
 
+def fetch_accumulated_project_context(client, project_id: str, current_spec_id: str | None = None) -> str:
+    """Fetch accumulated context of all completed specs in the project (having a design_doc or design)."""
+    try:
+        specs_res = (
+            client.table("specs")
+            .select("id, name, description, position, dependencies")
+            .eq("project_id", project_id)
+            .order("position")
+            .execute()
+        )
+        if not specs_res or not specs_res.data:
+            return ""
+
+        docs_res = (
+            client.table("documents")
+            .select("spec_id, doc_key, content")
+            .eq("project_id", project_id)
+            .in_("doc_key", ["overview", "requirements", "design_doc", "design"])
+            .execute()
+        )
+
+        doc_map = {}
+        if docs_res and docs_res.data:
+            for d in docs_res.data:
+                sid = d.get("spec_id")
+                if sid:
+                    if sid not in doc_map:
+                        doc_map[sid] = {}
+                    doc_map[sid][d["doc_key"]] = d.get("content", "")
+
+        completed_specs_blocks = []
+        for spec in specs_res.data:
+            sid = spec["id"]
+            if current_spec_id and sid == current_spec_id:
+                continue
+
+            s_docs = doc_map.get(sid, {})
+            design_doc = s_docs.get("design_doc", "").strip()
+            design_uml = s_docs.get("design", "").strip()
+
+            # Include ONLY specs with finished design (as explicitly requested by user)
+            if not design_doc and not design_uml:
+                continue
+
+            spec_name = spec.get("name", "Unnamed Spec")
+            spec_desc = spec.get("description", "")
+            overview = s_docs.get("overview", "")
+            reqs = s_docs.get("requirements", "")
+
+            block = f"### SPEC: {spec_name} (ID: {sid})\n"
+            if spec_desc:
+                block += f"**Description**: {spec_desc}\n"
+            if overview:
+                block += f"**Overview**: {overview[:800]}\n"
+            if reqs:
+                block += f"**Requirements (EARS)**:\n{reqs[:1000]}\n"
+            if design_doc:
+                block += f"**Architecture & Directory (design.md)**:\n{design_doc[:2500]}\n"
+            if design_uml:
+                block += f"**Domain Model (UML)**:\n{design_uml[:1500]}\n"
+
+            completed_specs_blocks.append(block)
+
+        if not completed_specs_blocks:
+            return ""
+
+        return "=== ACCUMULATED PROJECT ARCHITECTURE & COMPLETED SPECS ===\n\n" + "\n---\n\n".join(completed_specs_blocks)
+    except Exception as e:
+        print(f"Error fetching accumulated project context: {e}")
+        return ""
+
+
+@tool
+def read_project_architecture() -> str:
+    """Read the accumulated full-stack architecture, design documents, directory structures,
+    and domain class models of ALL previously completed specs in the project.
+    Use this to ensure your design extends, integrates with, and reuses existing modules,
+    APIs, directory paths, and business domain entities without duplicating them."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    project_id = ctx.get("project_id")
+    if not project_id:
+        return "Error: No project_id in context."
+
+    accumulated = fetch_accumulated_project_context(client, project_id, current_spec_id=spec_id)
+    if not accumulated:
+        return "No previously completed spec designs found in this project. You are designing the initial spec architecture."
+    return accumulated
+
+
 @tool
 def save_tasks(content: str) -> str:
     """Save the tasks document to the database. Use this after generating the implementation tasks."""

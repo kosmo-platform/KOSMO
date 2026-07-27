@@ -99,7 +99,7 @@ Debes leer, en este orden, mediante tus herramientas:
 1. `read_spec_info()` para nombre, descripción e información de dependencias del módulo.
 2. `read_overview()` para el límite funcional (In-Scope, Out-of-Scope).
 3. `read_full_requirements()` para requisitos EARS.
-4. `read_upstream_architecture()` para contratos y diseños de módulos predecesores.
+4. `read_project_architecture()` o `read_upstream_architecture()` para revisar la arquitectura acumulada, estructura de directorios y modelo UML de specs finalizadas previamente en el proyecto.
 5. **OBLIGATORIO**: `read_steering()` para el stack tecnológico aprobado. El diseño DEBE reflejar exactamente este stack. Si el steering dice "Vite 5", diseña con Vite 5. Si dice "SQLite", usa SQLite. El stack del steering es la ÚNICA fuente de verdad tecnológica del proyecto.
 
 ## Herramientas de Escritura de Artefactos
@@ -108,8 +108,9 @@ Debes leer, en este orden, mediante tus herramientas:
 
 ## Reglas de Calidad No Negociables
 - Toda spec con interacción web debe ser full-stack: define rutas y componentes frontend, contratos API, casos de uso backend, entidades de datos y pruebas.
-- El Diagrama UML de Apollon debe ser 100% de DOMINIO DE NEGOCIO.
-- Incluye la sección `## Estructura de Directorios` en Markdown con la jerarquía de archivos y carpetas usando caracteres ├──, └──, │.
+- **Reutilización e Integración Acumulada**: Reutiliza la terminología, entidades, rutas y módulos ya existentes en el proyecto. Extiende la arquitectura sin duplicar conceptos o archivos creados previamente.
+- **Estructura de Directorios Global del Proyecto**: La sección `## Estructura de Directorios` en Markdown debe describir la jerarquía del proyecto indicando claramente los elementos pre-existentes `[Existente]` y los archivos nuevos o modificados `[Nuevo]`.
+- **Diagrama UML de Dominio Acumulado**: En `save_design(classes, relationships)`, reutiliza las entidades de negocio previamente definidas si aplican al nuevo alcance, añadiendo solo las nuevas clases y relaciones requeridas.
 - Guarda los artefactos mediante las herramientas asignadas.
 """
 

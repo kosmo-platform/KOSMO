@@ -49,6 +49,7 @@ from app.modules.agents.system_prompts import (
 from app.modules.agents.tools import (
     DEFAULT_STEERING,
     create_specs,
+    fetch_accumulated_project_context,
     get_project_info,
     read_all_specs,
     read_full_brief,
@@ -59,6 +60,7 @@ from app.modules.agents.tools import (
     read_full_roadmap,
     read_full_tasks,
     read_overview,
+    read_project_architecture,
     read_spec_info,
     read_steering,
     read_upstream_architecture,
@@ -691,11 +693,11 @@ def run_design_agent(
         f"[run_design_agent] Running for spec_id={spec_id} with resolved_model={actual_model} (requested={model_name})..."
     )
 
-    # Fast pre-fetching of context from DB in 1 pass to avoid 5 round-trips in LLM
     reqs_text = ""
     overview_text = ""
     steering_text = DEFAULT_STEERING
     spec_name = ""
+    accumulated_context = ""
     try:
         client = _get_db_client(access_token)
         if spec_id:
@@ -728,6 +730,10 @@ def run_design_agent(
         )
         if st_res and st_res.data and st_res.data[0].get("content"):
             steering_text = st_res.data[0].get("content")
+
+        accumulated_context = fetch_accumulated_project_context(
+            client, project_id, current_spec_id=spec_id
+        )
     except Exception as e:
         print(f"Pre-fetch context error: {e}")
 
@@ -738,6 +744,9 @@ def run_design_agent(
 
 === REQUIREMENTS ===
 {reqs_text or "No requirements specified."}
+
+=== ACCUMULATED PROJECT ARCHITECTURE (PREVIOUSLY COMPLETED SPECS) ===
+{accumulated_context or "No completed specs found prior to this one. You are designing the initial spec architecture."}
 
 === TECHNOLOGY CONVENTIONS (STEERING) ===
 {steering_text}
@@ -752,6 +761,7 @@ def run_design_agent(
             read_full_roadmap,
             read_full_requirements,
             read_upstream_architecture,
+            read_project_architecture,
             read_steering,
             save_design_draft,
             save_design,
@@ -766,6 +776,7 @@ def run_design_agent(
                     read_spec_info,
                     read_full_requirements,
                     read_upstream_architecture,
+                    read_project_architecture,
                     read_full_design,
                     read_full_design_doc,
                     read_full_design_json,
@@ -790,7 +801,9 @@ def run_design_agent(
                     content=f"{context_prompt}\n\n"
                     "Now generate and save the full-stack architecture for this module immediately:\n"
                     '1) Call save_design_draft(markdown, semantic_json="{}") with the complete design.md Markdown document. Pass "{}" in semantic_json.\n'
-                    "2) Call save_design(classes, relationships) with the BUSINESS DOMAIN MODEL entities (ONLY core domain entities like Estacion, Sensor, Medicion, Alerta. NO technical implementation classes like Controllers, Repositories, UseCases, Pages)."
+                    "   IMPORTANT FOR DIRECTORY STRUCTURE: The ## Estructura de Directorios section MUST show the composite project tree, clearly distinguishing pre-existing files [Existente] from new/modified files [Nuevo].\n"
+                    "2) Call save_design(classes, relationships) with the BUSINESS DOMAIN MODEL entities.\n"
+                    "   IMPORTANT FOR DOMAIN MODEL: Reuse domain entities from previously completed specs where applicable, adding only new or updated classes/relationships required by this spec."
                 )
             ],
             "rubric": DESIGN_RUBRIC,
