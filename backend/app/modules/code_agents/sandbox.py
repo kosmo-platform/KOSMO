@@ -75,11 +75,12 @@ class LocalSandbox(AbstractSandbox):
             self._root = os.path.abspath(custom_dir.strip())
             self._is_temp = False
         else:
-            # Workspace root directory
+            # Workspace root is the project directory (above backend/)
             backend_dir = os.path.dirname(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             )
-            workspace_root = os.path.dirname(backend_dir)
+            # backend_dir = backend/app, we want the project root
+            workspace_root = os.path.dirname(os.path.dirname(backend_dir))
             self._root = os.path.join(workspace_root, "generated_projects")
             self._is_temp = False
 

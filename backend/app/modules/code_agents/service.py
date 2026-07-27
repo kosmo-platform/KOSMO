@@ -173,6 +173,9 @@ class CodeAgentService:
                         design_doc = d["content"]
                     sandbox.write_file(f"/app/docs/{d['doc_key']}.md", d["content"])
 
+            if not design_doc:
+                yield self._sse("log", "WARNING: No design document (design_doc) found. Code generation will rely on requirements only.")
+
             # Load upstream specs context (for specs with dependencies)
             try:
                 dep_data = (

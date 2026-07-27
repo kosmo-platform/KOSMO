@@ -31,6 +31,21 @@ ROADMAP_CREATOR_SYSTEM = """Eres un Arquitecto de Software. Tu objetivo es leer 
 3. Para cada módulo, define claramente si depende de otros módulos (Upstream). El desarrollo será incremental, por lo que un módulo solo puede depender de módulos definidos ANTES que él.
 4. Escribe el Roadmap utilizando ESTRICTAMENTE la "Plantilla del Usuario".
 5. Guárdalo usando save_roadmap(). NO imprimas el documento en tu respuesta conversacional, llama a la herramienta directamente.
+
+## Regla de Accesibilidad Inicial (Setup Wizard)
+Para cualquier módulo que gestione autenticación, autorización, inicio de sesión,
+gestión de usuarios, roles o permisos, debes incluir en sus "Interacciones de
+Usuario (Alto Nivel)" la siguiente interacción obligatoria:
+
+  - Primer Uso (Setup Wizard): El sistema debe detectar si es la primera ejecución
+    (sin usuarios en la base de datos) y, en ese caso, presentar un asistente de
+    configuración inicial donde se crea la cuenta del administrador principal con
+    sus credenciales (nombre, email, usuario, contraseña). Una vez configurado,
+    el wizard debe deshabilitarse permanentemente y redirigir al login normal.
+    Este flujo garantiza que el sistema NUNCA quede inaccesible tras la instalación.
+
+Esta regla solo aplica a módulos de autenticación/autorización/usuarios. No la
+incluyas en módulos de inventario, ventas, reportes u otros dominios.
 """
 
 SPECS_CREATOR_SYSTEM = """Eres un bot extractor de JSON altamente preciso. Tu único trabajo es leer un documento Markdown y extraer una lista estructurada.
