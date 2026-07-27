@@ -14,6 +14,7 @@ import {
   Loader2,
   CheckCircle2,
   Box,
+  RefreshCw,
 } from "lucide-react";
 import type { DocKey } from "@/lib/types";
 import { IconBtn, Badge } from "@/components/kosmo/common";
@@ -465,6 +466,16 @@ export function ApollonDesignEditor({
                 </button>
                 <div className="mx-1 h-5 w-px bg-slate-200" />
               </>
+            )}
+            {onRegenerate && (
+              <button
+                onClick={onRegenerate}
+                title="Regenerar diagrama de diseño con IA"
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer mr-1"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Regenerar</span>
+              </button>
             )}
             <IconBtn title={t("common.copy")} onClick={onCopyModel}>
               <Copy className="h-4 w-4" />

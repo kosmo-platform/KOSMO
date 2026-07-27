@@ -116,7 +116,7 @@ export function AgentWorkingModal({
     sseProjectId &&
     sseProvider &&
     sseModel &&
-    (mode === "generate" || mode === "generate-specs")
+    (mode === "generate" || mode === "regenerate" || mode === "generate-specs")
   );
   const isDiscoverySSE = useSSE;
 
@@ -216,6 +216,8 @@ export function AgentWorkingModal({
         (data) => {
           if (sseDocKey === "specs") {
             setSseContent(data.specs ? JSON.stringify(data.specs) : "");
+          } else if (sseDocKey === "design") {
+            setSseContent((data.design_doc as string) || (data.content as string) || "");
           } else {
             setSseContent((data.content as string) || "");
           }

@@ -193,11 +193,26 @@ export function CodeGenView({
           <span className="text-sm font-semibold text-slate-800">Code Generation</span>
           {specName && <span className="text-[11px] text-slate-400">· {specName}</span>}
         </div>
-        <div className="text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            Local Sandbox
-          </span>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={generate}
+            disabled={generating}
+            title="Regenerar código con IA"
+            className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {generating ? (
+              <RefreshCw className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            )}
+            <span>{generating ? "Generando…" : "Regenerar Código"}</span>
+          </button>
+          <div className="text-[11px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Local Sandbox
+            </span>
+          </div>
         </div>
       </div>
 

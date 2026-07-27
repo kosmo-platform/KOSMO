@@ -31,3 +31,6 @@ __pycache__/
 # Background logs del sandbox
 bg_out.log
 bg_err.log
+
+# Codegraph
+.codegraph

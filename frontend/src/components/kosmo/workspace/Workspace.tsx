@@ -829,6 +829,15 @@ export function Workspace({
                     );
                     setEditorKey((k) => k + 1);
                   } else if (working.doc === "design") {
+                    if (content) {
+                      const phaseStorageKey = `kosmo.phase.${projectId}.${docKey(working.specId, "design_doc")}`;
+                      localStorage.setItem(phaseStorageKey, mdToHtml(content));
+                      window.dispatchEvent(
+                        new CustomEvent("kosmo:local", {
+                          detail: { key: phaseStorageKey, value: mdToHtml(content) },
+                        }),
+                      );
+                    }
                     const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
                     if (content) {
                       try {
