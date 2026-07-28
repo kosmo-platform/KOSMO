@@ -134,6 +134,11 @@ Follow them exactly — do not invent.
    `const API_URL = `${import.meta.env.VITE_BACKEND_URL?.replace(/\\/$/, '') || ''}/api`;`
    so `/api` remains the local fallback. A Render static site runs in the
    browser and cannot call a private Render service hostname.
+   If adding query parameters, never call `new URL(relativeApiPath)` with only
+   one argument: `/api/...` is a valid fetch path but is not a standalone URL.
+   Use `new URL(relativeOrAbsolutePath, window.location.origin)`, or append a
+   `URLSearchParams` string directly, so both the local proxy and deployment
+   URL work.
 6. SAFE DEFENSIVE RENDERING: NEVER call .toFixed(), .toLowerCase(), .split()
    directly on object properties without optional chaining and fallbacks.
 7. BUTTON & ROUTING RULES: Every <button> MUST have onClick or type="submit".

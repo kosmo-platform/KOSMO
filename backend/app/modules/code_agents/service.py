@@ -1140,7 +1140,7 @@ class CodeAgentService:
             marker in report
             for marker in (
                 "[vite]", "[tsc]", "[react-navigation]", "[react-guard-cycle]", "[api-paths]",
-                "[api-errors]", "[deploy-api]", "[api-params]", "[flake8]",
+                "[api-errors]", "[deploy-api]", "[api-url]", "[api-params]", "[flake8]",
             )
         )
 
@@ -1321,6 +1321,20 @@ class CodeAgentService:
                         "[deploy-api] Frontend API client ignores VITE_BACKEND_URL.\n"
                         "  FIX: build the API origin from import.meta.env.VITE_BACKEND_URL with a local /api fallback; "
                         "a Render static site cannot reach the backend through its development proxy."
+                    )
+
+                # A local API fallback such as /api is intentionally relative.
+                # Passing it to URL() without a base throws in the browser
+                # before fetch can reach the Vite proxy, yielding a misleading
+                # generic connection error for every endpoint.
+                if _re.search(
+                    r"new\s+URL\s*\(\s*`\$\{API_URL\}\$\{(?:path|endpoint)\}`\s*\)",
+                    api_ts,
+                ):
+                    errors.append(
+                        "[api-url] API client constructs a relative /api path with new URL() without a base.\n"
+                        "  FIX: call new URL(`${API_URL}${path}`, window.location.origin), or build the query "
+                        "string with URLSearchParams before fetch."
                     )
 
                 spanish_params = [
