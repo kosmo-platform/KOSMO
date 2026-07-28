@@ -1,16 +1,34 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class EndpointInfo(BaseModel):
-    method: str = Field(description="HTTP method: GET, POST, PUT, DELETE")
-    path: str = Field(description="Route path, e.g. /products")
-    query_params: list[str] = Field(default_factory=list, description="Query parameter names")
-    body_schema: str | None = Field(
-        default=None, description="Request body schema name, e.g. ProductCreate"
+    """Matches design_json.api.endpoints[] structure."""
+    id: str = Field(description="Endpoint identifier, e.g. 'op_login'")
+    method: str = Field(description="HTTP method: GET, POST, PUT, PATCH, DELETE")
+    path: str = Field(description="Route path relative to spec prefix, e.g. /usuarios")
+    authorization: str = Field(default="", description="Auth requirement")
+    request: dict | None = Field(
+        default=None, description="Request body schema: {name, fields: [{name, type, optional}]}"
     )
-    response_type: str = Field(
-        description="Response type, e.g. ProductResponse or ProductResponse[]"
+    response: dict | None = Field(
+        default=None, description="Response body schema: {name, fields: [{name, type, optional}]}"
     )
+    errors: list[dict] = Field(
+        default_factory=list, description="Error definitions: [{code, http_status, meaning}]"
+    )
+    query_params: list[str] = Field(
+        default_factory=list, description="Query parameter names"
+    )
+    path_params: list[str] = Field(
+        default_factory=list, description="Path parameter names extracted from path"
+    )
+
+    @model_validator(mode="after")
+    def extract_path_params(self):
+        import re
+        if not self.path_params:
+            self.path_params = re.findall(r"\{(\w+)\}", self.path)
+        return self
 
 
 class EntityInfo(BaseModel):
@@ -19,21 +37,52 @@ class EntityInfo(BaseModel):
 
 
 class BackendHandoff(BaseModel):
+    """Handoff from design_json → frontend agent. Built from design_json, NOT from regex."""
     base_url: str = Field(
-        description="Full base URL prefix, e.g. /api/gestin_de_inventario_y_productos"
+        default="/api", description="Base API URL prefix"
     )
-    endpoints: list[EndpointInfo] = Field(description="All API endpoints created")
-    entities: list[EntityInfo] = Field(description="Data entities with key fields")
-    db_ready: bool = Field(description="Whether database is initialized and migrations applied")
+    prefix: str = Field(
+        description="Spec folder prefix, e.g. /control_de_usuarios_y_roles"
+    )
     spec_folder: str = Field(
-        description="Python module folder name, e.g. gestin_de_inventario_y_productos"
+        description="Python module folder name"
+    )
+    endpoints: list[EndpointInfo] = Field(description="All API endpoints from design")
+    entity_types: list[str] = Field(
+        default_factory=list, description="Entity type names (Response schemas)"
+    )
+    schemas_detail: dict[str, list[str]] = Field(
+        default_factory=dict, description="Field names per schema class"
+    )
+    total_endpoints: int = Field(default=0)
+    suggested_pages: list[dict] = Field(
+        default_factory=list, description="Pages to create"
     )
 
 
 class FrontendResult(BaseModel):
     files_created: list[str] = Field(
-        description="List of file paths created relative to /app/frontend/src/"
+        default_factory=list, description="List of file paths created relative to /app/frontend/src/"
     )
-    pages_count: int = Field(description="Number of page components created")
-    components_count: int = Field(description="Number of reusable components created")
-    build_passes: bool = Field(description="Whether the frontend compiles without errors")
+    pages_count: int = Field(default=0, description="Number of page components created")
+    components_count: int = Field(default=0, description="Number of reusable components created")
+    build_passes: bool = Field(default=False, description="Whether the frontend compiles without errors")
+
+
+class SpecManifest(BaseModel):
+    """Tracking record for a generated spec (saved in .kosmo_manifest.json)."""
+    spec_id: str
+    spec_folder: str
+    prefix: str
+    endpoints: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    pages: list[str] = Field(default_factory=list)
+    api_functions: list[str] = Field(default_factory=list)
+    generated_at: str = ""
+
+
+class ProjectManifest(BaseModel):
+    """Root manifest at /app/.kosmo_manifest.json."""
+    project: str
+    generated_at: str
+    specs: list[SpecManifest] = Field(default_factory=list)

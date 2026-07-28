@@ -829,15 +829,31 @@ export function Workspace({
                     );
                     setEditorKey((k) => k + 1);
                   } else if (working.doc === "design") {
-                    if (content) {
-                      const phaseStorageKey = `kosmo.phase.${projectId}.${docKey(working.specId, "design_doc")}`;
-                      localStorage.setItem(phaseStorageKey, mdToHtml(content));
-                      window.dispatchEvent(
-                        new CustomEvent("kosmo:local", {
-                          detail: { key: phaseStorageKey, value: mdToHtml(content) },
-                        }),
-                      );
+                    // Save each design document to localStorage
+                    const designDocs = [
+                      { key: "design_routes", content: (window as any).__kosmo_design_routes },
+                      { key: "design_api", content: (window as any).__kosmo_design_api },
+                      { key: "design_files", content: (window as any).__kosmo_design_files },
+                    ];
+                    for (const doc of designDocs) {
+                      if (doc.content) {
+                        const storageKey = `kosmo.phase.${projectId}.${docKey(working.specId, doc.key)}`;
+                        localStorage.setItem(storageKey, mdToHtml(doc.content));
+                        window.dispatchEvent(
+                          new CustomEvent("kosmo:local", {
+                            detail: { key: storageKey, value: mdToHtml(doc.content) },
+                          }),
+                        );
+                      }
                     }
+                    // Also save legacy design_doc for backward compat
+                    if (content) {
+                      const legacyKey = `kosmo.phase.${projectId}.${docKey(working.specId, "design_doc")}`;
+                      localStorage.setItem(legacyKey, mdToHtml(content));
+                    }
+                    delete (window as any).__kosmo_design_routes;
+                    delete (window as any).__kosmo_design_api;
+                    delete (window as any).__kosmo_design_files;
                     const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
                     if (content) {
                       try {

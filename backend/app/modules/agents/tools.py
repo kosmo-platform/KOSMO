@@ -399,13 +399,26 @@ class SemanticRelationship(BaseModel):
 
 
 class SemanticClass(BaseModel):
-    name: str = Field(..., description="Nombre de la clase")
-    stereotype: str = Field("", description="Estereotipo (ej. Enumeration, Interface, Abstract)")
+    name: str = Field(..., description="Nombre de la clase de dominio (ej. Usuario, Producto, Rol)")
+    stereotype: str = Field(
+        "entity",
+        description="Estereotipo: 'entity' para entidades de negocio, 'enum' para enumeraciones. NUNCA usar controller, service, repository, handler u otras clases técnicas.",
+    )
+    owner: str = Field(
+        "",
+        description="Spec/modulo propietario de esta entidad (ej. 'Control de Usuarios')",
+    )
     attributes: list[str] = Field(
-        default_factory=list, description="Lista de atributos (ej. '+ id: String')"
+        default_factory=list,
+        description="Atributos con sintaxis Python: 'nombre_completo: str', 'email: str (unique)', 'activo: bool = True', 'precio: float'. Usar tipos Python nativos: str, int, float, bool, datetime. Anotar constraints entre parentesis: (unique), (PK), (FK -> OtraClase), (optional). NO usar prefijos UML (+, -, #).",
     )
     methods: list[str] = Field(
-        default_factory=list, description="Lista de métodos (ej. '+ operacion(): Void')"
+        default_factory=list,
+        description="Metodos de dominio (rara vez necesarios en modelo de negocio). Dejar vacio si no hay logica de dominio.",
+    )
+    invariants: list[str] = Field(
+        default_factory=list,
+        description="Reglas de negocio inviolables: ['email unico en el sistema', 'stock >= 0', 'password_hash no puede ser nulo']",
     )
 
 
@@ -448,6 +461,56 @@ def save_design(classes: list[SemanticClass], relationships: list[SemanticRelati
 
     return "Design saved successfully."
 
+
+def _save_design_doc_key(markdown: str, doc_key: str, label: str) -> str:
+    """Helper to save a design sub-document with a specific doc_key."""
+    ctx = _get_context()
+    client = get_supabase_user_client(ctx["access_token"])
+    spec_id = ctx.get("spec_id")
+    if not spec_id:
+        return f"Error: No spec_id in context for {label}."
+    if not markdown or len(markdown.strip()) < 50:
+        return f"Error: {label} content is too short. Generate a COMPLETE document."
+    client.table("documents").upsert(
+        {
+            "project_id": ctx["project_id"],
+            "spec_id": spec_id,
+            "doc_key": doc_key,
+            "content": markdown,
+            "generated": True,
+        },
+        on_conflict="project_id,spec_id,doc_key",
+    ).execute()
+    print(f"  ✅ [SUCCESS] {label} saved ({len(markdown)} chars)")
+    return f"{label} saved successfully ({len(markdown)} chars)."
+
+
+@tool
+def save_design_routes(markdown: str) -> str:
+    """Save the Web Routes and UI Components design document.
+    Must include COMPLETE tables for: web routes (path, user/goal, components, data actions, states)
+    and components (ID, type, responsibility, inputs/outputs, dependencies).
+    Every route MUST declare 4 states: loading, empty, error, success."""
+    return _save_design_doc_key(markdown, "design_routes", "Design Routes & Components")
+
+
+@tool
+def save_design_api(markdown: str) -> str:
+    """Save the API Endpoints and Contracts design document.
+    Must include COMPLETE table of ALL endpoints with: operation ID, HTTP method,
+    FULL route path (e.g. POST /api/mi_modulo/auth/login), authorization,
+    request schema with typed fields (Python syntax), response schema with typed fields,
+    and error codes with HTTP status. This is the BINDING contract for code generation."""
+    return _save_design_doc_key(markdown, "design_api", "Design API Contracts")
+
+
+@tool
+def save_design_files(markdown: str) -> str:
+    """Save the Project Structure design document.
+    Must include: file plan (path, create/modify, responsibility, component ID)
+    AND complete directory tree using ├── └── │ syntax with [Existente] and [Nuevo] markers.
+    This determines what files get created during code generation."""
+    return _save_design_doc_key(markdown, "design_files", "Design Project Structure")
 
 @tool
 def read_full_design() -> str:
@@ -564,41 +627,73 @@ def read_upstream_requirements() -> str:
 
 @tool
 def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
-    """Save the full-stack design draft (design.md).
-    semantic_json is OPTIONAL. Pass '{}' to bypass heavy JSON generation for maximum speed."""
+    """Save the full-stack design draft (design.md + structured JSON).
+    semantic_json MUST be a COMPLETE JSON conforming to the design schema.
+    It must include api.endpoints[], web.routes[], data.entities[], components[],
+    file_plan[], directory_structure, traceability, and tests.
+    This JSON is BINDING for code generation — do NOT pass '{}' or empty values."""
     print(f"🎨 [AGENT TOOL] save_design_draft invoked (markdown: {len(markdown)} chars)")
     ctx = _get_context()
     spec_id = ctx.get("spec_id") or ""
 
     if not semantic_json or semantic_json.strip() in ["", "{}"]:
-        semantic_json = json.dumps(
-            {
-                "schema_version": "1.0.0",
-                "spec_id": spec_id,
-                "summary": "Full-stack design specification",
-                "directory_structure": [],
-            },
-            indent=2,
+        return (
+            "ERROR: semantic_json is REQUIRED and cannot be empty or '{}'.\n"
+            "You MUST generate a COMPLETE structured JSON with:\n"
+            "  - api.endpoints[]: every endpoint (method, path, request, response, errors)\n"
+            "  - web.routes[]: every page route (path, purpose, components, states)\n"
+            "  - data.entities[]: every data entity (id, owner, fields, invariants)\n"
+            "  - components[]: every component (id, kind, responsibility, dependencies)\n"
+            "  - file_plan[]: every file (path, change, responsibility, component_id)\n"
+            "  - directory_structure: complete project tree\n"
+            "  - traceability[] and tests[]\n"
+            "Please call save_design_draft() again with a populated semantic_json."
         )
-    else:
-        try:
-            data = json.loads(semantic_json)
-            if isinstance(data, dict):
-                if "schema_version" not in data:
-                    data["schema_version"] = "1.0.0"
-                if "spec_id" not in data or not data["spec_id"]:
-                    data["spec_id"] = spec_id
-                semantic_json = json.dumps(data, indent=2)
-        except Exception:
-            semantic_json = json.dumps(
-                {
-                    "schema_version": "1.0.0",
-                    "spec_id": spec_id,
-                    "summary": "Full-stack design specification",
-                    "directory_structure": [],
-                },
-                indent=2,
-            )
+
+    try:
+        data = json.loads(semantic_json)
+    except Exception as e:
+        return f"ERROR: semantic_json is not valid JSON: {e}"
+
+    if not isinstance(data, dict):
+        return "ERROR: semantic_json must be a JSON object."
+
+    if "schema_version" not in data:
+        data["schema_version"] = "1.0"
+    if "spec_id" not in data or not data["spec_id"]:
+        data["spec_id"] = spec_id
+
+    # Validate against the design schema if available
+    validation_errors = []
+    try:
+        schema = _get_design_schema()
+        if jsonschema is not None:
+            validator = jsonschema.Draft202012Validator(schema)
+            for err in validator.iter_errors(data):
+                path = " → ".join(str(p) for p in err.path) if err.path else "(root)"
+                validation_errors.append(f"  - {path}: {err.message}")
+    except Exception as schema_err:
+        print(f"  ⚠️ Schema validation skipped: {schema_err}")
+
+    if validation_errors:
+        return (
+            "ERROR: semantic_json does NOT conform to the design schema.\n"
+            "Missing or invalid fields:\n"
+            + "\n".join(validation_errors[:10])
+            + "\n\nPlease fix these issues and call save_design_draft() again."
+        )
+
+    semantic_json = json.dumps(data, indent=2, ensure_ascii=False)
+
+    # Quick structural checks even if jsonschema not available
+    required_keys = ["api", "web", "data", "components", "directory_structure"]
+    missing = [k for k in required_keys if k not in data]
+    if missing:
+        return (
+            f"ERROR: semantic_json is missing required top-level keys: {missing}.\n"
+            "The design schema requires: api (with endpoints), web (with routes), "
+            "data (with entities), components, and directory_structure."
+        )
 
     client = _get_db_client(ctx)
     if not spec_id:
@@ -626,8 +721,11 @@ def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
         on_conflict="project_id,spec_id,doc_key",
     ).execute()
 
-    print("  ✅ [SUCCESS] Design draft markdown saved successfully to database!")
-    return "Design draft saved successfully (markdown + validated JSON)."
+    endpoints_count = len(data.get("api", {}).get("endpoints", []))
+    routes_count = len(data.get("web", {}).get("routes", []))
+    entities_count = len(data.get("data", {}).get("entities", []))
+    print(f"  ✅ [SUCCESS] Design draft saved: {endpoints_count} endpoints, {routes_count} routes, {entities_count} entities")
+    return f"Design draft saved successfully. JSON validated. {endpoints_count} endpoints, {routes_count} web routes, {entities_count} entities."
 
 
 @tool

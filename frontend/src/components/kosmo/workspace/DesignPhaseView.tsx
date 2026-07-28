@@ -22,6 +22,7 @@ import {
   ListTree,
   Terminal,
   File,
+  Route,
 } from "lucide-react";
 import { ApollonDesignEditor } from "./ApollonDesignEditor";
 import { PhaseEditor } from "./PhaseEditor";
@@ -50,10 +51,12 @@ export function DesignPhaseView({
   onRegenerate: () => void;
   isGenerated: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<"doc" | "tree" | "uml">("doc");
+  const [activeTab, setActiveTab] = useState<"routes" | "api" | "structure" | "uml">("routes");
   const { session } = useAuth();
   const token = session?.access_token ?? null;
-  const [designDocContent, setDesignDocContent] = useState<string>("");
+  const [designRoutesContent, setDesignRoutesContent] = useState<string>("");
+  const [designApiContent, setDesignApiContent] = useState<string>("");
+  const [designFilesContent, setDesignFilesContent] = useState<string>("");
   const [loadingDoc, setLoadingDoc] = useState<boolean>(false);
 
   const scopeKey = specId ? `${specId}_design_doc` : "design_doc";
@@ -62,15 +65,17 @@ export function DesignPhaseView({
     if (!token || !projectId) return;
     setLoadingDoc(true);
     const specQuery = specId ? `?spec_id=${specId}` : "";
-    apiClient
-      .get<{ content: string | null }>(
-        `/projects/${projectId}/documents/design_doc${specQuery}`,
-        token,
-      )
-      .then((res) => {
-        if (res?.content) {
-          setDesignDocContent(res.content);
-        }
+
+    // Fetch all 3 design documents
+    Promise.all([
+      apiClient.get<{ content: string | null }>(`/projects/${projectId}/documents/design_routes${specQuery}`, token),
+      apiClient.get<{ content: string | null }>(`/projects/${projectId}/documents/design_api${specQuery}`, token),
+      apiClient.get<{ content: string | null }>(`/projects/${projectId}/documents/design_files${specQuery}`, token),
+    ])
+      .then(([routesRes, apiRes, filesRes]) => {
+        if (routesRes?.content) setDesignRoutesContent(routesRes.content);
+        if (apiRes?.content) setDesignApiContent(apiRes.content);
+        if (filesRes?.content) setDesignFilesContent(filesRes.content);
       })
       .catch(() => {})
       .finally(() => setLoadingDoc(false));
@@ -82,27 +87,39 @@ export function DesignPhaseView({
       <div className="flex items-center justify-between px-3 py-2 bg-slate-100/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 shrink-0 rounded-t-2xl">
         <div className="flex items-center gap-1.5 overflow-x-auto kosmo-scroll">
           <button
-            onClick={() => setActiveTab("doc")}
+            onClick={() => setActiveTab("routes")}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-              activeTab === "doc"
+              activeTab === "routes"
                 ? "bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200 dark:border-slate-700"
                 : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
             }`}
           >
             <FileText className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-            <span>Especificación Full-Stack (MD)</span>
+            <span>Rutas y Componentes</span>
           </button>
 
           <button
-            onClick={() => setActiveTab("tree")}
+            onClick={() => setActiveTab("api")}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-              activeTab === "tree"
+              activeTab === "api"
+                ? "bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 shadow-xs border border-slate-200 dark:border-slate-700"
+                : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
+            }`}
+          >
+            <Code2 className="h-3.5 w-3.5 text-blue-500 dark:text-blue-400" />
+            <span>API y Contratos</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("structure")}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+              activeTab === "structure"
                 ? "bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-300 shadow-xs border border-slate-200 dark:border-slate-700"
                 : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
             }`}
           >
             <FolderTree className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
-            <span>Estructura de Directorios</span>
+            <span>Estructura del Proyecto</span>
           </button>
 
           <button
@@ -114,7 +131,7 @@ export function DesignPhaseView({
             }`}
           >
             <Layers className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-            <span>Diagrama UML (Apollon)</span>
+            <span>Diagrama UML</span>
           </button>
         </div>
 
@@ -132,16 +149,16 @@ export function DesignPhaseView({
 
       {/* Main Tab Content */}
       <div className="flex-1 min-h-0 min-w-0 relative">
-        {activeTab === "doc" && (
+        {activeTab === "routes" && (
           <div className="flex flex-1 h-full min-h-0 min-w-0 gap-5 overflow-hidden">
-            {outlineOpen && <DocOutline key={scopeKey} editorScope={scopeKey} />}
+            {outlineOpen && <DocOutline key={`${scopeKey}-routes`} editorScope={`${scopeKey}-routes`} />}
             <div className="flex-1 min-w-0 min-h-0 h-full">
               <PhaseEditor
                 projectId={projectId}
                 specId={specId}
-                scopeKey={scopeKey}
-                doc="design_doc"
-                fileName="design.md"
+                scopeKey={`${scopeKey}-routes`}
+                doc="design_routes"
+                fileName="design_routes.md"
                 specName={specName}
                 chatOpen={chatOpen}
                 onToggleChat={onToggleChat}
@@ -154,8 +171,30 @@ export function DesignPhaseView({
           </div>
         )}
 
-        {activeTab === "tree" && (
-          <DirectoryTreeTab content={designDocContent} loading={loadingDoc} />
+        {activeTab === "api" && (
+          <div className="flex flex-1 h-full min-h-0 min-w-0 gap-5 overflow-hidden">
+            {outlineOpen && <DocOutline key={`${scopeKey}-api`} editorScope={`${scopeKey}-api`} />}
+            <div className="flex-1 min-w-0 min-h-0 h-full">
+              <PhaseEditor
+                projectId={projectId}
+                specId={specId}
+                scopeKey={`${scopeKey}-api`}
+                doc="design_api"
+                fileName="design_api.md"
+                specName={specName}
+                chatOpen={chatOpen}
+                onToggleChat={onToggleChat}
+                outlineOpen={outlineOpen}
+                onToggleOutline={onToggleOutline}
+                onRegenerate={undefined as any}
+                isGenerated={isGenerated}
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTab === "structure" && (
+          <DirectoryTreeTab content={designFilesContent || designRoutesContent} loading={loadingDoc} />
         )}
 
         {activeTab === "uml" && (
@@ -234,7 +273,7 @@ function parseDirectoryTree(treeText: string): {
     if (matchBranch) {
       const prefix = matchBranch[0];
       cleanName = structurePart.slice(prefix.length).trim();
-      const indentMatches = prefix.match(/(?:│\s\s\s|\s\s\s\s|├──\s|└──\s|│\s|  )/g);
+      const indentMatches = prefix.match(/(?:│\s\s\s|\s\s\s\s|├──\s|└──\s|│\s| {2})/g);
       depth = indentMatches ? indentMatches.length : Math.floor(prefix.length / 4);
     }
 
@@ -251,9 +290,7 @@ function parseDirectoryTree(treeText: string): {
     }
 
     const ext =
-      !isFolder && cleanName.includes(".")
-        ? cleanName.split(".").pop()?.toLowerCase()
-        : undefined;
+      !isFolder && cleanName.includes(".") ? cleanName.split(".").pop()?.toLowerCase() : undefined;
 
     const node: FileTreeNode = {
       id: `node-${idx}-${cleanName}`,
@@ -518,16 +555,22 @@ function DirectoryTreeTab({ content, loading }: { content: string; loading: bool
 
               <div className="space-y-2 text-xs">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Ruta Relativa</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                    Ruta Relativa
+                  </span>
                   <code className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 break-all bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded block mt-0.5">
                     {selectedNode.path}
                   </code>
                 </div>
 
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mt-3">Tipo</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block mt-3">
+                    Tipo
+                  </span>
                   <span className="text-slate-700 dark:text-slate-300 font-medium">
-                    {selectedNode.isFolder ? "Directorio / Carpeta" : `Archivo (${selectedNode.extension?.toUpperCase() || "Desconocido"})`}
+                    {selectedNode.isFolder
+                      ? "Directorio / Carpeta"
+                      : `Archivo (${selectedNode.extension?.toUpperCase() || "Desconocido"})`}
                   </span>
                 </div>
 

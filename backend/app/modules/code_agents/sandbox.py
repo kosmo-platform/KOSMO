@@ -69,7 +69,7 @@ class AbstractSandbox(ABC):
 class LocalSandbox(AbstractSandbox):
     """Sandbox using a user-specified directory or local workspace persistent directory."""
 
-    def __init__(self, target_dir: str | None = None):
+    def __init__(self, target_dir: str | None = None, clean_app: bool = True):
         custom_dir = target_dir or os.getenv("KOSMO_OUTPUT_DIR") or os.getenv("KOSMO_CODE_DIR")
         if custom_dir and custom_dir.strip():
             self._root = os.path.abspath(custom_dir.strip())
@@ -86,9 +86,10 @@ class LocalSandbox(AbstractSandbox):
 
         os.makedirs(self._root, exist_ok=True)
         # Clean previous generation to prevent residual files from different specs
-        prev_app = os.path.join(self._root, "app")
-        if os.path.isdir(prev_app):
-            shutil.rmtree(prev_app, ignore_errors=True)
+        if clean_app:
+            prev_app = os.path.join(self._root, "app")
+            if os.path.isdir(prev_app):
+                shutil.rmtree(prev_app, ignore_errors=True)
         self._processes: list[subprocess.Popen] = []
         for d in [
             "/app/docs",
@@ -212,11 +213,11 @@ class LocalSandbox(AbstractSandbox):
         return result
 
 
-def create_sandbox(target_dir: str | None = None) -> AbstractSandbox:
+def create_sandbox(target_dir: str | None = None, clean_app: bool = True) -> AbstractSandbox:
     """Factory for sandbox implementations.
 
     Returns LocalSandbox by default. Swap the concrete class here to switch
     to a different backend (e.g. DockerSandbox, MicroVMSandbox) without
     touching any client code — tools and agents depend only on AbstractSandbox.
     """
-    return LocalSandbox(target_dir=target_dir)
+    return LocalSandbox(target_dir=target_dir, clean_app=clean_app)

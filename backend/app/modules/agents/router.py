@@ -171,7 +171,7 @@ async def generate_discovery_stream(
             if doc_key == "specs":
                 yield f"event: complete\ndata: {json.dumps({'specs': result.get('specs', [])})}\n\n"
             elif doc_key == "design":
-                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'design_doc': result.get('design_doc', ''), 'design_json': result.get('design_json', ''), 'research': result.get('research', '')})}\n\n"
+                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'design_routes': result.get('design_routes', ''), 'design_api': result.get('design_api', ''), 'design_files': result.get('design_files', '')})}\n\n"
             else:
                 yield f"event: complete\ndata: {json.dumps({'content': result.get('content', '')})}\n\n"
         except Exception as exc:

@@ -22,7 +22,6 @@ def _get_db_client(access_token: str):
 
 
 from app.modules.agents.prompts import (
-    DESIGN_CREATOR_TEMPLATE,
     DESIGN_RUBRIC,
     DISCOVERY_CREATOR_TEMPLATE,
     DISCOVERY_RUBRIC,
@@ -67,11 +66,12 @@ from app.modules.agents.tools import (
     record_design_gap,
     save_brief,
     save_design,
-    save_design_draft,
+    save_design_api,
+    save_design_files,
     save_design_review,
+    save_design_routes,
     save_overview,
     save_requirements,
-    save_research,
     save_roadmap,
     save_tasks,
 )
@@ -763,9 +763,10 @@ def run_design_agent(
             read_upstream_architecture,
             read_project_architecture,
             read_steering,
-            save_design_draft,
+            save_design_routes,
+            save_design_api,
+            save_design_files,
             save_design,
-            save_research,
         ],
         middleware=[
             RubricMiddleware(
@@ -791,7 +792,7 @@ def run_design_agent(
                 keep=("tokens", 10000),
             ),
         ],
-        system_prompt=f"{DESIGN_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DESIGN_CREATOR_TEMPLATE}",
+        system_prompt=f"{DESIGN_CREATOR_SYSTEM}",
     )
 
     result = agent.invoke(
@@ -799,11 +800,20 @@ def run_design_agent(
             "messages": [
                 HumanMessage(
                     content=f"{context_prompt}\n\n"
-                    "Now generate and save the full-stack architecture for this module immediately:\n"
-                    '1) Call save_design_draft(markdown, semantic_json="{}") with the complete design.md Markdown document. Pass "{}" in semantic_json.\n'
-                    "   IMPORTANT FOR DIRECTORY STRUCTURE: The ## Estructura de Directorios section MUST show the composite project tree, clearly distinguishing pre-existing files [Existente] from new/modified files [Nuevo].\n"
-                    "2) Call save_design(classes, relationships) with the BUSINESS DOMAIN MODEL entities.\n"
-                    "   IMPORTANT FOR DOMAIN MODEL: Reuse domain entities from previously completed specs where applicable, adding only new or updated classes/relationships required by this spec."
+                    "Now generate and save ALL 4 design artifacts for this module:\n\n"
+                    "1) save_design_routes(markdown) — COMPLETE web routes table + components table.\n"
+                    "   Every route MUST declare 4 states: loading, empty, error, success.\n\n"
+                    "2) save_design_api(markdown) — COMPLETE API endpoints table.\n"
+                    "   Use EXACT full paths (e.g. /auth/login, /usuarios/{id}/deactivate).\n"
+                    "   Use Python syntax for types in request/response fields.\n"
+                    "   Every endpoint MUST specify authorization, request schema, response schema, and error codes.\n\n"
+                    "3) save_design_files(markdown) — COMPLETE file plan + directory tree.\n"
+                    "   Use [Existente] and [Nuevo] markers. Show the FULL composite tree.\n\n"
+                    "4) save_design(classes, relationships) — UML domain model.\n"
+                    "   ONLY domain entities (entity/enum stereotypes). Use Python syntax for attributes.\n"
+                    "   Each class MUST include: name, owner, attributes (typed), invariants.\n"
+                    "   NUNCA incluyas clases tecnicas (Controller, Service, Repository, etc.).\n"
+                    "   Maximo 5-10 clases de dominio."
                 )
             ],
             "rubric": DESIGN_RUBRIC,
@@ -823,14 +833,14 @@ def run_design_agent(
     evaluations = result.get("_rubric_evaluations", [])
 
     final_content = ""
-    design_doc = ""
-    design_json_str = ""
-    research = ""
+    design_routes = ""
+    design_api = ""
+    design_files = ""
 
     try:
         client = get_supabase_user_client(access_token)
 
-        # Class diagram (backward compatibility for Apollon editor)
+        # UML domain model (Apollon editor backward compat)
         r = (
             client.table("documents")
             .select("content")
@@ -842,50 +852,50 @@ def run_design_agent(
         if r and r.data and len(r.data) > 0:
             final_content = r.data[0].get("content", "")
 
-        # Full-stack design markdown
-        r_doc = (
+        # Web Routes & Components
+        r_routes = (
             client.table("documents")
             .select("content")
             .eq("project_id", project_id)
             .eq("spec_id", spec_id)
-            .eq("doc_key", "design_doc")
+            .eq("doc_key", "design_routes")
             .execute()
         )
-        if r_doc and r_doc.data and len(r_doc.data) > 0:
-            design_doc = r_doc.data[0].get("content", "")
+        if r_routes and r_routes.data and len(r_routes.data) > 0:
+            design_routes = r_routes.data[0].get("content", "")
 
-        # Full-stack design JSON
-        r_json = (
+        # API Contracts
+        r_api = (
             client.table("documents")
             .select("content")
             .eq("project_id", project_id)
             .eq("spec_id", spec_id)
-            .eq("doc_key", "design_json")
+            .eq("doc_key", "design_api")
             .execute()
         )
-        if r_json and r_json.data and len(r_json.data) > 0:
-            design_json_str = r_json.data[0].get("content", "")
+        if r_api and r_api.data and len(r_api.data) > 0:
+            design_api = r_api.data[0].get("content", "")
 
-        # Research
-        r_res = (
+        # Project Structure
+        r_files = (
             client.table("documents")
             .select("content")
             .eq("project_id", project_id)
             .eq("spec_id", spec_id)
-            .eq("doc_key", "design_research")
+            .eq("doc_key", "design_files")
             .execute()
         )
-        if r_res and r_res.data and len(r_res.data) > 0:
-            research = r_res.data[0].get("content", "")
+        if r_files and r_files.data and len(r_files.data) > 0:
+            design_files = r_files.data[0].get("content", "")
 
     except Exception as e:
         print(f"Error fetching final design artifacts: {e}")
 
     return {
         "content": final_content,
-        "design_doc": design_doc,
-        "design_json": design_json_str,
-        "research": research,
+        "design_routes": design_routes,
+        "design_api": design_api,
+        "design_files": design_files,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
 

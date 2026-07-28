@@ -1,4 +1,4 @@
-import { ClipboardList, Compass, Layers, ListChecks, Terminal, Map, Search } from "lucide-react";
+import { ClipboardList, Compass, Layers, ListChecks, Terminal, Map, Search, Route, Code2, FolderTree } from "lucide-react";
 import type {
   AgentSlotKey,
   AgentSpec,
@@ -389,6 +389,24 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
     icon: ClipboardList,
   },
   design: { label: "Design", sub: "Diseño (Diagrama UML)", file: "design.md", icon: Layers },
+  design_routes: {
+    label: "Rutas y Componentes",
+    sub: "Rutas Web y Componentes UI",
+    file: "design_routes.md",
+    icon: Route,
+  },
+  design_api: {
+    label: "API y Contratos",
+    sub: "Endpoints y Contratos API",
+    file: "design_api.md",
+    icon: Code2,
+  },
+  design_files: {
+    label: "Estructura del Proyecto",
+    sub: "Plan de Archivos y Directorios",
+    file: "design_files.md",
+    icon: FolderTree,
+  },
   design_doc: {
     label: "Diseño Full-Stack",
     sub: "Documento de Arquitectura",

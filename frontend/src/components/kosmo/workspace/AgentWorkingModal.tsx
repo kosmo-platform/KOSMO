@@ -217,7 +217,13 @@ export function AgentWorkingModal({
           if (sseDocKey === "specs") {
             setSseContent(data.specs ? JSON.stringify(data.specs) : "");
           } else if (sseDocKey === "design") {
-            setSseContent((data.design_doc as string) || (data.content as string) || "");
+            // New format: separate design documents + UML
+            const designContent = (data.design_routes as string) || (data.design_api as string) || (data.design_files as string) || (data.content as string) || "";
+            setSseContent(designContent);
+            // Store individual docs so onDone can save them
+            (window as any).__kosmo_design_routes = data.design_routes || "";
+            (window as any).__kosmo_design_api = data.design_api || "";
+            (window as any).__kosmo_design_files = data.design_files || "";
           } else {
             setSseContent((data.content as string) || "");
           }

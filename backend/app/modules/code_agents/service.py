@@ -83,7 +83,29 @@ class CodeAgentService:
             yield self._sse("log", "Creating local sandbox...")
             await asyncio.sleep(0.1)
 
-            sandbox = create_sandbox(target_dir=request.target_dir)
+            # Detect if this is the first spec in the project (determines fresh vs incremental)
+            is_first_spec = True
+            try:
+                client_check = get_supabase_user_client(access_token)
+                specs_check = (
+                    client_check.table("specs")
+                    .select("id, position")
+                    .eq("project_id", project_id)
+                    .order("position")
+                    .execute()
+                )
+                if specs_check and specs_check.data:
+                    all_specs = specs_check.data
+                    current_pos = next(
+                        (s["position"] for s in all_specs if s["id"] == request.spec_id),
+                        1,
+                    )
+                    min_pos = min(s.get("position", 1) for s in all_specs)
+                    is_first_spec = current_pos <= min_pos
+            except Exception:
+                pass
+
+            sandbox = create_sandbox(target_dir=request.target_dir, clean_app=is_first_spec)
 
             # Pick random non-conflicting ports (KOSMO uses 8000 and 5173)
             import random
@@ -135,6 +157,10 @@ class CodeAgentService:
             reqs = ""
             design = ""
             design_doc = ""
+            design_json = None
+            design_routes = ""
+            design_api_md = ""
+            design_files = ""
             if not request.spec_name:
                 yield self._sse("error", "spec_name is required from the frontend")
                 return
@@ -171,13 +197,29 @@ class CodeAgentService:
                         design = d["content"]
                     elif d["doc_key"] == "design_doc":
                         design_doc = d["content"]
+                    elif d["doc_key"] == "design_json":
+                        try:
+                            design_json = json.loads(d["content"])
+                        except Exception:
+                            pass
+                    elif d["doc_key"] == "design_routes":
+                        design_routes = d["content"]
+                    elif d["doc_key"] == "design_api":
+                        design_api_md = d["content"]
+                    elif d["doc_key"] == "design_files":
+                        design_files = d["content"]
                     sandbox.write_file(f"/app/docs/{d['doc_key']}.md", d["content"])
 
             if not design_doc:
                 yield self._sse("log", "WARNING: No design document (design_doc) found. Code generation will rely on requirements only.")
 
+            if not design_json:
+                yield self._sse("log", "WARNING: No structured design JSON (design_json) found. Falling back to parsing routes.py for API contracts.")
+                yield self._sse("log", "         The design agent should generate a populated semantic_json for better accuracy.")
+
             # Load accumulated context from all previously completed specs in project
             upstream_docs = ""
+            upstream_endpoints = []  # structured context from design_json
             try:
                 specs_res = (
                     client.table("specs")
@@ -197,7 +239,7 @@ class CodeAgentService:
                             .select("doc_key, content")
                             .eq("project_id", project_id)
                             .eq("spec_id", s_id)
-                            .in_("doc_key", ["requirements", "design_doc", "design"])
+                            .in_("doc_key", ["requirements", "design_doc", "design", "design_json"])
                             .execute()
                         )
                         if dep_docs and dep_docs.data:
@@ -205,6 +247,26 @@ class CodeAgentService:
                             if doc_m.get("design_doc") or doc_m.get("design"):
                                 s_name = s_row.get("name", "Previous Spec")
                                 block = f"### Spec: {s_name} (ID: {s_id[:8]})\n"
+
+                                # Load design_json if available for structured context
+                                if doc_m.get("design_json"):
+                                    try:
+                                        upstream_dj = json.loads(doc_m["design_json"])
+                                        if upstream_dj.get("api") and upstream_dj["api"].get("endpoints"):
+                                            eps = []
+                                            for ep in upstream_dj["api"]["endpoints"]:
+                                                eps.append(f"  {ep.get('method','?')} {ep.get('path','?')}")
+                                            block += f"API Endpoints ({len(eps)}):\n" + "\n".join(eps[:20]) + "\n"
+                                            upstream_endpoints.extend(eps)
+                                        if upstream_dj.get("data") and upstream_dj["data"].get("entities"):
+                                            ents = [e.get("id","?") for e in upstream_dj["data"]["entities"]]
+                                            block += f"Entities: {', '.join(ents)}\n"
+                                        if upstream_dj.get("web") and upstream_dj["web"].get("routes"):
+                                            rts = [r.get("path","?") for r in upstream_dj["web"]["routes"]]
+                                            block += f"Web Routes: {', '.join(rts)}\n"
+                                    except Exception:
+                                        pass
+
                                 if "requirements" in doc_m:
                                     block += f"Requirements:\n{doc_m['requirements'][:1000]}\n"
                                 if "design_doc" in doc_m:
@@ -230,25 +292,31 @@ class CodeAgentService:
             )
 
             # ═══════════════════════════════════════════════════════
-            # FASE 0: SCAFFOLDING (runs first, blocks until complete)
+            # FASE 0: SCAFFOLDING (solo primera spec — incremental respeta lo existente)
             # ═══════════════════════════════════════════════════════
-            yield self._sse("log", "--- SCAFFOLDING FRONTEND ---")
-            await asyncio.sleep(0.1)
+            if is_first_spec:
+                yield self._sse("log", "--- SCAFFOLDING FRONTEND (first spec) ---")
+                await asyncio.sleep(0.1)
 
-            sandbox.run_command(
-                "npm create vite@5 . -- --template react-ts", cwd="/app/frontend", timeout=600
-            )
-            sandbox.run_command("npm install", cwd="/app/frontend", timeout=300)
-            sandbox.run_command(
-                "npm install -D tailwindcss@3 postcss autoprefixer && npm install lucide-react react-router-dom@6",
-                cwd="/app/frontend",
-                timeout=300,
-            )
+                sandbox.run_command(
+                    "npm create vite@5 . -- --template react-ts", cwd="/app/frontend", timeout=600
+                )
+                sandbox.run_command("npm install", cwd="/app/frontend", timeout=300)
+                sandbox.run_command(
+                    "npm install -D tailwindcss@3 postcss autoprefixer && npm install lucide-react react-router-dom@6",
+                    cwd="/app/frontend",
+                    timeout=300,
+                )
+                sandbox.write_file("/app/frontend/src/index.css", INDEX_CSS_TEMPLATE)
+                sandbox.write_file("/app/frontend/tailwind.config.js", TAILWIND_CONFIG_TEMPLATE)
+                sandbox.write_file("/app/frontend/postcss.config.js", POSTCSS_CONFIG_TEMPLATE)
+            else:
+                yield self._sse("log", "--- SKIPPING SCAFFOLDING (incremental: existing frontend preserved) ---")
+                await asyncio.sleep(0.1)
+
+            # Always update vite proxy (port may change between specs)
             vite_config = VITE_CONFIG_TEMPLATE.replace("http://127.0.0.1:8000", proxy_target)
             sandbox.write_file("/app/frontend/vite.config.ts", vite_config)
-            sandbox.write_file("/app/frontend/src/index.css", INDEX_CSS_TEMPLATE)
-            sandbox.write_file("/app/frontend/tailwind.config.js", TAILWIND_CONFIG_TEMPLATE)
-            sandbox.write_file("/app/frontend/postcss.config.js", POSTCSS_CONFIG_TEMPLATE)
             index_html = sandbox.read_file("/app/frontend/index.html") or ""
             index_html = re.sub(
                 r"<title>.*?</title>", f"<title>{app_title}</title>", index_html, flags=re.DOTALL
@@ -272,12 +340,24 @@ class CodeAgentService:
                 f"{database_template(db_name)}\n\n"
                 f"=== PREVIOUS SPECS CONTEXT IN PROJECT ===\n"
                 f"{upstream_docs or 'Initial spec in project.'}\n\n"
-                f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
-                f"=== FULL-STACK DESIGN (API endpoints, data model, components) ===\n"
-                f"Implement the API endpoints EXACTLY as specified in this design document.\n"
-                f"Use the EXACT paths, methods, request schemas, and response types from the API table.\n"
-                f"Do NOT invent different endpoints — implement what the design specifies.\n\n"
-                f"{design_doc}\n\n"
+                + (
+                    "=== INCREMENTAL MODE (previous specs exist — EXTEND, don't overwrite) ===\n"
+                    "1. READ /app/backend/main.py FIRST. You will see existing routers and include_router calls.\n"
+                    "2. ADD your router to main.py using edit_file:\n"
+                    "   - Insert: from {spec_folder}.routes import router as {spec_folder}_router\n"
+                    "   - Insert: app.include_router({spec_folder}_router, prefix='/api/{spec_folder}')\n"
+                    "   Do NOT remove existing routers or change the app setup.\n"
+                    "3. For {spec_folder}/models.py, schemas.py, routes.py: write_file as normal (new folder).\n"
+                    "4. Do NOT modify database.py (it is shared across all specs).\n"
+                    "5. STOP after editing main.py.\n\n"
+                    if not is_first_spec and upstream_docs else ""
+                )
+                + f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
+                f"=== DESIGN: API ENDPOINTS AND CONTRACTS ===\n"
+                f"Implement the API endpoints EXACTLY as specified here.\n"
+                f"Use the EXACT paths, methods, request schemas, and response types.\n"
+                f"Do NOT invent different endpoints.\n\n"
+                f"{design_api_md or design_doc}\n\n"
                 f"=== UML DOMAIN MODEL ===\n{design}\n\n"
                 f"main.py MUST include: from {spec_folder}.routes import router\n"
                 f"main.py MUST register: app.include_router(router, prefix='/api/{spec_folder}')\n"
@@ -319,166 +399,282 @@ class CodeAgentService:
                     yield self._sse("error", f"Backend import failed:\n{(r.stderr or '')[:300]}")
                     break
 
-            # Extract backend handoff for frontend agent (FULL endpoint info)
-            routes_content = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
-            schemas_content = sandbox.read_file(f"/app/backend/{spec_folder}/schemas.py") or ""
+            # ═══════════════════════════════════════════════════════
+            # HANDOFF: Build API contract from design documents (SSoT), fallback to regex
+            # ═══════════════════════════════════════════════════════
 
-            routes_lines = routes_content.split("\n")
-            endpoints = []
-            for i, line in enumerate(routes_lines):
-                m = re.match(r"@router\.(get|post|put|delete)\s*\(\s*['\"]([^'\"]+)", line.strip())
-                if not m:
-                    continue
-                method = m.group(1).upper()
-                raw_path = m.group(2)
+            if design_json and isinstance(design_json.get("api"), dict) and design_json["api"].get("endpoints"):
+                # PATH 1: design_json populated (from derive agent)
+                yield self._sse("log", "Building handoff from design_json (structured contracts)...")
+                await asyncio.sleep(0.1)
 
-                # Path params: {param_name} inside the path
-                path_params = re.findall(r"\{(\w+)\}", raw_path)
+            elif design_api_md:
+                # PATH 2: design_api markdown — parse endpoint table
+                yield self._sse("log", "Building handoff from design_api markdown...")
+                await asyncio.sleep(0.1)
 
-                # Response type: response_model=List[Xxx] or response_model=Xxx
-                response_type = "unknown"
-                rm = re.search(r"response_model\s*=\s*List\s*\[\s*(\w+)\s*\]", line)
-                if rm:
-                    response_type = f"{rm.group(1)}[]"
-                else:
-                    rm = re.search(r"response_model\s*=\s*(\w+)", line)
-                    if rm:
-                        response_type = rm.group(1)
+                endpoints = []
+                for ep in design_json["api"]["endpoints"]:
+                    path = ep.get("path", "")
+                    endpoints.append({
+                        "id": ep.get("id", ""),
+                        "method": ep.get("method", "GET").upper(),
+                        "path": path,
+                        "path_params": re.findall(r"\{(\w+)\}", path),
+                        "query_params": [],
+                        "body_schema": ep.get("request", {}).get("name") if ep.get("request") else None,
+                        "response_type": ep.get("response", {}).get("name") if ep.get("response") else "unknown",
+                        "authorization": ep.get("authorization", ""),
+                        "errors": ep.get("errors", []),
+                    })
 
-                # Query params + body schema: scan function signature (next 20 lines)
-                query_params = []
-                body_schema = None
-                for j in range(i + 1, min(i + 20, len(routes_lines))):
-                    sig_line = routes_lines[j]
-                    # Query param: name: Optional[type] = Query(
-                    qm = re.match(
-                        r"\s+(\w+):\s*(?:Optional\[(?:str|int|float|bool)\])\s*=\s*Query\(",
-                        sig_line,
-                    )
-                    if qm and qm.group(1) != "limit":
-                        query_params.append(qm.group(1))
-                    # Body schema: param: SchemaName,
-                    bm = re.match(r"\s+\w+:\s*(\w+(?:Create|Update))\s*,?\s*$", sig_line)
-                    if bm:
-                        body_schema = bm.group(1)
-                    # Stop scanning function when we hit db param or end of signature
-                    if "AsyncSession" in sig_line or re.match(r"\s*\)\s*:\s*$", sig_line):
-                        break
+                # Build schemas_detail from endpoint request/response schemas
+                entity_types = []
+                schemas_detail = {}
+                for ep in design_json["api"].get("endpoints", []):
+                    for key in ("request", "response"):
+                        schema = ep.get(key)
+                        if schema and isinstance(schema, dict) and schema.get("name"):
+                            name = schema["name"]
+                            if name not in schemas_detail:
+                                schemas_detail[name] = []
+                            for field in schema.get("fields", []):
+                                if isinstance(field, dict) and field.get("name"):
+                                    fn = field["name"]
+                                    if fn not in ["id", "created_at", "updated_at"] and fn not in schemas_detail[name]:
+                                        schemas_detail[name].append(fn)
+                            if "Response" in name and name not in entity_types:
+                                entity_types.append(name)
 
-                endpoints.append(
-                    {
-                        "method": method,
-                        "path": raw_path,
-                        "full_url": f"/api{raw_path}",
-                        "path_params": path_params,
-                        "query_params": query_params,
-                        "body_schema": body_schema,
-                        "response_type": response_type,
-                    }
-                )
-
-            entity_types = []
-            schemas_detail = {}
-            current_cls = None
-            for line in schemas_content.split("\n"):
-                m_cls = re.match(r"class (\w+)\s*\(", line.strip())
-                if m_cls:
-                    current_cls = m_cls.group(1)
-                    schemas_detail[current_cls] = []
-                    if "Response" in current_cls:
-                        entity_types.append(current_cls)
-                elif current_cls:
-                    m_fld = re.match(r"\s+(\w+)\s*:\s*", line)
-                    if m_fld:
-                        fld_name = m_fld.group(1)
-                        if fld_name not in ["model_config", "id", "created_at", "updated_at"]:
-                            schemas_detail[current_cls].append(fld_name)
-
-            # Derive suggested pages from endpoints (guarantees ALL views get created)
-            entities = {}
-            for ep in endpoints:
-                entity = ep["path"].strip("/").split("/")[0]
-                if entity not in entities:
-                    entities[entity] = {"list": None, "create": None, "edit": None, "detail": None}
-                method = ep["method"]
-                has_params = len(ep["path_params"]) > 0
-                has_body = ep["body_schema"] is not None
-                if method == "GET" and not has_params:
-                    entities[entity]["list"] = ep
-                if method == "POST" and has_body:
-                    entities[entity]["create"] = ep
-                if method == "PUT" and has_params and has_body:
-                    entities[entity]["edit"] = ep
-                if method == "GET" and has_params:
-                    entities[entity]["detail"] = ep
-
-            suggested_pages = [
-                {
+                # Derive suggested pages from design_json.web.routes[] or from endpoints
+                suggested_pages = [{
                     "route": "/",
                     "title": "Dashboard",
                     "type": "dashboard",
                     "description": "Overview with stats cards, recent items, and alerts",
-                }
-            ]
-            for entity, ops in sorted(entities.items()):
-                title = entity.replace("-", " ").replace("_", " ").title()
-                if ops["list"]:
-                    suggested_pages.append(
-                        {
+                }]
+
+                if design_json.get("web") and design_json["web"].get("routes"):
+                    for route in design_json["web"]["routes"]:
+                        if route.get("path") == "/":
+                            continue  # dashboard already added
+                        suggested_pages.append({
+                            "route": route.get("path", ""),
+                            "title": route.get("purpose", ""),
+                            "type": "list" if "/:" not in route.get("path", "") else "detail",
+                            "states": route.get("states", []),
+                        })
+                else:
+                    # Fallback: derive from endpoints
+                    entities_map = {}
+                    for ep in endpoints:
+                        entity = ep["path"].strip("/").split("/")[0]
+                        if entity not in entities_map:
+                            entities_map[entity] = {"list": None, "create": None, "edit": None, "detail": None}
+                        m = ep["method"]
+                        has_params = len(ep["path_params"]) > 0
+                        has_body = ep["body_schema"] is not None
+                        if m == "GET" and not has_params:
+                            entities_map[entity]["list"] = ep
+                        if m == "POST" and has_body:
+                            entities_map[entity]["create"] = ep
+                        if m in ("PUT", "PATCH") and has_params and has_body:
+                            entities_map[entity]["edit"] = ep
+                        if m == "GET" and has_params:
+                            entities_map[entity]["detail"] = ep
+
+                    for entity, ops in sorted(entities_map.items()):
+                        title = entity.replace("-", " ").replace("_", " ").title()
+                        if ops["list"]:
+                            suggested_pages.append({
+                                "route": f"/{entity}",
+                                "title": title,
+                                "type": "list",
+                                "uses_endpoint": ops["list"]["path"],
+                            })
+                        if ops["create"]:
+                            suggested_pages.append({
+                                "route": f"/{entity}/new",
+                                "title": f"New {title.rstrip('s')}",
+                                "type": "form-create",
+                                "uses_endpoint": ops["create"]["path"],
+                                "body_schema": ops["create"]["body_schema"],
+                                "fields": schemas_detail.get(ops["create"]["body_schema"], []),
+                            })
+                        if ops["edit"]:
+                            suggested_pages.append({
+                                "route": f"/{entity}/:id/edit",
+                                "title": f"Edit {title.rstrip('s')}",
+                                "type": "form-edit",
+                                "uses_endpoint": ops["edit"]["path"],
+                                "body_schema": ops["edit"]["body_schema"],
+                                "fields": schemas_detail.get(ops["edit"]["body_schema"], []),
+                            })
+                        if ops["detail"]:
+                            suggested_pages.append({
+                                "route": f"/{entity}/:id",
+                                "title": f"{title.rstrip('s')} Detail",
+                                "type": "detail",
+                                "uses_endpoint": ops["detail"]["path"],
+                            })
+
+                handoff_json = json.dumps(
+                    {
+                        "base_url": "/api",
+                        "prefix": f"/{spec_folder}",
+                        "spec_folder": spec_folder,
+                        "endpoints": endpoints,
+                        "entity_types": entity_types,
+                        "schemas_detail": schemas_detail,
+                        "total_endpoints": len(endpoints),
+                        "suggested_pages": suggested_pages,
+                    },
+                    indent=2,
+                )
+                yield self._sse("log", f"Handoff built from design_json: {len(endpoints)} endpoints, {len(suggested_pages)} pages.")
+
+            else:
+                # ⚠️ FALLBACK: regex extraction from routes.py (design_json not available)
+                yield self._sse("log", "FALLBACK: Extracting endpoints from routes.py (no design_json available)...")
+                await asyncio.sleep(0.1)
+
+                routes_content = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
+                schemas_content = sandbox.read_file(f"/app/backend/{spec_folder}/schemas.py") or ""
+
+                routes_lines = routes_content.split("\n")
+                endpoints = []
+                for i, line in enumerate(routes_lines):
+                    m = re.match(r"@router\.(get|post|put|delete|patch)\s*\(\s*['\"]([^'\"]+)", line.strip())
+                    if not m:
+                        continue
+                    method = m.group(1).upper()
+                    raw_path = m.group(2)
+                    path_params = re.findall(r"\{(\w+)\}", raw_path)
+                    response_type = "unknown"
+                    rm = re.search(r"response_model\s*=\s*List\s*\[\s*(\w+)\s*\]", line)
+                    if rm:
+                        response_type = f"{rm.group(1)}[]"
+                    else:
+                        rm = re.search(r"response_model\s*=\s*(\w+)", line)
+                        if rm:
+                            response_type = rm.group(1)
+                    query_params = []
+                    body_schema = None
+                    for j in range(i + 1, min(i + 20, len(routes_lines))):
+                        sig_line = routes_lines[j]
+                        qm = re.match(
+                            r"\s+(\w+):\s*(?:Optional\[(?:str|int|float|bool)\])\s*=\s*Query\(",
+                            sig_line,
+                        )
+                        if qm and qm.group(1) != "limit":
+                            query_params.append(qm.group(1))
+                        bm = re.match(r"\s+\w+:\s*(\w+(?:Create|Update))\s*,?\s*$", sig_line)
+                        if bm:
+                            body_schema = bm.group(1)
+                        if "AsyncSession" in sig_line or re.match(r"\s*\)\s*:\s*$", sig_line):
+                            break
+                    endpoints.append({
+                        "method": method,
+                        "path": raw_path,
+                        "full_url": f"/api/{spec_folder}{raw_path}",
+                        "path_params": path_params,
+                        "query_params": query_params,
+                        "body_schema": body_schema,
+                        "response_type": response_type,
+                    })
+
+                entity_types = []
+                schemas_detail = {}
+                current_cls = None
+                for line in schemas_content.split("\n"):
+                    m_cls = re.match(r"class (\w+)\s*\(", line.strip())
+                    if m_cls:
+                        current_cls = m_cls.group(1)
+                        schemas_detail[current_cls] = []
+                        if "Response" in current_cls:
+                            entity_types.append(current_cls)
+                    elif current_cls:
+                        m_fld = re.match(r"\s+(\w+)\s*:\s*", line)
+                        if m_fld:
+                            fld_name = m_fld.group(1)
+                            if fld_name not in ["model_config", "id", "created_at", "updated_at"]:
+                                schemas_detail[current_cls].append(fld_name)
+
+                entities_map = {}
+                for ep in endpoints:
+                    entity = ep["path"].strip("/").split("/")[0]
+                    if entity not in entities_map:
+                        entities_map[entity] = {"list": None, "create": None, "edit": None, "detail": None}
+                    m = ep["method"]
+                    has_params = len(ep["path_params"]) > 0
+                    has_body = ep["body_schema"] is not None
+                    if m == "GET" and not has_params:
+                        entities_map[entity]["list"] = ep
+                    if m == "POST" and has_body:
+                        entities_map[entity]["create"] = ep
+                    if m in ("PUT", "PATCH") and has_params and has_body:
+                        entities_map[entity]["edit"] = ep
+                    if m == "GET" and has_params:
+                        entities_map[entity]["detail"] = ep
+
+                suggested_pages = [{
+                    "route": "/",
+                    "title": "Dashboard",
+                    "type": "dashboard",
+                    "description": "Overview with stats cards, recent items, and alerts",
+                }]
+                for entity, ops in sorted(entities_map.items()):
+                    title = entity.replace("-", " ").replace("_", " ").title()
+                    if ops["list"]:
+                        suggested_pages.append({
                             "route": f"/{entity}",
                             "title": title,
                             "type": "list",
                             "uses_endpoint": ops["list"]["path"],
-                        }
-                    )
-                if ops["create"]:
-                    suggested_pages.append(
-                        {
+                        })
+                    if ops["create"]:
+                        suggested_pages.append({
                             "route": f"/{entity}/new",
                             "title": f"New {title.rstrip('s')}",
                             "type": "form-create",
                             "uses_endpoint": ops["create"]["path"],
                             "body_schema": ops["create"]["body_schema"],
                             "fields": schemas_detail.get(ops["create"]["body_schema"], []),
-                        }
-                    )
-                if ops["edit"]:
-                    suggested_pages.append(
-                        {
+                        })
+                    if ops["edit"]:
+                        suggested_pages.append({
                             "route": f"/{entity}/:id/edit",
                             "title": f"Edit {title.rstrip('s')}",
                             "type": "form-edit",
                             "uses_endpoint": ops["edit"]["path"],
                             "body_schema": ops["edit"]["body_schema"],
                             "fields": schemas_detail.get(ops["edit"]["body_schema"], []),
-                        }
-                    )
-                if ops["detail"]:
-                    suggested_pages.append(
-                        {
+                        })
+                    if ops["detail"]:
+                        suggested_pages.append({
                             "route": f"/{entity}/:id",
                             "title": f"{title.rstrip('s')} Detail",
                             "type": "detail",
                             "uses_endpoint": ops["detail"]["path"],
-                        }
-                    )
+                        })
 
-            handoff_json = json.dumps(
-                {
-                    "base_url": "/api",
-                    "prefix": "/api",
-                    "spec_folder": spec_folder,
-                    "endpoints": endpoints,
-                    "entity_types": entity_types,
-                    "schemas_detail": schemas_detail,
-                    "total_endpoints": len(endpoints),
-                    "suggested_pages": suggested_pages,
-                },
-                indent=2,
-            )
+                handoff_json = json.dumps(
+                    {
+                        "base_url": "/api",
+                        "prefix": f"/{spec_folder}",
+                        "spec_folder": spec_folder,
+                        "endpoints": endpoints,
+                        "entity_types": entity_types,
+                        "schemas_detail": schemas_detail,
+                        "total_endpoints": len(endpoints),
+                        "suggested_pages": suggested_pages,
+                    },
+                    indent=2,
+                )
+                yield self._sse("log", f"Handoff built from routes.py (fallback): {len(endpoints)} endpoints.")
 
             # ═══════════════════════════════════════════════════════
-            # FASE 2: FRONTEND AGENT (clean context, receives JSON handoff)
+            # FASE 2: FRONTEND AGENT (clean context, receives design_json + handoff)
             # ═══════════════════════════════════════════════════════
             yield self._sse("log", "--- PHASE 2: FRONTEND AGENT ---")
             await asyncio.sleep(0.1)
@@ -487,28 +683,48 @@ class CodeAgentService:
                 f"=== TECH STACK AND STYLING (follow this exactly) ===\n{DEFAULT_STEERING}\n\n"
                 f"Build the COMPLETE React frontend for: {app_title}\n"
                 f"Project title for navbar and browser tab: {app_title}\n\n"
-                f"=== FULL-STACK DESIGN (web routes, components, API contracts) ===\n"
-                f"Use the web routes and component specs from this design document.\n"
-                f"Each web route specifies its path, components, and required states.\n\n"
-                f"{design_doc}\n\n"
+                + (
+                    "=== INCREMENTAL MODE (previous specs exist — EXTEND, don't overwrite) ===\n"
+                    "1. READ /app/frontend/src/App.tsx FIRST. You will see existing routes and imports.\n"
+                    "2. ADD new page imports at the top using edit_file.\n"
+                    "3. ADD new <Route> elements inside the existing <Routes> block using edit_file.\n"
+                    "4. ADD new navigation links to the existing navbar using edit_file.\n"
+                    "   Do NOT remove existing routes, imports, or navigation links.\n"
+                    "5. If /app/frontend/src/services/api.ts or /app/frontend/src/api/client.ts exists:\n"
+                    "   APPEND your endpoint functions using append_file. Do NOT overwrite existing ones.\n"
+                    "6. For new page components: write_file as normal (new files).\n\n"
+                    if not is_first_spec and upstream_docs else ""
+                )
+                + f"=== DESIGN: WEB ROUTES AND COMPONENTS ===\n"
+                f"Use the web routes table to determine what pages to create,\n"
+                f"their paths, components, data actions, and required states.\n\n"
+                f"{design_routes or design_doc}\n\n"
+                f"=== DESIGN: API ENDPOINT CONTRACTS ===\n"
+                f"Every endpoint must be implemented as an API function.\n"
+                f"Use the exact paths, method, request/response schemas from this table.\n\n"
+                f"{design_api_md or ''}\n\n"
+                f"=== DESIGN: PROJECT STRUCTURE ===\n"
+                f"Use this file plan and directory tree to determine where to create files.\n\n"
+                f"{design_files or ''}\n\n"
                 f"=== BACKEND API CONTRACT (YOUR SOURCE OF TRUTH) ===\n"
-                f"This JSON contains EVERY backend endpoint with its EXACT path, query params,\n"
-                f"path params, body schema name, and response type. Use it EXACTLY.\n"
-                f"DO NOT invent paths, params, or types not listed here.\n\n"
+                f"This JSON is built from the structured design document. It contains EVERY\n"
+                f"backend endpoint with its EXACT method, path, request/response schemas,\n"
+                f"and error contracts. Use it EXACTLY. DO NOT invent anything not listed here.\n\n"
                 f"{handoff_json}\n\n"
                 f"=== CRITICAL RULES FOR api.ts ===\n"
                 f"1. For each endpoint in the JSON above, create ONE fetch function.\n"
+                f"   Function name: derive from endpoint 'id' (op_login → login()).\n"
                 f"2. PATH: combine the 'prefix' from JSON with the endpoint's 'path'.\n"
-                f"   For every endpoint in the JSON, use: request(prefix + path)\n"
+                f"   For every endpoint, use: request(prefix + path)\n"
                 f"   The request() helper prepends API_URL='/api' → full URL built correctly.\n"
-                f"3. QUERY PARAMS: ONLY use params from the 'query_params' array in the JSON.\n"
-                f'   If query_params is ["status"], send ONLY status.\n'
-                f"   Do NOT invent Spanish params (leida, tamano_pagina, dias_maximo, etc.).\n"
-                f"4. PATH PARAMS: if 'path_params' has [\"product_id\"], pass it as a function arg.\n"
-                f"5. BODY: if 'body_schema' is \"ProductCreate\", use JSON.stringify(data).\n"
-                f"6. RESPONSE: if 'response_type' is \"ProductResponse[]\", use ProductResponse[].\n"
+                f"3. REQUEST BODY: use the 'request.name' field as the TypeScript type.\n"
+                f"   If the endpoint has 'request': {{ 'name': 'UserCreate' }}, import UserCreate.\n"
+                f"4. RESPONSE TYPE: use the 'response.name' field. Import all *_out/Response types.\n"
                 f"   List endpoints return RAW ARRAYS. NOT wrapped in {{ items: [] }}.\n"
-                f"7. NEVER use localhost:8000. NEVER import from './'.\n\n"
+                f"5. PATH PARAMS: extract from the 'path' field (e.g., /usuarios/{{id}} → userId arg).\n"
+                f"6. ERROR HANDLING: the 'errors' array describes possible error responses.\n"
+                f"7. NEVER use localhost:8000. NEVER import from './'.\n"
+                f"8. Do NOT invent Spanish query params (leida, tamano_pagina, etc.).\n\n"
                 f"=== PAGES TO CREATE (strict order) ===\n"
                 f"STEP 1 (REQUIRED): Create ALL 'form-create' and 'form-edit' pages FIRST.\n"
                 f"  Use the 'body_schema' fields from the JSON as form inputs.\n"
@@ -730,6 +946,40 @@ class CodeAgentService:
                 yield self._sse(
                     "log", "GitHub repo not specified or GitHub not connected. Code mapped locally."
                 )
+
+            # Save .kosmo_manifest.json for incremental tracking
+            try:
+                import datetime
+                manifest_path = "/app/.kosmo_manifest.json"
+                existing_manifest = {}
+                existing_raw = sandbox.read_file(manifest_path)
+                if existing_raw:
+                    try:
+                        existing_manifest = json.loads(existing_raw)
+                    except Exception:
+                        pass
+                if not existing_manifest.get("project"):
+                    existing_manifest = {"project": project.name, "generated_at": "", "specs": []}
+                existing_manifest["generated_at"] = datetime.datetime.now().isoformat()
+                ep_paths = [f"{ep.get('method','?')} {ep.get('path','?')}" for ep in endpoints]
+                new_spec = {
+                    "spec_id": request.spec_id,
+                    "spec_folder": spec_folder,
+                    "prefix": f"/api/{spec_folder}",
+                    "endpoints": ep_paths,
+                    "entities": entity_types,
+                    "pages": [p.get("route", "") for p in suggested_pages],
+                    "generated_at": datetime.datetime.now().isoformat(),
+                }
+                existing_manifest["specs"] = [
+                    s for s in existing_manifest.get("specs", [])
+                    if s.get("spec_id") != request.spec_id
+                ]
+                existing_manifest["specs"].append(new_spec)
+                sandbox.write_file(manifest_path, json.dumps(existing_manifest, indent=2, ensure_ascii=False))
+                yield self._sse("log", f"Manifest updated: {len(existing_manifest['specs'])} specs tracked.")
+            except Exception as me:
+                yield self._sse("log", f"Warning: Could not save manifest: {me}")
 
             generation_success = True
 

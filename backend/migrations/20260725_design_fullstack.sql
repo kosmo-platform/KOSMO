@@ -6,12 +6,15 @@ ALTER TABLE public.documents
 ADD CONSTRAINT documents_doc_key_check
 CHECK (doc_key IN (
   'brief', 'roadmap', 'overview', 'requirements',
-  'design',           -- clase UML existente (se mantiene)
-  'design_doc',       -- NUEVO: Markdown full-stack
-  'design_json',      -- NUEVO: JSON semántico validado
-  'design_research',  -- NUEVO: investigación y ADRs
-  'design_review',    -- NUEVO: resultado de rúbrica
-  'steering',         -- NUEVO: convenciones tecnológicas
+  'design',           -- UML domain model (Apollon)
+  'design_routes',    -- Web routes & UI components
+  'design_api',       -- API endpoints & contracts
+  'design_files',     -- File plan & directory structure
+  'design_doc',       -- (legacy) Markdown full-stack
+  'design_json',      -- (legacy) JSON semantico
+  'design_research',  -- (legacy) ADRs
+  'design_review',    -- Rubric evaluation
+  'steering',         -- Technology conventions
   'tasks', 'code'
 ));
 

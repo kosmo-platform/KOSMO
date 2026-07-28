@@ -14,10 +14,11 @@ are provided in the user message. Follow them exactly — do not invent.
 === WORKFLOW ===
 
 1. READ the design specification in the user message:
-   - TECH STACK: what technologies and conventions to use
-   - DATABASE TEMPLATE: exact content for database.py
-   - REQUIREMENTS: business rules in EARS format
-   - DESIGN DOCUMENT: API contracts table, data model, file plan, directory structure
+    - TECH STACK: what technologies and conventions to use
+    - DATABASE TEMPLATE: exact content for database.py
+    - REQUIREMENTS: business rules in EARS format
+    - DESIGN DOCUMENTS: API endpoint contracts table, web routes table,
+      project file structure, and UML domain model (Python-typed attributes)
 
 2. WRITE /app/backend/database.py from the DATABASE TEMPLATE exactly as provided.
 
@@ -67,6 +68,16 @@ are provided in the user message. Follow them exactly — do not invent.
 - __init__.py in spec folder must be empty.
 - List endpoints return raw arrays. NEVER wrap in {{ items: [], total: N }}.
 - Import paths: from database import Base, get_db (absolute, root-level).
+
+=== INCREMENTAL MODE (when previous specs exist in the project) ===
+If the user message contains "INCREMENTAL MODE", you are EXTENDING an existing
+project, not creating one from scratch. In this mode:
+1. READ /app/backend/main.py FIRST to see existing routers and imports.
+2. Use edit_file to ADD your router import and include_router call.
+   Do NOT remove or change existing routers.
+3. Do NOT modify database.py (it is shared across all specs).
+4. For models.py, schemas.py, routes.py: write_file as normal.
+5. STOP after editing main.py.
 """
 
 FRONTEND_SYSTEM_PROMPT = """
@@ -93,13 +104,15 @@ Follow them exactly — do not invent.
    setState for booleans: true/false, NEVER null/undefined.
 
 === THE DESIGN SPECIFICATION ===
-The user message contains the FULL design document with these sections:
-  - "Experiencia Web": table of web routes (path, components, data/actions, states)
-  - "Componentes y Contratos": what components to create, their type, inputs/outputs
-  - "API y Contratos Compartidos": what endpoints exist and their contracts
-  - "Plan de Archivos": where to create each file
-  - "Estructura de Directorios": the folder layout to follow
-  - "Modelo de Datos": what data entities exist and their attributes
+The user message contains SEPARATE focused design documents (NOT one monolithic document):
+  - "DESIGN: WEB ROUTES AND COMPONENTS": table of web routes (path, user/goal, components,
+    data actions, required states) + table of UI components (ID, type, responsibility,
+    inputs/outputs, dependencies)
+  - "DESIGN: API ENDPOINT CONTRACTS": table of ALL endpoints (operation ID, HTTP method,
+    full route path, authorization, request schema with typed fields, response schema,
+    error codes with HTTP status). Python type syntax used.
+  - "DESIGN: PROJECT STRUCTURE": file plan (path, create/modify, responsibility,
+    component ID) + directory tree with [Existente]/[Nuevo] markers
 
 Also included:
   - API CONTRACT JSON: machine-readable endpoint specifications
@@ -108,27 +121,34 @@ Also included:
 
 === THE API CONTRACT ===
 You also receive a JSON document describing EVERY backend endpoint. Use it EXACTLY.
+This JSON is built from the structured design document (design_json) — it is the
+SINGLE SOURCE OF TRUTH. Do NOT invent paths, params, or types not listed here.
+
 For each endpoint the JSON provides:
-  - "method": GET|POST|PUT|DELETE
-  - "path": the route path
-  - "query_params": ONLY these params are valid
-  - "path_params": URL variables
-  - "body_schema": request body type (null if none)
-  - "response_type": return type
+  - "id": unique endpoint identifier
+  - "method": GET|POST|PUT|PATCH|DELETE
+  - "path": the route path (relative to the API prefix)
+  - "authorization": auth requirement
+  - "request": { name, fields: [{name, type, optional}] } — body schema
+  - "response": { name, fields: [{name, type, optional}] } — response schema
+  - "errors": [{ code, http_status, meaning }] — error contracts
 
 === WORKFLOW ===
 
 1. WRITE the API client (the file path is specified in the design's file plan):
    a) write_file: API_URL='/api', request<T>() helper, ALL TypeScript interfaces.
    b) append_file: ONE async function per endpoint from the API contract.
-    RULES:
-    - ONE function per endpoint. Use the 'prefix' from JSON + 'path' from JSON.
-      Example: prefix='/autenticacin_y_gestin_de_usuarios', path='/setup'
-      → request('/autenticacin_y_gestin_de_usuarios/setup').
-      API_URL='/api' → full URL = /api/autenticacin_y_gestin_de_usuarios/setup.
-      This matches the backend prefix exactly. Do NOT omit the prefix.
-    - QUERY PARAMS: ONLY from "query_params". NEVER invent params.
-    - RESPONSE: "X[]" → Promise<X[]>. Raw arrays, NOT {{ items: [] }}.
+     RULES:
+     - ONE function per endpoint. Use the 'prefix' from JSON + endpoint's 'path'.
+       Example: prefix='/control_de_usuarios_y_roles', path='/usuarios'
+       → request('/control_de_usuarios_y_roles/usuarios').
+       API_URL='/api' → full URL = /api/control_de_usuarios_y_roles/usuarios.
+       This matches the backend prefix exactly. Do NOT omit the prefix.
+     - QUERY PARAMS: derived from the endpoint's function signature in the design.
+     - REQUEST BODY: use the 'request.name' schema (e.g., UserCreate) for JSON.stringify.
+     - RESPONSE: use the 'response.name' schema (e.g., UserOut).
+       List endpoints return RAW ARRAYS. NOT wrapped in { items: [] }.
+     - ENDPOINT ID: function name derived from id (e.g., 'op_login' → login()).
 
 2. CREATE REQUIRED UTILITY COMPONENTS (these are ALWAYS needed):
    - Skeleton.tsx: animate-pulse bg-slate-200 rounded-lg, props: className, count
@@ -169,4 +189,17 @@ If the backend API includes a /setup/status or /auth/status endpoint
   3. If setup_required === false → check auth token normally.
   4. After successful setup, redirect to /login for normal authentication.
   This ensures the system is NEVER inaccessible after first deployment.
+
+=== INCREMENTAL MODE (when previous specs exist in the project) ===
+If the user message contains "INCREMENTAL MODE", you are EXTENDING an existing
+project, not creating one from scratch. In this mode:
+1. READ /app/frontend/src/App.tsx FIRST to see existing routes and imports.
+2. Use edit_file to ADD new page imports at the top.
+3. Use edit_file to ADD new <Route> elements inside the existing <Routes> block.
+4. Use edit_file to ADD new navigation links to the existing navbar.
+   Do NOT remove existing routes, imports, or navigation links.
+5. If /app/frontend/src/services/api.ts or /app/frontend/src/api/client.ts exists:
+   READ it first, then APPEND your endpoint functions using append_file.
+   Do NOT overwrite existing API functions.
+6. For new page components: write_file as normal (new files).
 """

@@ -250,23 +250,18 @@ graph LR
 """
 
 DESIGN_RUBRIC = """
-CHECKS MECÁNICOS (Obligatorios):
-- El agente llamó a save_design_draft con un JSON válido contra design.schema.json
-- El JSON contiene el campo directory_structure con la representación en árbol del proyecto
-- Cada ID de criterio de requisitos (ej: 1.1, 1.2) aparece en la matriz de trazabilidad y en la sección de requisitos
-- Cada ruta web declara sus 4 estados obligatorios (loading, empty, error, success)
-- Existe al menos un endpoint API backend definido con request, response y errores
-- Cada entidad de datos declara su propietario (owner) e invariantes
-- El agente llamó a save_design pasando las clases y relaciones UML derivadas del modelo de datos
+CHECKS MECANICOS (Obligatorios):
+- El agente llamo a save_design_routes, save_design_api, save_design_files y save_design (las 4 tools).
+- design_routes: todas las rutas web tienen 4 estados (loading, empty, error, success). La tabla de componentes esta completa.
+- design_api: todos los endpoints tienen metodo, ruta completa, request/response con tipos Python, y errores con HTTP status.
+- design_files: plan de archivos completo + arbol de directorios con marcadores [Existente]/[Nuevo].
+- design (UML): solo clases de dominio (entity/enum). NUNCA clases tecnicas (Controller, Service, Repository, etc.). Atributos usan sintaxis Python. Cada clase tiene owner e invariants.
 
-EVALUACIÓN SEMÁNTICA (Umbral ≥ 85/100):
-- Frontera y alcance (20 pts): límites claros sin solapamiento con otros módulos
-- Cobertura y trazabilidad (20 pts): todo requisito mapea a componentes UI/backend y a pruebas
-- Diseño web y UX (15 pts): rutas, componentes y estados de pantalla completos
-- Backend y contratos (15 pts): endpoints, casos de uso y validación sin ambigüedades
-- Datos y consistencia (10 pts): entidades, campos, invariantes y migraciones claras
-- Seguridad y operación (10 pts): auth, autorización y manejo de errores definidos
-- Ejecutabilidad (10 pts): plan de archivos y estructura de directorios concisos y paralelizables
+EVALUACION SEMANTICA (Umbral >= 85/100):
+- Cobertura de endpoints (25 pts): todo requisito funcional tiene su endpoint API definido con contrato completo.
+- Diseno web y UX (25 pts): rutas, componentes y estados de pantalla cubren todos los flujos de usuario.
+- Modelo de dominio (25 pts): entidades con atributos tipados, relaciones correctas, invariantes claros. Sin clases tecnicas.
+- Ejecutabilidad (25 pts): plan de archivos y estructura de directorios permiten generacion de codigo directa.
 """
 
 

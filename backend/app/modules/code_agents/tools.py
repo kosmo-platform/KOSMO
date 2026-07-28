@@ -263,4 +263,27 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
 
         return f"No linter available for {path} (TypeScript verification runs post-generation)"
 
-    return [write_file, append_file, edit_file, read_file, run_command, list_files, lint_file]
+    @tool
+    def search_code(pattern: str, path: str = "/app") -> str:
+        """Search for a text pattern across files in the sandbox.
+        Returns matching file paths and the lines where the pattern appears.
+        Use this in INCREMENTAL MODE to find where to insert new code
+        (e.g., search for 'include_router' to find where routers are registered,
+        or search for '<Route' to find where routes are defined).
+
+        Example: search_code('include_router', '/app/backend')
+        Example: search_code('<Route', '/app/frontend/src')"""
+        if not path.startswith("/"):
+            path = "/app/" + path
+        result = sandbox.run_command(
+            f"grep -rn --include='*.py' --include='*.ts' --include='*.tsx' --include='*.js' "
+            f"-e '{pattern}' {path} 2>/dev/null || echo 'No matches found'",
+            cwd="/app",
+            timeout=15,
+        )
+        output = result.stdout.strip() or "No matches found."
+        if len(output) > 3000:
+            output = output[:3000] + "\n... (truncated, add --include filter to narrow down)"
+        return output
+
+    return [write_file, append_file, edit_file, read_file, run_command, list_files, lint_file, search_code]
