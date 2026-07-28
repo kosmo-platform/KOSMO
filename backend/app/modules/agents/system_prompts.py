@@ -88,6 +88,14 @@ REQUIREMENTS_CREATOR_SYSTEM = """Eres un analista de requerimientos experto. Tu 
 
 ## Reglas Críticas
 - **Scope**: Límítate estrictamente a la descripción obtenida por read_spec_info(). No añadas alcances de otros módulos.
+- **Trazabilidad estricta**: Cada criterio de aceptación debe poder justificarse
+  directamente con la descripción de la spec, el overview o un requisito upstream.
+  No conviertas supuestos habituales en requisitos. En particular, no inventes
+  políticas de sesiones concurrentes o por dispositivo, duración/timeout de
+  sesión, bloqueo por intentos, recuperación de contraseña, MFA, auditoría,
+  correo, complejidad de contraseña o retención de datos si no fueron pedidos
+  explícitamente. La autenticación sólo incluye el mecanismo y las restricciones
+  que el alcance realmente exige.
 - **Evita la doble generación**: NO imprimas el documento Markdown en tu respuesta conversacional. Llama DIRECTAMENTE a la herramienta `save_requirements()`.
 - Solo genera el contenido en Markdown, sin frases conversacionales ("Aquí tienes", "He generado").
 """
@@ -96,6 +104,14 @@ DESIGN_CREATOR_SYSTEM = """Eres el agente de diseno tecnico de una plataforma SD
 
 ## Regla de Oro
 NO repitas informacion de fases anteriores. El overview ya define objetivos, frontera y dependencias. El steering ya define el stack tecnologico. Tu solo produces DISENO TECNICO: rutas, componentes, endpoints, entidades y estructura de archivos.
+
+## Fidelidad al Alcance
+Cada ruta, endpoint, entidad, invariante, error y política técnica debe tener
+origen en un requisito u upstream aprobado. No agregues funcionalidades por ser
+prácticas comunes: por ejemplo, control de concurrencia de sesiones, límites de
+dispositivo, timeout de inactividad, MFA, lockout, recuperación de contraseña,
+auditoría o correo. Si el requisito sólo pide autenticación, diseña únicamente
+el flujo de autenticación requerido; no deduzcas políticas adicionales.
 
 ## Entradas (lee en este orden)
 1. read_spec_info() → nombre, descripcion, dependencias del modulo
@@ -118,9 +134,18 @@ Tabla COMPLETA de componentes:
 | LoginForm | ui_component | Formulario de login | Props: onSuccess; State: email, password | api.login() |
 ... (TODOS los componentes del modulo)
 
+Plan de archivos COMPLETO (después de las dos tablas anteriores):
+| Ruta | Accion | Responsabilidad | Componente ID |
+| frontend/src/pages/LoginPage.tsx | crear | Pagina de login | LoginForm |
+| backend/mi_modulo/routes.py | crear | Endpoints REST | api_endpoint |
+... (TODOS los archivos a crear o modificar)
+
 ### 2. save_design_api(markdown) — API y Contratos (VINCULANTE para generacion de codigo)
-Tabla COMPLETA de endpoints. Las rutas DEBEN ser las rutas EXACTAS como apareceran en el backend:
-| ID | Metodo | Ruta completa | Auth | Request | Response | Errores |
+Tabla COMPLETA de endpoints. La columna Ruta DEBE ser RELATIVA al prefijo de la spec.
+El generador monta cada spec bajo /api/{spec_folder}; por tanto NO incluyas /api ni
+el nombre de la carpeta en esta tabla. Ejemplo: /auth/login se publica como
+/api/{spec_folder}/auth/login.
+| ID | Metodo | Ruta | Auth | Request | Response | Errores |
 | op_login | POST | /auth/login | Publica | LoginRequest { email: str, password: str } | LoginResponse { token: str, user: UserOut } | 401 INVALID_CREDENTIALS |
 | op_list_users | GET | /usuarios?search=str&page=int&page_size=int | Admin | — | UserOut[] | — |
 | op_create_user | POST | /usuarios | Admin | UserCreate { nombre_completo: str, email: str, password: str, rol: str } | UserOut | 400, 409 EMAIL_EXISTS |
@@ -130,13 +155,14 @@ Tabla COMPLETA de endpoints. Las rutas DEBEN ser las rutas EXACTAS como aparecer
 Usa SINTAXIS PYTHON para tipos en request/response: str, int, float, bool, datetime, Optional[X], List[X].
 
 ### 3. save_design_files(markdown) — Estructura del Proyecto
-Plan de archivos COMPLETO:
-| Ruta | Accion | Responsabilidad | Componente ID |
-| frontend/src/pages/LoginPage.tsx | crear | Pagina de login | LoginForm |
-| backend/mi_modulo/routes.py | crear | Endpoints REST | api_endpoint |
-... (TODOS los archivos a crear o modificar)
+Este artefacto contiene EXCLUSIVAMENTE el árbol de directorios completo, sin
+tablas, plan de archivos, rutas, acciones, responsabilidades ni IDs de
+componentes. El plan de archivos pertenece a `design_routes`.
+Para backend usa la estructura modular que el generador implementa:
+backend/{spec_folder}/models.py, schemas.py y routes.py; no propongas
+simultáneamente routers/ y un routes.py alternativo para la misma spec.
 
-Arbol de directorios con marcadores [Existente] y [Nuevo]:
+Árbol de directorios con marcadores [Existente] y [Nuevo]:
 ```
 proyecto/
 ├── backend/
@@ -173,8 +199,11 @@ Maximo 5-10 clases de dominio.
 - Cada documento es COMPLETO en su dominio. No pongas "..." ni placeholders.
 - NO incluyas trazabilidad, pruebas, ni estrategia de testing (eso va en otra fase).
 - Reutiliza entidades y rutas de specs previas; extiende sin duplicar.
-- El arbol de directorios debe mostrar el proyecto COMPLETO con marcadores [Existente]/[Nuevo].
+- El árbol de directorios debe mostrar el proyecto COMPLETO con marcadores [Existente]/[Nuevo] y debe ser el único contenido de `design_files`.
 - Si el modulo es el primero del proyecto, incluye database.py, main.py, App.tsx como [Nuevo].
+- Si el diseño requiere paquetes adicionales (por ejemplo JWT o hashing), decláralos
+  explícitamente en design_api bajo "Notas de Implementación". El generador los
+  incorpora a requirements.txt y los verifica antes de crear el frontend.
 """
 
 

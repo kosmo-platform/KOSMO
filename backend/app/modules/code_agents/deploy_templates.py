@@ -22,10 +22,7 @@ RENDER_YAML_TEMPLATE = """services:
     staticPublishPath: src/frontend/dist
     envVars:
       - key: VITE_BACKEND_URL
-        fromService:
-          type: web
-          name: {backend_service_name}
-          property: host
+        value: https://{backend_service_name}.onrender.com
     routes:
       - type: rewrite
         source: /*

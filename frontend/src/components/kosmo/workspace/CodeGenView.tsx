@@ -10,6 +10,9 @@ import {
   RefreshCw,
   X,
   Rocket,
+  Bug,
+  Send,
+  FileWarning,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useProjectAgents } from "@/hooks/use-agents";
@@ -33,6 +36,11 @@ export function CodeGenView({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [backendUrl, setBackendUrl] = useState<string | null>(null);
   const [githubRepo, setGithubRepo] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [repairMessage, setRepairMessage] = useState("");
+  const [repairing, setRepairing] = useState(false);
+  const [repairLog, setRepairLog] = useState<string[]>([]);
+  const [diagnostics, setDiagnostics] = useState<{ stdout: string; stderr: string } | null>(null);
   const [targetDir, setTargetDir] = useState<string>(() => {
     try {
       return localStorage.getItem(`kosmo.project.${projectId}.target_dir`) || "";
@@ -67,6 +75,9 @@ export function CodeGenView({
     setStreamBuffer("");
     setPreviewUrl(null);
     setBackendUrl(null);
+    setRunId(null);
+    setRepairLog([]);
+    setDiagnostics(null);
 
     try {
       const provider = agents.code?.provider || "deepseek";
@@ -158,6 +169,9 @@ export function CodeGenView({
                   if (event.github_repo) {
                     setGithubRepo(event.github_repo);
                   }
+                  if (event.run_id) {
+                    setRunId(event.run_id);
+                  }
                   onGenerated?.();
                 }
               } catch {
@@ -171,6 +185,67 @@ export function CodeGenView({
       setLog((prev) => [...prev, `CONNECTION ERROR: ${err.message}`]);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const apiOrigin = import.meta.env.VITE_BACKEND_URL || "http://localhost:8000";
+
+  const loadDiagnostics = async () => {
+    if (!token || !runId) return;
+    try {
+      const response = await fetch(`${apiOrigin}/api/v1/code-agent/${projectId}/runs/${runId}/diagnostics`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json() as { stdout: string; stderr: string };
+      setDiagnostics(data);
+    } catch (error: any) {
+      setRepairLog((previous) => [...previous, `ERROR: No se pudieron cargar los diagnósticos: ${error.message}`]);
+    }
+  };
+
+  const repair = async () => {
+    if (!token || !runId || !repairMessage.trim() || repairing) return;
+    setRepairing(true);
+    setRepairLog(["Analizando el problema y los logs de la ejecución activa..."]);
+    try {
+      const response = await fetch(`${apiOrigin}/api/v1/code-agent/${projectId}/runs/${runId}/repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ message: repairMessage.trim() }),
+      });
+      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.type === "done") {
+              setRepairLog((previous) => [...previous, `READY: ${event.message}`]);
+              if (event.preview_url) setPreviewUrl(event.preview_url);
+              if (event.backend_url) setBackendUrl(event.backend_url);
+              setRepairMessage("");
+              void loadDiagnostics();
+            } else {
+              setRepairLog((previous) => [...previous, `${event.type === "error" ? "ERROR: " : ""}${event.message}`]);
+            }
+          } catch {
+            // Wait for a complete SSE event.
+          }
+        }
+      }
+    } catch (error: any) {
+      setRepairLog((previous) => [...previous, `ERROR: ${error.message}`]);
+    } finally {
+      setRepairing(false);
     }
   };
 
@@ -296,6 +371,7 @@ export function CodeGenView({
             </button>
           </div>
         </div>
+
       </div>
 
       {showModal && (
@@ -399,6 +475,59 @@ export function CodeGenView({
                     )}
                   </div>
                 </div>
+              )}
+
+              {runId && !generating && (
+                <section className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-5 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="grid h-9 w-9 place-items-center rounded-lg bg-amber-100 text-amber-700">
+                      <Bug className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-800">Reparar aplicación en prueba</h3>
+                      <p className="mt-1 text-xs text-slate-600">
+                        Describe el fallo. El agente leerá los logs de esta ejecución, aplicará un cambio acotado, validará el build y reiniciará la aplicación.
+                      </p>
+                    </div>
+                  </div>
+                  <textarea
+                    value={repairMessage}
+                    onChange={(event) => setRepairMessage(event.target.value)}
+                    rows={3}
+                    placeholder="Ej.: Al guardar la configuración inicial, POST /auth/setup responde 500. Ocurre después de llenar el formulario."
+                    className="w-full resize-y rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={repair}
+                      disabled={repairing || !repairMessage.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {repairing ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                      {repairing ? "Reparando…" : "Analizar y reparar"}
+                    </button>
+                    <button
+                      onClick={() => void loadDiagnostics()}
+                      disabled={repairing}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-3 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                    >
+                      <FileWarning className="h-3.5 w-3.5" /> Ver logs actuales
+                    </button>
+                  </div>
+                  {repairLog.length > 0 && (
+                    <pre className="max-h-56 overflow-auto rounded-lg bg-slate-950 p-3 text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap kosmo-scroll">
+                      {repairLog.join("\n")}
+                    </pre>
+                  )}
+                  {diagnostics && (
+                    <details className="rounded-lg border border-amber-200 bg-white/80 p-3">
+                      <summary className="cursor-pointer text-xs font-medium text-slate-700">Diagnósticos de la ejecución actual</summary>
+                      <pre className="mt-3 max-h-64 overflow-auto text-[10px] leading-relaxed text-slate-600 whitespace-pre-wrap kosmo-scroll">
+                        {(diagnostics.stderr || diagnostics.stdout || "Aún no hay salida de procesos.").slice(-16000)}
+                      </pre>
+                    </details>
+                  )}
+                </section>
               )}
             </div>
           </div>

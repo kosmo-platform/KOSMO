@@ -66,12 +66,13 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 ### API
 - Estilo: REST
 - Formato: JSON
-- Autenticación: Sin auth (MVP local)
+- Autenticación: La define el contrato de cada spec; si el diseño incluye auth,
+  implementar el mecanismo indicado de forma local y documentar sus dependencias.
 - CORS: allow_origins=['*']
 
 ### Entorno
 - Tipo: Prototipo local (MVP)
-- Sin autenticación, sin PostgreSQL, sin Supabase
+- Sin PostgreSQL ni Supabase en el código generado
 - Base de datos: SQLite local con SQLAlchemy + aiosqlite
 """
 
@@ -489,7 +490,8 @@ def _save_design_doc_key(markdown: str, doc_key: str, label: str) -> str:
 def save_design_routes(markdown: str) -> str:
     """Save the Web Routes and UI Components design document.
     Must include COMPLETE tables for: web routes (path, user/goal, components, data actions, states)
-    and components (ID, type, responsibility, inputs/outputs, dependencies).
+    and components (ID, type, responsibility, inputs/outputs, dependencies), followed by the
+    COMPLETE file plan (path, create/modify, responsibility, component ID).
     Every route MUST declare 4 states: loading, empty, error, success."""
     return _save_design_doc_key(markdown, "design_routes", "Design Routes & Components")
 
@@ -507,15 +509,20 @@ def save_design_api(markdown: str) -> str:
 @tool
 def save_design_files(markdown: str) -> str:
     """Save the Project Structure design document.
-    Must include: file plan (path, create/modify, responsibility, component ID)
-    AND complete directory tree using ├── └── │ syntax with [Existente] and [Nuevo] markers.
+    Must include ONLY the complete directory tree using ├── └── │ syntax with
+    [Existente] and [Nuevo] markers. Do not include Markdown tables or a file plan:
+    the file plan belongs in save_design_routes.
     This determines what files get created during code generation."""
     return _save_design_doc_key(markdown, "design_files", "Design Project Structure")
 
 @tool
 def read_full_design() -> str:
-    """Read the FULL saved full-stack design document (markdown architecture + domain model)
-    directly from the database."""
+    """Read the four required design artifacts for the current spec.
+
+    Code and task generation must consume routes/components, API contracts,
+    project structure, and domain UML together; no legacy monolithic document
+    is used as a substitute.
+    """
     ctx = _get_context()
     client = _get_db_client(ctx)
 
@@ -529,16 +536,19 @@ def read_full_design() -> str:
             .select("doc_key, content")
             .eq("project_id", ctx["project_id"])
             .eq("spec_id", spec_id)
-            .in_("doc_key", ["design_doc", "design"])
+            .in_("doc_key", ["design_routes", "design_api", "design_files", "design"])
             .execute()
         )
         if result and result.data:
             doc_map = {row["doc_key"]: row["content"] for row in result.data}
-            out = "=== FULL-STACK DESIGN ARCHITECTURE (design.md) ===\n\n"
-            out += doc_map.get("design_doc", "")
-            if "design" in doc_map:
-                out += "\n\n=== DOMAIN MODEL UML (design) ===\n\n"
-                out += doc_map["design"]
+            required = ["design_routes", "design_api", "design_files", "design"]
+            missing = [key for key in required if not doc_map.get(key, "").strip()]
+            if missing:
+                return "Error: incomplete design artifacts: " + ", ".join(missing)
+            out = "=== WEB ROUTES AND COMPONENTS ===\n\n" + doc_map["design_routes"]
+            out += "\n\n=== API CONTRACTS ===\n\n" + doc_map["design_api"]
+            out += "\n\n=== PROJECT STRUCTURE ===\n\n" + doc_map["design_files"]
+            out += "\n\n=== DOMAIN MODEL UML ===\n\n" + doc_map["design"]
             return out
     except Exception as e:
         print(f"Error reading full design: {e}")

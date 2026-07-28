@@ -801,14 +801,14 @@ def run_design_agent(
                 HumanMessage(
                     content=f"{context_prompt}\n\n"
                     "Now generate and save ALL 4 design artifacts for this module:\n\n"
-                    "1) save_design_routes(markdown) — COMPLETE web routes table + components table.\n"
+                    "1) save_design_routes(markdown) — COMPLETE web routes table + components table + file plan.\n"
                     "   Every route MUST declare 4 states: loading, empty, error, success.\n\n"
                     "2) save_design_api(markdown) — COMPLETE API endpoints table.\n"
                     "   Use EXACT full paths (e.g. /auth/login, /usuarios/{id}/deactivate).\n"
                     "   Use Python syntax for types in request/response fields.\n"
                     "   Every endpoint MUST specify authorization, request schema, response schema, and error codes.\n\n"
-                    "3) save_design_files(markdown) — COMPLETE file plan + directory tree.\n"
-                    "   Use [Existente] and [Nuevo] markers. Show the FULL composite tree.\n\n"
+                    "3) save_design_files(markdown) — ONLY the complete directory tree.\n"
+                    "   No Markdown tables. Use [Existente] and [Nuevo] markers and show the FULL composite tree.\n\n"
                     "4) save_design(classes, relationships) — UML domain model.\n"
                     "   ONLY domain entities (entity/enum stereotypes). Use Python syntax for attributes.\n"
                     "   Each class MUST include: name, owner, attributes (typed), invariants.\n"
@@ -924,7 +924,7 @@ def run_tasks_agent(
     # Fast pre-fetching of context from DB in 1 pass
     reqs_text = ""
     overview_text = ""
-    design_text = ""
+    design_artifacts: dict[str, str] = {}
     spec_name = ""
     try:
         client = _get_db_client(access_token)
@@ -938,7 +938,10 @@ def run_tasks_agent(
                 .select("doc_key, content")
                 .eq("project_id", project_id)
                 .eq("spec_id", spec_id)
-                .in_("doc_key", ["requirements", "overview", "design_doc"])
+                .in_(
+                    "doc_key",
+                    ["requirements", "overview", "design_routes", "design_api", "design_files", "design"],
+                )
                 .execute()
             )
             if d_res and d_res.data:
@@ -948,10 +951,20 @@ def run_tasks_agent(
                         reqs_text = row.get("content", "")
                     elif k == "overview":
                         overview_text = row.get("content", "")
-                    elif k == "design_doc":
-                        design_text = row.get("content", "")
+                    elif k in {"design_routes", "design_api", "design_files", "design"}:
+                        design_artifacts[k] = row.get("content", "")
     except Exception as e:
         print(f"Pre-fetch tasks context error: {e}")
+
+    required_design_keys = {"design_routes", "design_api", "design_files", "design"}
+    missing_design = sorted(
+        key for key in required_design_keys if not design_artifacts.get(key, "").strip()
+    )
+    if missing_design:
+        raise ValueError(
+            "Tasks generation requires all four design artifacts. Missing: "
+            + ", ".join(missing_design)
+        )
 
     context_prompt = f"""MODULE NAME: {spec_name or "Current Module"}
 
@@ -961,8 +974,18 @@ def run_tasks_agent(
 === REQUIREMENTS ===
 {reqs_text or "No requirements specified."}
 
-=== APPROVED DESIGN SPECIFICATION ===
-{design_text or "No design specification available."}
+=== APPROVED DESIGN SPECIFICATION (ALL FOUR ARTIFACTS REQUIRED) ===
+=== WEB ROUTES AND COMPONENTS ===
+{design_artifacts.get("design_routes", "No design_routes available.")}
+
+=== API CONTRACTS ===
+{design_artifacts.get("design_api", "No design_api available.")}
+
+=== PROJECT STRUCTURE ===
+{design_artifacts.get("design_files", "No design_files available.")}
+
+=== DOMAIN UML ===
+{design_artifacts.get("design", "No design UML available.")}
 """
 
     agent = create_agent(

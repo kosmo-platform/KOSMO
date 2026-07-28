@@ -17,3 +17,10 @@ class CodeGenerationRequest(BaseModel):
 class CodeAcceptRequest(BaseModel):
     spec_id: str
     commit_message: str | None = None
+
+
+class CodeRepairRequest(BaseModel):
+    message: str = Field(
+        ..., min_length=3, max_length=6000,
+        description="Observed runtime problem, reproduction steps, or pasted browser error",
+    )

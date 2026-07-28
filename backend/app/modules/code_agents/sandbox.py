@@ -13,6 +13,7 @@ import subprocess
 from abc import ABC, abstractmethod
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 
 
 @dataclass
@@ -65,6 +66,11 @@ class AbstractSandbox(ABC):
         """Retrieve all text files under base_path."""
         ...
 
+    @abstractmethod
+    def read_runtime_log(self, stream: str, limit: int = 12000) -> str:
+        """Read the trailing output of a managed background-process log."""
+        ...
+
 
 class LocalSandbox(AbstractSandbox):
     """Sandbox using a user-specified directory or local workspace persistent directory."""
@@ -102,7 +108,40 @@ class LocalSandbox(AbstractSandbox):
             os.makedirs(os.path.join(self._root, d.lstrip("/")), exist_ok=True)
 
     def _resolve(self, path: str) -> str:
-        return os.path.normpath(os.path.join(self._root, path.lstrip("/")))
+        """Map a virtual ``/app`` path to disk and reject every other root.
+
+        Agent paths use POSIX syntax even on Windows.  Converting an arbitrary
+        absolute path with ``lstrip`` made the boundary ambiguous and could
+        reject otherwise-valid ``/app/frontend/...`` paths after resolution.
+        Keep the virtual root explicit, then prove the resolved disk path is
+        still under its corresponding physical directory.
+        """
+        raw_path = str(path)
+        if len(raw_path) >= 3 and raw_path[0].isalpha() and raw_path[1:3] in {":/", ":\\"}:
+            raise ValueError(f"Sandbox path escapes /app: {path}")
+        virtual_path = raw_path.replace("\\", "/")
+        if not virtual_path.startswith("/"):
+            virtual_path = f"/app/{virtual_path.lstrip('/')}"
+
+        virtual = PurePosixPath(virtual_path)
+        if not virtual.is_absolute() or not virtual.parts or virtual.parts[1] != "app":
+            raise ValueError(f"Sandbox path escapes /app: {path}")
+        if any(part in {".", ".."} for part in virtual.parts):
+            raise ValueError(f"Sandbox path escapes /app: {path}")
+
+        # Do lexical containment here, before the target file exists.  Resolving
+        # a not-yet-created nested path on Windows can traverse a transient
+        # filesystem reparse point and falsely reject a normal agent write.
+        # ``..`` and foreign roots were rejected above, and the agent has no
+        # tool capable of creating links, so this keeps normal generated paths
+        # within the virtual app tree without pre-resolving their targets.
+        app_root = (Path(self._root).absolute() / "app").absolute()
+        candidate = app_root.joinpath(*virtual.parts[2:]).absolute()
+        try:
+            candidate.relative_to(app_root)
+        except ValueError as exc:
+            raise ValueError(f"Sandbox path escapes /app: {path}") from exc
+        return str(candidate)
 
     def write_file(self, path: str, content: str) -> None:
         full = self._resolve(path)
@@ -115,7 +154,10 @@ class LocalSandbox(AbstractSandbox):
         try:
             with open(full, encoding="utf-8") as f:
                 return f.read()
-        except FileNotFoundError:
+        # Agents occasionally probe a directory with read_file before using
+        # list_files.  On Windows opening a directory raises PermissionError;
+        # that must not abort the complete generation run.
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
             return None
 
     def run_command(
@@ -138,6 +180,8 @@ class LocalSandbox(AbstractSandbox):
                     stdin=subprocess.DEVNULL,
                     stdout=out,
                     stderr=err,
+                    start_new_session=os.name != "nt",
+                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
                 )
             self._processes.append(proc)
             return CommandResult(0, "", "")
@@ -165,8 +209,30 @@ class LocalSandbox(AbstractSandbox):
         """Kill all spawned background processes."""
         for proc in self._processes:
             with suppress(Exception):
-                proc.terminate()
+                if proc.poll() is None and os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                        capture_output=True,
+                        timeout=10,
+                        check=False,
+                    )
+                elif proc.poll() is None:
+                    os.killpg(os.getpgid(proc.pid), 15)
+                proc.wait(timeout=5)
         self._processes.clear()
+
+    def read_runtime_log(self, stream: str, limit: int = 12000) -> str:
+        """Return a bounded tail of the stdout/stderr logs outside virtual /app."""
+        if stream not in {"out", "err"}:
+            raise ValueError("Unknown runtime log stream")
+        path = os.path.join(self._root, "bg_out.log" if stream == "out" else "bg_err.log")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                handle.seek(0, os.SEEK_END)
+                handle.seek(max(0, handle.tell() - max(1, limit)))
+                return handle.read()
+        except FileNotFoundError:
+            return ""
 
     def get_all_files(
         self,
