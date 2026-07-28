@@ -225,7 +225,17 @@ function buildFileList(projectId: string, syncedFiles: Record<string, string>): 
       for (const spec of specs) {
         const specSlug = spec.name.toLowerCase().replace(/[^a-z0-9]/g, "-");
         const specDir = `SDD/specs/${specSlug}`;
-        for (const doc of ["overview", "requirements", "design", "tasks"]) {
+        // A spec is exportable only when its four design artifacts travel
+        // together: routes/components, API contract, project structure and UML.
+        for (const doc of [
+          "overview",
+          "requirements",
+          "design_routes",
+          "design_api",
+          "design_files",
+          "design",
+          "tasks",
+        ]) {
           let val = null;
           let docPath = "";
           let finalContent = "";

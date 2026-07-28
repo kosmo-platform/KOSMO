@@ -262,6 +262,10 @@ EVALUACION SEMANTICA (Umbral >= 85/100):
 - Diseno web y UX (25 pts): rutas, componentes y estados de pantalla cubren todos los flujos de usuario.
 - Modelo de dominio (25 pts): entidades con atributos tipados, relaciones correctas, invariantes claros. Sin clases tecnicas.
 - Ejecutabilidad (25 pts): plan de archivos y estructura de directorios permiten generacion de codigo directa.
+- Fidelidad al alcance: rechaza rutas, endpoints, entidades, invariantes o políticas
+  que no puedan trazarse a un requisito aprobado o a una dependencia upstream.
+  No aceptes controles de sesión/dispositivo, timeout, lockout, MFA, recuperación,
+  auditoría o correo agregados por inferencia.
 """
 
 

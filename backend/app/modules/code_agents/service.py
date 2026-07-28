@@ -10,6 +10,7 @@ Flow:
 import asyncio
 import json
 import re
+import unicodedata
 
 _re = re
 import sys
@@ -25,6 +26,11 @@ from app.modules.agents.tools import DEFAULT_STEERING
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.code_agents.deploy_templates import GITIGNORE_TEMPLATE, RENDER_YAML_TEMPLATE
+from app.modules.code_agents.design_contract import (
+    DesignContractError,
+    REQUIRED_DESIGN_KEYS,
+    build_design_contract,
+)
 from app.modules.code_agents.sandbox import create_sandbox
 from app.modules.code_agents.schemas import CodeGenerationRequest
 from app.modules.code_agents.subagent_specs import BACKEND_SYSTEM_PROMPT, FRONTEND_SYSTEM_PROMPT
@@ -37,6 +43,15 @@ from app.modules.code_agents.templates import (
 )
 from app.modules.code_agents.tools import get_code_agent_tools
 from app.modules.projects.service import ProjectService
+
+
+def _safe_module_name(value: str, fallback: str) -> str:
+    """Produce a stable Python package name without silently dropping accents."""
+    normalized = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9_]", "", normalized.lower().replace(" ", "_").replace("-", "_"))
+    if not slug or slug[0].isdigit():
+        return fallback if not slug else f"spec_{slug}"
+    return slug
 
 
 class CodeAgentService:
@@ -155,12 +170,7 @@ class CodeAgentService:
             project = self.projects_service.get_project(project_id, current_user)
 
             reqs = ""
-            design = ""
-            design_doc = ""
-            design_json = None
-            design_routes = ""
-            design_api_md = ""
-            design_files = ""
+            design_documents: dict[str, str] = {}
             if not request.spec_name:
                 yield self._sse("error", "spec_name is required from the frontend")
                 return
@@ -172,12 +182,8 @@ class CodeAgentService:
             )
             if not db_name or db_name[0].isdigit():
                 db_name = "app_" + db_name
-            spec_folder = re.sub(
-                r"[^a-z0-9_]", "", spec_name.lower().replace(" ", "_").replace("-", "_")
-            )
+            spec_folder = _safe_module_name(spec_name, "spec_module")
             self._spec_folder = spec_folder
-            if not spec_folder or spec_folder[0].isdigit():
-                spec_folder = "spec_" + spec_folder
 
             client = get_supabase_user_client(access_token)
 
@@ -193,33 +199,27 @@ class CodeAgentService:
                 for d in docs_res.data:
                     if d["doc_key"] == "requirements":
                         reqs = d["content"]
-                    elif d["doc_key"] == "design":
-                        design = d["content"]
-                    elif d["doc_key"] == "design_doc":
-                        design_doc = d["content"]
-                    elif d["doc_key"] == "design_json":
-                        try:
-                            design_json = json.loads(d["content"])
-                        except Exception:
-                            pass
-                    elif d["doc_key"] == "design_routes":
-                        design_routes = d["content"]
-                    elif d["doc_key"] == "design_api":
-                        design_api_md = d["content"]
-                    elif d["doc_key"] == "design_files":
-                        design_files = d["content"]
-                    sandbox.write_file(f"/app/docs/{d['doc_key']}.md", d["content"])
+                    if d["doc_key"] in REQUIRED_DESIGN_KEYS:
+                        design_documents[d["doc_key"]] = d["content"]
+                    extension = "json" if d["doc_key"] == "design" else "md"
+                    sandbox.write_file(f"/app/docs/{d['doc_key']}.{extension}", d["content"])
 
-            if not design_doc:
-                yield self._sse("log", "WARNING: No design document (design_doc) found. Code generation will rely on requirements only.")
+            try:
+                design_contract = build_design_contract(design_documents)
+            except DesignContractError as exc:
+                yield self._sse("error", f"Design preflight failed: {exc}")
+                return
 
-            if not design_json:
-                yield self._sse("log", "WARNING: No structured design JSON (design_json) found. Falling back to parsing routes.py for API contracts.")
-                yield self._sse("log", "         The design agent should generate a populated semantic_json for better accuracy.")
+            handoff = design_contract.handoff(spec_folder)
+            handoff_json = json.dumps(handoff, indent=2, ensure_ascii=False)
+            yield self._sse(
+                "log",
+                "Design preflight passed: all four required artifacts are present "
+                f"({len(handoff['endpoints'])} endpoints, {len(handoff['suggested_pages'])} web routes).",
+            )
 
             # Load accumulated context from all previously completed specs in project
             upstream_docs = ""
-            upstream_endpoints = []  # structured context from design_json
             try:
                 specs_res = (
                     client.table("specs")
@@ -239,38 +239,22 @@ class CodeAgentService:
                             .select("doc_key, content")
                             .eq("project_id", project_id)
                             .eq("spec_id", s_id)
-                            .in_("doc_key", ["requirements", "design_doc", "design", "design_json"])
+                            .in_(
+                                "doc_key",
+                                ["requirements", "design_routes", "design_api", "design_files", "design"],
+                            )
                             .execute()
                         )
                         if dep_docs and dep_docs.data:
                             doc_m = {d["doc_key"]: d["content"] for d in dep_docs.data}
-                            if doc_m.get("design_doc") or doc_m.get("design"):
+                            if doc_m.get("design_api") and doc_m.get("design"):
                                 s_name = s_row.get("name", "Previous Spec")
                                 block = f"### Spec: {s_name} (ID: {s_id[:8]})\n"
-
-                                # Load design_json if available for structured context
-                                if doc_m.get("design_json"):
-                                    try:
-                                        upstream_dj = json.loads(doc_m["design_json"])
-                                        if upstream_dj.get("api") and upstream_dj["api"].get("endpoints"):
-                                            eps = []
-                                            for ep in upstream_dj["api"]["endpoints"]:
-                                                eps.append(f"  {ep.get('method','?')} {ep.get('path','?')}")
-                                            block += f"API Endpoints ({len(eps)}):\n" + "\n".join(eps[:20]) + "\n"
-                                            upstream_endpoints.extend(eps)
-                                        if upstream_dj.get("data") and upstream_dj["data"].get("entities"):
-                                            ents = [e.get("id","?") for e in upstream_dj["data"]["entities"]]
-                                            block += f"Entities: {', '.join(ents)}\n"
-                                        if upstream_dj.get("web") and upstream_dj["web"].get("routes"):
-                                            rts = [r.get("path","?") for r in upstream_dj["web"]["routes"]]
-                                            block += f"Web Routes: {', '.join(rts)}\n"
-                                    except Exception:
-                                        pass
-
                                 if "requirements" in doc_m:
                                     block += f"Requirements:\n{doc_m['requirements'][:1000]}\n"
-                                if "design_doc" in doc_m:
-                                    block += f"Architecture & Endpoints:\n{doc_m['design_doc'][:1500]}\n"
+                                block += f"API contracts:\n{doc_m['design_api'][:1500]}\n"
+                                block += f"Project structure:\n{doc_m.get('design_files', '')[:1000]}\n"
+                                block += f"Domain UML:\n{doc_m['design'][:1000]}\n"
                                 prev_spec_blocks.append(block)
 
                     if prev_spec_blocks:
@@ -353,12 +337,15 @@ class CodeAgentService:
                     if not is_first_spec and upstream_docs else ""
                 )
                 + f"=== SPEC REQUIREMENTS ===\n{reqs}\n\n"
-                f"=== DESIGN: API ENDPOINTS AND CONTRACTS ===\n"
+                f"=== DESIGN: API ENDPOINTS AND CONTRACTS (BINDING) ===\n"
                 f"Implement the API endpoints EXACTLY as specified here.\n"
                 f"Use the EXACT paths, methods, request schemas, and response types.\n"
                 f"Do NOT invent different endpoints.\n\n"
-                f"{design_api_md or design_doc}\n\n"
-                f"=== UML DOMAIN MODEL ===\n{design}\n\n"
+                f"{design_contract.api_markdown}\n\n"
+                f"=== DESIGN: PROJECT STRUCTURE (BINDING) ===\n{design_contract.files_markdown}\n\n"
+                f"=== UML DOMAIN MODEL (BINDING) ===\n{design_contract.uml_json}\n\n"
+                f"=== PYTHON DEPENDENCIES (write these to requirements.txt) ===\n"
+                f"{chr(10).join(design_contract.dependencies) or 'No additional packages required.'}\n\n"
                 f"main.py MUST include: from {spec_folder}.routes import router\n"
                 f"main.py MUST register: app.include_router(router, prefix='/api/{spec_folder}')\n"
                 f"STOP after writing main.py. Platform handles install and imports automatically."
@@ -373,42 +360,156 @@ class CodeAgentService:
                     yield sse
             yield self._sse("log", "Backend agent completed.")
 
-            # Install deps + verify backend imports (agent may have done pip, verify again)
-            sandbox.run_command(
-                f"{sys.executable} -m pip install --quiet fastapi[standard] sqlalchemy aiosqlite pydantic",
+            # Async SQLAlchemy cannot lazily resolve relationships while a
+            # response/dependency is being serialized. Require the generator
+            # to declare select-in loading before import-only validation hides
+            # the defect until the first login or protected endpoint call.
+            unsafe_models = []
+            for item in sandbox.get_all_files("/app/backend"):
+                if not item["path"].endswith("models.py"):
+                    continue
+                if "relationship(" in item["content"] and "lazy=" not in item["content"]:
+                    unsafe_models.append(item["path"])
+            if unsafe_models:
+                yield self._sse("log", "Async ORM relationship check failed; requesting targeted repair.")
+                async_orm_repair = (
+                    "Repair the generated SQLAlchemy async models and routes. Every relationship in these model files "
+                    "must use lazy=\"selectin\". Any route, dependency, or response mapper that reads a relationship "
+                    "must query with selectinload(Model.relationship), especially login/current-user role access. "
+                    f"Files requiring repair: {unsafe_models}"
+                )
+                async for repair_event in self._run_step(backend_agent, async_orm_repair, recursion_limit=80):
+                    yield repair_event
+                remaining_unsafe = [
+                    item["path"]
+                    for item in sandbox.get_all_files("/app/backend")
+                    if item["path"].endswith("models.py")
+                    and "relationship(" in item["content"]
+                    and "lazy=" not in item["content"]
+                ]
+                if remaining_unsafe:
+                    yield self._sse(
+                        "error",
+                        "Async ORM relationship validation failed after repair: " + ", ".join(remaining_unsafe),
+                    )
+                    return
+
+            invalid_jwt_subject_files = [
+                item["path"]
+                for item in sandbox.get_all_files("/app/backend")
+                if item["path"].endswith(".py")
+                and re.search(r"[\"']sub[\"']\s*:\s*(?!str\()[A-Za-z_][A-Za-z0-9_]*\.id", item["content"])
+            ]
+            if invalid_jwt_subject_files:
+                yield self._sse("log", "JWT subject type check failed; requesting targeted repair.")
+                jwt_repair = (
+                    "Repair JWT creation in these files. The `sub` claim must be a string, e.g. "
+                    "create_access_token({\"sub\": str(user.id)}). Ensure the decoder safely converts it to int. "
+                    f"Files requiring repair: {invalid_jwt_subject_files}"
+                )
+                async for repair_event in self._run_step(backend_agent, jwt_repair, recursion_limit=80):
+                    yield repair_event
+                remaining_invalid_jwt = [
+                    item["path"]
+                    for item in sandbox.get_all_files("/app/backend")
+                    if item["path"].endswith(".py")
+                    and re.search(r"[\"']sub[\"']\s*:\s*(?!str\()[A-Za-z_][A-Za-z0-9_]*\.id", item["content"])
+                ]
+                if remaining_invalid_jwt:
+                    yield self._sse(
+                        "error",
+                        "JWT subject validation failed after repair: " + ", ".join(remaining_invalid_jwt),
+                    )
+                    return
+
+            # The agent may propose requirements, but the design contract owns the
+            # minimum runtime dependency set.  This prevents an import check from
+            # silently relying on packages installed on the host machine.
+            requirements = [
+                "fastapi[standard]>=0.115.0",
+                "uvicorn[standard]>=0.34.0",
+                "sqlalchemy>=2.0.0",
+                "aiosqlite>=0.20.0",
+                "pydantic>=2.10.0",
+                *design_contract.dependencies,
+            ]
+            sandbox.write_file("/app/backend/requirements.txt", "\n".join(dict.fromkeys(requirements)) + "\n")
+            install = sandbox.run_command(
+                f"{sys.executable} -m pip install --quiet -r requirements.txt",
                 cwd="/app/backend",
                 timeout=300,
             )
-            for _ in range(2):
-                r = sandbox.run_command(
-                    f"{sys.executable} -c \"from main import app; print('IMPORTS OK')\"",
+            if install.exit_code != 0:
+                yield self._sse("error", f"Backend dependency installation failed:\n{install.stderr[:2000]}")
+                return
+
+            if any(dependency.startswith("passlib") for dependency in requirements):
+                # A plain import does not exercise optional crypto backends.
+                # Verify bcrypt now so an incompatible resolver result cannot
+                # reach the UI as a 500 during registration/onboarding.
+                password_backend_check = sandbox.run_command(
+                    f'{sys.executable} -B -c "from passlib.context import CryptContext; '
+                    "CryptContext(schemes=['bcrypt']).hash('generator-health-check'); "
+                    "print('PASSWORD BACKEND OK')\"",
                     cwd="/app/backend",
-                    timeout=30,
+                    timeout=45,
                 )
-                if r.exit_code == 0:
-                    yield self._sse("log", "Backend imports verified OK.")
+                if password_backend_check.exit_code != 0:
+                    diagnostic = (password_backend_check.stderr or password_backend_check.stdout or "Unknown password backend error")[:2000]
+                    yield self._sse("error", f"Password backend validation failed:\n{diagnostic}")
+                    return
+
+            verification_command = (
+                f"{sys.executable} -B -c \"from main import app; from database import Base; "
+                "Base.registry.configure(); print('BACKEND CONTRACT OK')\""
+            )
+            for repair_attempt in range(2):
+                verification = sandbox.run_command(
+                    verification_command,
+                    cwd="/app/backend",
+                    timeout=45,
+                )
+                if verification.exit_code == 0:
                     break
-                match = re.search(r"No module named '(\w+)'", r.stderr or "")
-                if match:
-                    sandbox.run_command(
-                        f"{sys.executable} -m pip install --quiet {match.group(1)}",
-                        cwd="/app/backend",
-                        timeout=60,
+                diagnostic = (verification.stderr or verification.stdout or "Unknown validation failure")[:4000]
+                if repair_attempt == 0:
+                    yield self._sse("log", "Backend validation failed; requesting one targeted repair.")
+                    repair_prompt = (
+                        "Repair the generated backend using the validation traceback below. "
+                        "Read the implicated files and make only targeted edits. Do not create placeholders. "
+                        "Important: a FastAPI dependency factory such as require_role(\"admin\") "
+                        "must be a normal def returning an inner async callable, never an async def factory.\n\n"
+                        f"TRACEBACK:\n{diagnostic}"
                     )
-                else:
-                    yield self._sse("error", f"Backend import failed:\n{(r.stderr or '')[:300]}")
-                    break
+                    async for repair_event in self._run_step(
+                        backend_agent, repair_prompt, recursion_limit=80
+                    ):
+                        yield repair_event
+                    continue
+                yield self._sse("error", f"Backend import/model validation failed:\n{diagnostic}")
+                return
+            else:
+                yield self._sse("error", "Backend validation exhausted its repair attempts.")
+                return
+            yield self._sse("log", "Backend imports and SQLAlchemy mappings verified OK.")
 
             # ═══════════════════════════════════════════════════════
-            # HANDOFF: Build API contract from design documents (SSoT), fallback to regex
+            # The handoff is built during design preflight.  The legacy branches
+            # below remain temporarily unreachable until their removal; they must
+            # never make code generation depend on design_doc/design_json again.
             # ═══════════════════════════════════════════════════════
 
-            if design_json and isinstance(design_json.get("api"), dict) and design_json["api"].get("endpoints"):
+            endpoints = handoff["endpoints"]
+            entity_types: list[str] = []
+            schemas_detail: dict[str, list[str]] = {}
+            suggested_pages = handoff["suggested_pages"]
+
+            if False and design_json and isinstance(design_json.get("api"), dict) and design_json["api"].get("endpoints"):
                 # PATH 1: design_json populated (from derive agent)
                 yield self._sse("log", "Building handoff from design_json (structured contracts)...")
                 await asyncio.sleep(0.1)
 
-            elif design_api_md:
+            elif False:
                 # PATH 2: design_api markdown — parse endpoint table
                 yield self._sse("log", "Building handoff from design_api markdown...")
                 await asyncio.sleep(0.1)
@@ -533,7 +634,7 @@ class CodeAgentService:
                 )
                 yield self._sse("log", f"Handoff built from design_json: {len(endpoints)} endpoints, {len(suggested_pages)} pages.")
 
-            else:
+            elif False:
                 # ⚠️ FALLBACK: regex extraction from routes.py (design_json not available)
                 yield self._sse("log", "FALLBACK: Extracting endpoints from routes.py (no design_json available)...")
                 await asyncio.sleep(0.1)
@@ -674,7 +775,7 @@ class CodeAgentService:
                 yield self._sse("log", f"Handoff built from routes.py (fallback): {len(endpoints)} endpoints.")
 
             # ═══════════════════════════════════════════════════════
-            # FASE 2: FRONTEND AGENT (clean context, receives design_json + handoff)
+            # FASE 2: FRONTEND AGENT (clean context, receives the validated handoff)
             # ═══════════════════════════════════════════════════════
             yield self._sse("log", "--- PHASE 2: FRONTEND AGENT ---")
             await asyncio.sleep(0.1)
@@ -698,14 +799,14 @@ class CodeAgentService:
                 + f"=== DESIGN: WEB ROUTES AND COMPONENTS ===\n"
                 f"Use the web routes table to determine what pages to create,\n"
                 f"their paths, components, data actions, and required states.\n\n"
-                f"{design_routes or design_doc}\n\n"
+                f"{design_contract.routes_markdown}\n\n"
                 f"=== DESIGN: API ENDPOINT CONTRACTS ===\n"
                 f"Every endpoint must be implemented as an API function.\n"
                 f"Use the exact paths, method, request/response schemas from this table.\n\n"
-                f"{design_api_md or ''}\n\n"
+                f"{design_contract.api_markdown}\n\n"
                 f"=== DESIGN: PROJECT STRUCTURE ===\n"
                 f"Use this file plan and directory tree to determine where to create files.\n\n"
-                f"{design_files or ''}\n\n"
+                f"{design_contract.files_markdown}\n\n"
                 f"=== BACKEND API CONTRACT (YOUR SOURCE OF TRUTH) ===\n"
                 f"This JSON is built from the structured design document. It contains EVERY\n"
                 f"backend endpoint with its EXACT method, path, request/response schemas,\n"
@@ -783,20 +884,13 @@ class CodeAgentService:
 
             # Wait for servers to be ready (retry loop, no fixed sleep waste)
             yield self._sse("log", "--- Waiting for servers to be ready ---")
-            for attempt in range(4):
-                await asyncio.sleep(2)
-                try:
-                    r = sandbox.run_command(
-                        f"curl -s -m 2 -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{frontend_port}",
-                        cwd="/app", timeout=3,
-                    )
-                    if "200" in (r.stdout or ""):
-                        yield self._sse("log", f"Frontend ready on port {frontend_port}.")
-                        break
-                except Exception:
-                    pass
-                if attempt < 3:
-                    yield self._sse("log", f"Waiting for servers (attempt {attempt + 1}/4)...")
+            for attempt in range(5):
+                await asyncio.sleep(1)
+                if self._http_status(sandbox, f"http://127.0.0.1:{frontend_port}", timeout=2) == 200:
+                    yield self._sse("log", f"Frontend ready on port {frontend_port}.")
+                    break
+                if attempt < 4:
+                    yield self._sse("log", f"Waiting for servers (attempt {attempt + 1}/5)...")
             else:
                 yield self._sse("log", "Servers may still be starting. Continuing with verification.")
 
@@ -807,11 +901,13 @@ class CodeAgentService:
             linter_report = self._collect_linter_errors(sandbox, backend_port, frontend_port)
             if not linter_report:
                 yield self._sse("log", "All checks passed. No errors found.")
-            else:
+            elif self._has_repairable_errors(linter_report):
                 yield self._sse("log", "Linter found issues. Agent will fix them...")
                 await asyncio.sleep(0.1)
 
-                for _ in range(2):
+                # A production TypeScript build can expose dependent errors in
+                # several waves; retry enough times to clear those waves.
+                for _ in range(4):
                     verify_msg = (
                         f"Fix the errors found by the linter and health checks.\n\n"
                         f"The [vite] errors tell you: WHICH file has the broken import and WHAT is missing.\n"
@@ -839,6 +935,8 @@ class CodeAgentService:
                             "tailwind.config.js, postcss.config.js, tsconfig.json, "
                             "index.html, main.tsx. These files are already correct. "
                             "Only use: edit_file, write_file, read_file, list_files. "
+                            "Never inspect node_modules, dist, generated build output, or unrelated folders. "
+                            "For a TypeScript error, read and edit only the named source file. "
                             "Do NOT rewrite entire files for small fixes. "
                             "A false positive fix is WORSE than a missed error. "
                             "If you're not 100% certain, SKIP it."
@@ -854,6 +952,18 @@ class CodeAgentService:
                     if not linter_report:
                         yield self._sse("log", "All errors fixed.")
                         break
+                if linter_report:
+                    yield self._sse(
+                        "error",
+                        "Production frontend verification still failed after automatic repairs:\n"
+                        + linter_report[:6000],
+                    )
+                    return
+            else:
+                yield self._sse(
+                    "log",
+                    "Build checks passed; a local preview health probe was unavailable, so no repair agent was started.",
+                )
 
             # ═══════════════════════════════════════════════════════
             # FASE 4: MAPPING & AUTO-PUSH TO GITHUB
@@ -876,7 +986,14 @@ class CodeAgentService:
             mapped_files = []
             for item in raw_files:
                 p = item["path"]
-                if p.startswith("docs/") or p in ["bg_out.log", "bg_err.log"]:
+                file_name = p.rsplit("/", 1)[-1].lower()
+                if (
+                    p.startswith("docs/")
+                    or p in ["bg_out.log", "bg_err.log"]
+                    or file_name == ".env"
+                    or file_name.endswith(".pem")
+                    or file_name.endswith(".key")
+                ):
                     continue
                 if p.startswith("backend/") or p.startswith("frontend/"):
                     mapped_files.append({"path": f"src/{p}", "content": item["content"]})
@@ -998,6 +1115,35 @@ class CodeAgentService:
             if not generation_success and sandbox is not None:
                 sandbox.cleanup()
 
+    @staticmethod
+    def _http_status(sandbox, url: str, timeout: int = 3) -> int | None:
+        """Probe a local server without depending on shell-specific curl syntax."""
+        code = (
+            "import urllib.request; "
+            f"print(urllib.request.urlopen({url!r}, timeout={timeout}).status)"
+        )
+        try:
+            result = sandbox.run_command(
+                f'"{sys.executable}" -B -c "{code}"',
+                cwd="/app",
+                timeout=timeout + 2,
+            )
+            value = (result.stdout or "").strip()
+            return int(value) if value.isdigit() else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _has_repairable_errors(report: str) -> bool:
+        """Health probes are diagnostic; only source/build failures warrant an LLM repair."""
+        return any(
+            marker in report
+            for marker in (
+                "[vite]", "[tsc]", "[react-navigation]", "[react-guard-cycle]", "[api-paths]",
+                "[api-errors]", "[deploy-api]", "[api-params]", "[flake8]",
+            )
+        )
+
     def _collect_linter_errors(self, sandbox, backend_port, frontend_port) -> str:
         """Run linters + health checks. Return short error report with context per error.
         Frontend errors come FIRST (user-facing). Returns empty string if clean.
@@ -1046,14 +1192,15 @@ class CodeAgentService:
         except Exception:
             pass
 
-        # ─── FRONTEND: tsc type errors ───
+        # ─── FRONTEND: production build (same command Render executes) ───
         try:
             r = sandbox.run_command(
-                "npx tsc --noEmit --pretty false 2>&1",
+                "npm run build",
                 cwd="/app/frontend",
-                timeout=60,
+                timeout=180,
             )
-            for line in (r.stdout or "").strip().split("\n"):
+            build_output = "\n".join(part for part in (r.stdout, r.stderr) if part)
+            for line in build_output.strip().split("\n"):
                 if "error TS" not in line:
                     continue
                 m = _re.match(r"^(.+?)\((\d+),\d+\):\s+error\s+TS\d+:\s+(.+)", line)
@@ -1062,17 +1209,75 @@ class CodeAgentService:
                     full_path = f"/app/frontend/{fp}"
                     ctx = _read_context(full_path, ln)
                     errors.append(f"[tsc] {fp}:{ln}\n  Message: {msg}\n  Context:\n{ctx}")
-            if len(errors) >= 20:
-                errors = errors[:20]
+            if len(errors) >= 40:
+                errors = errors[:40]
         except Exception:
             pass
 
-        # ─── FRONTEND: api.ts path verification (unified check) ───
+        # ─── FRONTEND: invalid render-time navigation ───
+        try:
+            for item in sandbox.get_all_files("/app/frontend/src"):
+                if not item["path"].endswith((".tsx", ".jsx")):
+                    continue
+                if _re.search(
+                    r"if\s*\([^{}]*(?:isAuthenticated|setupRequired)[^{}]*\)\s*\{\s*navigate\(",
+                    item["content"],
+                    flags=_re.DOTALL,
+                ):
+                    errors.append(
+                        f"[react-navigation] {item['path']} calls navigate() during render.\n"
+                        "  FIX: return <Navigate to=\"...\" replace /> for a declarative redirect, "
+                        "or move navigate() into useEffect."
+                    )
+        except Exception:
+            pass
+
+        # ─── FRONTEND: a route guard must not redirect one of its own routes to itself ───
+        try:
+            frontend_files = sandbox.get_all_files("/app/frontend/src")
+            app_sources = "\n".join(
+                item["content"]
+                for item in frontend_files
+                if item["path"].endswith(("App.tsx", "App.jsx", "routes.tsx", "routes.jsx"))
+            )
+            for item in frontend_files:
+                if not item["path"].endswith((".tsx", ".jsx")):
+                    continue
+                content = item["content"]
+                if "Navigate" not in content or "children" not in content:
+                    continue
+                guard_name = item["path"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                protected_paths = _re.findall(
+                    rf"<Route\\s+path=[\"']([^\"']+)[\"'](?:(?!<Route)[\\s\\S]){{0,500}}?"
+                    rf"<{guard_name}(?:\\s|>)",
+                    app_sources,
+                )
+                redirect_paths = _re.findall(r"<Navigate\\s+to=[\"']([^\"']+)[\"']", content)
+                cycles = sorted(set(protected_paths) & set(redirect_paths))
+                has_destination_escape = "useLocation" in content or bool(
+                    _re.search(r"if\\s*\\([^{}]*&&\\s*![_A-Za-z][_A-Za-z0-9]*", content)
+                )
+                if cycles and not has_destination_escape:
+                    errors.append(
+                        f"[react-guard-cycle] {item['path']} redirects a route it guards back to itself: {cycles}.\n"
+                        "  FIX: use the current location to render children at the redirect destination; "
+                        "only redirect when the destination differs from the current path."
+                    )
+        except Exception:
+            pass
+
+        # ─── FRONTEND: API contract client verification ───
         try:
             spec_folder = getattr(self, "_spec_folder", "")
             if spec_folder:
                 routes_txt = sandbox.read_file(f"/app/backend/{spec_folder}/routes.py") or ""
-                api_ts = sandbox.read_file("/app/frontend/src/services/api.ts") or ""
+                api_clients = [
+                    item["content"]
+                    for item in sandbox.get_all_files("/app/frontend/src")
+                    if item["path"].endswith((".ts", ".tsx"))
+                    and f"/api/{spec_folder}" in item["content"]
+                ]
+                api_ts = "\n".join(api_clients)
 
                 backend_patterns = set()
                 for line in routes_txt.split("\n"):
@@ -1104,6 +1309,20 @@ class CodeAgentService:
                         f"  FIX: make api.ts paths match routes.py route patterns."
                     )
 
+                if "errData.detail ||" in api_ts and "detalle" not in api_ts.split("errData.detail ||", 1)[0]:
+                    errors.append(
+                        "[api-errors] API client treats FastAPI's structured detail as a string.\n"
+                        "  FIX: extract errData.detail.detalle and errData.detail.codigo when detail is an object, "
+                        "then show the resulting message in the UI."
+                    )
+
+                if api_ts and "VITE_BACKEND_URL" not in api_ts:
+                    errors.append(
+                        "[deploy-api] Frontend API client ignores VITE_BACKEND_URL.\n"
+                        "  FIX: build the API origin from import.meta.env.VITE_BACKEND_URL with a local /api fallback; "
+                        "a Render static site cannot reach the backend through its development proxy."
+                    )
+
                 spanish_params = [
                     "leida",
                     "tamano_pagina",
@@ -1124,15 +1343,7 @@ class CodeAgentService:
             pass
 
         # ─── FRONTEND: health check ───
-        try:
-            r = sandbox.run_command(
-                f"curl -s -m 3 -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{frontend_port}",
-                cwd="/app",
-                timeout=5,
-            )
-            if "200" not in (r.stdout or ""):
-                errors.append(f"[frontend] Not responding on :{frontend_port}")
-        except Exception:
+        if self._http_status(sandbox, f"http://127.0.0.1:{frontend_port}") != 200:
             errors.append(f"[frontend] Not responding on :{frontend_port}")
 
         # ─── BACKEND: flake8 ───
@@ -1154,20 +1365,12 @@ class CodeAgentService:
             pass
 
         # ─── BACKEND: health check ───
-        try:
-            r = sandbox.run_command(
-                f"curl -s -m 3 http://127.0.0.1:{backend_port}/api/health",
-                cwd="/app",
-                timeout=5,
-            )
-            if not r.stdout or '"status":"ok"' not in r.stdout.replace(" ", ""):
-                errors.append(f"[backend] Health check FAILED on :{backend_port}")
-        except Exception:
+        if self._http_status(sandbox, f"http://127.0.0.1:{backend_port}/api/health") != 200:
             errors.append(f"[backend] Health check FAILED on :{backend_port}")
 
         if not errors:
             return ""
-        return "LINTER ERRORS (fix ALL, frontend first):\n\n" + "\n\n".join(errors[:8])
+        return "LINTER ERRORS (fix ALL, frontend first):\n\n" + "\n\n".join(errors[:20])
 
     async def _stream_event(self, event: dict) -> str | None:
         """Convert an astream_events event into SSE string. Returns None for uninteresting events."""
@@ -1194,10 +1397,9 @@ class CodeAgentService:
                 pass
             return self._sse("log", f"Tool: {name}{detail}")
         elif kind == "on_tool_end":
-            output = str(event.get("data", {}).get("output", ""))
-            if "ERROR" in output or "Error" in output:
-                short = output[:200].replace("\n", " ")
-                return self._sse("error", f"Tool error: {short}")
+            tool_error = self._tool_error_message(event.get("data", {}).get("output"))
+            if tool_error:
+                return self._sse("error", f"Tool error: {tool_error}")
         return None
 
     @staticmethod
@@ -1218,8 +1420,8 @@ class CodeAgentService:
 
     async def _run_step(self, agent, prompt: str, recursion_limit: int = 250):
         """Execute one incremental step. Yields SSE events."""
-        effective_limit = max(recursion_limit, 250)
-        await asyncio.sleep(1)  # Space out API calls
+        effective_limit = max(40, min(recursion_limit, 100))
+        await asyncio.sleep(0.1)
         try:
             async for event in agent.astream_events(
                 {"messages": [("user", prompt)]},
@@ -1249,12 +1451,31 @@ class CodeAgentService:
                         pass
                     yield self._sse("log", f"Tool: {name}{detail}")
                 elif kind == "on_tool_end":
-                    output = str(event.get("data", {}).get("output", ""))
-                    if "ERROR" in output or "Error" in output:
-                        short = output[:200].replace("\n", " ")
-                        yield self._sse("error", f"Tool error: {short}")
+                    tool_error = self._tool_error_message(event.get("data", {}).get("output"))
+                    if tool_error:
+                        yield self._sse("error", f"Tool error: {tool_error}")
         except Exception as e:
             yield self._sse("error", f"Step failed: {str(e)[:200]}")
+
+    @staticmethod
+    def _tool_error_message(output) -> str | None:
+        """Return an error only when the tool framework marks the call failed.
+
+        A tool result is commonly a ``ToolMessage``.  Its repr includes the
+        complete file content, so searching it for the words ``Error`` or
+        ``ERROR`` falsely reports normal reads of ErrorState.tsx as failures.
+        """
+        status = getattr(output, "status", None)
+        content = getattr(output, "content", output)
+        if isinstance(content, list):
+            content = "\n".join(
+                str(item.get("text", item)) if isinstance(item, dict) else str(item)
+                for item in content
+            )
+        text = str(content or "").strip()
+        if status == "error" or text.startswith(("Error:", "ERROR:")):
+            return text[:500].replace("\n", " ")
+        return None
 
     def _sse(self, event_type: str, message: str, **extra) -> str:
         payload = {"type": event_type, "message": message, **extra}

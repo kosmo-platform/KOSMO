@@ -7,6 +7,7 @@ requires ZERO changes to these tool definitions.
 """
 
 from collections import defaultdict
+import re
 
 from langchain_core.tools import tool
 
@@ -42,6 +43,45 @@ BLOCKED_COMMANDS = [
 _retry_counters: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
 
+def _normalise_agent_path(path: str) -> str:
+    """Repair the common Markdown rendering of Python's __init__.py filename."""
+    return re.sub(r"\*\*init\*\*\.py$", "__init__.py", path, flags=re.IGNORECASE)
+
+
+def _prepare_agent_path(path: str) -> tuple[str | None, str | None]:
+    """Normalize a tool path and keep every agent file operation in /app."""
+    path = _normalise_agent_path(path)
+    if not path.startswith("/"):
+        path = "/app/" + path
+    if path != "/app" and not path.startswith("/app/"):
+        return None, "BLOCKED: agent file operations are limited to /app. Do not write /tmp scripts or host paths."
+    return path, None
+
+
+_PLATFORM_OWNED_FILES = {
+    "/app/frontend/src/main.tsx",
+    "/app/frontend/package.json",
+    "/app/frontend/vite.config.ts",
+    "/app/frontend/tailwind.config.js",
+    "/app/frontend/postcss.config.js",
+    "/app/frontend/index.html",
+    "/app/frontend/src/index.css",
+}
+
+_AGENT_INSPECTION_BLOCKED_PREFIXES = (
+    "/app/frontend/node_modules",
+    "/app/frontend/dist",
+)
+
+
+def _inspection_block_message(path: str) -> str | None:
+    if path in _PLATFORM_OWNED_FILES:
+        return f"BLOCKED: {path} is platform-owned scaffolding; use the supplied contract instead."
+    if any(path == prefix or path.startswith(prefix + "/") for prefix in _AGENT_INSPECTION_BLOCKED_PREFIXES):
+        return f"BLOCKED: {path} is a generated dependency/build artifact and must not be inspected."
+    return None
+
+
 def get_code_agent_tools(sandbox: AbstractSandbox):
     """Returns the tool list for the code generation agent."""
 
@@ -53,8 +93,12 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         TypeScript verification runs automatically after ALL generation is complete.
         Write COMPLETE files. No placeholders or TODOs.
         ALWAYS use absolute paths starting with /app/ (e.g. /app/backend/models.py)."""
-        if not path.startswith("/"):
-            path = "/app/" + path
+        path, error = _prepare_agent_path(path)
+        if error:
+            return error
+        assert path is not None
+        if path in _PLATFORM_OWNED_FILES:
+            return f"BLOCKED: {path} is platform-owned scaffolding. Do not modify it."
         sandbox.write_file(path, content)
 
         saved = sandbox.read_file(path)
@@ -84,8 +128,12 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         Example: edit_file('/app/frontend/src/pages/ProductDetailPage.tsx',
                            'setToggling(null)',
                            'setToggling(false)')"""
-        if not path.startswith("/"):
-            path = "/app/" + path
+        path, error = _prepare_agent_path(path)
+        if error:
+            return error
+        assert path is not None
+        if path in _PLATFORM_OWNED_FILES:
+            return f"BLOCKED: {path} is platform-owned scaffolding. Do not modify it."
 
         content = sandbox.read_file(path)
         if content is None:
@@ -132,10 +180,18 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         """Read the full content of a file. Use this to review previously
         generated code before creating the next file.
         ALWAYS use absolute paths starting with /app/ (e.g. /app/backend/models.py)."""
-        if not path.startswith("/"):
-            path = "/app/" + path
+        path, error = _prepare_agent_path(path)
+        if error:
+            return error
+        assert path is not None
+        inspection_error = _inspection_block_message(path)
+        if inspection_error:
+            return inspection_error
         content = sandbox.read_file(path)
         if content is None:
+            children = sandbox.list_files(path)
+            if children:
+                return f"Path {path} is a directory. Use list_files('{path}') to inspect it."
             return f"File {path} does not exist."
         return content
 
@@ -210,6 +266,13 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         Reads from sandbox directly (NOT host filesystem). Use this instead of
         run_command dir/ls to check file existence.
         Absolute paths starting with /app/ (e.g. /app/frontend/src/components/)."""
+        path, error = _prepare_agent_path(path)
+        if error:
+            return error
+        assert path is not None
+        inspection_error = _inspection_block_message(path)
+        if inspection_error:
+            return inspection_error
         files = sandbox.list_files(path)
         if not files:
             return f"Directory {path} is empty or does not exist."
@@ -226,8 +289,12 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
         1. write_file('/app/backend/routes.py', 'imports... router = APIRouter()')
         2. append_file('/app/backend/routes.py', '@router.post("/products")...')
         3. append_file('/app/backend/routes.py', '@router.post("/categories")...')"""
-        if not path.startswith("/"):
-            path = "/app/" + path
+        path, error = _prepare_agent_path(path)
+        if error:
+            return error
+        assert path is not None
+        if path in _PLATFORM_OWNED_FILES:
+            return f"BLOCKED: {path} is platform-owned scaffolding. Do not modify it."
 
         existing = sandbox.read_file(path) or ""
         sandbox.write_file(path, existing.rstrip() + "\n" + content)
@@ -273,10 +340,15 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
 
         Example: search_code('include_router', '/app/backend')
         Example: search_code('<Route', '/app/frontend/src')"""
-        if not path.startswith("/"):
-            path = "/app/" + path
+        path, error = _prepare_agent_path(path)
+        if error:
+            return error
+        assert path is not None
+        inspection_error = _inspection_block_message(path)
+        if inspection_error:
+            return inspection_error
         result = sandbox.run_command(
-            f"grep -rn --include='*.py' --include='*.ts' --include='*.tsx' --include='*.js' "
+            f"grep -rn --exclude-dir=node_modules --exclude-dir=dist --include='*.py' --include='*.ts' --include='*.tsx' --include='*.js' "
             f"-e '{pattern}' {path} 2>/dev/null || echo 'No matches found'",
             cwd="/app",
             timeout=15,
@@ -286,4 +358,6 @@ def get_code_agent_tools(sandbox: AbstractSandbox):
             output = output[:3000] + "\n... (truncated, add --include filter to narrow down)"
         return output
 
-    return [write_file, append_file, edit_file, read_file, run_command, list_files, lint_file, search_code]
+    # Shell execution belongs to the orchestrator, never to an LLM turn.  The
+    # remaining tools are sufficient to generate and repair project files.
+    return [write_file, append_file, edit_file, read_file, list_files, lint_file, search_code]
