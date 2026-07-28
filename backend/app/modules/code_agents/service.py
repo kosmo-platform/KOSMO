@@ -11,6 +11,8 @@ import asyncio
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
+from uuid import uuid4
 
 _re = re
 import sys
@@ -32,7 +34,7 @@ from app.modules.code_agents.design_contract import (
     build_design_contract,
 )
 from app.modules.code_agents.sandbox import create_sandbox
-from app.modules.code_agents.schemas import CodeGenerationRequest
+from app.modules.code_agents.schemas import CodeGenerationRequest, CodeRepairRequest
 from app.modules.code_agents.subagent_specs import BACKEND_SYSTEM_PROMPT, FRONTEND_SYSTEM_PROMPT
 from app.modules.code_agents.templates import (
     INDEX_CSS_TEMPLATE,
@@ -54,10 +56,27 @@ def _safe_module_name(value: str, fallback: str) -> str:
     return slug
 
 
+@dataclass
+class ActiveCodeRun:
+    """The live local environment that a user can diagnose and repair."""
+
+    run_id: str
+    user_id: str
+    project_id: str
+    spec_id: str
+    spec_name: str
+    provider: str
+    model: str
+    sandbox: object
+    backend_port: int
+    frontend_port: int
+
+
 class CodeAgentService:
     def __init__(self):
         self.api_keys_service = ApiKeysService()
         self.projects_service = ProjectService()
+        self._active_runs: dict[str, ActiveCodeRun] = {}
 
     async def generate_code(
         self,
@@ -67,6 +86,149 @@ class CodeAgentService:
         request: CodeGenerationRequest,
     ):
         return self._stream_execution(access_token, user_id, project_id, request)
+
+    async def repair_code(
+        self,
+        access_token: str,
+        user_id: str,
+        project_id: str,
+        run_id: str,
+        request: CodeRepairRequest,
+    ):
+        return self._stream_repair(access_token, user_id, project_id, run_id, request)
+
+    def get_run_diagnostics(self, user_id: str, project_id: str, run_id: str) -> dict:
+        run = self._get_active_run(user_id, project_id, run_id)
+        return {
+            "run_id": run.run_id,
+            "backend_url": f"http://localhost:{run.backend_port}/docs",
+            "preview_url": f"http://localhost:{run.frontend_port}",
+            "stdout": run.sandbox.read_runtime_log("out"),
+            "stderr": run.sandbox.read_runtime_log("err"),
+        }
+
+    def _get_active_run(self, user_id: str, project_id: str, run_id: str) -> ActiveCodeRun:
+        run = self._active_runs.get(run_id)
+        if not run or run.user_id != user_id or run.project_id != project_id:
+            raise ValueError("The requested local generation run is no longer available. Generate code again.")
+        return run
+
+    async def _stream_repair(
+        self,
+        access_token: str,
+        user_id: str,
+        project_id: str,
+        run_id: str,
+        request: CodeRepairRequest,
+    ):
+        """Repair an already-running generated app without regenerating it."""
+        try:
+            run = self._get_active_run(user_id, project_id, run_id)
+            yield self._sse("log", "Loading the active application and its runtime diagnostics...")
+
+            stderr = run.sandbox.read_runtime_log("err")
+            stdout = run.sandbox.read_runtime_log("out")
+            diagnostics = (
+                "=== USER-REPORTED PROBLEM ===\n"
+                f"{request.message.strip()}\n\n"
+                "=== BACKEND / FRONTEND STDERR (tail) ===\n"
+                f"{stderr[-12000:]}\n\n"
+                "=== RUNTIME STDOUT (tail) ===\n"
+                f"{stdout[-8000:]}\n"
+            )
+            run.sandbox.write_file("/app/docs/repair_diagnostics.md", diagnostics)
+
+            keys = self.api_keys_service.get_keys(access_token, user_id)
+            api_key = keys.get(run.provider)
+            if not api_key:
+                yield self._sse("error", f"No API key configured for {run.provider}.")
+                return
+
+            model = init_chat_model(f"{run.provider}:{run.model}", api_key=api_key)
+            tools = get_code_agent_tools(run.sandbox)
+            repair_agent = create_agent(
+                model=model,
+                tools=tools,
+                system_prompt=(
+                    "You repair a currently running generated application. Work conservatively and only on the "
+                    "reported defect. Read /app/docs/repair_diagnostics.md first, then inspect the traceback's "
+                    "source files. Make the smallest correct edits using edit_file; use write_file only for a "
+                    "missing file. Do not modify project scaffolding, dependencies, configuration, generated build "
+                    "folders, or unrelated features. Do not run commands: the platform validates and restarts the "
+                    "application after your edits. Do not merely explain a fix: apply it with tools."
+                ),
+            )
+            yield self._sse("log", "Repair agent is analyzing the reported failure...")
+            async for event in self._run_step(
+                repair_agent,
+                "Fix this active application issue. The complete evidence is in "
+                "/app/docs/repair_diagnostics.md. Preserve the existing API contracts and all unrelated behavior.",
+                recursion_limit=80,
+            ):
+                yield event
+
+            yield self._sse("log", "Validating backend import and production frontend build...")
+            backend_check = run.sandbox.run_command(
+                f'{sys.executable} -B -c "from main import app; from database import Base; '
+                "Base.registry.configure(); print('BACKEND REPAIR OK')\"",
+                cwd="/app/backend",
+                timeout=45,
+            )
+            frontend_check = run.sandbox.run_command(
+                "npm run build", cwd="/app/frontend", timeout=180
+            )
+            failures = []
+            if backend_check.exit_code != 0:
+                failures.append((backend_check.stderr or backend_check.stdout)[-3000:])
+            if frontend_check.exit_code != 0:
+                failures.append((frontend_check.stderr or frontend_check.stdout)[-3000:])
+            if failures:
+                yield self._sse(
+                    "error",
+                    "The repair was not applied because validation still fails:\n" + "\n".join(failures),
+                )
+                return
+
+            yield self._sse("log", "Restarting the repaired backend and frontend...")
+            run.sandbox.cleanup()
+            run.sandbox.run_command(
+                f"{sys.executable} -m uvicorn main:app --host 0.0.0.0 --port {run.backend_port}",
+                cwd="/app/backend",
+                background=True,
+            )
+            run.sandbox.run_command(
+                f"npm run dev -- --host 0.0.0.0 --port {run.frontend_port}",
+                cwd="/app/frontend",
+                background=True,
+            )
+            frontend_ready = False
+            backend_ready = False
+            for _ in range(8):
+                await asyncio.sleep(1)
+                frontend_ready = self._http_status(
+                    run.sandbox, f"http://127.0.0.1:{run.frontend_port}", timeout=2
+                ) == 200
+                backend_ready = self._http_status(
+                    run.sandbox, f"http://127.0.0.1:{run.backend_port}/api/health", timeout=2
+                ) == 200
+                if frontend_ready and backend_ready:
+                    break
+            if not frontend_ready or not backend_ready:
+                yield self._sse(
+                    "error",
+                    "The source validated but the restarted application did not become healthy. Review the refreshed logs.",
+                )
+                return
+
+            yield self._sse(
+                "done",
+                "Repair applied, validated, and the local application was restarted.",
+                run_id=run.run_id,
+                preview_url=f"http://localhost:{run.frontend_port}",
+                backend_url=f"http://localhost:{run.backend_port}/docs",
+            )
+        except Exception as exc:
+            yield self._sse("error", str(exc)[:2000])
 
     async def _stream_execution(
         self,
@@ -391,6 +553,54 @@ class CodeAgentService:
                     yield self._sse(
                         "error",
                         "Async ORM relationship validation failed after repair: " + ", ".join(remaining_unsafe),
+                    )
+                    return
+
+            # Seed functions are a separate async-ORM hazard: assigning a
+            # many-to-many collection after flushing a fresh object can trigger
+            # an implicit lazy load and fail only when the user runs setup.
+            # Catch that source shape before the generated app is handed over.
+            unsafe_seed_assignments = []
+            for item in sandbox.get_all_files("/app/backend"):
+                if not item["path"].endswith("routes.py"):
+                    continue
+                if _re.search(
+                    r"(\\w+)\\s*=\\s*\\w+\\([^\\n]*\\)\\s*\\n\\s*db\\.add\\(\\1\\)"
+                    r"[\\s\\S]{0,500}?await\\s+db\\.flush\\(\\)"
+                    r"[\\s\\S]{0,500}?\\1\\.\\w+\\s*=",
+                    item["content"],
+                ):
+                    unsafe_seed_assignments.append(item["path"])
+            if unsafe_seed_assignments:
+                yield self._sse(
+                    "log", "Async seed relationship check failed; requesting targeted repair."
+                )
+                seed_repair = (
+                    "Repair the async SQLAlchemy setup/seed functions in these routes files. A newly-created "
+                    "ORM object's collection relationship is assigned after db.add() and await db.flush(), which "
+                    "can lazy-load and cause MissingGreenlet during the first setup request. Construct the model "
+                    "with its relationship collection already populated before db.add(), or insert association rows "
+                    "explicitly. Preserve the API contract and do not change unrelated code. Files: "
+                    + ", ".join(unsafe_seed_assignments)
+                )
+                async for repair_event in self._run_step(
+                    backend_agent, seed_repair, recursion_limit=80
+                ):
+                    yield repair_event
+                remaining_unsafe_seed_assignments = []
+                for item in sandbox.get_all_files("/app/backend"):
+                    if item["path"].endswith("routes.py") and _re.search(
+                        r"(\\w+)\\s*=\\s*\\w+\\([^\\n]*\\)\\s*\\n\\s*db\\.add\\(\\1)"
+                        r"[\\s\\S]{0,500}?await\\s+db\\.flush\\(\\)"
+                        r"[\\s\\S]{0,500}?\\1\\.\\w+\\s*=",
+                        item["content"],
+                    ):
+                        remaining_unsafe_seed_assignments.append(item["path"])
+                if remaining_unsafe_seed_assignments:
+                    yield self._sse(
+                        "error",
+                        "Async seed relationship validation failed after repair: "
+                        + ", ".join(remaining_unsafe_seed_assignments),
                     )
                     return
 
@@ -797,15 +1007,16 @@ class CodeAgentService:
                     if not is_first_spec and upstream_docs else ""
                 )
                 + f"=== DESIGN: WEB ROUTES AND COMPONENTS ===\n"
-                f"Use the web routes table to determine what pages to create,\n"
-                f"their paths, components, data actions, and required states.\n\n"
+                f"Use this document to determine pages, their paths, components, data actions,\n"
+                f"required states, and the file plan that determines where files are created.\n\n"
                 f"{design_contract.routes_markdown}\n\n"
                 f"=== DESIGN: API ENDPOINT CONTRACTS ===\n"
                 f"Every endpoint must be implemented as an API function.\n"
                 f"Use the exact paths, method, request/response schemas from this table.\n\n"
                 f"{design_contract.api_markdown}\n\n"
                 f"=== DESIGN: PROJECT STRUCTURE ===\n"
-                f"Use this file plan and directory tree to determine where to create files.\n\n"
+                f"This contains the directory tree only; use it to preserve the project layout.\n"
+                f"The file plan is in DESIGN: WEB ROUTES AND COMPONENTS.\n\n"
                 f"{design_contract.files_markdown}\n\n"
                 f"=== BACKEND API CONTRACT (YOUR SOURCE OF TRUTH) ===\n"
                 f"This JSON is built from the structured design document. It contains EVERY\n"
@@ -1100,6 +1311,20 @@ class CodeAgentService:
 
             generation_success = True
 
+            run_id = str(uuid4())
+            self._active_runs[run_id] = ActiveCodeRun(
+                run_id=run_id,
+                user_id=user_id,
+                project_id=project_id,
+                spec_id=request.spec_id,
+                spec_name=spec_name,
+                provider=provider,
+                model=model_name,
+                sandbox=sandbox,
+                backend_port=backend_port,
+                frontend_port=frontend_port,
+            )
+
             yield self._sse(
                 "done",
                 "Environment ready and code pushed to GitHub with Render deployment configuration.",
@@ -1107,6 +1332,7 @@ class CodeAgentService:
                 backend_url=f"http://localhost:{backend_port}/docs",
                 github_repo=target_repo,
                 commit_url=push_info.get("commit_url") if push_info else None,
+                run_id=run_id,
             )
 
         except Exception as e:

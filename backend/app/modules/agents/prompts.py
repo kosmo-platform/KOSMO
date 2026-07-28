@@ -252,9 +252,9 @@ graph LR
 DESIGN_RUBRIC = """
 CHECKS MECANICOS (Obligatorios):
 - El agente llamo a save_design_routes, save_design_api, save_design_files y save_design (las 4 tools).
-- design_routes: todas las rutas web tienen 4 estados (loading, empty, error, success). La tabla de componentes esta completa.
+- design_routes: todas las rutas web tienen 4 estados (loading, empty, error, success), la tabla de componentes está completa y contiene el plan de archivos.
 - design_api: todos los endpoints tienen metodo, ruta completa, request/response con tipos Python, y errores con HTTP status.
-- design_files: plan de archivos completo + arbol de directorios con marcadores [Existente]/[Nuevo].
+- design_files: únicamente el árbol de directorios completo con marcadores [Existente]/[Nuevo], sin tablas Markdown.
 - design (UML): solo clases de dominio (entity/enum). NUNCA clases tecnicas (Controller, Service, Repository, etc.). Atributos usan sintaxis Python. Cada clase tiene owner e invariants.
 
 EVALUACION SEMANTICA (Umbral >= 85/100):

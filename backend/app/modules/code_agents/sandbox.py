@@ -66,6 +66,11 @@ class AbstractSandbox(ABC):
         """Retrieve all text files under base_path."""
         ...
 
+    @abstractmethod
+    def read_runtime_log(self, stream: str, limit: int = 12000) -> str:
+        """Read the trailing output of a managed background-process log."""
+        ...
+
 
 class LocalSandbox(AbstractSandbox):
     """Sandbox using a user-specified directory or local workspace persistent directory."""
@@ -175,6 +180,8 @@ class LocalSandbox(AbstractSandbox):
                     stdin=subprocess.DEVNULL,
                     stdout=out,
                     stderr=err,
+                    start_new_session=os.name != "nt",
+                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
                 )
             self._processes.append(proc)
             return CommandResult(0, "", "")
@@ -202,8 +209,30 @@ class LocalSandbox(AbstractSandbox):
         """Kill all spawned background processes."""
         for proc in self._processes:
             with suppress(Exception):
-                proc.terminate()
+                if proc.poll() is None and os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                        capture_output=True,
+                        timeout=10,
+                        check=False,
+                    )
+                elif proc.poll() is None:
+                    os.killpg(os.getpgid(proc.pid), 15)
+                proc.wait(timeout=5)
         self._processes.clear()
+
+    def read_runtime_log(self, stream: str, limit: int = 12000) -> str:
+        """Return a bounded tail of the stdout/stderr logs outside virtual /app."""
+        if stream not in {"out", "err"}:
+            raise ValueError("Unknown runtime log stream")
+        path = os.path.join(self._root, "bg_out.log" if stream == "out" else "bg_err.log")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                handle.seek(0, os.SEEK_END)
+                handle.seek(max(0, handle.tell() - max(1, limit)))
+                return handle.read()
+        except FileNotFoundError:
+            return ""
 
     def get_all_files(
         self,

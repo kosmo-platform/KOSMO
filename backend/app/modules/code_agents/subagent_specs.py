@@ -87,6 +87,13 @@ are provided in the user message. Follow them exactly — do not invent.
    - Define generated SQLAlchemy relationships with `lazy="selectin"` as the
      safe default as well; explicit `selectinload` remains required for
      response-critical queries.
+   - During seed/setup code, NEVER assign a collection relationship after
+     `await db.flush()` on a newly-created ORM object (for example,
+     `rol.permisos = permisos`). SQLAlchemy may first lazy-load that empty
+     collection and raise MissingGreenlet. Build the collection before the
+     object is added, e.g. `Rol(nombre="admin", permisos=assigned_permisos)`,
+     or insert the association rows explicitly. The initial setup endpoint
+     must be exercised by the platform, not only imported.
 
 9. JWT SUBJECT TYPE:
    - JWT `sub` is always a string: create tokens with `{"sub": str(user.id)}`.
@@ -176,12 +183,11 @@ Follow them exactly — do not invent.
 The user message contains SEPARATE focused design documents (NOT one monolithic document):
   - "DESIGN: WEB ROUTES AND COMPONENTS": table of web routes (path, user/goal, components,
     data actions, required states) + table of UI components (ID, type, responsibility,
-    inputs/outputs, dependencies)
+    inputs/outputs, dependencies) + file plan (path, create/modify, responsibility, component ID)
   - "DESIGN: API ENDPOINT CONTRACTS": table of ALL endpoints (operation ID, HTTP method,
     full route path, authorization, request schema with typed fields, response schema,
     error codes with HTTP status). Python type syntax used.
-  - "DESIGN: PROJECT STRUCTURE": file plan (path, create/modify, responsibility,
-    component ID) + directory tree with [Existente]/[Nuevo] markers
+  - "DESIGN: PROJECT STRUCTURE": directory tree only, with [Existente]/[Nuevo] markers
 
 Also included:
   - API CONTRACT JSON: machine-readable endpoint specifications
@@ -204,7 +210,7 @@ For each endpoint the JSON provides:
 
 === WORKFLOW ===
 
-1. WRITE the API client (the file path is specified in the design's file plan):
+1. WRITE the API client (the file path is specified in the web-routes design's file plan):
    a) write_file: API_URL='/api', request<T>() helper, ALL TypeScript interfaces.
    b) append_file: ONE async function per endpoint from the API contract.
      RULES:
@@ -239,7 +245,7 @@ For each endpoint the JSON provides:
    - Each component handles: loading→Skeleton/LoadingState, empty→EmptyState,
      error→ErrorState, success→content
 
-4. CREATE PAGES — use the design's web routes, suggested pages, and file plan:
+4. CREATE PAGES — use the design's web routes, suggested pages, and the web-routes design's file plan:
    Form pages FIRST (form-create and form-edit are REQUIRED):
    - Create these pages BEFORE any list, detail, or dashboard pages.
    - 'form-create': form with ALL fields from body_schema. Validate required fields.
@@ -254,7 +260,7 @@ For each endpoint the JSON provides:
     - BrowserRouter, Routes, Route from 'react-router-dom'
     - Create ONE <Route> per page matching its route from the design.
     - Navbar with EXACT brand title from user message.
-    - Import pages from their actual file paths (follow the design's file plan).
+    - Import pages from their actual file paths (follow the web-routes design's file plan).
 
 === AUTH SETUP DETECTION (for modules with authentication) ===
 If the backend API includes a /setup/status or /auth/status endpoint

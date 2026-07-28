@@ -278,6 +278,10 @@ function parseDirectoryTree(treeText: string): {
     }
 
     cleanName = cleanName.replace(/^[├└──│\s-]+/, "").trim();
+    // Status markers describe the node; they are not part of its filesystem
+    // name. Keeping "[Nuevo]" here turns `database.py [Nuevo]` into an
+    // unknown extension and prevents the intended Python icon from rendering.
+    cleanName = cleanName.replace(/\s*\[(?:existente|pre-existente|original|nuevo|modificado|adicionado|creado)\]/gi, "").trim();
     if (!cleanName) return;
 
     const isFolder = cleanName.endsWith("/") || !cleanName.includes(".");
@@ -332,11 +336,15 @@ function DirectoryTreeTab({ content, loading }: { content: string; loading: bool
   const [selectedNode, setSelectedNode] = useState<FileTreeNode | null>(null);
   const [rawView, setRawView] = useState(false);
 
-  let treeText = content;
-  const match = content.match(/## Estructura de Directorios[\s\S]*?```[\w]*\n([\s\S]*?)```/);
-  if (match) {
-    treeText = match[1].trim();
-  }
+  // Only feed the directory tree to the tree parser. Older designs also put a
+  // Markdown file-plan table in this document; parsing that table as a tree
+  // produced fake folders named "Ruta | Acción | ...". Prefer a fenced block
+  // that actually contains tree branches, independently of the heading text.
+  const fencedBlocks = [...content.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((match) => match[1].trim());
+  const treeText =
+    fencedBlocks.find((block) => /(?:├──|└──|│\s{2,}|^\s{2,}\S)/m.test(block)) ||
+    content.match(/##\s*(?:Estructura|Árbol|Arbol)[^\n]*\n([\s\S]*)/i)?.[1]?.trim() ||
+    content;
 
   const { nodes, stats } = useMemo(() => parseDirectoryTree(treeText), [treeText]);
 
@@ -419,7 +427,7 @@ function DirectoryTreeTab({ content, loading }: { content: string; loading: bool
           </div>
           <div>
             <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
-              Estructura Interactivas de Directorios del Proyecto
+              Estructura Interactiva de Directorios del Proyecto
             </h3>
             <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
               <span>{stats.totalFolders} carpetas</span>

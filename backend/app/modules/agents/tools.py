@@ -490,7 +490,8 @@ def _save_design_doc_key(markdown: str, doc_key: str, label: str) -> str:
 def save_design_routes(markdown: str) -> str:
     """Save the Web Routes and UI Components design document.
     Must include COMPLETE tables for: web routes (path, user/goal, components, data actions, states)
-    and components (ID, type, responsibility, inputs/outputs, dependencies).
+    and components (ID, type, responsibility, inputs/outputs, dependencies), followed by the
+    COMPLETE file plan (path, create/modify, responsibility, component ID).
     Every route MUST declare 4 states: loading, empty, error, success."""
     return _save_design_doc_key(markdown, "design_routes", "Design Routes & Components")
 
@@ -508,8 +509,9 @@ def save_design_api(markdown: str) -> str:
 @tool
 def save_design_files(markdown: str) -> str:
     """Save the Project Structure design document.
-    Must include: file plan (path, create/modify, responsibility, component ID)
-    AND complete directory tree using ├── └── │ syntax with [Existente] and [Nuevo] markers.
+    Must include ONLY the complete directory tree using ├── └── │ syntax with
+    [Existente] and [Nuevo] markers. Do not include Markdown tables or a file plan:
+    the file plan belongs in save_design_routes.
     This determines what files get created during code generation."""
     return _save_design_doc_key(markdown, "design_files", "Design Project Structure")
 

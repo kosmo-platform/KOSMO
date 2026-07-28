@@ -134,6 +134,12 @@ Tabla COMPLETA de componentes:
 | LoginForm | ui_component | Formulario de login | Props: onSuccess; State: email, password | api.login() |
 ... (TODOS los componentes del modulo)
 
+Plan de archivos COMPLETO (después de las dos tablas anteriores):
+| Ruta | Accion | Responsabilidad | Componente ID |
+| frontend/src/pages/LoginPage.tsx | crear | Pagina de login | LoginForm |
+| backend/mi_modulo/routes.py | crear | Endpoints REST | api_endpoint |
+... (TODOS los archivos a crear o modificar)
+
 ### 2. save_design_api(markdown) — API y Contratos (VINCULANTE para generacion de codigo)
 Tabla COMPLETA de endpoints. La columna Ruta DEBE ser RELATIVA al prefijo de la spec.
 El generador monta cada spec bajo /api/{spec_folder}; por tanto NO incluyas /api ni
@@ -149,15 +155,14 @@ el nombre de la carpeta en esta tabla. Ejemplo: /auth/login se publica como
 Usa SINTAXIS PYTHON para tipos en request/response: str, int, float, bool, datetime, Optional[X], List[X].
 
 ### 3. save_design_files(markdown) — Estructura del Proyecto
-Plan de archivos COMPLETO. Para backend usa la estructura modular que el
-generador implementa: backend/{spec_folder}/models.py, schemas.py y routes.py;
-no propongas simultáneamente routers/ y un routes.py alternativo para la misma spec.
-| Ruta | Accion | Responsabilidad | Componente ID |
-| frontend/src/pages/LoginPage.tsx | crear | Pagina de login | LoginForm |
-| backend/mi_modulo/routes.py | crear | Endpoints REST | api_endpoint |
-... (TODOS los archivos a crear o modificar)
+Este artefacto contiene EXCLUSIVAMENTE el árbol de directorios completo, sin
+tablas, plan de archivos, rutas, acciones, responsabilidades ni IDs de
+componentes. El plan de archivos pertenece a `design_routes`.
+Para backend usa la estructura modular que el generador implementa:
+backend/{spec_folder}/models.py, schemas.py y routes.py; no propongas
+simultáneamente routers/ y un routes.py alternativo para la misma spec.
 
-Arbol de directorios con marcadores [Existente] y [Nuevo]:
+Árbol de directorios con marcadores [Existente] y [Nuevo]:
 ```
 proyecto/
 ├── backend/
@@ -194,7 +199,7 @@ Maximo 5-10 clases de dominio.
 - Cada documento es COMPLETO en su dominio. No pongas "..." ni placeholders.
 - NO incluyas trazabilidad, pruebas, ni estrategia de testing (eso va en otra fase).
 - Reutiliza entidades y rutas de specs previas; extiende sin duplicar.
-- El arbol de directorios debe mostrar el proyecto COMPLETO con marcadores [Existente]/[Nuevo].
+- El árbol de directorios debe mostrar el proyecto COMPLETO con marcadores [Existente]/[Nuevo] y debe ser el único contenido de `design_files`.
 - Si el modulo es el primero del proyecto, incluye database.py, main.py, App.tsx como [Nuevo].
 - Si el diseño requiere paquetes adicionales (por ejemplo JWT o hashing), decláralos
   explícitamente en design_api bajo "Notas de Implementación". El generador los
