@@ -379,6 +379,9 @@ async def project_phase_chat(
 
         # 2. Save agent response to DB
         proposal_data = res.get("proposal") if res.get("has_proposal") else None
+        if not proposal_data and res.get("architecture_alert"):
+            proposal_data = {"architecture_alert": res.get("architecture_alert")}
+
         save_chat_message_to_db(
             access_token=current_user.access_token,
             user_id=current_user.id,

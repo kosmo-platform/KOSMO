@@ -160,12 +160,27 @@ export function VibeChat({
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
-          const remoteMsgs: Msg[] = data.map((item: any) => ({
-            from: item.role === "user" ? "user" : "agent",
-            agent: item.agent_name || `Asistente de ${docMeta.label}`,
-            text: item.message_text,
-            proposal: item.proposal_json || undefined,
-          }));
+          const remoteMsgs: Msg[] = data.map((item: any) => {
+            const propJson = item.proposal_json || undefined;
+            let propObj: ProposalData | undefined = undefined;
+            let alertObj: ArchitectureAlertData | undefined = undefined;
+
+            if (propJson) {
+              if (propJson.architecture_alert) {
+                alertObj = propJson.architecture_alert;
+              } else if (propJson.proposed_content || propJson.summary || propJson.changes) {
+                propObj = propJson;
+              }
+            }
+
+            return {
+              from: item.role === "user" ? "user" : "agent",
+              agent: item.agent_name || `Asistente de ${docMeta.label}`,
+              text: item.message_text,
+              proposal: propObj,
+              architecture_alert: alertObj,
+            };
+          });
           setMessages(remoteMsgs);
           try {
             localStorage.setItem(chatStorageKey, JSON.stringify(remoteMsgs));
