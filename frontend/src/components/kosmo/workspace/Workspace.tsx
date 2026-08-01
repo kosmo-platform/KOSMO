@@ -187,6 +187,19 @@ export function buildSequence(specs: SpecRef[]): DocSlot[] {
   return seq;
 }
 
+function getSavedProposal(pId: string, dKey: string, sId?: string | null): ProposalData | null {
+  if (!pId || !dKey) return null;
+  const key = `kosmo.proposal.${pId}.${dKey}.${sId || "global"}`;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && parsed.id) return parsed;
+    }
+  } catch {}
+  return null;
+}
+
 export function Workspace({
   projectId,
   specId,
@@ -232,7 +245,9 @@ export function Workspace({
   const [editorKey, setEditorKey] = useState(0);
   const autoStartedRef = useRef<string | null>(null);
 
-  const [activeProposal, setActiveProposal] = useState<ProposalData | null>(null);
+  const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
+    return getSavedProposal(projectId, doc, specId);
+  });
   const [diffModalProposal, setDiffModalProposal] = useState<ProposalData | null>(null);
 
   // Auto-arrancar el modal de Descubrimiento SOLO cuando el padre lo indica
@@ -371,21 +386,25 @@ export function Workspace({
     }
   }, [projectId, currentKey, token, slot.doc, slot.specName, slot.specId, editorKey]);
 
+  // Sync active proposal when switching phase/slot
+  useEffect(() => {
+    if (!projectId || !slot.doc) return;
+    const saved = getSavedProposal(projectId, slot.doc, slot.specId);
+    setActiveProposal(saved);
+  }, [projectId, slot.doc, slot.specId]);
+
+  // Persist active proposal changes to LocalStorage immediately
   useEffect(() => {
     if (!projectId || !slot.doc) return;
     const proposalStorageKey = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try {
-      const saved = localStorage.getItem(proposalStorageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.id) {
-          setActiveProposal(parsed);
-          return;
-        }
+      if (activeProposal) {
+        localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
+      } else {
+        localStorage.removeItem(proposalStorageKey);
       }
     } catch {}
-    setActiveProposal(null);
-  }, [projectId, slot.doc, slot.specId]);
+  }, [activeProposal, projectId, slot.doc, slot.specId]);
 
   const stageKey: StageKey = isDiscovery
     ? "discovery"
