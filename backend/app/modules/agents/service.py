@@ -1442,6 +1442,59 @@ def _load_discovery_chat_system() -> str:
     )
 
 
+def parse_llm_json(content_text: str) -> dict | None:
+    """Robust parser for LLM JSON responses handling unescaped control chars, newlines, and trailing commas."""
+    if not content_text:
+        return None
+
+    clean_text = str(content_text).strip()
+    if "```json" in clean_text:
+        clean_text = re.sub(r"^```json\s*", "", clean_text)
+        clean_text = re.sub(r"\s*```$", "", clean_text)
+    if "```" in clean_text:
+        clean_text = re.sub(r"^```\s*", "", clean_text)
+        clean_text = re.sub(r"\s*```$", "", clean_text)
+
+    match = re.search(r"\{[\s\S]*\}", clean_text)
+    if not match:
+        return None
+
+    json_str = match.group(0)
+
+    # Attempt 1: Standard json.loads with strict=False (handles unescaped raw newlines/tabs inside quotes)
+    try:
+        parsed = json.loads(json_str, strict=False)
+        if isinstance(parsed, dict) and "reply_text" in parsed:
+            return parsed
+    except Exception as e1:
+        print(f"[parse_llm_json] strict=False parsing failed: {e1}", flush=True)
+
+    # Attempt 2: Fix trailing commas before closing braces/brackets
+    try:
+        fixed_commas = re.sub(r",\s*([\]}])", r"\1", json_str)
+        parsed = json.loads(fixed_commas, strict=False)
+        if isinstance(parsed, dict) and "reply_text" in parsed:
+            return parsed
+    except Exception:
+        pass
+
+    # Attempt 3: Regex extraction for reply_text and has_proposal
+    try:
+        reply_match = re.search(r'"reply_text"\s*:\s*"([\s\S]*?)"\s*,\s*"has_proposal"', json_str)
+        has_prop_match = re.search(r'"has_proposal"\s*:\s*(true|false)', json_str, re.IGNORECASE)
+        if reply_match:
+            reply_text = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+            has_prop = has_prop_match.group(1).lower() == "true" if has_prop_match else False
+            return {
+                "reply_text": reply_text,
+                "has_proposal": has_prop,
+            }
+    except Exception:
+        pass
+
+    return None
+
+
 def run_discovery_chat_agent(
     project_id: str,
     user_id: str,
@@ -1474,15 +1527,9 @@ def run_discovery_chat_agent(
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
 
-        clean_text = str(content_text).strip()
-        if "```json" in clean_text:
-            clean_text = re.sub(r"^```json\s*", "", clean_text)
-            clean_text = re.sub(r"\s*```$", "", clean_text)
-        match = re.search(r"\{[\s\S]*\}", clean_text)
-        if match:
-            parsed = json.loads(match.group(0))
-            if isinstance(parsed, dict) and "reply_text" in parsed:
-                return parsed
+        parsed = parse_llm_json(content_text)
+        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            return parsed
     except Exception as e:
         print(f"[run_discovery_chat_agent] Error: {e}", flush=True)
 
@@ -1540,15 +1587,9 @@ def run_roadmap_chat_agent(
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
 
-        clean_text = str(content_text).strip()
-        if "```json" in clean_text:
-            clean_text = re.sub(r"^```json\s*", "", clean_text)
-            clean_text = re.sub(r"\s*```$", "", clean_text)
-        match = re.search(r"\{[\s\S]*\}", clean_text)
-        if match:
-            parsed = json.loads(match.group(0))
-            if isinstance(parsed, dict) and "reply_text" in parsed:
-                return parsed
+        parsed = parse_llm_json(content_text)
+        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            return parsed
     except Exception as e:
         print(f"[run_roadmap_chat_agent] Error: {e}", flush=True)
 
@@ -1556,6 +1597,77 @@ def run_roadmap_chat_agent(
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en los módulos o dependencias del Roadmap?",
         "has_proposal": False
     }
+
+
+async def stream_chat_agent(
+    doc_key: str,
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    message: str,
+    current_content: str | None = None,
+):
+    """Async generator for streaming chat agent responses with real-time SSE chunks."""
+    resolved_model = _resolve_model(provider, model_name, api_key)
+    is_roadmap = (doc_key == "roadmap")
+
+    if is_roadmap:
+        current_doc = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
+        system_prompt = _load_roadmap_chat_system()
+        doc_label = "Roadmap"
+    else:
+        current_doc = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
+        system_prompt = _load_discovery_chat_system()
+        doc_label = "Discovery Brief"
+
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
+
+    user_prompt = (
+        f"PROYECTO: {proj_name}\n\n"
+        f"DOCUMENTO {doc_label.upper()} ACTUAL:\n```markdown\n{current_doc}\n```\n\n"
+        f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+    )
+
+    full_prompt = f"{system_prompt}\n\n{user_prompt}"
+
+    accumulated = ""
+    last_yielded_len = 0
+
+    try:
+        async for chunk in resolved_model.astream([HumanMessage(content=full_prompt)]):
+            chunk_text = chunk.content if hasattr(chunk, "content") else str(chunk)
+            if isinstance(chunk_text, list):
+                chunk_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in chunk_text)
+            accumulated += str(chunk_text)
+
+            match_reply = re.search(r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)', accumulated)
+            if match_reply:
+                current_raw = match_reply.group(1)
+                try:
+                    current_clean = json.loads(f'"{current_raw}"')
+                except Exception:
+                    current_clean = current_raw.replace('\\"', '"').replace('\\n', '\n')
+
+                new_delta = current_clean[last_yielded_len:]
+                if new_delta:
+                    last_yielded_len = len(current_clean)
+                    yield {"event": "reply_chunk", "chunk": new_delta}
+    except Exception as e:
+        print(f"[stream_chat_agent] Error during streaming: {e}", flush=True)
+
+    parsed_result = parse_llm_json(accumulated)
+    if not (parsed_result and isinstance(parsed_result, dict) and "reply_text" in parsed_result):
+        parsed_result = {
+            "reply_text": f"He analizado tu mensaje. ¿Deseas hacer algún cambio específico en {doc_label}?",
+            "has_proposal": False,
+        }
+
+    yield {"event": "final_response", "payload": parsed_result}
 
 
 def save_chat_message_to_db(
