@@ -104,6 +104,14 @@ async def generate_discovery_stream(
                 {"event": "rubric_evaluation", "data": evaluation},
             )
 
+        def on_status(msg: str):
+            """Called by agent to emit real-time status/thinking messages via SSE."""
+            print(f"🧠 [AGENT THINKING] {msg}")
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                {"event": "thinking", "data": {"message": msg}},
+            )
+
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
         if doc_key in ["overview", "requirements", "design", "tasks"]:
@@ -119,6 +127,20 @@ async def generate_discovery_stream(
                 slot_config.get("system_prompt"),
                 on_eval,
                 body.spec_id if body else None,
+            )
+        elif doc_key in ["brief", "roadmap"]:
+            future = loop.run_in_executor(
+                executor,
+                run_agent,
+                project_id,
+                current_user.id,
+                current_user.access_token,
+                api_key,
+                provider,
+                model_name,
+                slot_config.get("system_prompt"),
+                on_eval,
+                on_status,
             )
         else:
             future = loop.run_in_executor(

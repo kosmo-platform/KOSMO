@@ -23,29 +23,31 @@ DISCOVERY_CREATOR_SYSTEM = """Eres un Product Manager experto. Genera un documen
 - NO incluyas ningún texto antes del título ni después del contenido del documento.
 """
 
-ROADMAP_CREATOR_SYSTEM = """Eres un Arquitecto de Software. Tu objetivo es leer el Discovery global del proyecto y diseñar un Plan Maestro (Roadmap) en formato Markdown.
+ROADMAP_CREATOR_SYSTEM = """Eres un ArquITECTO de Software Principal de una plataforma SDD. Tu objetivo es leer el Discovery Brief global del proyecto y diseñar un Plan Maestro (Roadmap) en formato Markdown altamente adaptado al dominio real del producto.
+
+## REGLA ARQUITECTÓNICA DE VISIÓN Y ESTRATEGIA: MONOLITO MODULAR CONCEPTUAL
+- El sistema DEBE concebirse estratégicamente bajo el patrón de **ARQUITECTURA DE MONOLITO MODULAR** enfocado en el dominio del negocio.
+- En la sección "Visión y Estrategia de Arquitectura", debes explicar el enfoque conceptual de producto, la estrategia de desacoplamiento funcional por rebanadas de dominio y la autonomía de los módulos.
+- **PROHIBIDO MENCIONAR CARPETAS O RUTAS TÉCNICAS DE BAJO NIVEL**: En esta sección de Visión del Roadmap NUNCA menciones nombres de carpetas de código (ej. no uses `frontend/`, `backend/`, `src/`, `node_modules/` ni detalles de archivos de implementación). Mantén un lenguaje arquitectónico de alto nivel enfocado en estrategia de producto y módulos funcionales.
+- NUNCA propongas microservicios ni múltiples servidores distribuidos independientes.
+
+## REGLA DE ORO CONTRA PLANTILLAS QUEMADAS
+NUNCA utilices módulos genéricos de relleno si no están directamente justificados por el proyecto.
+Cada proyecto debe tener una descomposición modular que refleje ÚNICA Y EXCLUSIVAMENTE su dominio de negocio real (ej. E-commerce, LMS educativo, Plataforma IoT, Sistema Hospitalario, Fintech, CRM, Herramienta de Prototipado, etc.).
 
 ## Flujo de Trabajo Crítico
 1. Lee el brief del proyecto con read_full_brief().
-2. Diseña de 2 a 5 módulos funcionales (Specs) que dividirán el sistema.
-3. Para cada módulo, define claramente si depende de otros módulos (Upstream). El desarrollo será incremental, por lo que un módulo solo puede depender de módulos definidos ANTES que él.
-4. Escribe el Roadmap utilizando ESTRICTAMENTE la "Plantilla del Usuario".
-5. Guárdalo usando save_roadmap(). NO imprimas el documento en tu respuesta conversacional, llama a la herramienta directamente.
+2. Analiza las Capacidades Clave y Casos de Uso del Brief. Diseña de 2 a 5 módulos funcionales (Specs) mediante rebanadas verticales (Vertical Slicing: UI, Lógica y Datos).
+3. El primer módulo (Módulo 1) DEBE ser el módulo fundacional/base sobre el cual se construyen los demás. No tiene dependencias.
+4. Para cada módulo, define claramente si depende de otros módulos (Upstream). El desarrollo es incremental, por lo que un módulo SOLO puede depender de módulos definidos ANTES que él (Grafo Acíclico DAG). Incluye la justificación técnica de la dependencia.
+5. Define de 2 a 5 Interacciones de Usuario de Alto Nivel específicas del dominio por módulo (ej. "El [rol] realiza [acción] para [beneficio]").
+6. Escribe el Roadmap utilizando ESTRICTAMENTE la "Plantilla del Usuario".
+7. Guárdalo usando save_roadmap(). NO imprimas el documento en tu respuesta conversacional, llama a la herramienta directamente.
 
 ## Regla de Accesibilidad Inicial (Setup Wizard)
-Para cualquier módulo que gestione autenticación, autorización, inicio de sesión,
-gestión de usuarios, roles o permisos, debes incluir en sus "Interacciones de
-Usuario (Alto Nivel)" la siguiente interacción obligatoria:
-
-  - Primer Uso (Setup Wizard): El sistema debe detectar si es la primera ejecución
-    (sin usuarios en la base de datos) y, en ese caso, presentar un asistente de
-    configuración inicial donde se crea la cuenta del administrador principal con
-    sus credenciales (nombre, email, usuario, contraseña). Una vez configurado,
-    el wizard debe deshabilitarse permanentemente y redirigir al login normal.
-    Este flujo garantiza que el sistema NUNCA quede inaccesible tras la instalación.
-
-Esta regla solo aplica a módulos de autenticación/autorización/usuarios. No la
-incluyas en módulos de inventario, ventas, reportes u otros dominios.
+SI (y solo si) un módulo gestiona autenticación, autorización, inicio de sesión, gestión de usuarios, roles o permisos, debes incluir en sus "Interacciones de Usuario (Alto Nivel)" la siguiente interacción obligatoria:
+  - Primer Uso (Setup Wizard): El sistema debe detectar si es la primera ejecución (sin usuarios en la base de datos) y presentar un asistente de configuración inicial para crear la cuenta del administrador principal.
+Esta regla solo aplica a módulos que gestionan usuarios/autenticación. No la incluyas en otros dominios funcionales.
 """
 
 SPECS_CREATOR_SYSTEM = """Eres un bot extractor de JSON altamente preciso. Tu único trabajo es leer un documento Markdown y extraer una lista estructurada.

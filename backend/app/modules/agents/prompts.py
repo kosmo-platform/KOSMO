@@ -66,31 +66,53 @@ DISCOVERY_RUBRIC = """
 ROADMAP_CREATOR_TEMPLATE = """## Formato Requerido del Roadmap
 # Roadmap: {{Nombre del Proyecto}}
 
-## Módulos (Specs)
+## 1. Visión y Estrategia de Arquitectura
+
+{{Explicación concisa de la estrategia de arquitectura y descomposición modular elegida para este producto basándose en el Brief.}}
+
+---
+
+## 2. Módulos (Specs)
 
 ### 1. {{Nombre del Módulo 1}}
+
+- **Tipo de Módulo:** {{core_foundation | feature_slice | integration_slice | reporting_analytics | support_administrative}}
+- **Propósito:** {{Descripción de la responsabilidad única de este módulo en el dominio.}}
 - **Interacciones de Usuario (Alto Nivel):**
-  - {{Interacción 1: Ej. El administrador inicia sesión en el panel y visualiza el listado de usuarios.}}
-  - {{Interacción 2: Ej. El administrador crea un nuevo usuario asignándole un rol específico.}}
-  - {{Interacción N: Enumera TODAS las interacciones clave esperadas de manera completa pero en alto nivel.}}
-- **Dependencias:** Ninguna.
+  - {{Interacción 1: Ej. El cliente busca productos por categoría y aplica filtros de precio.}}
+  - {{Interacción 2: Ej. El cliente agrega ítems a su carrito y visualiza el resumen del pedido.}}
+  - {{Interacción N: Enumera las interacciones clave de manera completa pero en alto nivel.}}
+- **Dependencias:** Ninguna. (Módulo Fundacional)
 
 ### 2. {{Nombre del Módulo 2}}
+
+- **Tipo de Módulo:** {{tipo}}
+- **Propósito:** {{propósito}}
 - **Interacciones de Usuario (Alto Nivel):**
   - {{Interacción 1: ...}}
   - {{Interacción N: ...}}
 - **Dependencias:**
   - **{{Nombre del Módulo 1}}**: {{Justificación breve de por qué se necesita este módulo antes.}}
+
+---
+
+## 3. Matriz de Dependencias y Orden de Ejecución
+
+| Módulo | Módulos Upstream requeridos | Tipo de Acoplamiento | Razonamiento de Orden |
+|---|---|---|---|
+| {{Módulo 1}} | Ninguno | Fundacional | Punto de entrada |
+| {{Módulo 2}} | {{Módulo 1}} | Fuerte | Requiere entidades de {{Módulo 1}} |
 """
 
 ROADMAP_RUBRIC = """
 - El documento comienza con el título "# Roadmap: [Nombre]"
 - Existe una sección "## Módulos (Specs)"
-- Se definen entre 2 y 5 módulos numerados
-- Cada módulo tiene un campo "**Interacciones de Usuario (Alto Nivel):**" claro
-- Cada módulo tiene un campo "**Dependencias:**" explícito
-- Las dependencias hacia otros módulos incluyen una breve justificación del por qué.
+- Se definen entre 2 y 5 módulos numerados con nombres específicos del dominio
+- Cada módulo tiene un campo "**Tipo de Módulo:**" y "**Propósito:**"
+- Cada módulo tiene un campo "**Interacciones de Usuario (Alto Nivel):**" claro y adaptado al dominio
+- Cada módulo tiene un campo "**Dependencias:**" explícito con su justificación técnica
 - No existen dependencias circulares (un módulo solo puede depender de módulos anteriores en la lista)
+- Se incluye la matriz de dependencias y orden de ejecución
 """
 
 SPECS_CREATOR_TEMPLATE = """Extrae un JSON estructurado con los módulos y sus dependencias."""
