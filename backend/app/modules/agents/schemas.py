@@ -43,3 +43,11 @@ class AgentConfigResponse(BaseModel):
 
 class AgentConfigsResponse(BaseModel):
     configs: dict[str, dict]
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=5000)
+    doc_key: str = Field(default="brief")
+    spec_id: str | None = Field(default=None)
+    provider: str | None = Field(default=None)
+    model: str | None = Field(default=None)

@@ -16,12 +16,14 @@ from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigServic
 from app.modules.agents.schemas import (
     AgentConfigRequest,
     AgentConfigsResponse,
+    ChatRequest,
     GenerateRequest,
     PromptUpdateRequest,
 )
 from app.modules.agents.service import (
     run_design_agent,
     run_discovery_agent,
+    run_discovery_chat_agent,
     run_overview_agent,
     run_requirements_agent,
     run_roadmap_agent,
@@ -292,3 +294,55 @@ async def get_defaults():
 
     rubrics = dict(DEFAULT_RUBRICS)
     return {"configs": DEFAULT_CONFIGS, "rubrics": rubrics}
+
+
+@router.post("/projects/{project_id}/chat")
+async def project_phase_chat(
+    project_id: str,
+    body: ChatRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
+    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
+    configs = AgentConfigService().get_or_default(
+        current_user.access_token, current_user.id, project_id
+    )
+
+    dk = body.doc_key if body and body.doc_key else "discovery"
+    if dk == "brief":
+        dk = "discovery"
+    slot_key = f"{dk}.creator"
+    slot_config = configs.get(slot_key, {})
+
+    provider = (body.provider if body and body.provider else None) or slot_config.get(
+        "provider", "openai"
+    )
+    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
+
+    api_key = keys.get(provider)
+    if not api_key:
+        for p, k in keys.items():
+            if k and not str(p).startswith("_"):
+                provider = p
+                api_key = k
+                break
+
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
+        )
+
+    try:
+        res = run_discovery_chat_agent(
+            project_id=project_id,
+            user_id=current_user.id,
+            access_token=current_user.access_token,
+            api_key=api_key,
+            provider=provider,
+            model_name=model_name,
+            message=body.message,
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

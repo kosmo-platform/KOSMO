@@ -4,12 +4,15 @@ Runs the discovery agent with RubricMiddleware for self-evaluated iteration.
 Executed synchronously in a background thread for SSE streaming support.
 """
 
+import json
+import re
+from pathlib import Path
 from deepagents.backends.state import StateBackend
 from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
 
@@ -216,6 +219,9 @@ except Exception:
     pass
 
 
+from functools import lru_cache
+
+@lru_cache(maxsize=32)
 def _resolve_model(provider: str, model_name: str, api_key: str):
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
     if provider == "deepseek" or lc_provider == "deepseek":
@@ -226,8 +232,8 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
     return init_chat_model(
         f"{lc_provider}:{model_name}",
         api_key=api_key,
-        temperature=0.3,
-        max_retries=10,
+        temperature=0.1,
+        max_retries=2,
     )
 
 
@@ -1398,4 +1404,69 @@ def run_tasks_agent(
     return {
         "content": final_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
+    }
+
+
+_DISCOVERY_CHAT_KIT_DIR = Path(__file__).resolve().parent.parent.parent.parent / "framework-discovery-assistant-kit"
+_DISCOVERY_CHAT_SYSTEM_PATH = _DISCOVERY_CHAT_KIT_DIR / "prompts" / "discovery-chat-system.md"
+
+
+def _load_discovery_chat_system() -> str:
+    try:
+        if _DISCOVERY_CHAT_SYSTEM_PATH.exists():
+            return _DISCOVERY_CHAT_SYSTEM_PATH.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return (
+        "Eres un asistente de IA experto en refinar el Discovery Brief de un proyecto. "
+        "Analiza la solicitud del usuario y responde en JSON respetando el esquema DiscoveryProposal."
+    )
+
+
+def run_discovery_chat_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    message: str,
+) -> dict:
+    """Execute the discovery conversational chat assistant to analyze user requests and produce proposals."""
+    resolved_model = _resolve_model(provider, model_name, api_key)
+    current_brief = _read_brief_from_db(access_token, project_id) or ""
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
+
+    system_prompt = _load_discovery_chat_system()
+
+    user_prompt = (
+        f"PROYECTO: {proj_name}\n\n"
+        f"DOCUMENTO DISCOVERY BRIEF ACTUAL:\n```markdown\n{current_brief}\n```\n\n"
+        f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema DiscoveryProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+    )
+
+    try:
+        full_prompt = f"{system_prompt}\n\n{user_prompt}"
+        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        content_text = getattr(res, "content", "")
+        if isinstance(content_text, list):
+            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+
+        clean_text = str(content_text).strip()
+        if "```json" in clean_text:
+            clean_text = re.sub(r"^```json\s*", "", clean_text)
+            clean_text = re.sub(r"\s*```$", "", clean_text)
+        match = re.search(r"\{[\s\S]*\}", clean_text)
+        if match:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict) and "reply_text" in parsed:
+                return parsed
+    except Exception as e:
+        print(f"[run_discovery_chat_agent] Error: {e}", flush=True)
+
+    return {
+        "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en las secciones del Discovery Brief?",
+        "has_proposal": False
     }

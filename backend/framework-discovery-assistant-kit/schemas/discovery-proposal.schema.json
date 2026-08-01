@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DiscoveryProposal",
+  "type": "object",
+  "required": ["reply_text", "has_proposal"],
+  "properties": {
+    "reply_text": {
+      "type": "string",
+      "description": "Explicación conversacional clara y directa en español sobre la respuesta o los cambios propuestos."
+    },
+    "has_proposal": {
+      "type": "boolean",
+      "description": "Verdadero si el usuario solicitó cambios en el documento; Falso si fue una consulta o conversación general."
+    },
+    "proposal": {
+      "type": "object",
+      "required": ["summary", "changes", "proposed_content"],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "Resumen conciso en 1 línea de las modificaciones propuestas."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "section", "detail"],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": ["modify", "add", "delete"]
+              },
+              "section": {
+                "type": "string",
+                "description": "Nombre de la sección afectada en el documento (ej. Problema Principal, Capacidades Clave)."
+              },
+              "detail": {
+                "type": "string",
+                "description": "Detalle técnico breve del cambio en esa sección."
+              }
+            }
+          }
+        },
+        "proposed_content": {
+          "type": "string",
+          "description": "El contenido Markdown COMPLETO y actualizado del Discovery Brief incorporando todas las modificaciones solicitadas."
+        }
+      }
+    }
+  }
+}
