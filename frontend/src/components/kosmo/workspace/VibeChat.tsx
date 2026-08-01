@@ -40,6 +40,7 @@ export function VibeChat({
   onOpenDiffModal,
   onApplyProposal,
   onOpenAuditModal,
+  proposalStatusUpdate,
 }: {
   projectId: string;
   docKey?: string;
@@ -51,6 +52,7 @@ export function VibeChat({
   onOpenDiffModal: (prop: ProposalData) => void;
   onApplyProposal: (proposedContent: string) => void;
   onOpenAuditModal?: (alert: ArchitectureAlertData) => void;
+  proposalStatusUpdate?: { id: string; status: "applied" | "discarded" } | null;
 }) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
@@ -225,6 +227,29 @@ export function VibeChat({
       }
     } catch {}
   }, [activeProposal, proposalStorageKey]);
+
+  // Sync proposal status updates triggered externally (from DiffViewerModal or Plan Bar)
+  useEffect(() => {
+    if (!proposalStatusUpdate) return;
+    const { id, status } = proposalStatusUpdate;
+    setMessages((prev) => {
+      let changed = false;
+      const updated = prev.map((m) => {
+        if (m.proposal && (m.proposal.id === id || m.proposal.messageId === id)) {
+          changed = true;
+          return {
+            ...m,
+            proposal: {
+              ...m.proposal,
+              status,
+            },
+          };
+        }
+        return m;
+      });
+      return changed ? updated : prev;
+    });
+  }, [proposalStatusUpdate]);
 
   // Auto-scroll on new message or busy state if already near bottom
   useEffect(() => {

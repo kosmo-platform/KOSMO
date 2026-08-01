@@ -255,6 +255,52 @@ export function Workspace({
   }, [projectId, doc, specId]);
   const [diffModalProposal, setDiffModalProposal] = useState<ProposalData | null>(null);
   const [auditModalAlert, setAuditModalAlert] = useState<ArchitectureAlertData | null>(null);
+  const [proposalStatusUpdate, setProposalStatusUpdate] = useState<{ id: string; status: "applied" | "discarded" } | null>(null);
+
+  const handleApplyProposal = async (prop: ProposalData) => {
+    handleApplyProposalContent(prop.proposed_content);
+    setActiveProposal(null);
+    const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
+    try { localStorage.removeItem(key); } catch {}
+
+    const msgId = prop.messageId || prop.id;
+    if (msgId) {
+      setProposalStatusUpdate({ id: msgId, status: "applied" });
+      if (token && !msgId.startsWith("prop_")) {
+        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: "applied" }),
+        }).catch(() => {});
+      }
+    }
+  };
+
+  const handleDiscardProposal = async (prop: ProposalData) => {
+    setActiveProposal(null);
+    const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
+    try { localStorage.removeItem(key); } catch {}
+
+    const msgId = prop.messageId || prop.id;
+    if (msgId) {
+      setProposalStatusUpdate({ id: msgId, status: "discarded" });
+      if (token && !msgId.startsWith("prop_")) {
+        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: "discarded" }),
+        }).catch(() => {});
+      }
+    }
+  };
 
   // Auto-arrancar el modal de Descubrimiento SOLO cuando el padre lo indica
   // explícitamente (al venir desde "Crear proyecto"). Navegar por la sidebar
@@ -453,48 +499,13 @@ export function Workspace({
               <FileDiff className="h-3.5 w-3.5" /> Revisar Cambios (Diff)
             </button>
             <button
-              onClick={() => {
-                handleApplyProposalContent(activeProposal.proposed_content);
-                const msgId = activeProposal.messageId || activeProposal.id;
-                if (msgId && token && !msgId.startsWith("prop_")) {
-                  const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
-                  fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-                    method: "PATCH",
-                    headers: {
-                      "Content-Type": "application/json",
-                      Authorization: `Bearer ${token}`,
-                    },
-                    body: JSON.stringify({ status: "applied" }),
-                  }).catch(() => {});
-                }
-                setActiveProposal(null);
-                try {
-                  localStorage.removeItem(`kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`);
-                } catch {}
-              }}
+              onClick={() => handleApplyProposal(activeProposal)}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" /> Aplicar Directo
             </button>
             <button
-              onClick={() => {
-                const msgId = activeProposal.messageId || activeProposal.id;
-                if (msgId && token && !msgId.startsWith("prop_")) {
-                  const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
-                  fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-                    method: "PATCH",
-                    headers: {
-                      "Content-Type": "application/json",
-                      Authorization: `Bearer ${token}`,
-                    },
-                    body: JSON.stringify({ status: "discarded" }),
-                  }).catch(() => {});
-                }
-                setActiveProposal(null);
-                try {
-                  localStorage.removeItem(`kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`);
-                } catch {}
-              }}
+              onClick={() => handleDiscardProposal(activeProposal)}
               className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -503,7 +514,8 @@ export function Workspace({
         </div>
       )}
 
-      {/* Header: breadcrumb + title + Discovery banner + Spec stepper */}
+
+      {/* Breadcrumb Original Content Structure */}
       <div className="border-b border-border px-6 pt-4 pb-3">
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -922,6 +934,7 @@ export function Workspace({
             onOpenDiffModal={(prop) => setDiffModalProposal(prop)}
             onApplyProposal={handleApplyProposalContent}
             onOpenAuditModal={(alert) => setAuditModalAlert(alert)}
+            proposalStatusUpdate={proposalStatusUpdate}
           />
         )}
       </div>
@@ -933,10 +946,8 @@ export function Workspace({
           onClose={() => setDiffModalProposal(null)}
           currentContent={currentDocContent}
           proposal={diffModalProposal}
-          onApply={(content) => {
-            handleApplyProposalContent(content);
-            setActiveProposal(null);
-          }}
+          onApply={handleApplyProposal}
+          onDiscard={handleDiscardProposal}
         />
       )}
 

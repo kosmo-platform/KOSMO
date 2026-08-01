@@ -134,12 +134,14 @@ export function DiffViewerModal({
   currentContent,
   proposal,
   onApply,
+  onDiscard,
 }: {
   isOpen: boolean;
   onClose: () => void;
   currentContent: string;
-  proposal: ProposalData | null;
-  onApply: (proposedContent: string) => void;
+  proposal: ProposalData;
+  onApply: (proposal: ProposalData) => void;
+  onDiscard?: (proposal: ProposalData) => void;
 }) {
   const [activeTab, setActiveTab] = useState<"split" | "proposed">("split");
   const leftPaneRef = useRef<HTMLDivElement>(null);
@@ -340,8 +342,11 @@ export function DiffViewerModal({
         {/* Footer Actions */}
         <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/90 px-6 py-3.5 shrink-0">
           <button
-            onClick={onClose}
-            className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-2 text-xs font-semibold text-rose-700 shadow-2xs hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all duration-200"
+            onClick={() => {
+              if (onDiscard) onDiscard(proposal);
+              onClose();
+            }}
+            className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-2 text-xs font-semibold text-rose-700 shadow-2xs hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all duration-200 cursor-pointer"
           >
             <X className="h-3.5 w-3.5" /> Descartar Propuesta
           </button>
@@ -349,10 +354,10 @@ export function DiffViewerModal({
           <div className="flex items-center gap-3">
             <button
               onClick={() => {
-                onApply(proposal.proposed_content);
+                onApply(proposal);
                 onClose();
               }}
-              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-98 transition-all duration-150"
+              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" /> Aceptar y Aplicar Cambios al Documento
             </button>
