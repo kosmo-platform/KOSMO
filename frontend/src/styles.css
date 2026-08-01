@@ -789,3 +789,38 @@ ul[data-type="taskList"] li > label {
 ul[data-type="taskList"] li > div {
   flex: 1 1 auto;
 }
+
+/* =========================================================================
+ * Nested Markdown & Tiptap List Styles
+ * ========================================================================= */
+.prose ul, .markdown-body ul, .tiptap ul {
+  list-style-type: disc !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.prose ul ul, .markdown-body ul ul, .tiptap ul ul {
+  list-style-type: circle !important;
+  padding-left: 1.25rem !important;
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.prose ul ul ul, .markdown-body ul ul ul, .tiptap ul ul ul {
+  list-style-type: square !important;
+  padding-left: 1.25rem !important;
+}
+
+.prose ol, .markdown-body ol, .tiptap ol {
+  list-style-type: decimal !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.prose hr, .markdown-body hr, .tiptap hr {
+  margin-top: 1.5rem;
+  margin-bottom: 1.5rem;
+  border-top: 1px solid #e2e8f0;
+}

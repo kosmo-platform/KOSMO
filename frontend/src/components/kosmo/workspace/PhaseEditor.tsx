@@ -232,6 +232,31 @@ export function PhaseEditor({
       TaskList,
       TaskItem.configure({ nested: true }),
     ],
+    editorProps: {
+      attributes: {
+        class: "markdown-body prose max-w-none focus:outline-none min-h-[300px] p-4 text-slate-800 leading-relaxed",
+      },
+      handleKeyDown: (view, event) => {
+        if (event.key === "Tab") {
+          event.preventDefault();
+          if (editor) {
+            if (event.shiftKey) {
+              if (editor.can().liftListItem("listItem")) {
+                editor.chain().focus().liftListItem("listItem").run();
+              }
+            } else {
+              if (editor.can().sinkListItem("listItem")) {
+                editor.chain().focus().sinkListItem("listItem").run();
+              } else {
+                editor.chain().focus().insertContent("  ").run();
+              }
+            }
+          }
+          return true;
+        }
+        return false;
+      },
+    },
     content: "",
     editable: isContentReady,
     onUpdate: ({ editor }) => {

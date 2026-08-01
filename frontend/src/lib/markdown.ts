@@ -1,6 +1,4 @@
-/* Lightweight markdown <-> HTML round-trip used by the prompt editor.
- * Intentionally tiny — covers headings, lists, code fences, blockquotes,
- * paragraphs and inline bold/italic/code. Not a full CommonMark parser. */
+import { marked } from "marked";
 
 export function escapeHtml(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -14,77 +12,49 @@ export function mdInline(s: string) {
 }
 
 export function mdToHtml(md: string): string {
+  if (!md) return "";
+
+  // Try standard marked parser first
+  try {
+    const parsed = marked.parse(md, { async: false });
+    if (typeof parsed === "string" && parsed.trim().length > 0) {
+      return parsed;
+    }
+  } catch (e) {
+    // Fallback to built-in clean parser
+  }
+
   const lines = md.split("\n");
   let html = "";
-  let inUl = false,
-    inOl = false,
-    inCode = false,
-    inTable = false;
+  let inCode = false;
   let codeLang = "";
   const codeBuf: string[] = [];
-  let tableRows: string[][] = [];
+  let listStack: { indent: number; type: "ul" | "ol" }[] = [];
 
-  const closeLists = () => {
-    if (inUl) {
-      html += "</ul>";
-      inUl = false;
-    }
-    if (inOl) {
-      html += "</ol>";
-      inOl = false;
+  const closeAllLists = () => {
+    while (listStack.length > 0) {
+      const top = listStack.pop();
+      html += top?.type === "ul" ? "</ul>" : "</ol>";
     }
   };
 
-  const flushTable = () => {
-    if (!inTable || tableRows.length === 0) {
-      inTable = false;
-      tableRows = [];
-      return;
-    }
-    const validRows = tableRows.filter(
-      (row) => !row.every((cell) => /^[:\-\s]+$/.test(cell.trim())),
-    );
-    if (validRows.length === 0) {
-      inTable = false;
-      tableRows = [];
-      return;
+  const syncListIndent = (indent: number, type: "ul" | "ol", isTask = false) => {
+    while (listStack.length > 0 && listStack[listStack.length - 1].indent > indent) {
+      const top = listStack.pop();
+      html += top?.type === "ul" ? "</ul>" : "</ol>";
     }
 
-    const numCols = validRows[0].length;
-    const colIsShort = new Array(numCols).fill(true);
-    for (let c = 0; c < numCols; c++) {
-      for (let r = 0; r < validRows.length; r++) {
-        const text = (validRows[r][c] || "").trim();
-        const rawText = text.replace(/`|\*\*|\*/g, "");
-        if (rawText.length > 18) {
-          colIsShort[c] = false;
-          break;
-        }
-      }
+    if (listStack.length === 0 || listStack[listStack.length - 1].indent < indent) {
+      const cls = isTask
+        ? 'data-type="taskList" class="list-none space-y-1 my-2"'
+        : type === "ul"
+          ? listStack.length > 0
+            ? 'class="list-[circle] pl-5 my-1 space-y-1"'
+            : 'class="list-disc pl-6 space-y-1 my-2"'
+          : 'class="list-decimal pl-6 space-y-1 my-2"';
+      html += `<${type} ${cls}>`;
+      listStack.push({ indent, type });
     }
-
-    html +=
-      '<table class="w-full table-auto border-collapse border border-slate-200 my-4 text-sm shadow-xs rounded-lg overflow-hidden">';
-    const header = validRows[0];
-    html += '<thead><tr class="bg-slate-100/90 border-b border-slate-300">';
-    for (let c = 0; c < header.length; c++) {
-      const h = header[c];
-      const shortCls = colIsShort[c] ? " whitespace-nowrap w-px" : "";
-      html += `<th class="px-4 py-2.5 text-left font-semibold text-slate-800 border border-slate-200 bg-slate-100 align-top${shortCls}">${mdInline(h.trim())}</th>`;
-    }
-    html += "</tr></thead><tbody>";
-    for (let i = 1; i < validRows.length; i++) {
-      html += `<tr class="${i % 2 === 0 ? "bg-white" : "bg-slate-50/50"} border-b border-slate-200 hover:bg-indigo-50/30">`;
-      for (let c = 0; c < validRows[i].length; c++) {
-        const cell = validRows[i][c];
-        const shortCls = colIsShort[c] ? " whitespace-nowrap w-px" : "";
-        html += `<td class="px-4 py-2.5 text-slate-700 border border-slate-200 align-top${shortCls}">${mdInline(cell.trim())}</td>`;
-      }
-      html += "</tr>";
-    }
-    html += "</tbody></table>";
-    inTable = false;
-    tableRows = [];
   };
 
   for (const raw of lines) {
@@ -96,8 +66,7 @@ export function mdToHtml(md: string): string {
         inCode = false;
         codeLang = "";
       } else {
-        closeLists();
-        flushTable();
+        closeAllLists();
         inCode = true;
         codeLang = raw.slice(3).trim().toLowerCase();
       }
@@ -108,45 +77,40 @@ export function mdToHtml(md: string): string {
       continue;
     }
 
-    const line = raw.trimEnd();
+    const trimmed = raw.trim();
 
-    if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
-      closeLists();
-      if (!inTable) {
-        inTable = true;
-        tableRows = [];
-      }
-      const cells = line.trim().slice(1, -1).split("|");
-      tableRows.push(cells);
-      continue;
-    } else if (inTable) {
-      flushTable();
-    }
-
-    if (!line) {
-      closeLists();
-      flushTable();
+    if (!trimmed) {
+      closeAllLists();
       continue;
     }
 
+    // Horizontal Rule (---, ***, ___)
+    if (/^(\*{3,}|-{3,}|_{3,})$/.test(trimmed)) {
+      closeAllLists();
+      html += '<hr class="my-6 border-t border-slate-200" />';
+      continue;
+    }
+
+    // Headings (#, ##, ###)
     let m: RegExpMatchArray | null;
-    if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
-      closeLists();
-      flushTable();
+    if ((m = trimmed.match(/^(#{1,6})\s+(.*)$/))) {
+      closeAllLists();
       const lvl = m[1].length;
       html += `<h${lvl}>${mdInline(m[2])}</h${lvl}>`;
       continue;
     }
-    if ((m = line.match(/^[-*]\s+(.*)$/))) {
-      if (inOl) {
-        html += "</ol>";
-        inOl = false;
-      }
-      flushTable();
+
+    // Bullet & Numbered Lists (with indent handling)
+    const listMatch = raw.match(/^(\s*)([-*]|\d+\.)\s+(.*)$/);
+    if (listMatch) {
+      const indentStr = listMatch[1];
+      const indent = indentStr.replace(/\t/g, "  ").length;
+      const bullet = listMatch[2];
+      let text = listMatch[3];
+      const isNum = /^\d+\.$/.test(bullet);
 
       let isTask = false;
       let isChecked = false;
-      let text = m[1];
       const taskMatch = text.match(/^\[([ xX])\]\s+(.*)$/);
       if (taskMatch) {
         isTask = true;
@@ -154,48 +118,32 @@ export function mdToHtml(md: string): string {
         text = taskMatch[2];
       }
 
-      if (!inUl) {
-        html += isTask ? '<ul data-type="taskList">' : "<ul>";
-        inUl = true;
-      }
+      syncListIndent(indent, isNum ? "ol" : "ul", isTask);
 
       if (isTask) {
-        html += `<li data-type="taskItem" data-checked="${isChecked}"><label><input type="checkbox" ${isChecked ? 'checked="checked"' : ""}><span></span></label><div><p>${mdInline(text)}</p></div></li>`;
+        html += `<li data-type="taskItem" data-checked="${isChecked}" class="flex items-start gap-2 my-1"><label className="cursor-pointer"><input type="checkbox" ${isChecked ? 'checked="checked"' : ""} className="rounded border-slate-300"><span></span></label><div><p>${mdInline(text)}</p></div></li>`;
       } else {
-        html += `<li>${mdInline(text)}</li>`;
+        html += `<li class="my-0.5">${mdInline(text)}</li>`;
       }
       continue;
     }
-    if ((m = line.match(/^\d+\.\s+(.*)$/))) {
-      if (inUl) {
-        html += "</ul>";
-        inUl = false;
-      }
-      flushTable();
-      if (!inOl) {
-        html += "<ol>";
-        inOl = true;
-      }
-      html += `<li>${mdInline(m[1])}</li>`;
+
+    // Blockquotes
+    if (trimmed.startsWith("> ")) {
+      closeAllLists();
+      html += `<blockquote class="border-l-4 border-indigo-500 pl-4 py-1 text-slate-600 italic my-3">${mdInline(trimmed.slice(2))}</blockquote>`;
       continue;
     }
-    if (line.startsWith("> ")) {
-      closeLists();
-      flushTable();
-      html += `<blockquote>${mdInline(line.slice(2))}</blockquote>`;
-      continue;
-    }
-    closeLists();
-    flushTable();
-    html += `<p>${mdInline(line)}</p>`;
+
+    closeAllLists();
+    html += `<p class="my-2 leading-relaxed text-slate-700">${mdInline(trimmed)}</p>`;
   }
 
   if (inCode) {
     const langAttr = codeLang ? ` class="language-${codeLang}"` : "";
     html += `<pre><code${langAttr}>${escapeHtml(codeBuf.join("\n"))}</code></pre>`;
   }
-  closeLists();
-  flushTable();
+  closeAllLists();
   return html;
 }
 
