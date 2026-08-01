@@ -169,8 +169,9 @@ export function htmlToMd(root: HTMLElement): string {
     return s;
   };
   const out: string[] = [];
-  const walk = (nodes: NodeListOf<ChildNode> | ChildNode[]) => {
-    nodes.forEach((n) => {
+  const walk = (nodes?: NodeListOf<ChildNode> | ChildNode[] | ArrayLike<Node>) => {
+    if (!nodes) return;
+    Array.from(nodes).forEach((n) => {
       if (n.nodeType === 3) {
         const t = (n as Text).data;
         if (t.trim()) {
@@ -214,7 +215,7 @@ export function htmlToMd(root: HTMLElement): string {
         out.push("```");
         out.push("");
       } else if (tag === "div" || tag === "section" || tag === "article") {
-        walk(el.childNodes);
+        if (el.childNodes) walk(el.childNodes);
       } else if (tag === "br") {
         // ignore
       } else {
@@ -223,7 +224,7 @@ export function htmlToMd(root: HTMLElement): string {
       }
     });
   };
-  walk(root.childNodes);
+  if (root && root.childNodes) walk(root.childNodes);
   return (
     out
       .join("\n")
