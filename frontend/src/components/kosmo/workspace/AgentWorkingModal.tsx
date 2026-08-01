@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Eye, Sparkles, CheckCircle2, Loader2, X, Check, AlertTriangle } from "lucide-react";
+import { Bot, Eye, Sparkles, CheckCircle2, Loader2, X, Check, AlertTriangle, Terminal, Brain } from "lucide-react";
 import { Badge } from "@/components/kosmo/common";
 import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
@@ -178,6 +178,8 @@ export function AgentWorkingModal({
     lastTotal = last.total;
   }
 
+  const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
+
   // SSE connection
   useEffect(() => {
     if (!isDiscoverySSE) return;
@@ -197,6 +199,7 @@ export function AgentWorkingModal({
     setSseFinished(false);
     setSseError(null);
     setSseEvaluations([]);
+    setThinkingLogs([]);
     setSseContent("");
     setElapsedSeconds(0);
     setLiveStatus("Iniciando agente y procesando requisitos…");
@@ -212,6 +215,7 @@ export function AgentWorkingModal({
         (evaluation) => {
           setSseEvaluations((prev) => [...prev, evaluation]);
           setLiveStatus("Evaluando rúbrica y criterios de calidad…");
+          setThinkingLogs((prev) => [...prev, "Evaluando rúbrica y criterios de calidad…"]);
         },
         (data) => {
           if (sseDocKey === "specs") {
@@ -229,6 +233,7 @@ export function AgentWorkingModal({
           }
           setSseFinished(true);
           setLiveStatus("Generación completada exitosamente.");
+          setThinkingLogs((prev) => [...prev, "✔ Generación completada exitosamente."]);
         },
         (error) => {
           setSseError(error);
@@ -237,6 +242,7 @@ export function AgentWorkingModal({
         sseSpecId,
         (msg) => {
           setLiveStatus(msg);
+          setThinkingLogs((prev) => [...prev.slice(-40), msg]);
         },
       );
       abortRef.current = ctrl;
@@ -309,6 +315,40 @@ export function AgentWorkingModal({
           {isDiscoverySSE ? (
             /* ── SSE Stream ── */
             <>
+              {/* Real-time Agent Stream Terminal View */}
+              {!sseFinished && (
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2 my-2 shadow-inner font-mono text-xs animate-in fade-in slide-in-from-top-1 duration-200">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-[10px] uppercase font-bold tracking-wider text-emerald-400">
+                    <div className="flex items-center gap-1.5">
+                      <Terminal className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
+                      <span>Pensamiento del Agente en Vivo</span>
+                    </div>
+                    <span className="flex h-2 w-2 relative">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                  </div>
+
+                  <div className="max-h-48 overflow-y-auto space-y-1 pr-1 text-slate-300 leading-relaxed text-[11px] kosmo-scroll">
+                    {thinkingLogs.length > 0 ? (
+                      thinkingLogs.map((log, idx) => (
+                        <div key={idx} className="flex items-start gap-1.5 whitespace-pre-wrap">
+                          <span className="text-emerald-500 shrink-0 font-bold">&gt;</span>
+                          <span className={log.includes("HERRAMIENTA") ? "text-violet-400 font-semibold" : "text-slate-200"}>
+                            {log}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center gap-2 text-slate-500 italic py-1">
+                        <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
+                        <span>Conectando canal de streaming de tokens...</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {sseEvaluations.map((ev, evIdx) => {
                 const passed = ev.criteria?.filter((c) => c.passed).length ?? 0;
                 const total = ev.criteria?.length ?? 0;
