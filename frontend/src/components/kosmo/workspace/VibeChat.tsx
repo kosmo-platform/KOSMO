@@ -1,17 +1,19 @@
 import { useState, useEffect, useRef } from "react";
-import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2, ChevronDown } from "lucide-react";
+import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2, ChevronDown, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
 import { mdToHtml } from "@/lib/markdown";
 import type { StageKey, DocKey } from "@/lib/types";
 import type { ProposalData } from "./DiffViewerModal";
+import type { ArchitectureAlertData } from "./ArchitecturalAuditModal";
 
 export type Msg = {
   from: "user" | "agent";
   agent?: string;
   text: string;
   proposal?: ProposalData;
+  architecture_alert?: ArchitectureAlertData;
 };
 
 function formatChatMessage(text: string): string {
@@ -37,6 +39,7 @@ export function VibeChat({
   setActiveProposal,
   onOpenDiffModal,
   onApplyProposal,
+  onOpenAuditModal,
 }: {
   projectId: string;
   docKey?: string;
@@ -47,6 +50,7 @@ export function VibeChat({
   setActiveProposal: (prop: ProposalData | null) => void;
   onOpenDiffModal: (prop: ProposalData) => void;
   onApplyProposal: (proposedContent: string) => void;
+  onOpenAuditModal?: (alert: ArchitectureAlertData) => void;
 }) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
@@ -246,6 +250,7 @@ export function VibeChat({
 
       const replyText = data.reply_text || "Procesado correctamente.";
       const hasProposal = Boolean(data.has_proposal && data.proposal);
+      const archAlert = data.architecture_alert || undefined;
 
       let propObj: ProposalData | undefined = undefined;
       if (hasProposal && data.proposal) {
@@ -265,6 +270,7 @@ export function VibeChat({
           agent: `Asistente de ${docMeta.label}`,
           text: replyText,
           proposal: propObj,
+          architecture_alert: archAlert,
         },
       ]);
     } catch (err: any) {
@@ -345,6 +351,27 @@ export function VibeChat({
                 dangerouslySetInnerHTML={{ __html: formatChatMessage(m.text) }}
               />
             </div>
+
+            {/* In-Chat Architecture Alert Card */}
+            {m.architecture_alert && (
+              <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300">
+                <div className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-200">
+                  <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  <span>{m.architecture_alert.title || "Conflicto Detectado en la Solicitud"}</span>
+                </div>
+
+                <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
+                  Se detectó una inconsistencia técnica o de producto en tu solicitud. Haz clic abajo para revisar la auditoría del arquitecto.
+                </p>
+
+                <button
+                  onClick={() => onOpenAuditModal?.(m.architecture_alert!)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 dark:bg-amber-700 dark:hover:bg-amber-600 text-white py-1.5 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" /> Ver Auditoría del Arquitecto
+                </button>
+              </div>
+            )}
 
             {/* In-Chat Proposal Card */}
             {m.proposal && (

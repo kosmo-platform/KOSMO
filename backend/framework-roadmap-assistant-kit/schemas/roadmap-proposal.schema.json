@@ -6,11 +6,34 @@
   "properties": {
     "reply_text": {
       "type": "string",
-      "description": "Explicación conversacional clara y directa en español sobre la respuesta o los cambios propuestos en el Roadmap de arquitectura."
+      "description": "Explicación conversacional clara, concisa y directa en 1-2 frases en español."
     },
     "has_proposal": {
       "type": "boolean",
-      "description": "Verdadero si el usuario solicitó cambios en los módulos, interacciones o dependencias del Roadmap; Falso si fue una consulta o conversación general."
+      "description": "Verdadero si se aceptó y generó una propuesta válida de cambios; Falso si fue consulta o si se detectó un conflicto de arquitectura."
+    },
+    "architecture_alert": {
+      "type": "object",
+      "description": "Se incluye únicamente cuando has_proposal es falso y la solicitud del usuario contiene un conflicto de arquitectura, contradicción de dominio o anti-patrón.",
+      "required": ["title", "conflict", "impact", "recommendation"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Título corto del conflicto detectado (ej. Incoherencia en el Orden de Cotización)."
+        },
+        "conflict": {
+          "type": "string",
+          "description": "Explicación detallada del conflicto de dominio o anti-patrón de arquitectura."
+        },
+        "impact": {
+          "type": "string",
+          "description": "Análisis de los módulos o promesas de valor afectados negativamente."
+        },
+        "recommendation": {
+          "type": "string",
+          "description": "Alternativa técnica limpia sugerida por el arquitecto para resolver la necesidad del usuario sin romper el producto."
+        }
+      }
     },
     "proposal": {
       "type": "object",

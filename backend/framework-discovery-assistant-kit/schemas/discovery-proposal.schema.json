@@ -6,11 +6,34 @@
   "properties": {
     "reply_text": {
       "type": "string",
-      "description": "Explicación conversacional clara y directa en español sobre la respuesta o los cambios propuestos."
+      "description": "Explicación conversacional clara, concisa y directa en 1-2 frases en español."
     },
     "has_proposal": {
       "type": "boolean",
-      "description": "Verdadero si el usuario solicitó cambios en el documento; Falso si fue una consulta o conversación general."
+      "description": "Verdadero si se aceptó y generó una propuesta válida de cambios; Falso si fue consulta o si se detectó un conflicto de alcance o producto."
+    },
+    "architecture_alert": {
+      "type": "object",
+      "description": "Se incluye únicamente cuando has_proposal es falso y la solicitud del usuario contiene un conflicto de alcance, contradicción de producto o inconsistencia.",
+      "required": ["title", "conflict", "impact", "recommendation"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Título corto del conflicto detectado."
+        },
+        "conflict": {
+          "type": "string",
+          "description": "Explicación detallada de la inconsistencia de alcance o producto."
+        },
+        "impact": {
+          "type": "string",
+          "description": "Análisis de las secciones, métricas o restricciones afectadas."
+        },
+        "recommendation": {
+          "type": "string",
+          "description": "Alternativa de alcance sugerida para mantener la coherencia del Discovery Brief."
+        }
+      }
     },
     "proposal": {
       "type": "object",

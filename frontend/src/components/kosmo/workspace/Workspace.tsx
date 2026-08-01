@@ -172,6 +172,7 @@ import { CodeGenView } from "@/components/kosmo/workspace/CodeGenView";
 import { SpecsOverview } from "@/components/kosmo/workspace/SpecsOverview";
 import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
 import { DiffViewerModal, type ProposalData } from "@/components/kosmo/workspace/DiffViewerModal";
+import { ArchitecturalAuditModal, type ArchitectureAlertData } from "@/components/kosmo/workspace/ArchitecturalAuditModal";
 import { supabase } from "@/integrations/supabase/client";
 
 export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
@@ -253,6 +254,7 @@ export function Workspace({
     setActiveProposal(getSavedProposal(projectId, doc, specId));
   }, [projectId, doc, specId]);
   const [diffModalProposal, setDiffModalProposal] = useState<ProposalData | null>(null);
+  const [auditModalAlert, setAuditModalAlert] = useState<ArchitectureAlertData | null>(null);
 
   // Auto-arrancar el modal de Descubrimiento SOLO cuando el padre lo indica
   // explícitamente (al venir desde "Crear proyecto"). Navegar por la sidebar
@@ -887,6 +889,7 @@ export function Workspace({
             setActiveProposal={setActiveProposal}
             onOpenDiffModal={(prop) => setDiffModalProposal(prop)}
             onApplyProposal={handleApplyProposalContent}
+            onOpenAuditModal={(alert) => setAuditModalAlert(alert)}
           />
         )}
       </div>
@@ -902,6 +905,14 @@ export function Workspace({
             handleApplyProposalContent(content);
             setActiveProposal(null);
           }}
+        />
+      )}
+
+      {/* Architectural Audit Modal */}
+      {auditModalAlert && (
+        <ArchitecturalAuditModal
+          alert={auditModalAlert}
+          onClose={() => setAuditModalAlert(null)}
         />
       )}
       {working &&
