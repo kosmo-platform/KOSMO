@@ -221,14 +221,33 @@ except Exception:
 
 from functools import lru_cache
 
+DEFAULT_PROVIDER_MODELS = {
+    "openai": "gpt-4o",
+    "google": "gemini-2.5-flash",
+    "google_genai": "gemini-2.5-flash",
+    "anthropic": "claude-3-5-sonnet-20241022",
+    "deepseek": "deepseek-v4-flash",
+}
+
+
 @lru_cache(maxsize=32)
 def _resolve_model(provider: str, model_name: str, api_key: str):
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    if provider == "deepseek" or lc_provider == "deepseek":
-        if "pro" in (model_name or "").lower():
+    mn = (model_name or "").lower()
+
+    if lc_provider == "openai":
+        if "deepseek" in mn or "gemini" in mn or "claude" in mn or not mn:
+            model_name = "gpt-4o"
+    elif lc_provider == "google_genai" or lc_provider == "google":
+        lc_provider = "google_genai"
+        if "gpt" in mn or "deepseek" in mn or "claude" in mn or not mn:
+            model_name = "gemini-2.5-flash"
+    elif lc_provider == "deepseek":
+        if "pro" in mn or "reasoner" in mn:
             model_name = "deepseek-v4-pro"
         else:
             model_name = "deepseek-v4-flash"
+
     return init_chat_model(
         f"{lc_provider}:{model_name}",
         api_key=api_key,
@@ -1469,6 +1488,72 @@ def run_discovery_chat_agent(
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en las secciones del Discovery Brief?",
+        "has_proposal": False
+    }
+
+
+_ROADMAP_CHAT_KIT_DIR = Path(__file__).resolve().parent.parent.parent.parent / "framework-roadmap-assistant-kit"
+_ROADMAP_CHAT_SYSTEM_PATH = _ROADMAP_CHAT_KIT_DIR / "prompts" / "roadmap-chat-system.md"
+
+
+def _load_roadmap_chat_system() -> str:
+    try:
+        if _ROADMAP_CHAT_SYSTEM_PATH.exists():
+            return _ROADMAP_CHAT_SYSTEM_PATH.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return (
+        "Eres un asistente de IA experto en refinar el Roadmap y la Arquitectura de Módulos de un proyecto. "
+        "Analiza la solicitud del usuario y responde en JSON respetando el esquema RoadmapProposal."
+    )
+
+
+def run_roadmap_chat_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    message: str,
+    current_content: str | None = None,
+) -> dict:
+    """Execute the roadmap conversational chat assistant to analyze user requests and produce proposals."""
+    resolved_model = _resolve_model(provider, model_name, api_key)
+    current_roadmap = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
+
+    system_prompt = _load_roadmap_chat_system()
+
+    user_prompt = (
+        f"PROYECTO: {proj_name}\n\n"
+        f"DOCUMENTO ROADMAP ACTUAL:\n```markdown\n{current_roadmap}\n```\n\n"
+        f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema RoadmapProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+    )
+
+    try:
+        full_prompt = f"{system_prompt}\n\n{user_prompt}"
+        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        content_text = getattr(res, "content", "")
+        if isinstance(content_text, list):
+            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+
+        clean_text = str(content_text).strip()
+        if "```json" in clean_text:
+            clean_text = re.sub(r"^```json\s*", "", clean_text)
+            clean_text = re.sub(r"\s*```$", "", clean_text)
+        match = re.search(r"\{[\s\S]*\}", clean_text)
+        if match:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict) and "reply_text" in parsed:
+                return parsed
+    except Exception as e:
+        print(f"[run_roadmap_chat_agent] Error: {e}", flush=True)
+
+    return {
+        "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en los módulos o dependencias del Roadmap?",
         "has_proposal": False
     }
 

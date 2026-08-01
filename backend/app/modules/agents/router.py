@@ -24,6 +24,13 @@ from app.modules.agents.service import (
     run_design_agent,
     run_discovery_agent,
     run_discovery_chat_agent,
+    run_roadmap_chat_agent,
+    run_overview_agent,
+    run_requirements_agent,
+    run_roadmap_agent,
+    run_specs_agent,
+    run_tasks_agent,
+    run_roadmap_chat_agent,
     run_overview_agent,
     run_requirements_agent,
     run_roadmap_agent,
@@ -88,199 +95,20 @@ async def generate_discovery_stream(
 
     api_key = keys.get(provider)
     if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
-        )
-
-    async def event_generator():
-        queue: asyncio.Queue = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-
-        def on_eval(evaluation: dict):
-            """Called by RubricMiddleware in the worker thread. Thread-safe bridge to async."""
-            iter_num = evaluation.get("iteration", 0) + 1
-            res_str = evaluation.get("result", "unknown")
-            expl = evaluation.get("explanation", "")
-            print(f"📊 [RUBRIC EVALUATION] Iteración {iter_num}: Resultado='{res_str}' | {expl}")
-            loop.call_soon_threadsafe(
-                queue.put_nowait,
-                {"event": "rubric_evaluation", "data": evaluation},
-            )
-
-        def on_status(msg: str):
-            """Called by agent to emit real-time status/thinking messages via SSE."""
-            print(f"🧠 [AGENT THINKING] {msg}")
-            loop.call_soon_threadsafe(
-                queue.put_nowait,
-                {"event": "thinking", "data": {"message": msg}},
-            )
-
-        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-
-        if doc_key in ["overview", "requirements", "design", "tasks"]:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-                body.spec_id if body else None,
-            )
-        elif doc_key in ["brief", "roadmap"]:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-                on_status,
-            )
-        else:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-            )
-
-        # Stream events while agent works
-        while not future.done():
-            if await request.is_disconnected():
-                future.cancel()
+        for p, k in keys.items():
+            if k and not str(p).startswith("_"):
+                provider = p
+                api_key = k
+                if p == "openai":
+                    model_name = "gpt-4o"
+                elif p == "google":
+                    model_name = "gemini-2.5-flash"
+                elif p == "anthropic":
+                    model_name = "claude-3-5-sonnet-20241022"
+                elif p == "deepseek":
+                    model_name = "deepseek-v4-flash"
                 break
 
-            try:
-                data = await asyncio.wait_for(queue.get(), timeout=0.2)
-                event = data["event"]
-                payload = data["data"]
-                if event == "rubric_evaluation":
-                    # Serialize evaluations for SSE
-                    serialized = {
-                        "iteration": payload.get("iteration", 0),
-                        "result": payload.get("result", "unknown"),
-                        "explanation": payload.get("explanation", ""),
-                        "criteria": [
-                            {
-                                "name": c.get("name", ""),
-                                "passed": c.get("passed", False),
-                                "gap": c.get("gap"),
-                            }
-                            for c in payload.get("criteria", [])
-                        ],
-                    }
-                    yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
-                else:
-                    yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
-            except TimeoutError:
-                yield ": keepalive\n\n"
-
-        # Agent finished
-        try:
-            result = future.result()
-            if doc_key == "specs":
-                yield f"event: complete\ndata: {json.dumps({'specs': result.get('specs', [])})}\n\n"
-            elif doc_key == "design":
-                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'design_routes': result.get('design_routes', ''), 'design_api': result.get('design_api', ''), 'design_files': result.get('design_files', '')})}\n\n"
-            else:
-                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', '')})}\n\n"
-        except Exception as exc:
-            exc_str = str(exc).lower()
-            err_dict = {"code": "unknown_error", "status": 500, "message": str(exc)}
-            if (
-                "402" in exc_str
-                or "insufficient_quota" in exc_str
-                or "insufficient balance" in exc_str
-            ):
-                err_dict = {
-                    "code": "insufficient_balance",
-                    "status": 402,
-                    "message": "Insufficient Balance",
-                }
-            elif (
-                "401" in exc_str
-                or "unauthorized" in exc_str
-                or "invalid_api_key" in exc_str
-                or "invalid api key" in exc_str
-            ):
-                err_dict = {"code": "invalid_key", "status": 401, "message": "Invalid API Key"}
-            elif "429" in exc_str or "rate limit" in exc_str or "rate_limit" in exc_str:
-                err_dict = {"code": "rate_limit", "status": 429, "message": "Rate Limit Exceeded"}
-            elif (
-                "503" in exc_str
-                or "502" in exc_str
-                or "network" in exc_str
-                or "connect" in exc_str
-                or "timeout" in exc_str
-            ):
-                err_dict = {"code": "network_error", "status": 503, "message": "Network Error"}
-
-            yield f"event: error\ndata: {json.dumps({'error': err_dict})}\n\n"
-        finally:
-            executor.shutdown(wait=False)
-
-@router.post("/projects/{project_id}/generate/stream")
-async def generate_discovery_stream(
-    project_id: str,
-    request: Request,
-    body: GenerateRequest | None = None,
-    current_user: CurrentUser = Depends(get_current_user),
-):
-    """SSE endpoint that streams rubric evaluations in real time during
-    generation. Routes to discovery or specs agent based on doc_key."""
-
-    doc_key = body.doc_key if body else "brief"
-
-    # Load user config
-    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
-    configs = AgentConfigService().get_or_default(current_user.access_token, current_user.id)
-
-    # Choose agent function and config
-    if doc_key == "roadmap":
-        run_agent = run_roadmap_agent
-        slot_config = configs.get("roadmap.creator", {})
-    elif doc_key == "specs":
-        run_agent = run_specs_agent
-        slot_config = configs.get("specs.creator", {})
-    elif doc_key == "overview":
-        run_agent = run_overview_agent
-        slot_config = configs.get("overview.creator", {})
-    elif doc_key == "requirements":
-        run_agent = run_requirements_agent
-        slot_config = configs.get("requirements.creator", {})
-    elif doc_key == "design":
-        run_agent = run_design_agent
-        slot_config = configs.get("design.creator", {})
-    elif doc_key == "tasks":
-        run_agent = run_tasks_agent
-        slot_config = configs.get("tasks.creator", {})
-    else:
-        run_agent = run_discovery_agent
-        slot_config = configs.get("discovery.creator", {})
-
-    # Override provider/model from request body if provided
-    provider = (body.provider if body and body.provider else None) or slot_config.get(
-        "provider", "openai"
-    )
-    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
-
-    api_key = keys.get(provider)
     if not api_key:
         raise HTTPException(
             status_code=400,
@@ -293,10 +121,6 @@ async def generate_discovery_stream(
 
         def on_eval(evaluation: dict):
             """Called by RubricMiddleware in the worker thread. Thread-safe bridge to async."""
-            iter_num = evaluation.get("iteration", 0) + 1
-            res_str = evaluation.get("result", "unknown")
-            expl = evaluation.get("explanation", "")
-            print(f"📊 [RUBRIC EVALUATION] Iteración {iter_num}: Resultado='{res_str}' | {expl}")
             loop.call_soon_threadsafe(
                 queue.put_nowait,
                 {"event": "rubric_evaluation", "data": evaluation},
@@ -304,7 +128,6 @@ async def generate_discovery_stream(
 
         def on_status(msg: str):
             """Called by agent to emit real-time status/thinking messages via SSE."""
-            print(f"🧠 [AGENT THINKING] {msg}")
             loop.call_soon_threadsafe(
                 queue.put_nowait,
                 {"event": "thinking", "data": {"message": msg}},
@@ -354,18 +177,12 @@ async def generate_discovery_stream(
                 on_eval,
             )
 
-        # Stream events while agent works
         while not future.done():
-            if await request.is_disconnected():
-                future.cancel()
-                break
-
             try:
                 data = await asyncio.wait_for(queue.get(), timeout=0.2)
                 event = data["event"]
                 payload = data["data"]
                 if event == "rubric_evaluation":
-                    # Serialize evaluations for SSE
                     serialized = {
                         "iteration": payload.get("iteration", 0),
                         "result": payload.get("result", "unknown"),
@@ -382,10 +199,9 @@ async def generate_discovery_stream(
                     yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
                 else:
                     yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
-            except TimeoutError:
+            except asyncio.TimeoutError:
                 yield ": keepalive\n\n"
 
-        # Agent finished
         try:
             result = future.result()
             if doc_key == "specs":
@@ -395,37 +211,7 @@ async def generate_discovery_stream(
             else:
                 yield f"event: complete\ndata: {json.dumps({'content': result.get('content', '')})}\n\n"
         except Exception as exc:
-            exc_str = str(exc).lower()
-            err_dict = {"code": "unknown_error", "status": 500, "message": str(exc)}
-            if (
-                "402" in exc_str
-                or "insufficient_quota" in exc_str
-                or "insufficient balance" in exc_str
-            ):
-                err_dict = {
-                    "code": "insufficient_balance",
-                    "status": 402,
-                    "message": "Insufficient Balance",
-                }
-            elif (
-                "401" in exc_str
-                or "unauthorized" in exc_str
-                or "invalid_api_key" in exc_str
-                or "invalid api key" in exc_str
-            ):
-                err_dict = {"code": "invalid_key", "status": 401, "message": "Invalid API Key"}
-            elif "429" in exc_str or "rate limit" in exc_str or "rate_limit" in exc_str:
-                err_dict = {"code": "rate_limit", "status": 429, "message": "Rate Limit Exceeded"}
-            elif (
-                "503" in exc_str
-                or "502" in exc_str
-                or "network" in exc_str
-                or "connect" in exc_str
-                or "timeout" in exc_str
-            ):
-                err_dict = {"code": "network_error", "status": 503, "message": "Network Error"}
-
-            yield f"event: error\ndata: {json.dumps({'error': err_dict})}\n\n"
+            yield f"event: error\ndata: {json.dumps({'error': {'message': str(exc)}})}\n\n"
         finally:
             executor.shutdown(wait=False)
 
@@ -539,6 +325,14 @@ async def project_phase_chat(
             if k and not str(p).startswith("_"):
                 provider = p
                 api_key = k
+                if p == "openai":
+                    model_name = "gpt-4o"
+                elif p == "google":
+                    model_name = "gemini-2.5-flash"
+                elif p == "anthropic":
+                    model_name = "claude-3-5-sonnet-20241022"
+                elif p == "deepseek":
+                    model_name = "deepseek-v4-flash"
                 break
 
     if not api_key:
@@ -560,16 +354,28 @@ async def project_phase_chat(
             message_text=body.message,
         )
 
-        res = run_discovery_chat_agent(
-            project_id=project_id,
-            user_id=current_user.id,
-            access_token=current_user.access_token,
-            api_key=api_key,
-            provider=provider,
-            model_name=model_name,
-            message=body.message,
-            current_content=body.current_content,
-        )
+        if raw_doc_key == "roadmap":
+            res = run_roadmap_chat_agent(
+                project_id=project_id,
+                user_id=current_user.id,
+                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+            )
+        else:
+            res = run_discovery_chat_agent(
+                project_id=project_id,
+                user_id=current_user.id,
+                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+            )
 
         # 2. Save agent response to DB
         proposal_data = res.get("proposal") if res.get("has_proposal") else None
