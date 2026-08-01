@@ -234,7 +234,7 @@ export function PhaseEditor({
     ],
     editorProps: {
       attributes: {
-        class: "markdown-body prose max-w-none focus:outline-none min-h-[300px] p-4 text-slate-800 leading-relaxed",
+        class: `prose-kosmo markdown-body max-w-none px-8 py-7 flex-1 min-h-0 overflow-y-auto kosmo-scroll focus:outline-none text-slate-800 leading-relaxed`,
       },
       handleKeyDown: (view, event) => {
         if (event.key === "Tab") {
@@ -276,11 +276,6 @@ export function PhaseEditor({
     onBlur: () => {
       setFocused(false);
     },
-    editorProps: {
-      attributes: {
-        class: `prose-kosmo max-w-none px-8 py-7 flex-1 min-h-0 overflow-y-auto kosmo-scroll focus:outline-none`,
-      },
-    },
   });
 
   useEffect(() => {
@@ -315,7 +310,8 @@ export function PhaseEditor({
     // 1. If we have local storage content, display it immediately
     const cleanHtml = html.replace(/<[^>]*>?/gm, "").trim();
     if (html && cleanHtml.length > 0) {
-      setEditorContent(html);
+      const contentToSet = html.trim().startsWith("<") ? html : mdToHtml(html);
+      setEditorContent(contentToSet);
       setLoadedFromBackend(true);
       return;
     }

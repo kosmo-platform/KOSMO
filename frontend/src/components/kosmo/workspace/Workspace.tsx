@@ -15,6 +15,7 @@ import {
   Send,
   Sparkles,
   Plus,
+  Check,
   CheckCircle2,
   Circle,
   Github,
@@ -38,6 +39,7 @@ import {
   Moon,
   MessageSquare,
   X,
+  FileDiff,
   ArrowRight,
   Bold,
   Italic,
@@ -169,6 +171,8 @@ import { DesignPhaseView } from "@/components/kosmo/workspace/DesignPhaseView";
 import { CodeGenView } from "@/components/kosmo/workspace/CodeGenView";
 import { SpecsOverview } from "@/components/kosmo/workspace/SpecsOverview";
 import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
+import { DiffViewerModal, type ProposalData } from "@/components/kosmo/workspace/DiffViewerModal";
+import { supabase } from "@/integrations/supabase/client";
 
 export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
 
@@ -228,6 +232,9 @@ export function Workspace({
   const [editorKey, setEditorKey] = useState(0);
   const autoStartedRef = useRef<string | null>(null);
 
+  const [activeProposal, setActiveProposal] = useState<ProposalData | null>(null);
+  const [diffModalProposal, setDiffModalProposal] = useState<ProposalData | null>(null);
+
   // Auto-arrancar el modal de Descubrimiento SOLO cuando el padre lo indica
   // explícitamente (al venir desde "Crear proyecto"). Navegar por la sidebar
   // NUNCA dispara una nueva generación.
@@ -262,6 +269,30 @@ export function Workspace({
   const nextGenerated =
     generatedLoaded && next ? !!generated[docKey(next.specId, next.doc)] : false;
 
+  const handleApplyProposalContent = async (proposedContent: string) => {
+    try {
+      const htmlContent = proposedContent.trim().startsWith("<")
+        ? proposedContent
+        : mdToHtml(proposedContent);
+
+      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+      localStorage.setItem(storageKey, htmlContent);
+      setCurrentDocContent(htmlContent);
+      await supabase.from("documents").upsert(
+        {
+          project_id: projectId,
+          spec_id: slot.specId || null,
+          doc_key: slot.doc,
+          content: proposedContent,
+        },
+        { onConflict: "project_id,spec_id,doc_key" }
+      );
+      setEditorKey((k) => k + 1);
+    } catch (e) {
+      console.error("Error applying proposal content:", e);
+    }
+  };
+
   const startGenerate = (
     target: DocSlot,
     mode: "generate" | "regenerate",
@@ -295,8 +326,110 @@ export function Workspace({
   const discoveryGenerated = generatedLoaded && !!generated["brief"];
   const roadmapGenerated = generatedLoaded && !!generated["roadmap"];
 
+  const [currentDocContent, setCurrentDocContent] = useState<string>("");
+
+  useEffect(() => {
+    if (!projectId || !slot.doc) return;
+    const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+    let html = "";
+    try {
+      html = localStorage.getItem(storageKey) ?? "";
+    } catch {}
+
+    const clean = html.replace(/<[^>]*>?/gm, "").trim();
+    if (html && clean.length > 0) {
+      setCurrentDocContent(html);
+      return;
+    }
+
+    if (token) {
+      const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+      let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${slot.doc}`;
+      if (slot.specId) url += `?spec_id=${slot.specId}`;
+
+      fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => r.json())
+        .then((data) => {
+          const c = data.content || "";
+          if (c) {
+            setCurrentDocContent(c);
+            try {
+              localStorage.setItem(storageKey, c);
+            } catch {}
+          } else {
+            const initial = phaseInitialHtml(slot.doc, slot.specName, 0);
+            setCurrentDocContent(initial);
+          }
+        })
+        .catch(() => {
+          const initial = phaseInitialHtml(slot.doc, slot.specName, 0);
+          setCurrentDocContent(initial);
+        });
+    } else {
+      const initial = phaseInitialHtml(slot.doc, slot.specName, 0);
+      setCurrentDocContent(initial);
+    }
+  }, [projectId, currentKey, token, slot.doc, slot.specName, slot.specId, editorKey]);
+
+  const stageKey: StageKey = isDiscovery
+    ? "discovery"
+    : isRoadmap
+    ? "roadmap"
+    : isSpecsView
+    ? "specs"
+    : ((slot.doc === "brief" ? "discovery" : slot.doc) as StageKey);
+
+  const stageTheme = STAGE_COLORS[stageKey] || STAGE_COLORS.discovery;
+
   return (
     <div className="flex h-full flex-col">
+      {/* Active Proposal Floating Banner */}
+      {activeProposal && (
+        <div className={`px-6 py-2.5 flex items-center justify-between shadow-2xs border-b z-30 animate-in slide-in-from-top-2 duration-300 transition-colors ${stageTheme.bg} ${stageTheme.border} dark:bg-slate-900 dark:border-slate-800`}>
+          <div className="flex items-center gap-3">
+            <div className={`grid h-7 w-7 place-items-center rounded-lg ${stageTheme.iconBg} shadow-2xs`}>
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold flex items-center gap-2">
+                <span className={`${stageTheme.text} dark:text-slate-100`}>
+                  ⚡ Propuesta de Cambios Pendiente en {DOCS[slot.doc]?.label || "Discovery Brief"}
+                </span>
+                <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold tracking-wider ${stageTheme.iconBg}`}>
+                  {activeProposal.changes.length} cambios
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 font-normal truncate max-w-2xl mt-0.5">
+                {activeProposal.summary}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setDiffModalProposal(activeProposal)}
+              className={`flex items-center gap-1.5 font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition-all ${stageTheme.iconBg} hover:opacity-90 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700`}
+            >
+              <FileDiff className="h-3.5 w-3.5" /> Revisar Cambios (Diff)
+            </button>
+            <button
+              onClick={() => {
+                handleApplyProposalContent(activeProposal.proposed_content);
+                setActiveProposal(null);
+              }}
+              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition"
+            >
+              <Check className="h-3.5 w-3.5" /> Aplicar Directo
+            </button>
+            <button
+              onClick={() => setActiveProposal(null)}
+              className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Header: breadcrumb + title + Discovery banner + Spec stepper */}
       <div className="border-b border-border px-6 pt-4 pb-3">
         {/* Breadcrumb */}
@@ -703,8 +836,34 @@ export function Workspace({
         </div>
 
         {/* Chatbot */}
-        {chatOpen && <VibeChat onClose={onCloseChat} />}
+        {chatOpen && (
+          <VibeChat
+            projectId={projectId}
+            docKey={slot.doc}
+            specId={slot.specId}
+            currentContent={currentDocContent}
+            onClose={onCloseChat}
+            activeProposal={activeProposal}
+            setActiveProposal={setActiveProposal}
+            onOpenDiffModal={(prop) => setDiffModalProposal(prop)}
+            onApplyProposal={handleApplyProposalContent}
+          />
+        )}
       </div>
+
+      {/* Diff Viewer Modal */}
+      {diffModalProposal && (
+        <DiffViewerModal
+          isOpen={!!diffModalProposal}
+          onClose={() => setDiffModalProposal(null)}
+          currentContent={currentDocContent}
+          proposal={diffModalProposal}
+          onApply={(content) => {
+            handleApplyProposalContent(content);
+            setActiveProposal(null);
+          }}
+        />
+      )}
       {working &&
         (() => {
           let isSSE = false;

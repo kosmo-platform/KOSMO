@@ -1,262 +1,261 @@
-import { useState, useEffect, useRef } from "react";
-import type { ReactNode } from "react";
-import {
-  Home,
-  Briefcase,
-  ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
-  FileText,
-  Layers,
-  ListChecks,
-  Compass,
-  Send,
-  Sparkles,
-  Plus,
-  CheckCircle2,
-  Circle,
-  Github,
-  Cpu,
-  AlertTriangle,
-  Globe,
-  Wrench,
-  BarChart3,
-  Box,
-  GitBranch,
-  Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
-  MessageSquare,
-  X,
-  ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
-  Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
-} from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
-import {
-  AGENT_SLOT_LABELS,
-  ALL_AGENT_SLOTS,
-  DEFAULT_AGENTS,
-  DEFAULT_KEYS,
-  DEFAULT_PROMPTS,
-  DEFAULT_SPECS,
-  DOCS,
-  MAX_PROJECTS,
-  PROJECTS,
-  PROVIDERS,
-  SPEC_DOCS,
-  STAGE_COLORS,
-  STAGES,
-} from "@/lib/constants";
-import {
-  DELETED_KEY,
-  KEYS_KEY,
-  PREFS_KEY,
-  docKey,
-  generatedKey,
-  openSpecsKey,
-  projectAgentsKey,
-  projectNameKey,
-  promptKey,
-  specsKey,
-} from "@/lib/storage";
-import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
-import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-} from "@/hooks/use-project";
+import { useState } from "react";
+import { Sparkles, Bot, Send, X, FileDiff, Check } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
+import { apiClient } from "@/lib/api/client";
+import { STAGE_COLORS, DOCS } from "@/lib/constants";
+import { mdToHtml } from "@/lib/markdown";
+import type { StageKey, DocKey } from "@/lib/types";
+import type { ProposalData } from "./DiffViewerModal";
 
-import {
-  Card,
-  CardHeader,
-  Badge,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  MissingKeyHint,
-  PromptEditButton,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Section,
-  Tree,
-  DiagramBox,
-  Arrow,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  PlaceholderCard,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-  ProjectTree,
-} from "@/components/kosmo/common";
+export type Msg = {
+  from: "user" | "agent";
+  agent?: string;
+  text: string;
+  proposal?: ProposalData;
+};
 
-export type Msg = { from: "user" | "agent"; agent?: string; text: string };
+function formatChatMessage(text: string): string {
+  if (!text) return "";
+  const trimmed = text.trim();
+  if (trimmed.startsWith("<")) {
+    return trimmed;
+  }
+  try {
+    return mdToHtml(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
 
-export function VibeChat({ onClose }: { onClose: () => void }) {
+export function VibeChat({
+  projectId,
+  docKey = "brief",
+  specId,
+  currentContent,
+  onClose,
+  activeProposal,
+  setActiveProposal,
+  onOpenDiffModal,
+  onApplyProposal,
+}: {
+  projectId: string;
+  docKey?: string;
+  specId?: string | null;
+  currentContent: string;
+  onClose: () => void;
+  activeProposal: ProposalData | null;
+  setActiveProposal: (prop: ProposalData | null) => void;
+  onOpenDiffModal: (prop: ProposalData) => void;
+  onApplyProposal: (proposedContent: string) => void;
+}) {
+  const { session } = useAuth();
+  const token = session?.access_token ?? null;
+
+  const stageKey: StageKey = (docKey === "brief" ? "discovery" : docKey) as StageKey;
+  const stageTheme = STAGE_COLORS[stageKey] || STAGE_COLORS.discovery;
+  const docMeta = DOCS[docKey as DocKey] || DOCS.brief;
+
   const [messages, setMessages] = useState<Msg[]>([
     {
       from: "agent",
-      agent: "Vibe Modeler",
-      text: "Hola Cesar 👋 ¿Qué problema quieres explorar hoy?",
-    },
-    { from: "user", text: "Quiero diseñar Pasa Libro, una app para intercambiar libros físicos." },
-    {
-      from: "agent",
-      agent: "Evaluador RAG",
-      text: "Encontré 3 documentos relacionados en tu workspace. ¿Quieres que los incorpore al contexto?",
+      agent: `Asistente de ${docMeta.label}`,
+      text: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${docMeta.label}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
     },
   ]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const send = (text?: string) => {
-    const t = (text ?? input).trim();
-    if (!t) return;
-    setMessages((m) => [...m, { from: "user", text: t }]);
+
+  const send = async (text?: string) => {
+    const query = (text ?? input).trim();
+    if (!query || busy || !projectId) return;
+
+    const userMsg: Msg = { from: "user", text: query };
+    setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setBusy(true);
-    setTimeout(() => {
-      setMessages((m) => [
-        ...m,
+
+    try {
+      const data = await apiClient.post<{
+        reply_text?: string;
+        has_proposal?: boolean;
+        proposal?: any;
+      }>(
+        `/agents/projects/${projectId}/chat`,
+        {
+          message: query,
+          doc_key: docKey,
+          spec_id: specId || null,
+        },
+        token
+      );
+
+      const replyText = data.reply_text || "Procesado correctamente.";
+      const hasProposal = Boolean(data.has_proposal && data.proposal);
+
+      let propObj: ProposalData | undefined = undefined;
+      if (hasProposal && data.proposal) {
+        propObj = {
+          id: `prop_${Date.now()}`,
+          summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
+          changes: data.proposal.changes || [],
+          proposed_content: data.proposal.proposed_content || currentContent,
+        };
+        setActiveProposal(propObj);
+      }
+
+      setMessages((prev) => [
+        ...prev,
         {
           from: "agent",
-          agent: "Vibe Modeler",
-          text: "Procesando contexto y refinando el documento…",
+          agent: `Asistente de ${docMeta.label}`,
+          text: replyText,
+          proposal: propObj,
         },
       ]);
+    } catch (err: any) {
+      const errMsg = err?.message || "Ocurrió un inconveniente al procesar tu solicitud. Por favor intenta de nuevo.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          from: "agent",
+          agent: `Asistente de ${docMeta.label}`,
+          text: errMsg,
+        },
+      ]);
+    } finally {
       setBusy(false);
-    }, 1100);
+    }
   };
+
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col bg-slate-50 border-l border-border">
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
-        <div className="grid h-7 w-7 place-items-center rounded-md bg-indigo-600 text-white">
+    <aside className="flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors">
+      {/* Header */}
+      <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}>
           <Sparkles className="h-4 w-4" />
         </div>
         <div className="min-w-0">
-          <div className="text-sm font-semibold">Vibe Modeling</div>
-          <div className="text-[11px] text-muted-foreground">3 agentes activos</div>
+          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-tight">
+            Co-piloto de Fase
+          </div>
+          <div className={`text-[11px] font-medium ${stageTheme.text} dark:text-slate-300`}>
+            {docMeta.label} Agent
+          </div>
         </div>
         <button
           onClick={onClose}
           aria-label="Close chat"
-          className="ml-auto grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-white hover:text-slate-800"
+          className="ml-auto grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+
+      {/* Messages Feed */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll">
         {messages.map((m, i) => (
-          <div key={i} className={m.from === "user" ? "flex justify-end" : ""}>
+          <div key={i} className={m.from === "user" ? "flex justify-end" : "space-y-2"}>
             <div
-              className={`max-w-[85%] rounded-lg px-3 py-2 text-[13px] leading-relaxed ${m.from === "user" ? "bg-indigo-600 text-white" : "bg-card border border-border text-slate-800"}`}
+              className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs ${
+                m.from === "user"
+                  ? "bg-indigo-600 dark:bg-indigo-600 text-white"
+                  : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+              }`}
             >
               {m.from === "agent" && (
-                <div className="mb-1 inline-flex items-center gap-1 rounded-md bg-indigo-50 text-indigo-700 px-1.5 py-0.5 text-[10px] font-medium">
-                  <Bot className="h-3 w-3" />[{m.agent}]
+                <div className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}>
+                  <Bot className="h-3 w-3" />
+                  <span>{m.agent}</span>
                 </div>
               )}
-              <div>{m.text}</div>
+              <div
+                className="text-xs leading-relaxed text-slate-800 dark:text-slate-100 [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5"
+                dangerouslySetInnerHTML={{ __html: formatChatMessage(m.text) }}
+              />
             </div>
+
+            {/* In-Chat Proposal Card */}
+            {m.proposal && (
+              <div className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 ${stageTheme.bg} ${stageTheme.border} dark:bg-slate-800/90 dark:border-slate-700`}>
+                <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
+                  <FileDiff className={`h-4 w-4 ${stageTheme.text} dark:text-indigo-400`} />
+                  <span>Propuesta de Cambios Lista</span>
+                </div>
+
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">{m.proposal.summary}</p>
+
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <button
+                    onClick={() => onOpenDiffModal(m.proposal!)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 text-xs font-semibold shadow-2xs transition"
+                  >
+                    <FileDiff className="h-3.5 w-3.5" /> Ver Cambios (Split-View Diff)
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        onApplyProposal(m.proposal!.proposed_content);
+                        setActiveProposal(null);
+                      }}
+                      className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-700/60 dark:text-emerald-200 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+                    >
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicar
+                    </button>
+                    <button
+                      onClick={() => setActiveProposal(null)}
+                      className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      <X className="h-3 w-3 text-slate-400" /> Descartar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ))}
+
         {busy && (
-          <div className="flex gap-1 px-2">
-            <Dot />
-            <Dot delay="150ms" />
-            <Dot delay="300ms" />
+          <div className="flex items-center gap-2 p-3 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 shadow-xs animate-pulse">
+            <Bot className={`h-4 w-4 ${stageTheme.text}`} />
+            <span>Analizando contexto y generando propuesta...</span>
           </div>
         )}
       </div>
+
+      {/* Suggested Action Chips */}
       <div className="px-3 pb-2 flex flex-wrap gap-1.5">
-        {["Refinar visión", "Generar historias", "Sugerir arquitectura"].map((q) => (
+        {[
+          "Cambiar problema principal",
+          "Agregar capacidad de delivery",
+          "Reenfoque a comida rápida",
+        ].map((q) => (
           <button
             key={q}
+            disabled={busy}
             onClick={() => send(q)}
-            className="text-[11px] rounded-full border border-border bg-card px-2.5 py-1 text-slate-600 hover:border-indigo-300 hover:text-indigo-700"
+            className="text-[11px] rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-slate-600 dark:text-slate-300 hover:border-indigo-300 dark:hover:border-indigo-500 hover:text-indigo-700 dark:hover:text-indigo-300 transition disabled:opacity-50"
           >
             {q}
           </button>
         ))}
       </div>
-      <div className="p-3 border-t border-border">
-        <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1.5 focus-within:ring-2 focus-within:ring-indigo-500/30">
-          <Search className="h-4 w-4 text-slate-400" />
+
+      {/* Input Form */}
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 focus-within:ring-2 focus-within:ring-indigo-500/30">
           <input
             value={input}
+            disabled={busy}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && send()}
-            placeholder="Pregúntale al modelo…"
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+            placeholder={`Solicita cambios en ${docMeta.label}…`}
+            className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-50"
           />
           <button
             onClick={() => send()}
-            className="grid h-7 w-7 place-items-center rounded-md bg-indigo-600 text-white hover:bg-indigo-700"
+            disabled={busy || !input.trim()}
+            className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 shadow-xs transition"
           >
             <Send className="h-3.5 w-3.5" />
           </button>
