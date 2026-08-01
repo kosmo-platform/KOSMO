@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Sparkles, Bot, Send, X, FileDiff, Check } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
@@ -55,15 +55,106 @@ export function VibeChat({
   const stageTheme = STAGE_COLORS[stageKey] || STAGE_COLORS.discovery;
   const docMeta = DOCS[docKey as DocKey] || DOCS.brief;
 
-  const [messages, setMessages] = useState<Msg[]>([
-    {
-      from: "agent",
-      agent: `Asistente de ${docMeta.label}`,
-      text: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${docMeta.label}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
-    },
-  ]);
+  const chatStorageKey = `kosmo.chat.${projectId}.${docKey}.${specId || "global"}`;
+  const proposalStorageKey = `kosmo.proposal.${projectId}.${docKey}.${specId || "global"}`;
+
+  const initialGreeting: Msg = {
+    from: "agent",
+    agent: `Asistente de ${docMeta.label}`,
+    text: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${docMeta.label}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
+  };
+
+  const [messages, setMessages] = useState<Msg[]>(() => {
+    try {
+      const saved = localStorage.getItem(chatStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return [initialGreeting];
+  });
+
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Synchronize with backend DB and LocalStorage on mount or phase change
+  useEffect(() => {
+    if (!projectId || !docKey) return;
+
+    // 1. Local-first active proposal restore
+    try {
+      const savedProp = localStorage.getItem(proposalStorageKey);
+      if (savedProp) {
+        const parsed = JSON.parse(savedProp);
+        if (parsed && parsed.id) {
+          setActiveProposal(parsed);
+        }
+      }
+    } catch {}
+
+    // 2. Fetch remote DB chat history
+    if (!token) return;
+    const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+    let url = `${backendUrl}/api/v1/projects/${projectId}/chat-history?doc_key=${docKey}`;
+    if (specId) url += `&spec_id=${specId}`;
+
+    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          const remoteMsgs: Msg[] = data.map((item: any) => ({
+            from: item.role === "user" ? "user" : "agent",
+            agent: item.agent_name || `Asistente de ${docMeta.label}`,
+            text: item.message_text,
+            proposal: item.proposal_json || undefined,
+          }));
+          setMessages(remoteMsgs);
+          try {
+            localStorage.setItem(chatStorageKey, JSON.stringify(remoteMsgs));
+          } catch {}
+
+          // If last message has a proposal, set it active
+          const lastProp = remoteMsgs.filter((m) => m.proposal).pop()?.proposal;
+          if (lastProp) {
+            setActiveProposal(lastProp);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [projectId, docKey, specId, token]);
+
+  // Persist messages to LocalStorage whenever they change
+  useEffect(() => {
+    try {
+      localStorage.setItem(chatStorageKey, JSON.stringify(messages));
+    } catch {}
+  }, [messages, chatStorageKey]);
+
+  // Persist active proposal to LocalStorage
+  useEffect(() => {
+    try {
+      if (activeProposal) {
+        localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
+      } else {
+        localStorage.removeItem(proposalStorageKey);
+      }
+    } catch {}
+  }, [activeProposal, proposalStorageKey]);
+
+  const handleClearHistory = () => {
+    if (confirm("¿Deseas reiniciar la conversación de esta fase?")) {
+      const reset = [initialGreeting];
+      setMessages(reset);
+      setActiveProposal(null);
+      try {
+        localStorage.removeItem(chatStorageKey);
+        localStorage.removeItem(proposalStorageKey);
+      } catch {}
+    }
+  };
 
   const send = async (text?: string) => {
     const query = (text ?? input).trim();
@@ -134,7 +225,7 @@ export function VibeChat({
         <div className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}>
           <Sparkles className="h-4 w-4" />
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-tight">
             Co-piloto de Fase
           </div>
@@ -142,13 +233,22 @@ export function VibeChat({
             {docMeta.label} Agent
           </div>
         </div>
-        <button
-          onClick={onClose}
-          aria-label="Close chat"
-          className="ml-auto grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={handleClearHistory}
+            title="Limpiar Conversación"
+            className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={onClose}
+            aria-label="Close chat"
+            className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Messages Feed */}

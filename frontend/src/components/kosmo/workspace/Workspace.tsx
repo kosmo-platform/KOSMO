@@ -371,6 +371,22 @@ export function Workspace({
     }
   }, [projectId, currentKey, token, slot.doc, slot.specName, slot.specId, editorKey]);
 
+  useEffect(() => {
+    if (!projectId || !slot.doc) return;
+    const proposalStorageKey = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
+    try {
+      const saved = localStorage.getItem(proposalStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.id) {
+          setActiveProposal(parsed);
+          return;
+        }
+      }
+    } catch {}
+    setActiveProposal(null);
+  }, [projectId, slot.doc, slot.specId]);
+
   const stageKey: StageKey = isDiscovery
     ? "discovery"
     : isRoadmap
