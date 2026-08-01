@@ -1431,10 +1431,11 @@ def run_discovery_chat_agent(
     provider: str,
     model_name: str,
     message: str,
+    current_content: str | None = None,
 ) -> dict:
     """Execute the discovery conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_brief = _read_brief_from_db(access_token, project_id) or ""
+    current_brief = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
 

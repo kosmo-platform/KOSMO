@@ -235,41 +235,40 @@ async def generate_discovery_stream(
         finally:
             executor.shutdown(wait=False)
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
-
-
-# ── Agent Config CRUD ───────────────────────────────────────────
-
-
-@router.get("/configs", response_model=AgentConfigsResponse)
-async def get_configs(
-    project_id: str | None = None, current_user: CurrentUser = Depends(get_current_user)
+@router.post("/projects/{project_id}/generate/stream")
+async def generate_discovery_stream(
+    project_id: str,
+    request: Request,
+    body: GenerateRequest | None = None,
+    current_user: CurrentUser = Depends(get_current_user),
 ):
-    configs = AgentConfigService().get_or_default(
-        current_user.access_token, current_user.id, project_id
-    dk = body.doc_key if body and body.doc_key else "discovery"
-    raw_doc_key = dk
-    if dk == "brief":
-        dk = "discovery"
-    slot_key = f"{dk}.creator"
-    slot_config = configs.get(slot_key, {})
+    """SSE endpoint that streams rubric evaluations in real time during
+    generation. Routes to discovery or specs agent based on doc_key."""
 
-    provider = (body.provider if body and body.provider else None) or slot_config.get(
-        "provider", "openai"
-    )
-    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
+    doc_key = body.doc_key if body else "brief"
 
-    api_key = keys.get(provider)
-    if not api_key:
-        for p, k in keys.items():
+    # Load user config
+    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
+    configs = AgentConfigService().get_or_default(current_user.access_token, current_user.id)
+
+    # Choose agent function and config
+    if doc_key == "roadmap":
+        run_agent = run_roadmap_agent
+        slot_config = configs.get("roadmap.creator", {})
+    elif doc_key == "specs":
+        run_agent = run_specs_agent
+        slot_config = configs.get("specs.creator", {})
+    elif doc_key == "overview":
+        run_agent = run_overview_agent
+        slot_config = configs.get("overview.creator", {})
+    elif doc_key == "requirements":
+        run_agent = run_requirements_agent
+        slot_config = configs.get("requirements.creator", {})
+    elif doc_key == "design":
+        run_agent = run_design_agent
+        slot_config = configs.get("design.creator", {})
+    elif doc_key == "tasks":
+        run_agent = run_tasks_agent
         slot_config = configs.get("tasks.creator", {})
     else:
         run_agent = run_discovery_agent
@@ -568,6 +567,7 @@ async def project_phase_chat(
             provider=provider,
             model_name=model_name,
             message=body.message,
+            current_content=body.current_content,
         )
 
         # 2. Save agent response to DB
