@@ -8,6 +8,7 @@
  */
 
 import i18n from "@/i18n";
+import { supabase } from "@/integrations/supabase/client";
 
 const BACKEND_URL =
   (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "http://localhost:8000";
@@ -33,34 +34,54 @@ async function request<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const response = await fetch(url, {
+  let response = await fetch(url, {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 
-  if (!response.ok) {
-    let detail = response.statusText;
+  if (response.status === 401) {
     try {
-      const json = (await response.json()) as { detail?: any };
-      if (json.detail) {
-        if (typeof json.detail === "string") {
-          detail = json.detail;
-        } else if (Array.isArray(json.detail)) {
-          detail = json.detail
-            .map((err: any) => {
-              const key = `apiErrors.${err.type}`;
-              const translated = i18n.t(key, err.ctx || {});
-              if (translated !== key) return translated;
-              return err.msg || JSON.stringify(err);
-            })
-            .join(" \n");
-        } else {
-          detail = JSON.stringify(json.detail);
-        }
+      const { data } = await supabase.auth.refreshSession();
+      if (data.session?.access_token) {
+        headers["Authorization"] = `Bearer ${data.session.access_token}`;
+        response = await fetch(url, {
+          method,
+          headers,
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
       }
     } catch {
-      /* ignore parse errors */
+      /* ignore refresh errors */
+    }
+  }
+
+  if (!response.ok) {
+    let detail = response.statusText;
+    if (response.status === 401) {
+      detail = "La sesión ha expirado o el token de acceso es inválido. Por favor, vuelve a iniciar sesión.";
+    } else {
+      try {
+        const json = (await response.json()) as { detail?: any };
+        if (json.detail) {
+          if (typeof json.detail === "string") {
+            detail = json.detail;
+          } else if (Array.isArray(json.detail)) {
+            detail = json.detail
+              .map((err: any) => {
+                const key = `apiErrors.${err.type}`;
+                const translated = i18n.t(key, err.ctx || {});
+                if (translated !== key) return translated;
+                return err.msg || JSON.stringify(err);
+              })
+              .join(" \n");
+          } else {
+            detail = JSON.stringify(json.detail);
+          }
+        }
+      } catch {
+        /* ignore parse errors */
+      }
     }
     throw new Error(detail);
   }

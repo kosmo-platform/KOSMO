@@ -180,6 +180,8 @@ export function AgentWorkingModal({
 
   const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
 
+  const startedKeyRef = useRef<string | null>(null);
+
   // SSE connection
   useEffect(() => {
     if (!isDiscoverySSE) return;
@@ -196,6 +198,12 @@ export function AgentWorkingModal({
       return;
     }
 
+    const currentKey = `${sseProjectId}-${sseDocKey || "brief"}-${sseSpecId || "global"}-${mode}`;
+    if (startedKeyRef.current === currentKey) {
+      return;
+    }
+    startedKeyRef.current = currentKey;
+
     setSseFinished(false);
     setSseError(null);
     setSseEvaluations([]);
@@ -204,55 +212,51 @@ export function AgentWorkingModal({
     setElapsedSeconds(0);
     setLiveStatus("Iniciando agente y procesando requisitos…");
 
-    // Debounce to prevent React 18 StrictMode from firing two concurrent backend agents
-    const timer = setTimeout(() => {
-      const ctrl = streamDiscovery(
-        sseToken,
-        sseProjectId,
-        sseProvider,
-        sseModel!,
-        sseDocKey || "brief",
-        (evaluation) => {
-          setSseEvaluations((prev) => [...prev, evaluation]);
-          setLiveStatus("Evaluando rúbrica y criterios de calidad…");
-          setThinkingLogs((prev) => [...prev, "Evaluando rúbrica y criterios de calidad…"]);
-        },
-        (data) => {
-          if (sseDocKey === "specs") {
-            setSseContent(data.specs ? JSON.stringify(data.specs) : "");
-          } else if (sseDocKey === "design") {
-            // New format: separate design documents + UML
-            const designContent = (data.design_routes as string) || (data.design_api as string) || (data.design_files as string) || (data.content as string) || "";
-            setSseContent(designContent);
-            // Store individual docs so onDone can save them
-            (window as any).__kosmo_design_routes = data.design_routes || "";
-            (window as any).__kosmo_design_api = data.design_api || "";
-            (window as any).__kosmo_design_files = data.design_files || "";
-          } else {
-            setSseContent((data.content as string) || "");
-          }
-          setSseFinished(true);
-          setLiveStatus("Generación completada exitosamente.");
-          setThinkingLogs((prev) => [...prev, "✔ Generación completada exitosamente."]);
-        },
-        (error) => {
-          setSseError(error);
-          setSseFinished(true);
-        },
-        sseSpecId,
-        (msg) => {
-          setLiveStatus(msg);
-          setThinkingLogs((prev) => [...prev.slice(-40), msg]);
-        },
-      );
-      abortRef.current = ctrl;
-    }, 200);
+    const ctrl = streamDiscovery(
+      sseToken,
+      sseProjectId,
+      sseProvider,
+      sseModel!,
+      sseDocKey || "brief",
+      (evaluation) => {
+        setSseEvaluations((prev) => [...prev, evaluation]);
+        setLiveStatus("Evaluando rúbrica y criterios de calidad…");
+        setThinkingLogs((prev) => [...prev, "Evaluando rúbrica y criterios de calidad…"]);
+      },
+      (data) => {
+        if (sseDocKey === "specs") {
+          setSseContent(data.specs ? JSON.stringify(data.specs) : "");
+        } else if (sseDocKey === "design") {
+          // New format: separate design documents + UML
+          const designContent = (data.design_routes as string) || (data.design_api as string) || (data.design_files as string) || (data.content as string) || "";
+          setSseContent(designContent);
+          // Store individual docs so onDone can save them
+          (window as any).__kosmo_design_routes = data.design_routes || "";
+          (window as any).__kosmo_design_api = data.design_api || "";
+          (window as any).__kosmo_design_files = data.design_files || "";
+        } else {
+          setSseContent((data.content as string) || "");
+        }
+        setSseFinished(true);
+        setLiveStatus("Generación completada exitosamente.");
+        setThinkingLogs((prev) => [...prev, "✔ Generación completada exitosamente."]);
+      },
+      (error) => {
+        setSseError(error);
+        setSseFinished(true);
+      },
+      sseSpecId,
+      (msg) => {
+        setLiveStatus(msg);
+        setThinkingLogs((prev) => [...prev.slice(-40), msg]);
+      },
+    );
+    abortRef.current = ctrl;
 
     return () => {
-      clearTimeout(timer);
-      if (abortRef.current) abortRef.current.abort();
+      // Abort only on modal unmount
     };
-  }, [isDiscoverySSE, sseToken, sseProjectId, sseProvider, sseModel, sseDocKey, sseSpecId]);
+  }, [isDiscoverySSE, sseToken, sseProjectId, sseProvider, sseModel, sseDocKey, sseSpecId, mode]);
 
   // Mock timer
   useEffect(() => {

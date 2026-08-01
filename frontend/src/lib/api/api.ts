@@ -8,6 +8,7 @@
  */
 
 import { apiClient } from "./client";
+import { supabase } from "@/integrations/supabase/client";
 
 const BACKEND_URL =
   (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "http://localhost:8000";
@@ -161,16 +162,29 @@ export function streamDiscovery(
   const controller = new AbortController();
   const url = `${BACKEND_URL}/api/v1/agents/projects/${projectId}/generate/stream`;
 
-  fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ provider, model, doc_key: docKey, spec_id: specId }),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
+  async function startStream(authToken: string) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ provider, model, doc_key: docKey, spec_id: specId }),
+        signal: controller.signal,
+      });
+
+      if (response.status === 401) {
+        try {
+          const { data } = await supabase.auth.refreshSession();
+          if (data.session?.access_token) {
+            return startStream(data.session.access_token);
+          }
+        } catch {}
+        onError("La sesión ha expirado o el token es inválido. Por favor vuelve a iniciar sesión.");
+        return;
+      }
+
       if (!response.ok) {
         const text = await response.text();
         let detail = text;
@@ -233,12 +247,14 @@ export function streamDiscovery(
           }
         }
       }
-    })
-    .catch((err) => {
+    } catch (err: any) {
       if (err.name !== "AbortError") {
         onError(err.message || "Connection failed");
       }
-    });
+    }
+  }
+
+  startStream(token);
 
   return controller;
 }
