@@ -169,7 +169,14 @@ export function VibeChat({
               if (propJson.architecture_alert) {
                 alertObj = propJson.architecture_alert;
               } else if (propJson.proposed_content || propJson.summary || propJson.changes) {
-                propObj = propJson;
+                propObj = {
+                  id: propJson.id || item.id,
+                  messageId: item.id,
+                  summary: propJson.summary || `Propuesta de Cambios`,
+                  changes: propJson.changes || [],
+                  proposed_content: propJson.proposed_content || "",
+                  status: propJson.status || "pending",
+                };
               }
             }
 
@@ -186,10 +193,15 @@ export function VibeChat({
             localStorage.setItem(chatStorageKey, JSON.stringify(remoteMsgs));
           } catch {}
 
-          // If last message has a proposal, set it active
-          const lastProp = remoteMsgs.filter((m) => m.proposal).pop()?.proposal;
-          if (lastProp) {
-            setActiveProposal(lastProp);
+          // Only set active proposal if status is 'pending'
+          const lastPendingProp = remoteMsgs.filter((m) => m.proposal && m.proposal.status === "pending").pop()?.proposal;
+          if (lastPendingProp) {
+            setActiveProposal(lastPendingProp);
+          } else {
+            setActiveProposal(null);
+            try {
+              localStorage.removeItem(proposalStorageKey);
+            } catch {}
           }
         }
       })
@@ -225,6 +237,83 @@ export function VibeChat({
       setUnreadCount((c) => c + 1);
     }
   }, [messages, busy]);
+
+  const handleApplyMessageProposal = async (msgIndex: number, prop: ProposalData) => {
+    onApplyProposal(prop.proposed_content);
+    setActiveProposal(null);
+    try {
+      localStorage.removeItem(proposalStorageKey);
+    } catch {}
+
+    setMessages((prev) => {
+      const next = [...prev];
+      if (next[msgIndex] && next[msgIndex].proposal) {
+        next[msgIndex] = {
+          ...next[msgIndex],
+          proposal: {
+            ...next[msgIndex].proposal!,
+            status: "applied",
+          },
+        };
+      }
+      return next;
+    });
+
+    const msgId = prop.messageId || prop.id;
+    if (msgId && token && !msgId.startsWith("prop_")) {
+      try {
+        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        await fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: "applied" }),
+        });
+      } catch (e) {
+        console.error("Error updating proposal status to applied:", e);
+      }
+    }
+  };
+
+  const handleDiscardMessageProposal = async (msgIndex: number, prop: ProposalData) => {
+    setActiveProposal(null);
+    try {
+      localStorage.removeItem(proposalStorageKey);
+    } catch {}
+
+    setMessages((prev) => {
+      const next = [...prev];
+      if (next[msgIndex] && next[msgIndex].proposal) {
+        next[msgIndex] = {
+          ...next[msgIndex],
+          proposal: {
+            ...next[msgIndex].proposal!,
+            status: "discarded",
+          },
+        };
+      }
+      return next;
+    });
+
+    const msgId = prop.messageId || prop.id;
+    if (msgId && token && !msgId.startsWith("prop_")) {
+      try {
+        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        await fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: "discarded" }),
+        });
+      } catch (e) {
+        console.error("Error updating proposal status to discarded:", e);
+      }
+    }
+  };
 
   const handleClearHistory = () => {
     if (confirm("¿Deseas reiniciar la conversación de esta fase?")) {
@@ -270,10 +359,12 @@ export function VibeChat({
       let propObj: ProposalData | undefined = undefined;
       if (hasProposal && data.proposal) {
         propObj = {
-          id: `prop_${Date.now()}`,
+          id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
+          messageId: data.proposal.message_id || data.proposal.id,
           summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
           changes: data.proposal.changes || [],
           proposed_content: data.proposal.proposed_content || currentContent,
+          status: "pending",
         };
         setActiveProposal(propObj);
       }
@@ -390,10 +481,48 @@ export function VibeChat({
 
             {/* In-Chat Proposal Card */}
             {m.proposal && (
-              <div className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 ${stageTheme.bg} ${stageTheme.border} dark:bg-slate-800/90 dark:border-slate-700`}>
-                <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
-                  <FileDiff className={`h-4 w-4 ${stageTheme.text} dark:text-indigo-400`} />
-                  <span>Propuesta de Cambios Lista</span>
+              <div
+                className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 ${
+                  m.proposal.status === "applied"
+                    ? "bg-emerald-50/90 border-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-700/60"
+                    : m.proposal.status === "discarded"
+                    ? "bg-slate-100/90 border-slate-300 dark:bg-slate-800/80 dark:border-slate-700 opacity-80"
+                    : `${stageTheme.bg} ${stageTheme.border} dark:bg-slate-800/90 dark:border-slate-700`
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
+                    <FileDiff
+                      className={`h-4 w-4 ${
+                        m.proposal.status === "applied"
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : m.proposal.status === "discarded"
+                          ? "text-slate-400"
+                          : `${stageTheme.text} dark:text-indigo-400`
+                      }`}
+                    />
+                    <span>
+                      {m.proposal.status === "applied"
+                        ? "Propuesta Aplicada"
+                        : m.proposal.status === "discarded"
+                        ? "Propuesta Descartada"
+                        : "Propuesta de Cambios Lista"}
+                    </span>
+                  </div>
+
+                  {m.proposal.status === "applied" ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicada
+                    </span>
+                  ) : m.proposal.status === "discarded" ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                      <X className="h-3 w-3 text-slate-400" /> Descartada
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                      Pendiente
+                    </span>
+                  )}
                 </div>
 
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">{m.proposal.summary}</p>
@@ -401,28 +530,38 @@ export function VibeChat({
                 <div className="flex flex-col gap-1.5 pt-1">
                   <button
                     onClick={() => onOpenDiffModal(m.proposal!)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 text-xs font-semibold shadow-2xs transition"
+                    className={`flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold shadow-2xs transition ${
+                      m.proposal.status === "applied"
+                        ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                        : m.proposal.status === "discarded"
+                        ? "bg-slate-600 hover:bg-slate-700 text-white"
+                        : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                    }`}
                   >
-                    <FileDiff className="h-3.5 w-3.5" /> Ver Cambios (Split-View Diff)
+                    <FileDiff className="h-3.5 w-3.5" />{" "}
+                    {m.proposal.status === "applied"
+                      ? "Ver Cambios Realizados (Split-View Diff)"
+                      : m.proposal.status === "discarded"
+                      ? "Revisar Propuesta Descartada"
+                      : "Ver Cambios (Split-View Diff)"}
                   </button>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => {
-                        onApplyProposal(m.proposal!.proposed_content);
-                        setActiveProposal(null);
-                      }}
-                      className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-700/60 dark:text-emerald-200 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
-                    >
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicar
-                    </button>
-                    <button
-                      onClick={() => setActiveProposal(null)}
-                      className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
-                    >
-                      <X className="h-3 w-3 text-slate-400" /> Descartar
-                    </button>
-                  </div>
+                  {(!m.proposal.status || m.proposal.status === "pending") && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleApplyMessageProposal(i, m.proposal!)}
+                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-700/60 dark:text-emerald-200 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
+                      >
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicar
+                      </button>
+                      <button
+                        onClick={() => handleDiscardMessageProposal(i, m.proposal!)}
+                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        <X className="h-3 w-3 text-slate-400" /> Descartar
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

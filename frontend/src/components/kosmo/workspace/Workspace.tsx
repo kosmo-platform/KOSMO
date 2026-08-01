@@ -195,7 +195,7 @@ function getSavedProposal(pId: string, dKey: string, sId?: string | null): Propo
     const saved = localStorage.getItem(key);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed && parsed.id) return parsed;
+      if (parsed && parsed.id && (parsed.status === "pending" || !parsed.status)) return parsed;
     }
   } catch {}
   return null;
@@ -455,15 +455,47 @@ export function Workspace({
             <button
               onClick={() => {
                 handleApplyProposalContent(activeProposal.proposed_content);
+                const msgId = activeProposal.messageId || activeProposal.id;
+                if (msgId && token && !msgId.startsWith("prop_")) {
+                  const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+                  fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+                    method: "PATCH",
+                    headers: {
+                      "Content-Type": "application/json",
+                      Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({ status: "applied" }),
+                  }).catch(() => {});
+                }
                 setActiveProposal(null);
+                try {
+                  localStorage.removeItem(`kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`);
+                } catch {}
               }}
-              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition"
+              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" /> Aplicar Directo
             </button>
             <button
-              onClick={() => setActiveProposal(null)}
-              className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+              onClick={() => {
+                const msgId = activeProposal.messageId || activeProposal.id;
+                if (msgId && token && !msgId.startsWith("prop_")) {
+                  const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+                  fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+                    method: "PATCH",
+                    headers: {
+                      "Content-Type": "application/json",
+                      Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({ status: "discarded" }),
+                  }).catch(() => {});
+                }
+                setActiveProposal(null);
+                try {
+                  localStorage.removeItem(`kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`);
+                } catch {}
+              }}
+              className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>

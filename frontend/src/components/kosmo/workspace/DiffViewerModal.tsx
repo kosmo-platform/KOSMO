@@ -4,6 +4,7 @@ import { mdToHtml } from "@/lib/markdown";
 
 export type ProposalData = {
   id: string;
+  messageId?: string;
   summary: string;
   changes: Array<{
     action: "modify" | "add" | "delete";
@@ -11,6 +12,7 @@ export type ProposalData = {
     detail: string;
   }>;
   proposed_content: string;
+  status?: "pending" | "applied" | "discarded";
 };
 
 function formatToHtml(content: string): string {

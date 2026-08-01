@@ -1721,3 +1721,23 @@ def get_chat_history_from_db(
     except Exception as e:
         print(f"[get_chat_history_from_db] Error fetching chat history: {e}", flush=True)
     return []
+
+
+def update_chat_message_proposal_status(
+    access_token: str,
+    message_id: str,
+    status: str,
+) -> dict | None:
+    """Updates the status inside proposal_json of a specific chat message."""
+    try:
+        client = get_supabase_user_client(access_token)
+        res = client.table("chat_messages").select("proposal_json").eq("id", message_id).execute()
+        if res and res.data and len(res.data) > 0:
+            proposal_json = res.data[0].get("proposal_json") or {}
+            proposal_json["status"] = status
+            update_res = client.table("chat_messages").update({"proposal_json": proposal_json}).eq("id", message_id).execute()
+            if update_res and update_res.data and len(update_res.data) > 0:
+                return update_res.data[0]
+    except Exception as e:
+        print(f"[update_chat_message_proposal_status] Error updating status: {e}", flush=True)
+    return None

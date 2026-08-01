@@ -12,6 +12,8 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from pydantic import BaseModel
+
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
 from app.modules.agents.schemas import (
     AgentConfigRequest,
@@ -30,17 +32,15 @@ from app.modules.agents.service import (
     run_roadmap_agent,
     run_specs_agent,
     run_tasks_agent,
-    run_roadmap_chat_agent,
-    run_overview_agent,
-    run_requirements_agent,
-    run_roadmap_agent,
-    run_specs_agent,
-    run_tasks_agent,
     get_chat_history_from_db,
     save_chat_message_to_db,
+    update_chat_message_proposal_status,
 )
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+
+class UpdateMessageStatusRequest(BaseModel):
+    status: str
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -379,10 +379,12 @@ async def project_phase_chat(
 
         # 2. Save agent response to DB
         proposal_data = res.get("proposal") if res.get("has_proposal") else None
-        if not proposal_data and res.get("architecture_alert"):
+        if proposal_data and isinstance(proposal_data, dict):
+            proposal_data["status"] = "pending"
+        elif not proposal_data and res.get("architecture_alert"):
             proposal_data = {"architecture_alert": res.get("architecture_alert")}
 
-        save_chat_message_to_db(
+        saved_msg = save_chat_message_to_db(
             access_token=current_user.access_token,
             user_id=current_user.id,
             project_id=project_id,
@@ -394,6 +396,34 @@ async def project_phase_chat(
             proposal_json=proposal_data,
         )
 
+        if saved_msg and res.get("has_proposal") and res.get("proposal"):
+            msg_id = str(saved_msg.get("id"))
+            res["proposal"]["id"] = msg_id
+            res["proposal"]["message_id"] = msg_id
+            res["proposal"]["status"] = "pending"
+
         return res
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.patch("/chat-messages/{message_id}/status")
+@router.patch("/projects/{project_id}/chat-messages/{message_id}/status")
+async def update_message_proposal_status_endpoint(
+    message_id: str,
+    body: UpdateMessageStatusRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Update status ('applied' | 'discarded') inside a chat message's proposal_json."""
+    if body.status not in ("applied", "discarded", "pending"):
+        raise HTTPException(status_code=400, detail="Invalid status value")
+
+    updated = update_chat_message_proposal_status(
+        access_token=current_user.access_token,
+        message_id=message_id,
+        status=body.status,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Message not found or update failed")
+
+    return {"status": "success", "message": updated}
