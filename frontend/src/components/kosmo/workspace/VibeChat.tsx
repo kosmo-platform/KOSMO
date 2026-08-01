@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2 } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2, ChevronDown } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
@@ -58,6 +58,12 @@ export function VibeChat({
   const chatStorageKey = `kosmo.chat.${projectId}.${docKey}.${specId || "global"}`;
   const proposalStorageKey = `kosmo.proposal.${projectId}.${docKey}.${specId || "global"}`;
 
+  const feedRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unreadCount, setUnreadCount] = useState(0);
+
   const initialGreeting: Msg = {
     from: "agent",
     agent: `Asistente de ${docMeta.label}`,
@@ -79,6 +85,22 @@ export function VibeChat({
 
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const handleScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    const isBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    setIsAtBottom(isBottom);
+    if (isBottom) {
+      setUnreadCount(0);
+    }
+  };
+
+  const scrollToBottom = (smooth = true) => {
+    messagesEndRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+    setIsAtBottom(true);
+    setUnreadCount(0);
+  };
 
   // Synchronize with backend DB and LocalStorage on mount or phase change
   useEffect(() => {
@@ -102,7 +124,7 @@ export function VibeChat({
     if (specId) url += `&spec_id=${specId}`;
 
     fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
           const remoteMsgs: Msg[] = data.map((item: any) => ({
@@ -144,6 +166,18 @@ export function VibeChat({
     } catch {}
   }, [activeProposal, proposalStorageKey]);
 
+  // Auto-scroll on new message or busy state if already near bottom
+  useEffect(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (isNearBottom || isAtBottom) {
+      setTimeout(() => scrollToBottom(true), 50);
+    } else {
+      setUnreadCount((c) => c + 1);
+    }
+  }, [messages, busy]);
+
   const handleClearHistory = () => {
     if (confirm("¿Deseas reiniciar la conversación de esta fase?")) {
       const reset = [initialGreeting];
@@ -176,6 +210,7 @@ export function VibeChat({
           message: query,
           doc_key: docKey,
           spec_id: specId || null,
+          current_content: currentContent,
         },
         token
       );
@@ -219,7 +254,7 @@ export function VibeChat({
   };
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors">
+    <aside className="relative flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors">
       {/* Header */}
       <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         <div className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}>
@@ -252,7 +287,11 @@ export function VibeChat({
       </div>
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll">
+      <div
+        ref={feedRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll relative"
+      >
         {messages.map((m, i) => (
           <div key={i} className={m.from === "user" ? "flex justify-end" : "space-y-2"}>
             <div
@@ -269,7 +308,11 @@ export function VibeChat({
                 </div>
               )}
               <div
-                className="text-xs leading-relaxed text-slate-800 dark:text-slate-100 [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5"
+                className={`text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 ${
+                  m.from === "user"
+                    ? "text-white [&_strong]:text-white"
+                    : "text-slate-800 dark:text-slate-100"
+                }`}
                 dangerouslySetInnerHTML={{ __html: formatChatMessage(m.text) }}
               />
             </div>
@@ -321,25 +364,28 @@ export function VibeChat({
             <span>Analizando contexto y generando propuesta...</span>
           </div>
         )}
+
+        {/* Scroll End Anchor */}
+        <div ref={messagesEndRef} />
       </div>
 
-      {/* Suggested Action Chips */}
-      <div className="px-3 pb-2 flex flex-wrap gap-1.5">
-        {[
-          "Cambiar problema principal",
-          "Agregar capacidad de delivery",
-          "Reenfoque a comida rápida",
-        ].map((q) => (
-          <button
-            key={q}
-            disabled={busy}
-            onClick={() => send(q)}
-            className="text-[11px] rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-slate-600 dark:text-slate-300 hover:border-indigo-300 dark:hover:border-indigo-500 hover:text-indigo-700 dark:hover:text-indigo-300 transition disabled:opacity-50"
-          >
-            {q}
-          </button>
-        ))}
-      </div>
+      {/* Floating Scroll to Bottom Button */}
+      {!isAtBottom && (
+        <button
+          onClick={() => scrollToBottom(true)}
+          title="Ir al final de la conversación"
+          className={`absolute bottom-16 right-5 z-30 flex items-center gap-1.5 rounded-full ${stageTheme.btnBg} text-white px-3 py-1.5 text-[11px] font-semibold shadow-lg transition-all transform hover:scale-105 animate-in fade-in zoom-in duration-200`}
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+          <span>Nuevos mensajes</span>
+          {unreadCount > 0 && (
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+            </span>
+          )}
+        </button>
+      )}
 
       {/* Input Form */}
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">

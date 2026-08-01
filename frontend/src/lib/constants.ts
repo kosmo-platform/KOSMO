@@ -66,7 +66,7 @@ export const STAGES: { key: StageKey; label: string; sub: string; icon: any }[] 
 
 export const STAGE_COLORS: Record<
   StageKey,
-  { bg: string; text: string; border: string; ring: string; iconBg: string; dot: string }
+  { bg: string; text: string; border: string; ring: string; iconBg: string; btnBg: string; dot: string }
 > = {
   discovery: {
     bg: "bg-indigo-50",
@@ -74,15 +74,17 @@ export const STAGE_COLORS: Record<
     border: "border-indigo-200",
     ring: "ring-indigo-200",
     iconBg: "bg-indigo-100 text-indigo-700",
+    btnBg: "bg-indigo-600 hover:bg-indigo-700",
     dot: "bg-indigo-500",
   },
   roadmap: {
-    bg: "bg-fuchsia-50",
-    text: "text-fuchsia-700",
-    border: "border-fuchsia-200",
-    ring: "ring-fuchsia-200",
-    iconBg: "bg-fuchsia-100 text-fuchsia-700",
-    dot: "bg-fuchsia-500",
+    bg: "bg-sky-50",
+    text: "text-sky-700",
+    border: "border-sky-200",
+    ring: "ring-sky-200",
+    iconBg: "bg-sky-500 text-white",
+    btnBg: "bg-sky-600 hover:bg-sky-700",
+    dot: "bg-sky-500",
   },
   specs: {
     bg: "bg-violet-50",
@@ -90,6 +92,7 @@ export const STAGE_COLORS: Record<
     border: "border-violet-200",
     ring: "ring-violet-200",
     iconBg: "bg-violet-100 text-violet-700",
+    btnBg: "bg-violet-600 hover:bg-violet-700",
     dot: "bg-violet-500",
   },
   overview: {
@@ -98,15 +101,17 @@ export const STAGE_COLORS: Record<
     border: "border-orange-200",
     ring: "ring-orange-200",
     iconBg: "bg-orange-100 text-orange-700",
+    btnBg: "bg-orange-600 hover:bg-orange-700",
     dot: "bg-orange-500",
   },
   requirements: {
-    bg: "bg-sky-50",
-    text: "text-sky-700",
-    border: "border-sky-200",
-    ring: "ring-sky-200",
-    iconBg: "bg-sky-100 text-sky-700",
-    dot: "bg-sky-500",
+    bg: "bg-cyan-50",
+    text: "text-cyan-700",
+    border: "border-cyan-200",
+    ring: "ring-cyan-200",
+    iconBg: "bg-cyan-100 text-cyan-700",
+    btnBg: "bg-cyan-600 hover:bg-cyan-700",
+    dot: "bg-cyan-500",
   },
   design: {
     bg: "bg-emerald-50",
@@ -114,6 +119,7 @@ export const STAGE_COLORS: Record<
     border: "border-emerald-200",
     ring: "ring-emerald-200",
     iconBg: "bg-emerald-100 text-emerald-700",
+    btnBg: "bg-emerald-600 hover:bg-emerald-700",
     dot: "bg-emerald-500",
   },
   tasks: {
@@ -122,6 +128,7 @@ export const STAGE_COLORS: Record<
     border: "border-amber-200",
     ring: "ring-amber-200",
     iconBg: "bg-amber-100 text-amber-700",
+    btnBg: "bg-amber-600 hover:bg-amber-700",
     dot: "bg-amber-500",
   },
 };
