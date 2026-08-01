@@ -1470,3 +1470,56 @@ def run_discovery_chat_agent(
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en las secciones del Discovery Brief?",
         "has_proposal": False
     }
+
+
+def save_chat_message_to_db(
+    access_token: str,
+    user_id: str,
+    project_id: str,
+    doc_key: str,
+    spec_id: str | None,
+    role: str,
+    agent_name: str | None,
+    message_text: str,
+    proposal_json: dict | None = None,
+) -> dict | None:
+    try:
+        client = get_supabase_user_client(access_token)
+        payload = {
+            "project_id": project_id,
+            "user_id": user_id,
+            "doc_key": doc_key or "brief",
+            "spec_id": spec_id if spec_id else None,
+            "role": role,
+            "agent_name": agent_name,
+            "message_text": message_text,
+            "proposal_json": proposal_json,
+        }
+        res = client.table("chat_messages").insert(payload).execute()
+        if res and res.data and len(res.data) > 0:
+            return res.data[0]
+    except Exception as e:
+        print(f"[save_chat_message_to_db] Error saving message: {e}", flush=True)
+    return None
+
+
+def get_chat_history_from_db(
+    access_token: str,
+    project_id: str,
+    doc_key: str = "brief",
+    spec_id: str | None = None,
+) -> list[dict]:
+    try:
+        client = get_supabase_user_client(access_token)
+        query = client.table("chat_messages").select("*").eq("project_id", project_id).eq("doc_key", doc_key)
+        if spec_id:
+            query = query.eq("spec_id", spec_id)
+        else:
+            query = query.is_("spec_id", "null")
+
+        res = query.order("created_at", desc=False).execute()
+        if res and res.data:
+            return res.data
+    except Exception as e:
+        print(f"[get_chat_history_from_db] Error fetching chat history: {e}", flush=True)
+    return []
