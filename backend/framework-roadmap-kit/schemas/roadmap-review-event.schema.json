@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://framework.local/schemas/roadmap-review-event.schema.json",
+  "title": "RoadmapReviewEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event", "run_id", "project_id", "timestamp", "payload"],
+  "properties": {
+    "event": {
+      "enum": [
+        "roadmap.started",
+        "roadmap.draft_saved",
+        "roadmap.rubric_evaluated",
+        "roadmap.repair_requested",
+        "roadmap.blocked",
+        "roadmap.completed",
+        "roadmap.failed"
+      ]
+    },
+    "run_id": { "type": "string" },
+    "project_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}

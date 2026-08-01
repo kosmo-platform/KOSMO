@@ -29,6 +29,7 @@ def _get_db_client(ctx: dict):
 
 
 _DESIGN_SCHEMA = None
+_ROADMAP_SCHEMA = None
 
 
 def _get_design_schema():
@@ -42,6 +43,19 @@ def _get_design_schema():
         )
         _DESIGN_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
     return _DESIGN_SCHEMA
+
+
+def _get_roadmap_schema():
+    global _ROADMAP_SCHEMA
+    if _ROADMAP_SCHEMA is None:
+        schema_path = (
+            Path(__file__).resolve().parent.parent.parent.parent
+            / "framework-roadmap-kit"
+            / "schemas"
+            / "roadmap.schema.json"
+        )
+        _ROADMAP_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
+    return _ROADMAP_SCHEMA
 
 
 DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
