@@ -106,21 +106,50 @@ export function VibeChat({
   useEffect(() => {
     if (!projectId || !docKey) return;
 
-    // 1. Local-first active proposal restore
+    // 1. Initial load from LocalStorage or reset to phase-specific initial greeting
+    let localFound = false;
+    try {
+      const saved = localStorage.getItem(chatStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+          localFound = true;
+        }
+      }
+    } catch {}
+
+    if (!localFound) {
+      setMessages([
+        {
+          from: "agent",
+          agent: `Asistente de ${docMeta.label}`,
+          text: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${docMeta.label}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
+        },
+      ]);
+    }
+
+    // 2. Local-first active proposal restore or reset
     try {
       const savedProp = localStorage.getItem(proposalStorageKey);
       if (savedProp) {
         const parsed = JSON.parse(savedProp);
         if (parsed && parsed.id) {
           setActiveProposal(parsed);
+        } else {
+          setActiveProposal(null);
         }
+      } else {
+        setActiveProposal(null);
       }
-    } catch {}
+    } catch {
+      setActiveProposal(null);
+    }
 
-    // 2. Fetch remote DB chat history
+    // 3. Fetch remote DB chat history
     if (!token) return;
     const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
-    let url = `${backendUrl}/api/v1/projects/${projectId}/chat-history?doc_key=${docKey}`;
+    let url = `${backendUrl}/api/v1/agents/projects/${projectId}/chat-history?doc_key=${docKey}`;
     if (specId) url += `&spec_id=${specId}`;
 
     fetch(url, { headers: { Authorization: `Bearer ${token}` } })
@@ -146,7 +175,7 @@ export function VibeChat({
         }
       })
       .catch(() => {});
-  }, [projectId, docKey, specId, token]);
+  }, [projectId, docKey, specId, token, chatStorageKey, proposalStorageKey]);
 
   // Persist messages to LocalStorage whenever they change
   useEffect(() => {

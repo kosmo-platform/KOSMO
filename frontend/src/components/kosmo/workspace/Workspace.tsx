@@ -248,6 +248,10 @@ export function Workspace({
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
   });
+
+  useEffect(() => {
+    setActiveProposal(getSavedProposal(projectId, doc, specId));
+  }, [projectId, doc, specId]);
   const [diffModalProposal, setDiffModalProposal] = useState<ProposalData | null>(null);
 
   // Auto-arrancar el modal de Descubrimiento SOLO cuando el padre lo indica
@@ -873,6 +877,7 @@ export function Workspace({
         {/* Chatbot */}
         {chatOpen && (
           <VibeChat
+            key={`${projectId}-${slot.doc}-${slot.specId || "global"}`}
             projectId={projectId}
             docKey={slot.doc}
             specId={slot.specId}

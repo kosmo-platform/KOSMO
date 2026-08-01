@@ -493,6 +493,7 @@ async def get_defaults():
 
 
 @router.get("/projects/{project_id}/chat-history")
+@router.get("/agents/projects/{project_id}/chat-history")
 async def get_project_chat_history(
     project_id: str,
     doc_key: str = "brief",

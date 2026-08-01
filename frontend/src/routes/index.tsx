@@ -171,9 +171,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                   <ProjectTree
                     projectId={p.id}
                     view={view}
-                    onPick={(specId, doc) =>
-                      setView({ kind: "workspace", projectId: p.id, specId, doc })
-                    }
+                    onPick={(specId, doc) => {
+                      setChatOpen(false);
+                      setView({ kind: "workspace", projectId: p.id, specId, doc });
+                    }}
                     onSettings={() =>
                       setView({ kind: "project-settings", projectId: p.id, tab: "General" })
                     }
@@ -376,9 +377,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               specId={view.specId}
               doc={view.doc}
               autoStartBrief={!!view.autoStartBrief}
-              onNav={(specId, doc) =>
-                setView({ kind: "workspace", projectId: view.projectId, specId, doc })
-              }
+              onNav={(specId, doc) => {
+                setChatOpen(false);
+                setView({ kind: "workspace", projectId: view.projectId, specId, doc });
+              }}
               onHome={() => setView({ kind: "home" })}
               chatOpen={chatOpen}
               onToggleChat={() => setChatOpen((v) => !v)}
