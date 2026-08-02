@@ -143,6 +143,13 @@ export function SpecsOverview({
                         {spec.description}
                       </p>
                     )}
+                    {spec.dependencies && (
+                      <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-50/80 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800">
+                          🔗 Dependencias: {spec.dependencies}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 

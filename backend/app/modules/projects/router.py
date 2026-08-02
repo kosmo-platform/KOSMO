@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Response, status
+from pydantic import BaseModel
 
 from app.db.supabase import get_supabase_user_client
 from app.modules.auth.dependencies import CurrentUser, get_current_user
@@ -113,6 +114,10 @@ def update_document(
     return {"status": "success"}
 
 
+class SpecsSyncRequest(BaseModel):
+    specs: list[dict]
+
+
 @router.get("/{project_id}/specs")
 def get_project_specs(
     project_id: str,
@@ -130,6 +135,39 @@ def get_project_specs(
     if result and result.data:
         return result.data
     return []
+
+
+@router.post("/{project_id}/specs/sync")
+def sync_project_specs(
+    project_id: str,
+    payload: SpecsSyncRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Sync/Replace all specs for a project from parsed markdown."""
+    client = get_supabase_user_client(current_user.access_token)
+
+    client.table("specs").delete().eq("project_id", project_id).execute()
+
+    created_list = []
+    for i, spec in enumerate(payload.specs):
+        if not isinstance(spec, dict) or "name" not in spec:
+            continue
+        res = (
+            client.table("specs")
+            .insert(
+                {
+                    "project_id": project_id,
+                    "name": spec["name"],
+                    "description": spec.get("description", ""),
+                    "position": i,
+                }
+            )
+            .execute()
+        )
+        if res and res.data:
+            created_list.append(res.data[0])
+
+    return {"status": "success", "specs": created_list}
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)

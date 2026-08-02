@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpecsProposal",
+  "type": "object",
+  "required": ["reply_text", "has_proposal"],
+  "properties": {
+    "reply_text": {
+      "type": "string",
+      "description": "Explicación conversacional clara, concisa y directa en 1-2 frases en español."
+    },
+    "has_proposal": {
+      "type": "boolean",
+      "description": "Verdadero si se aceptó y generó una propuesta válida de cambios; Falso si fue consulta o si se detectó un conflicto de arquitectura."
+    },
+    "architecture_alert": {
+      "type": "object",
+      "description": "Se incluye únicamente cuando has_proposal es falso y la solicitud del usuario contiene un conflicto de arquitectura o duplicidad de módulos.",
+      "required": ["title", "conflict", "impact", "recommendation"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Título corto del conflicto detectado."
+        },
+        "conflict": {
+          "type": "string",
+          "description": "Explicación detallada del conflicto de dominio o anti-patrón."
+        },
+        "impact": {
+          "type": "string",
+          "description": "Análisis del impacto negativo en el producto."
+        },
+        "recommendation": {
+          "type": "string",
+          "description": "Alternativa técnica sugerida por el arquitecto."
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "required": ["summary", "changes", "proposed_content"],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "Resumen conciso en 1 línea de las modificaciones propuestas en las Especificaciones."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "section", "detail"],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": ["modify", "add", "delete"]
+              },
+              "section": {
+                "type": "string",
+                "description": "Nombre del módulo afectado (ej. Módulo 1: Autenticación)."
+              },
+              "detail": {
+                "type": "string",
+                "description": "Detalle técnico breve del cambio."
+              }
+            }
+          }
+        },
+        "proposed_content": {
+          "type": "string",
+          "description": "El contenido Markdown COMPLETO y actualizado de las Especificaciones."
+        }
+      }
+    }
+  }
+}

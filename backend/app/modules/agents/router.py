@@ -27,6 +27,7 @@ from app.modules.agents.service import (
     run_discovery_agent,
     run_discovery_chat_agent,
     run_roadmap_chat_agent,
+    run_specs_chat_agent,
     run_overview_agent,
     run_requirements_agent,
     run_roadmap_agent,
@@ -354,7 +355,18 @@ async def project_phase_chat(
             message_text=body.message,
         )
 
-        if raw_doc_key == "roadmap":
+        if raw_doc_key == "specs":
+            res = run_specs_chat_agent(
+                project_id=project_id,
+                user_id=current_user.id,
+                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+            )
+        elif raw_doc_key == "roadmap":
             res = run_roadmap_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,

@@ -145,6 +145,22 @@ export function useProjectSpecs(_projectId: string) {
       .catch((err) => console.error("Failed to fetch specs:", err));
   }, [_projectId, session?.access_token, setSpecs]);
 
+  useEffect(() => {
+    const handleUpdate = (e: any) => {
+      const detail = e?.detail;
+      if (detail && detail.projectId === _projectId && detail.specs) {
+        setSpecs(detail.specs);
+      }
+      if (session?.access_token && _projectId) {
+        fetchSpecs(session.access_token, _projectId).then((data) => {
+          if (data && data.length > 0) setSpecs(data);
+        });
+      }
+    };
+    window.addEventListener("kosmo:specs_updated", handleUpdate);
+    return () => window.removeEventListener("kosmo:specs_updated", handleUpdate);
+  }, [_projectId, session?.access_token, setSpecs]);
+
   const updateSpecs = useCallback(
     async (next: SpecRef[]) => {
       setSpecs(next);

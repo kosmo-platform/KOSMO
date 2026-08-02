@@ -345,6 +345,39 @@ export function Workspace({
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
       localStorage.setItem(storageKey, htmlContent);
       setCurrentDocContent(htmlContent);
+
+      if (slot.doc === "specs") {
+        const parsedSpecs: { name: string; description: string; dependencies?: string }[] = [];
+        const blocks = proposedContent.split(/(?=###\s+\d+\.)/g);
+        for (const block of blocks) {
+          const matchName = block.match(/###\s+\d+\.\s+(.+)/);
+          if (matchName) {
+            const name = matchName[1].trim();
+            const matchDesc = block.match(/-\s+\*\*Descripción:\*\*\s+([\s\S]*?)(?=-\s+\*\*Dependencias:|\n###|\n\n#|$)/i);
+            const description = matchDesc ? matchDesc[1].trim() : "";
+            const matchDeps = block.match(/-\s+\*\*Dependencias:\*\*\s+([\s\S]*?)(?=\n###|\n\n#|$)/i);
+            const dependencies = matchDeps ? matchDeps[1].trim() : "Ninguna";
+            parsedSpecs.push({ name, description, dependencies });
+          }
+        }
+
+        if (parsedSpecs.length > 0 && token) {
+          const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+          await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ specs: parsedSpecs }),
+          }).catch(() => {});
+
+          window.dispatchEvent(
+            new CustomEvent("kosmo:specs_updated", { detail: { projectId, specs: parsedSpecs } }),
+          );
+        }
+      }
+
       await supabase.from("documents").upsert(
         {
           project_id: projectId,
@@ -397,6 +430,16 @@ export function Workspace({
 
   useEffect(() => {
     if (!projectId || !slot.doc) return;
+
+    if (slot.doc === "specs" && specs && specs.length > 0) {
+      const lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"];
+      specs.forEach((s, idx) => {
+        lines.push(`### ${idx + 1}. ${s.name}\n- **Descripción:** ${s.description || ""}\n`);
+      });
+      setCurrentDocContent(lines.join("\n"));
+      return;
+    }
+
     const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
     let html = "";
     try {
@@ -436,7 +479,7 @@ export function Workspace({
       const initial = phaseInitialHtml(slot.doc, slot.specName, 0);
       setCurrentDocContent(initial);
     }
-  }, [projectId, currentKey, token, slot.doc, slot.specName, slot.specId, editorKey]);
+  }, [projectId, currentKey, token, slot.doc, slot.specName, slot.specId, editorKey, specs]);
 
   // Sync active proposal when switching phase/slot
   useEffect(() => {

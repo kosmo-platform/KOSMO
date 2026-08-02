@@ -1599,6 +1599,78 @@ def run_roadmap_chat_agent(
     }
 
 
+_SPECS_CHAT_KIT_DIR = Path(__file__).resolve().parent.parent.parent.parent / "framework-specs-assistant-kit"
+_SPECS_CHAT_SYSTEM_PATH = _SPECS_CHAT_KIT_DIR / "prompts" / "specs-chat-system.md"
+
+
+def _load_specs_chat_system() -> str:
+    try:
+        if _SPECS_CHAT_SYSTEM_PATH.exists():
+            return _SPECS_CHAT_SYSTEM_PATH.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return (
+        "Eres un asistente de IA experto en refinar las Especificaciones y Módulos de un proyecto. "
+        "Analiza la solicitud del usuario y responde en JSON respetando el esquema SpecsProposal."
+    )
+
+
+def run_specs_chat_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    message: str,
+    current_content: str | None = None,
+) -> dict:
+    """Execute the specs conversational chat assistant to analyze user requests and produce proposals."""
+    resolved_model = _resolve_model(provider, model_name, api_key)
+
+    if current_content and current_content.strip() and "###" in current_content:
+        current_specs = current_content.strip()
+    else:
+        specs_list = _read_specs_from_db(access_token, project_id)
+        if specs_list:
+            lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
+            for idx, s in enumerate(specs_list, start=1):
+                lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n")
+            current_specs = "\n".join(lines)
+        else:
+            current_specs = (current_content and current_content.strip()) or "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
+
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
+
+    system_prompt = _load_specs_chat_system()
+
+    user_prompt = (
+        f"PROYECTO: {proj_name}\n\n"
+        f"ESPECIFICACIONES Y MÓDULOS ACTUALES:\n```markdown\n{current_specs}\n```\n\n"
+        f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema SpecsProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+    )
+
+    try:
+        full_prompt = f"{system_prompt}\n\n{user_prompt}"
+        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        content_text = getattr(res, "content", "")
+        if isinstance(content_text, list):
+            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+
+        parsed = parse_llm_json(content_text)
+        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            return parsed
+    except Exception as e:
+        print(f"[run_specs_chat_agent] Error: {e}", flush=True)
+
+    return {
+        "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en los módulos de las especificaciones?",
+        "has_proposal": False
+    }
+
+
 async def stream_chat_agent(
     doc_key: str,
     project_id: str,
@@ -1612,9 +1684,21 @@ async def stream_chat_agent(
 ):
     """Async generator for streaming chat agent responses with real-time SSE chunks."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    is_roadmap = (doc_key == "roadmap")
-
-    if is_roadmap:
+    if doc_key == "specs":
+        if current_content and current_content.strip():
+            current_doc = current_content.strip()
+        else:
+            specs_list = _read_specs_from_db(access_token, project_id)
+            if specs_list:
+                lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
+                for idx, s in enumerate(specs_list, start=1):
+                    lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n")
+                current_doc = "\n".join(lines)
+            else:
+                current_doc = "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
+        system_prompt = _load_specs_chat_system()
+        doc_label = "Especificaciones"
+    elif doc_key == "roadmap":
         current_doc = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
         system_prompt = _load_roadmap_chat_system()
         doc_label = "Roadmap"
