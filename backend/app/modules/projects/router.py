@@ -127,7 +127,7 @@ def get_project_specs(
     client = get_supabase_user_client(current_user.access_token)
     result = (
         client.table("specs")
-        .select("id,name,description,position")
+        .select("*")
         .eq("project_id", project_id)
         .order("position")
         .execute()
@@ -152,18 +152,22 @@ def sync_project_specs(
     for i, spec in enumerate(payload.specs):
         if not isinstance(spec, dict) or "name" not in spec:
             continue
-        res = (
-            client.table("specs")
-            .insert(
-                {
-                    "project_id": project_id,
-                    "name": spec["name"],
-                    "description": spec.get("description", ""),
-                    "position": i,
-                }
-            )
-            .execute()
-        )
+        spec_data = {
+            "project_id": project_id,
+            "name": spec["name"],
+            "description": spec.get("description", ""),
+            "position": i,
+        }
+        if "dependencies" in spec:
+            spec_data["dependencies"] = spec.get("dependencies", "Ninguna")
+
+        try:
+            res = client.table("specs").insert(spec_data).execute()
+        except Exception:
+            # Fallback if column dependencies doesn't exist in DB schema yet
+            spec_data.pop("dependencies", None)
+            res = client.table("specs").insert(spec_data).execute()
+
         if res and res.data:
             created_list.append(res.data[0])
 

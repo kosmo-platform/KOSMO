@@ -68,7 +68,7 @@ export type ApiKeys = Record<ProviderKey, string>;
 
 export type AgentSlotKey = "clarifier" | `${StageKey}.creator` | `${StageKey}.reviewer` | "code";
 
-export type SpecRef = { id: string; name: string; description?: string; dependencies?: string };
+export type SpecRef = { id: string; name: string; description?: string; dependencies?: string | string[] | any };
 
 export type ProjectStatus = "active" | "paused" | "archived";
 

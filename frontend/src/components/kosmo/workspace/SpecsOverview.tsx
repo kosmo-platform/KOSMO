@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Terminal,
   Compass,
+  GitFork,
 } from "lucide-react";
 import type { DocKey, SpecRef } from "@/lib/types";
 import { DOCS, SPEC_DOCS } from "@/lib/constants";
@@ -17,6 +18,36 @@ import { Badge } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
 
 /* ── Helpers ── */
+
+function getDependencies(spec: SpecRef): string | null {
+  if (spec.dependencies) {
+    if (typeof spec.dependencies === "string" && spec.dependencies.trim()) {
+      return spec.dependencies.trim();
+    }
+    if (Array.isArray(spec.dependencies) && spec.dependencies.length > 0) {
+      return spec.dependencies
+        .map((d: any) => (typeof d === "string" ? d : d?.name || JSON.stringify(d)))
+        .filter(Boolean)
+        .join(", ");
+    }
+  }
+  if (spec.description && typeof spec.description === "string") {
+    const match =
+      spec.description.match(/-\s*\*\*Dependencias:\*\*\s*([^\n]+)/i) ||
+      spec.description.match(/\*\*Dependencias:\*\*\s*([^\n]+)/i) ||
+      spec.description.match(/Dependencias:\s*([^\n]+)/i);
+    if (match) return match[1].trim();
+  }
+  return null;
+}
+
+function getCleanDescription(description?: string): string {
+  if (!description) return "";
+  return description
+    .replace(/-\s*\*\*Dependencias:\*\*\s*([^\n]+)/gi, "")
+    .replace(/\*\*Dependencias:\*\*\s*([^\n]+)/gi, "")
+    .trim();
+}
 
 const PHASE_INDICATORS: { key: DocKey; label: string; color: string }[] = [
   { key: "overview", label: "O", color: "orange" },
@@ -74,10 +105,10 @@ export function SpecsOverview({
 
   /* ── Cards Grid ── */
   return (
-    <div className="h-full overflow-y-auto kosmo-scroll px-2 py-6">
-      <div className="max-w-5xl mx-auto">
+    <div className="h-full overflow-y-auto kosmo-scroll px-4 sm:px-6 py-6 w-full">
+      <div className="w-full transition-all duration-300">
         {/* Header */}
-        <div className="mb-6 px-2">
+        <div className="mb-6 px-1">
           <h2 className="text-lg font-semibold text-slate-800 tracking-tight">
             {t("workspace.productSpecs")}
           </h2>
@@ -87,7 +118,7 @@ export function SpecsOverview({
         </div>
 
         {/* List Layout (Rows) */}
-        <div className="flex flex-col space-y-4 px-2">
+        <div className="flex flex-col space-y-4">
           {specs.map((spec) => {
             const completedPhases = SPEC_DOCS.filter(
               (dk) => generatedLoaded && !!generated[docKey(spec.id, dk)],
@@ -95,6 +126,7 @@ export function SpecsOverview({
             const totalPhases = SPEC_DOCS.length;
             const allDone = completedPhases === totalPhases;
             const progressPercent = Math.round((completedPhases / totalPhases) * 100);
+            const deps = getDependencies(spec);
 
             const handleSpecClick = () => {
               // Expand the spec folder in the sidebar
@@ -117,9 +149,9 @@ export function SpecsOverview({
               <button
                 key={spec.id}
                 onClick={handleSpecClick}
-                className="group relative flex flex-col sm:flex-row sm:items-center justify-between text-left rounded-2xl border border-border bg-card p-5 shadow-sm hover:shadow-md hover:border-indigo-200 hover:ring-1 hover:ring-indigo-100 transition-all duration-200 active:scale-[0.99] gap-6"
+                className="group relative flex flex-col sm:flex-row sm:items-center justify-between text-left rounded-2xl border border-border bg-card p-5 shadow-sm hover:shadow-md hover:border-indigo-200 hover:ring-1 hover:ring-indigo-100 transition-all duration-200 active:scale-[0.99] gap-6 w-full"
               >
-                {/* Left side: Icon + Title + Description */}
+                {/* Left side: Icon + Title + Description + Dependencies */}
                 <div className="flex items-start gap-4 flex-1 min-w-0">
                   <div
                     className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl transition ${
@@ -138,15 +170,16 @@ export function SpecsOverview({
                     <h3 className="text-base font-semibold text-slate-800 group-hover:text-indigo-700 transition-colors">
                       {spec.name}
                     </h3>
-                    {spec.description && (
+                    {getCleanDescription(spec.description) && (
                       <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
-                        {spec.description}
+                        {getCleanDescription(spec.description)}
                       </p>
                     )}
-                    {spec.dependencies && (
-                      <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-50/80 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800">
-                          🔗 Dependencias: {spec.dependencies}
+                    {deps && (
+                      <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/90 dark:bg-indigo-950/70 border border-indigo-200/90 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-semibold shadow-2xs">
+                          <GitFork className="h-3.5 w-3.5 text-indigo-500" />
+                          <span>Dependencias: {deps}</span>
                         </span>
                       </div>
                     )}

@@ -354,9 +354,14 @@ export function Workspace({
           if (matchName) {
             const name = matchName[1].trim();
             const matchDesc = block.match(/-\s+\*\*Descripción:\*\*\s+([\s\S]*?)(?=-\s+\*\*Dependencias:|\n###|\n\n#|$)/i);
-            const description = matchDesc ? matchDesc[1].trim() : "";
+            let description = matchDesc ? matchDesc[1].trim() : "";
             const matchDeps = block.match(/-\s+\*\*Dependencias:\*\*\s+([\s\S]*?)(?=\n###|\n\n#|$)/i);
             const dependencies = matchDeps ? matchDeps[1].trim() : "Ninguna";
+
+            if (dependencies && !description.includes("Dependencias:")) {
+              description = `${description}\n- **Dependencias:** ${dependencies}`;
+            }
+
             parsedSpecs.push({ name, description, dependencies });
           }
         }
@@ -770,7 +775,7 @@ export function Workspace({
       {/* Split: outline | editor | chat */}
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col border-r border-border">
-          <div className="flex-1 min-h-0 flex px-4 py-6 gap-5 overflow-hidden">
+          <div className={`flex-1 min-h-0 flex gap-5 overflow-hidden ${slot.doc === "specs" ? "p-0" : "px-4 py-6"}`}>
             {outlineOpen &&
               slot.doc !== "code" &&
               slot.doc !== "design" &&

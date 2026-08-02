@@ -189,22 +189,30 @@ def create_specs(specs_json: str) -> str:
     for i, spec in enumerate(specs):
         if not isinstance(spec, dict) or "name" not in spec:
             continue
-        result = (
-            client.table("specs")
-            .insert(
-                {
-                    "project_id": ctx["project_id"],
-                    "name": spec["name"],
-                    "description": spec.get("description", ""),
-                    "position": i,
-                }
-            )
-            .execute()
-        )
+        deps_val = spec.get("dependencies", "Ninguna")
+        if isinstance(deps_val, list):
+            deps_str = ", ".join(deps_val) if deps_val else "Ninguna"
+        else:
+            deps_str = str(deps_val) if deps_val else "Ninguna"
+
+        spec_data = {
+            "project_id": ctx["project_id"],
+            "name": spec["name"],
+            "description": spec.get("description", ""),
+            "position": i,
+            "dependencies": deps_str,
+        }
+
+        try:
+            result = client.table("specs").insert(spec_data).execute()
+        except Exception:
+            spec_data.pop("dependencies", None)
+            result = client.table("specs").insert(spec_data).execute()
+
         if result and result.data:
             spec_id = result.data[0]["id"]
             created_map[spec["name"]] = spec_id
-            created_list.append({"id": spec_id, "name": spec["name"]})
+            created_list.append({"id": spec_id, "name": spec["name"], "dependencies": deps_str})
 
     # Pass 2: Update dependencies
     for spec in specs:

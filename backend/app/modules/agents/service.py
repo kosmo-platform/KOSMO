@@ -514,7 +514,7 @@ def _read_specs_from_db(access_token: str, project_id: str) -> list[dict]:
         client = get_supabase_user_client(access_token)
         r = (
             client.table("specs")
-            .select("id,name,description,position")
+            .select("*")
             .eq("project_id", project_id)
             .order("position")
             .execute()
@@ -1635,7 +1635,16 @@ def run_specs_chat_agent(
         if specs_list:
             lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
             for idx, s in enumerate(specs_list, start=1):
-                lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n")
+                deps_raw = s.get("dependencies", "Ninguna")
+                if isinstance(deps_raw, list):
+                    deps_str = ", ".join(deps_raw) if deps_raw else "Ninguna"
+                else:
+                    deps_str = str(deps_raw) if deps_raw else "Ninguna"
+                lines.append(
+                    f"### {idx}. {s.get('name', '')}\n"
+                    f"- **Descripción:** {s.get('description', '')}\n"
+                    f"- **Dependencias:** {deps_str}\n"
+                )
             current_specs = "\n".join(lines)
         else:
             current_specs = (current_content and current_content.strip()) or "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
