@@ -183,7 +183,7 @@ export function ProjectSettings({
   tab: string;
   onTab: (t: string) => void;
   onOpenApiKeys: () => void;
-  onDeleted: () => void;
+  onDeleted: (projectName: string) => void;
 }) {
   const { t } = useTranslation();
   const tabKeys = ["General", "Repository", "Coding Agents", "Monitoring", "Danger Zone"];

@@ -17,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Folder,
+  CheckCircle2,
 } from "lucide-react";
 import type { View } from "@/lib/types";
 import { useVisibleProjects } from "@/hooks/use-project";
@@ -116,6 +117,13 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
       } catch {}
       return next;
     });
+  };
+
+  const [globalToast, setGlobalToast] = useState<string | null>(null);
+
+  const triggerToast = (message: string) => {
+    setGlobalToast(message);
+    setTimeout(() => setGlobalToast(null), 3500);
   };
 
   const [hoveredProjectInfo, setHoveredProjectInfo] = useState<{ id: string; top: number } | null>(null);
@@ -254,7 +262,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                     <button
                       onClick={() => {
                         setChatOpen(false);
-                        setView({ kind: "workspace", projectId: p.id, specId: null, doc: "overview" });
+                        setView({ kind: "workspace", projectId: p.id, specId: null, doc: "brief" });
                       }}
                       className={`grid h-8 w-8 place-items-center rounded-lg font-bold text-[11px] transition-all shadow-2xs ${
                         isCurrentProject
@@ -552,7 +560,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 setView({ kind: "project-settings", projectId: view.projectId, tab: t })
               }
               onOpenApiKeys={openApiKeys}
-              onDeleted={() => setView({ kind: "home" })}
+              onDeleted={(projName) => {
+                triggerToast(`Proyecto "${projName}" eliminado exitosamente`);
+                setView({ kind: "home" });
+              }}
             />
           )}
           {view.kind === "workspace" && (
@@ -576,6 +587,14 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           )}
         </div>
       </main>
+
+      {/* Floating Pill Toast Notification */}
+      {globalToast && (
+        <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[9999] rounded-full bg-slate-900/90 backdrop-blur-md text-white px-5 py-2.5 text-sm font-medium shadow-2xl flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-4 duration-300 border border-slate-700/50">
+          <CheckCircle2 className="h-4.5 w-4.5 text-emerald-400 shrink-0" />
+          <span>{globalToast}</span>
+        </div>
+      )}
     </div>
   );
 }

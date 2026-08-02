@@ -1785,6 +1785,10 @@ async def stream_chat_agent(
             "reply_text": f"He analizado tu mensaje. ¿Deseas hacer algún cambio específico en {doc_label}?",
             "has_proposal": False,
         }
+    elif doc_key == "brief" and parsed_result.get("has_proposal") and isinstance(parsed_result.get("proposal"), dict):
+        p_content = parsed_result["proposal"].get("proposed_content", "")
+        if p_content:
+            parsed_result["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
 
     yield {"event": "final_response", "payload": parsed_result}
 
