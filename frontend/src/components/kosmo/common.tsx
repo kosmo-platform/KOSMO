@@ -161,17 +161,37 @@ export function SidebarItem({
   icon: Icon,
   label,
   active,
+  collapsed,
   onClick,
 }: {
   icon: any;
   label: string;
   active?: boolean;
+  collapsed?: boolean;
   onClick?: () => void;
 }) {
+  if (collapsed) {
+    return (
+      <button
+        onClick={onClick}
+        title={label}
+        className={`grid h-8 w-8 place-items-center rounded-lg mx-auto transition-all ${
+          active
+            ? "bg-card text-indigo-700 font-medium shadow-sm border border-border"
+            : "text-slate-600 hover:bg-slate-200/60 hover:text-slate-900"
+        }`}
+      >
+        <Icon className={`h-4 w-4 ${active ? "text-indigo-600" : "text-slate-500"}`} />
+      </button>
+    );
+  }
+
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm ${active ? "bg-card text-indigo-700 font-medium shadow-sm" : "text-slate-700 hover:bg-white"}`}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+        active ? "bg-card text-indigo-700 font-medium shadow-sm" : "text-slate-700 hover:bg-white"
+      }`}
     >
       <Icon className={`h-4 w-4 ${active ? "text-indigo-600" : "text-muted-foreground"}`} />
       <span>{label}</span>
@@ -363,7 +383,13 @@ export function ProjectTree({
       <button
         onClick={() => !disabled && onPick(null, "brief")}
         disabled={disabled}
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "brief") ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-600 hover:bg-white"}`}
+        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
+          disabled
+            ? disabledCls
+            : isActive(null, "brief")
+            ? "bg-indigo-50 text-indigo-700 font-medium"
+            : "text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-700"
+        }`}
       >
         <Compass className="h-3.5 w-3.5" />
         <span className="truncate">{t("workspace.discovery")}</span>
@@ -373,7 +399,13 @@ export function ProjectTree({
       <button
         onClick={() => !disabled && onPick(null, "roadmap")}
         disabled={disabled}
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${disabled ? disabledCls : isActive(null, "roadmap") ? "bg-sky-50 text-sky-700 font-medium" : "text-slate-600 hover:bg-white"}`}
+        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
+          disabled
+            ? disabledCls
+            : isActive(null, "roadmap")
+            ? "bg-sky-50 text-sky-700 font-medium"
+            : "text-slate-600 hover:bg-sky-50/80 hover:text-sky-700"
+        }`}
       >
         <Map className="h-3.5 w-3.5" />
         <span className="truncate">{t("workspace.roadmap", "Roadmap")}</span>
@@ -388,7 +420,11 @@ export function ProjectTree({
             onPick(null, "specs");
           }}
           disabled={disabled}
-          className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] ${isActive(null, "specs") ? "bg-violet-50 text-violet-700 font-medium" : "text-slate-700 hover:bg-white"}`}
+          className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
+            isActive(null, "specs")
+              ? "bg-violet-50 text-violet-700 font-medium"
+              : "text-slate-700 hover:bg-violet-50/80 hover:text-violet-700"
+          }`}
         >
           {specsRootOpen ? (
             <ChevronDown className="h-3 w-3 text-slate-400" />
@@ -415,7 +451,7 @@ export function ProjectTree({
                 <div key={s.id} className="mt-0.5">
                   <button
                     onClick={() => setOpenSpecs({ ...openSpecs, [s.id]: !open })}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-white"
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
                   >
                     {open ? (
                       <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
@@ -436,7 +472,13 @@ export function ProjectTree({
                           <button
                             key={d}
                             onClick={() => onPick(s.id, d)}
-                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] ${active ? "bg-indigo-50 text-indigo-700 font-medium" : isGen ? "text-slate-600 hover:bg-white" : "text-slate-400 hover:bg-white"}`}
+                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] transition-colors ${
+                              active
+                                ? "bg-indigo-50 text-indigo-700 font-medium"
+                                : isGen
+                                ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
+                                : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                            }`}
                           >
                             <Icon
                               className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}

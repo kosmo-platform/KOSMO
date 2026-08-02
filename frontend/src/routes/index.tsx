@@ -14,6 +14,9 @@ import {
   Moon,
   Info,
   ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Folder,
 } from "lucide-react";
 import type { View } from "@/lib/types";
 import { useVisibleProjects } from "@/hooks/use-project";
@@ -96,6 +99,41 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  // Collapsible sidebar state
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("kosmo_sidebar_collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("kosmo_sidebar_collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const [hoveredProjectInfo, setHoveredProjectInfo] = useState<{ id: string; top: number } | null>(null);
+  const hoverTimeoutRef = useRef<any>(null);
+
+  const handleProjectMouseEnter = (id: string, e: React.MouseEvent) => {
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+    const rect = e.currentTarget.getBoundingClientRect();
+    setHoveredProjectInfo({ id, top: Math.max(16, rect.top - 8) });
+  };
+
+  const handleProjectMouseLeave = () => {
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+    hoverTimeoutRef.current = setTimeout(() => {
+      setHoveredProjectInfo(null);
+    }, 220);
+  };
+
   // Sync theme with Apollon (data-theme attribute on root element)
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -115,79 +153,218 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     <div
       className={`${theme === "dark" ? "dark" : ""} flex h-screen w-full overflow-hidden bg-card text-foreground font-sans antialiased`}
     >
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-slate-50">
-        <div className="flex items-center gap-2 px-4 py-4 border-b border-border">
-          <div className="grid h-7 w-7 place-items-center rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
-            <Sparkles className="h-4 w-4" />
-          </div>
-          <span className="font-semibold tracking-tight">KOSMO</span>
-          <span className="ml-auto text-[10px] font-medium text-slate-400 bg-card border border-border px-1.5 py-0.5 rounded">
-            SDD
-          </span>
+      <aside
+        className={`relative z-30 flex shrink-0 flex-col border-r border-border bg-slate-50 transition-all duration-300 ${
+          sidebarCollapsed ? "w-16" : "w-64"
+        }`}
+      >
+        {/* Sidebar Header */}
+        <div className="flex items-center px-3 py-3 border-b border-border min-h-[57px] shrink-0">
+          {!sidebarCollapsed ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+                  <Sparkles className="h-4.5 w-4.5" />
+                </div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold tracking-tight text-slate-800 text-base">KOSMO</span>
+                  <span className="text-[10px] font-semibold text-slate-400 bg-card border border-border px-1.5 py-0.5 rounded">
+                    SDD
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={toggleSidebar}
+                className="ml-auto p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
+                title="Colapsar barra lateral"
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={toggleSidebar}
+              className="mx-auto group flex items-center justify-center p-1 rounded-xl hover:bg-indigo-50 transition"
+              title="Expandir barra lateral"
+            >
+              <div className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm group-hover:scale-105 transition-transform">
+                <PanelLeftOpen className="h-4.5 w-4.5" />
+              </div>
+            </button>
+          )}
         </div>
 
+        {/* Sidebar Main Content */}
         <div className="flex-1 overflow-y-auto kosmo-scroll px-2 py-3">
           <SidebarItem
             icon={Home}
             label={t("sidebar.home", "Home")}
             active={view.kind === "home"}
+            collapsed={sidebarCollapsed}
             onClick={() => setView({ kind: "home" })}
           />
           <SidebarItem
             icon={Briefcase}
             label={t("sidebar.myWorkspace", "My Workspace")}
             active={view.kind === "my-workspace"}
+            collapsed={sidebarCollapsed}
             onClick={() => setView({ kind: "my-workspace" })}
           />
 
-          <div className="mt-5 mb-1 px-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {t("sidebar.projects")}
-            </span>
-            <button
-              onClick={() => setView({ kind: "new-project" })}
-              className="text-slate-400 hover:text-slate-700"
-              title={t("common.newProject")}
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {sidebarCollapsed && <div className="w-7 h-px bg-slate-200 dark:bg-slate-800 my-3 mx-auto" />}
 
-          {visibleProjects.length === 0 && (
-            <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
-              {t("sidebar.noProjects")}
+          {!sidebarCollapsed && (
+            <div className="mt-5 mb-1 px-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {t("sidebar.projects")}
+              </span>
+              <button
+                onClick={() => setView({ kind: "new-project" })}
+                className="text-slate-400 hover:text-slate-700"
+                title={t("common.newProject")}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
-          {visibleProjects.map((p) => {
-            const isOpen = !!expanded[p.id];
-            return (
-              <div key={p.id} className="mb-0.5">
-                <SidebarProjectRow
-                  project={p}
-                  isOpen={isOpen}
-                  onToggle={() => toggleProject(p.id)}
-                />
-                {isOpen && (
-                  <ProjectTree
-                    projectId={p.id}
-                    view={view}
-                    onPick={(specId, doc) => {
-                      setChatOpen(false);
-                      setView({ kind: "workspace", projectId: p.id, specId, doc });
-                    }}
-                    onSettings={() =>
-                      setView({ kind: "project-settings", projectId: p.id, tab: "General" })
-                    }
-                  />
-                )}
-              </div>
-            );
-          })}
+
+          {sidebarCollapsed ? (
+            /* Collapsed Projects List with Hover Flyout Submenus */
+            <div className="flex flex-col items-center space-y-2">
+              <button
+                onClick={() => setView({ kind: "new-project" })}
+                className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 border border-dashed border-slate-300 transition"
+                title={t("common.newProject")}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+
+              {visibleProjects.map((p) => {
+                const isHovered = hoveredProjectInfo?.id === p.id;
+                const isCurrentProject = view.kind === "workspace" && view.projectId === p.id;
+                const pInitials = p.name ? p.name.substring(0, 2).toUpperCase() : "PR";
+
+                return (
+                  <div
+                    key={p.id}
+                    className="relative group/proj flex items-center justify-center w-full"
+                    onMouseEnter={(e) => handleProjectMouseEnter(p.id, e)}
+                    onMouseLeave={handleProjectMouseLeave}
+                  >
+                    <button
+                      onClick={() => {
+                        setChatOpen(false);
+                        setView({ kind: "workspace", projectId: p.id, specId: null, doc: "overview" });
+                      }}
+                      className={`grid h-8 w-8 place-items-center rounded-lg font-bold text-[11px] transition-all shadow-2xs ${
+                        isCurrentProject
+                          ? "bg-indigo-600 text-white shadow-indigo-200 ring-2 ring-indigo-300 ring-offset-1"
+                          : isHovered
+                          ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
+                          : "bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
+                      }`}
+                      title={p.name}
+                    >
+                      {pInitials}
+                    </button>
+
+                    {/* Seamless Floating Flyout Menu */}
+                    {isHovered && (
+                      <div
+                        onMouseEnter={(e) => handleProjectMouseEnter(p.id, e)}
+                        onMouseLeave={handleProjectMouseLeave}
+                        className="fixed left-14 z-[9999] pl-3.5 pointer-events-auto"
+                        style={{ top: `${hoveredProjectInfo.top}px` }}
+                      >
+                        <div className="w-72 rounded-2xl border border-border bg-card p-3.5 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-150">
+                          <div className="flex items-center justify-between border-b border-border pb-2.5 mb-2.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
+                                <Folder className="h-4 w-4" />
+                              </div>
+                              <span className="font-semibold text-sm text-slate-800 truncate">
+                                {p.name}
+                              </span>
+                            </div>
+                            <button
+                              onClick={() => {
+                                setView({ kind: "project-settings", projectId: p.id, tab: "General" });
+                                setHoveredProjectInfo(null);
+                              }}
+                              className="p-1 text-slate-400 hover:text-slate-700 rounded-md hover:bg-slate-100"
+                              title="Configuración"
+                            >
+                              <Settings className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="max-h-80 overflow-y-auto kosmo-scroll pr-1">
+                            <ProjectTree
+                              projectId={p.id}
+                              view={view}
+                              onPick={(specId, doc) => {
+                                setChatOpen(false);
+                                setView({ kind: "workspace", projectId: p.id, specId, doc });
+                                setHoveredProjectInfo(null);
+                              }}
+                              onSettings={() => {
+                                setView({ kind: "project-settings", projectId: p.id, tab: "General" });
+                                setHoveredProjectInfo(null);
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            /* Normal Expanded Projects List */
+            <>
+              {visibleProjects.length === 0 && (
+                <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
+                  {t("sidebar.noProjects")}
+                </div>
+              )}
+              {visibleProjects.map((p) => {
+                const isOpen = !!expanded[p.id];
+                return (
+                  <div key={p.id} className="mb-0.5">
+                    <SidebarProjectRow
+                      project={p}
+                      isOpen={isOpen}
+                      onToggle={() => toggleProject(p.id)}
+                    />
+                    {isOpen && (
+                      <ProjectTree
+                        projectId={p.id}
+                        view={view}
+                        onPick={(specId, doc) => {
+                          setChatOpen(false);
+                          setView({ kind: "workspace", projectId: p.id, specId, doc });
+                        }}
+                        onSettings={() =>
+                          setView({ kind: "project-settings", projectId: p.id, tab: "General" })
+                        }
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </>
+          )}
         </div>
 
+        {/* Sidebar Footer / Profile */}
         <div ref={profileRef} className="relative border-t border-border p-2">
           {profileOpen && (
-            <div className="absolute bottom-full left-2 right-2 mb-2 rounded-lg border border-border bg-card p-1.5 shadow-lg">
+            <div
+              className={`absolute bottom-full mb-2 rounded-lg border border-border bg-card p-1.5 shadow-lg z-50 ${
+                sidebarCollapsed ? "left-14 w-48" : "left-2 right-2"
+              }`}
+            >
               <MenuItem
                 icon={User}
                 label={t("sidebar.profile", "Profile")}
@@ -225,20 +402,27 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           )}
           <button
             onClick={() => setProfileOpen((v) => !v)}
-            className="flex w-full items-center gap-2.5 rounded-md p-2 hover:bg-white"
+            className={`flex items-center rounded-md p-2 hover:bg-white transition-all ${
+              sidebarCollapsed ? "justify-center w-full" : "w-full gap-2.5"
+            }`}
+            title={profile.name || t("sidebar.defaultUser", "Usuario")}
           >
-            <div className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 text-xs font-semibold text-white">
+            <div className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 text-xs font-semibold text-white shrink-0">
               {initials}
             </div>
-            <div className="text-left min-w-0">
-              <div className="truncate text-sm font-medium">
-                {profile.name || t("sidebar.defaultUser", "Usuario")}
-              </div>
-              <div className="truncate text-[11px] text-muted-foreground">
-                {t("settings.proPlan", "Pro Workspace")}
-              </div>
-            </div>
-            <MoreHorizontal className="ml-auto h-4 w-4 text-slate-400" />
+            {!sidebarCollapsed && (
+              <>
+                <div className="text-left min-w-0">
+                  <div className="truncate text-sm font-medium">
+                    {profile.name || t("sidebar.defaultUser", "Usuario")}
+                  </div>
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    {t("settings.proPlan", "Pro Workspace")}
+                  </div>
+                </div>
+                <MoreHorizontal className="ml-auto h-4 w-4 text-slate-400" />
+              </>
+            )}
           </button>
         </div>
       </aside>
