@@ -117,6 +117,26 @@ def get_project_info() -> str:
     return f"Project: {p['name']}\nDescription: {p['description']}"
 
 
+def _sanitize_brief(content: str | None) -> str | None:
+    if not content:
+        return content
+    import re
+    cleaned = re.sub(
+        r"##\s*Especificaciones\s+del\s+Producto\s+por\s+Módulo[\s\S]*?(?=\n##\s|\Z)",
+        "",
+        content,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"##\s*Matriz\s+de\s+Dependencias\s+entre\s+Módulos[\s\S]*?(?=\n##\s|\Z)",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 @tool
 def save_brief(content: str) -> str:
     """Save the product discovery document (brief). Pass the FULL markdown content
@@ -132,7 +152,7 @@ def save_brief(content: str) -> str:
             "project_id": ctx["project_id"],
             "spec_id": None,
             "doc_key": "brief",
-            "content": content,
+            "content": _sanitize_brief(content),
             "generated": True,
         },
         on_conflict="project_id,spec_id,doc_key",
@@ -159,9 +179,10 @@ def read_full_brief() -> str:
             .execute()
         )
         if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
+            c = result.data[0].get("content", "")
+            return _sanitize_brief(c) or ""
+    except Exception as e:
+        return f"Error reading brief: {e}"
     return "Error: could not read brief from database."
 
 

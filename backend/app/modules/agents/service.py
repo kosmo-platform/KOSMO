@@ -489,6 +489,27 @@ def run_discovery_agent(
     }
 
 
+def sanitize_brief_content(content: str | None) -> str | None:
+    """Removes prohibited modular/architecture sections (e.g. Especificaciones del Producto por Módulo, Matriz de Dependencias) from a Discovery Brief."""
+    if not content:
+        return content
+    import re
+    cleaned = re.sub(
+        r"##\s*Especificaciones\s+del\s+Producto\s+por\s+Módulo[\s\S]*?(?=\n##\s|\Z)",
+        "",
+        content,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"##\s*Matriz\s+de\s+Dependencias\s+entre\s+Módulos[\s\S]*?(?=\n##\s|\Z)",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def _read_brief_from_db(access_token: str, project_id: str) -> str | None:
     """Read brief from DB. Falls back to extracting from agent messages on error."""
     try:
@@ -502,7 +523,8 @@ def _read_brief_from_db(access_token: str, project_id: str) -> str | None:
             .execute()
         )
         if r and r.data and len(r.data) > 0:
-            return r.data[0].get("content")
+            c = r.data[0].get("content")
+            return sanitize_brief_content(c) if c else c
     except Exception:
         pass
     return None
@@ -1529,6 +1551,10 @@ def run_discovery_chat_agent(
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
+                p_content = parsed["proposal"].get("proposed_content", "")
+                if p_content:
+                    parsed["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
             return parsed
     except Exception as e:
         print(f"[run_discovery_chat_agent] Error: {e}", flush=True)

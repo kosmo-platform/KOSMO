@@ -101,10 +101,15 @@ def update_document(
     if existing and existing.data and len(existing.data) > 0:
         is_generated = existing.data[0].get("generated", False)
 
+    content_to_save = payload.content
+    if doc_key == "brief":
+        from app.modules.agents.service import sanitize_brief_content
+        content_to_save = sanitize_brief_content(content_to_save) or content_to_save
+
     data = {
         "project_id": project_id,
         "doc_key": doc_key,
-        "content": payload.content,
+        "content": content_to_save,
         "generated": is_generated,
     }
     if payload.spec_id:
