@@ -136,6 +136,7 @@ def get_project_monitoring_metrics(
     # 3. Compute 14-day Trend
     now = datetime.now(timezone.utc)
     fourteen_days_ago = now - timedelta(days=13)
+    today_str = now.strftime("%Y-%m-%d")
     daily_buckets: Dict[str, float] = {}
 
     # Initialize last 14 calendar days
@@ -144,17 +145,18 @@ def get_project_monitoring_metrics(
         daily_buckets[day_date] = 0.0
 
     for l in logs:
-        created_raw = l.get("created_at", "")
-        if created_raw:
-            try:
-                dt_str = str(created_raw).replace("T", " ").split(" ")[0]
-                if dt_str in daily_buckets:
-                    c_item = float(l.get("total_cost") or 0.0)
-                    if c_item == 0.0:
-                        c_item = float(l.get("input_cost", 0.0)) + float(l.get("output_cost", 0.0))
-                    daily_buckets[dt_str] += c_item
-            except Exception:
-                pass
+        c_item = float(l.get("total_cost") or 0.0)
+        if c_item == 0.0:
+            c_item = float(l.get("input_cost", 0.0)) + float(l.get("output_cost", 0.0))
+
+        created_raw = l.get("created_at")
+        dt_str = str(created_raw)[:10] if created_raw else today_str
+
+        if dt_str in daily_buckets:
+            daily_buckets[dt_str] += c_item
+        else:
+            if today_str in daily_buckets:
+                daily_buckets[today_str] += c_item
 
     trend_14d = [
         TrendDay(

@@ -426,16 +426,33 @@ export function ProjectMonitoring({
         {/* Trend chart */}
         <Card className="lg:col-span-2">
           <CardHeader title="Costo por día" hint="Últimos 14 días" icon={BarChart3} />
-          <div className="mt-4 flex items-end gap-1.5 h-40">
-            {trend.map((v, i) => (
-              <div key={i} className="flex-1 flex flex-col items-center gap-1">
-                <div
-                  className={`w-full rounded-t ${v > 0 ? "bg-gradient-to-t from-indigo-500 to-violet-400" : "bg-slate-100"}`}
-                  style={{ height: v > 0 ? `${(v / maxTrend) * 100}%` : "4px" }}
-                  title={`${realMonitoring?.trend14d[i]?.label || ""}: $${v.toFixed(6)}`}
-                />
-              </div>
-            ))}
+          <div className="mt-4 flex items-end gap-1.5 h-40 pt-6 pb-1">
+            {trend.map((v, i) => {
+              const dayItem = realMonitoring?.trend14d[i];
+              const isPositive = v > 0;
+              const heightPct = isPositive ? Math.max(14, Math.min(100, (v / maxTrend) * 100)) : 4;
+              return (
+                <div key={i} className="group relative flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                  {/* Tooltip on hover */}
+                  <div className="absolute -top-7 hidden group-hover:flex items-center gap-1 rounded bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white shadow-lg whitespace-nowrap z-30 pointer-events-none">
+                    <span>{dayItem?.label}:</span>
+                    <span className="text-indigo-300">{fmtCost(v)}</span>
+                  </div>
+
+                  <div
+                    className={`w-full rounded-t transition-all duration-300 ${
+                      isPositive
+                        ? "bg-gradient-to-t from-indigo-600 via-indigo-500 to-violet-400 group-hover:from-indigo-700 group-hover:to-violet-500 shadow-sm cursor-pointer"
+                        : "bg-slate-100"
+                    }`}
+                    style={{ height: `${heightPct}%` }}
+                  />
+                  <span className="text-[9px] text-slate-400 truncate max-w-[28px] select-none">
+                    {dayItem?.label?.split(" ")[0] || ""}
+                  </span>
+                </div>
+              );
+            })}
           </div>
           <div className="mt-2 flex justify-between text-[10px] text-slate-400 px-1">
             <span>-14d ({realMonitoring?.trend14d[0]?.label || ""})</span>
