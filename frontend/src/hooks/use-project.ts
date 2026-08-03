@@ -126,8 +126,6 @@ export function useDeletedProjects() {
   return [[] as string[], setDeleted] as const;
 }
 
-import { useLocal } from "./use-local";
-
 // ─── Specs (mock data persistido localmente) ──
 
 export function useProjectSpecs(_projectId: string) {

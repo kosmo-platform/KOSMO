@@ -1072,6 +1072,8 @@ export function Workspace({
                           id: s.id || `spec-${projectId}-${Date.now()}-${i}`,
                           name: s.name || s.titulo || "Módulo Sin Nombre",
                           description: s.description || s.descripcion || "",
+                          dependencies: s.dependencies || "Ninguna",
+                          position: s.position ?? i,
                         }));
                         const key = `kosmo.mock.specs.${projectId}`;
                         localStorage.setItem(key, JSON.stringify(specsWithIds));

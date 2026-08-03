@@ -128,7 +128,7 @@ def get_project_specs(
     project_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Get all specs for a project."""
+    """Get all specs for a project with resolved dependency names."""
     client = get_supabase_user_client(current_user.access_token)
     result = (
         client.table("specs")
@@ -138,6 +138,14 @@ def get_project_specs(
         .execute()
     )
     if result and result.data:
+        id_name_map = {s["id"]: s["name"] for s in result.data if "id" in s and "name" in s}
+        for s in result.data:
+            deps = s.get("dependencies")
+            if isinstance(deps, list) and deps:
+                s["dependencies"] = [id_name_map.get(d, d) for d in deps]
+            elif isinstance(deps, str) and deps:
+                parts = [p.strip() for p in deps.split(",")]
+                s["dependencies"] = ", ".join(id_name_map.get(p, p) for p in parts)
         return result.data
     return []
 
