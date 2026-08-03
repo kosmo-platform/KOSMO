@@ -27,6 +27,7 @@ from app.modules.agents.service import (
     run_discovery_agent,
     run_discovery_chat_agent,
     run_overview_chat_agent,
+    run_requirements_chat_agent,
     run_roadmap_chat_agent,
     run_specs_chat_agent,
     run_overview_agent,
@@ -137,7 +138,7 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        if doc_key in ["requirements", "design", "tasks"]:
+        if doc_key in ["design", "tasks"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,
@@ -151,7 +152,7 @@ async def generate_discovery_stream(
                 on_eval,
                 body.spec_id if body else None,
             )
-        elif doc_key == "overview":
+        elif doc_key in ["overview", "requirements"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,
@@ -384,6 +385,18 @@ async def project_phase_chat(
             )
         elif raw_doc_key == "overview":
             res = run_overview_chat_agent(
+                project_id=project_id,
+                user_id=current_user.id,
+                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+                spec_id=body.spec_id,
+            )
+        elif raw_doc_key == "requirements":
+            res = run_requirements_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,
                 access_token=current_user.access_token,
