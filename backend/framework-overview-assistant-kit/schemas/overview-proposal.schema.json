@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OverviewProposal",
+  "type": "object",
+  "required": ["reply_text", "has_proposal"],
+  "properties": {
+    "reply_text": {
+      "type": "string",
+      "description": "Explicación conversacional clara, concisa y directa en 1-2 frases en español."
+    },
+    "has_proposal": {
+      "type": "boolean",
+      "description": "Verdadero si se aceptó y generó una propuesta válida de cambios; Falso si fue consulta o si se detectó un conflicto de alcance o arquitectura."
+    },
+    "architecture_alert": {
+      "type": "object",
+      "description": "Se incluye únicamente cuando has_proposal es falso y la solicitud del usuario contiene un conflicto de alcance, contradicción o inconsistencia con el Roadmap/Discovery.",
+      "required": ["title", "conflict", "impact", "recommendation"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Título corto del conflicto de alcance o arquitectura detectado."
+        },
+        "conflict": {
+          "type": "string",
+          "description": "Explicación detallada de la inconsistencia de alcance o dependencias."
+        },
+        "impact": {
+          "type": "string",
+          "description": "Análisis de las secciones del módulo, dependencias o producto afectadas."
+        },
+        "recommendation": {
+          "type": "string",
+          "description": "Alternativa de alcance sugerida para mantener la coherencia del Overview y la arquitectura del proyecto."
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "required": ["summary", "changes", "proposed_content"],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "Resumen conciso en 1 línea de las modificaciones propuestas para el Overview."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "section", "detail"],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": ["modify", "add", "delete"]
+              },
+              "section": {
+                "type": "string",
+                "description": "Nombre de la sección afectada en el documento (ej. Problema y Objetivo, Usuarios Involucrados, Alcance In/Out, Dependencias)."
+              },
+              "detail": {
+                "type": "string",
+                "description": "Detalle breve del cambio en esa sección del Overview."
+              }
+            }
+          }
+        },
+        "proposed_content": {
+          "type": "string",
+          "description": "El contenido Markdown COMPLETO y actualizado del Overview incorporando todas las modificaciones solicitadas y respetando la plantilla."
+        }
+      }
+    }
+  }
+}
