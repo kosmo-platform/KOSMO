@@ -1,0 +1,242 @@
+"""
+Monitoring API Router for KOSMO Projects.
+
+Provides endpoints to query real token consumption, cost metrics,
+14-day daily trend analysis, cost share per stage, and detailed agent breakdown.
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.db.supabase import get_supabase_user_client
+from app.modules.auth.dependencies import CurrentUser, get_current_user
+
+router = APIRouter(tags=["monitoring"])
+
+STAGE_COLOR_MAP: Dict[str, str] = {
+    "Transversal": "#a78bfa",
+    "Brief": "#6366f1",
+    "Descubrimiento": "#6366f1",
+    "Roadmap": "#0ea5e9",
+    "Specs": "#8b5cf6",
+    "Especificaciones": "#8b5cf6",
+    "Overview": "#f97316",
+    "Requirements": "#06b6d4",
+    "Requerimientos": "#06b6d4",
+    "Design": "#10b981",
+    "Diseño": "#10b981",
+    "Tasks": "#f59e0b",
+    "Tareas": "#f59e0b",
+    "Code": "#d946ef",
+    "Código": "#d946ef",
+}
+
+
+class AgentUsageItem(BaseModel):
+    role: str
+    stage: str
+    provider: str
+    model: str
+    inputTokens: int
+    outputTokens: int
+    inputCost: float
+    outputCost: float
+    totalCost: float
+
+
+class TrendDay(BaseModel):
+    date: str
+    label: str
+    cost: float
+
+
+class StageCostItem(BaseModel):
+    stage: str
+    cost: float
+    color: str
+
+
+class ProjectMonitoringResponse(BaseModel):
+    totalInputTokens: int
+    totalOutputTokens: int
+    totalCost: float
+    totalCostIn: float
+    totalCostOut: float
+    activeAgentsCount: int
+    modelsInUseCount: int
+    trend14d: List[TrendDay]
+    stageCosts: List[StageCostItem]
+    agentUsage: List[AgentUsageItem]
+    hasRealData: bool
+
+
+@router.get("/projects/{project_id}/monitoring", response_model=ProjectMonitoringResponse)
+def get_project_monitoring_metrics(
+    project_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ProjectMonitoringResponse:
+    """
+    Fetch real-time monitoring telemetry, token metrics, 14-day cost trend,
+    and agent usage breakdown for a specific project.
+    """
+    client = get_supabase_user_client(current_user.access_token)
+
+    # 1. Fetch raw token usage logs for this project
+    result = (
+        client.table("token_usage_logs")
+        .select("*")
+        .eq("project_id", project_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    logs: List[Dict[str, Any]] = result.data if (result and result.data) else []
+
+    if not logs:
+        # Return structured zero state if project has no LLM usage logs yet
+        today = datetime.now(timezone.utc)
+        trend_empty = []
+        for i in range(13, -1, -1):
+            dt = today - timedelta(days=i)
+            trend_empty.append(
+                TrendDay(
+                    date=dt.strftime("%Y-%m-%d"),
+                    label=dt.strftime("%d %b"),
+                    cost=0.0,
+                )
+            )
+
+        return ProjectMonitoringResponse(
+            totalInputTokens=0,
+            totalOutputTokens=0,
+            totalCost=0.0,
+            totalCostIn=0.0,
+            totalCostOut=0.0,
+            activeAgentsCount=0,
+            modelsInUseCount=0,
+            trend14d=trend_empty,
+            stageCosts=[],
+            agentUsage=[],
+            hasRealData=False,
+        )
+
+    # 2. Compute KPI Totals
+    total_in = sum(int(l.get("input_tokens", 0)) for l in logs)
+    total_out = sum(int(l.get("output_tokens", 0)) for l in logs)
+    cost_in = sum(float(l.get("input_cost", 0.0)) for l in logs)
+    cost_out = sum(float(l.get("output_cost", 0.0)) for l in logs)
+    total_cost = cost_in + cost_out
+
+    active_agents = len({(l.get("agent_role", "Agente"), l.get("stage", "Transversal")) for l in logs if l.get("agent_role")})
+    models_in_use = len({l.get("model") for l in logs if l.get("model")})
+
+    # 3. Compute 14-day Trend
+    now = datetime.now(timezone.utc)
+    fourteen_days_ago = now - timedelta(days=13)
+    daily_buckets: Dict[str, float] = {}
+
+    # Initialize last 14 calendar days
+    for i in range(14):
+        day_date = (fourteen_days_ago + timedelta(days=i)).strftime("%Y-%m-%d")
+        daily_buckets[day_date] = 0.0
+
+    for l in logs:
+        created_raw = l.get("created_at", "")
+        if created_raw:
+            try:
+                dt_str = str(created_raw).replace("T", " ").split(" ")[0]
+                if dt_str in daily_buckets:
+                    c_item = float(l.get("total_cost") or 0.0)
+                    if c_item == 0.0:
+                        c_item = float(l.get("input_cost", 0.0)) + float(l.get("output_cost", 0.0))
+                    daily_buckets[dt_str] += c_item
+            except Exception:
+                pass
+
+    trend_14d = [
+        TrendDay(
+            date=d_str,
+            label=datetime.strptime(d_str, "%Y-%m-%d").strftime("%d %b"),
+            cost=round(c_val, 6),
+        )
+        for d_str, c_val in sorted(daily_buckets.items())
+    ]
+
+    # 4. Compute Stage Costs (Donut Chart Data)
+    stage_totals: Dict[str, float] = {}
+    for l in logs:
+        stg = l.get("stage", "Transversal")
+        stage_totals[stg] = stage_totals.get(stg, 0.0) + float(l.get("total_cost", 0.0))
+
+    stage_costs = [
+        StageCostItem(
+            stage=stg_name,
+            cost=round(stg_cost, 4),
+            color=STAGE_COLOR_MAP.get(stg_name, "#6366f1"),
+        )
+        for stg_name, stg_cost in stage_totals.items()
+    ]
+
+    # 5. Compute Detailed Agent Breakdown (Table Data)
+    # Group logs by (agent_role, stage, provider, model)
+    agent_grouping: Dict[tuple, Dict[str, Any]] = {}
+    for l in logs:
+        key = (
+            l.get("agent_role", "Agente"),
+            l.get("stage", "Transversal"),
+            l.get("provider", "openai"),
+            l.get("model", "gpt-4o"),
+        )
+        if key not in agent_grouping:
+            agent_grouping[key] = {
+                "role": key[0],
+                "stage": key[1],
+                "provider": key[2],
+                "model": key[3],
+                "inputTokens": 0,
+                "outputTokens": 0,
+                "inputCost": 0.0,
+                "outputCost": 0.0,
+                "totalCost": 0.0,
+            }
+
+        grp = agent_grouping[key]
+        grp["inputTokens"] += int(l.get("input_tokens", 0))
+        grp["outputTokens"] += int(l.get("output_tokens", 0))
+        grp["inputCost"] += float(l.get("input_cost", 0.0))
+        grp["outputCost"] += float(l.get("output_cost", 0.0))
+        grp["totalCost"] += float(l.get("total_cost", 0.0))
+
+    agent_usage = [
+        AgentUsageItem(
+            role=v["role"],
+            stage=v["stage"],
+            provider=v["provider"],
+            model=v["model"],
+            inputTokens=v["inputTokens"],
+            outputTokens=v["outputTokens"],
+            inputCost=round(v["inputCost"], 4),
+            outputCost=round(v["outputCost"], 4),
+            totalCost=round(v["totalCost"], 4),
+        )
+        for v in agent_grouping.values()
+    ]
+
+    # Sort agent breakdown by total cost descending
+    agent_usage.sort(key=lambda x: x.totalCost, reverse=True)
+
+    return ProjectMonitoringResponse(
+        totalInputTokens=total_in,
+        totalOutputTokens=total_out,
+        totalCost=round(total_cost, 4),
+        totalCostIn=round(cost_in, 4),
+        totalCostOut=round(cost_out, 4),
+        activeAgentsCount=active_agents,
+        modelsInUseCount=models_in_use,
+        trend14d=trend_14d,
+        stageCosts=stage_costs,
+        agentUsage=agent_usage,
+        hasRealData=True,
+    )

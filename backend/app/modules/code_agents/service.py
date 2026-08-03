@@ -24,6 +24,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage
 
 from app.db.supabase import get_supabase_user_client
+from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
 from app.modules.agents.tools import DEFAULT_STEERING
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser

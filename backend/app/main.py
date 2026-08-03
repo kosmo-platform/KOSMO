@@ -32,8 +32,10 @@ def create_app() -> FastAPI:
     app.include_router(code_agents_router, prefix=settings.api_v1_prefix)
 
     from app.modules.github.router import router as github_router
+    from app.modules.projects.monitoring_router import router as monitoring_router
 
     app.include_router(github_router, prefix=settings.api_v1_prefix)
+    app.include_router(monitoring_router, prefix=settings.api_v1_prefix)
 
     return app
 

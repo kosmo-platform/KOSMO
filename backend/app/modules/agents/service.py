@@ -6,6 +6,7 @@ Executed synchronously in a background thread for SSE streaming support.
 
 import json
 import re
+from typing import Any
 from pathlib import Path
 from deepagents.backends.state import StateBackend
 from deepagents.middleware.rubric import RubricMiddleware
@@ -15,6 +16,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
+from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
 
 
 def _get_db_client(access_token: str):
@@ -416,8 +418,16 @@ def run_discovery_agent(
         "NO emitas preámbulos conversacionales previa ni posteriormente a la llamada de la herramienta."
     )
 
-    evaluations = []
-    tool_saved_emitted = False
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Brief",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
 
     try:
         for chunk, meta in agent.stream(
@@ -432,6 +442,7 @@ def run_discovery_agent(
                     "project_id": project_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
             stream_mode="messages",
         ):
@@ -468,6 +479,7 @@ def run_discovery_agent(
                     "project_id": project_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
         )
         evaluations = result.get("_rubric_evaluations", [])
@@ -1006,6 +1018,17 @@ def run_roadmap_agent(
     current_step_sec = None
     tool_saved_emitted = False
 
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Roadmap",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
+
     try:
         for chunk, meta in agent.stream(
             {
@@ -1019,6 +1042,7 @@ def run_roadmap_agent(
                     "project_id": project_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
             stream_mode="messages",
         ):
@@ -1068,6 +1092,7 @@ def run_roadmap_agent(
                     "project_id": project_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
         )
         evaluations = result.get("_rubric_evaluations", [])
@@ -1200,6 +1225,17 @@ def run_specs_agent(
         system_prompt=f"{SPECS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or SPECS_CREATOR_TEMPLATE}",
     )
 
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Specs",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
+
     result = agent.invoke(
         {
             "messages": [
@@ -1217,6 +1253,7 @@ def run_specs_agent(
                 "project_id": project_id,
                 "access_token": access_token,
             },
+            "callbacks": [token_cb],
         },
     )
 
@@ -1312,8 +1349,16 @@ def run_overview_agent(
         f"NO emitas preámbulos conversacionales previa ni posteriormente a la llamada de la herramienta."
     )
 
-    evaluations = []
-    tool_saved_emitted = False
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Overview",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
 
     try:
         for chunk, meta in agent.stream(
@@ -1329,6 +1374,7 @@ def run_overview_agent(
                     "spec_id": spec_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
             stream_mode="messages",
         ):
@@ -1366,6 +1412,7 @@ def run_overview_agent(
                     "spec_id": spec_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
         )
         evaluations = result.get("_rubric_evaluations", [])
@@ -1451,8 +1498,16 @@ def run_requirements_agent(
         f"NO emitas preámbulos conversacionales previa ni posteriormente a la llamada de la herramienta."
     )
 
-    evaluations = []
-    tool_saved_emitted = False
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Requirements",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
 
     try:
         for chunk, meta in agent.stream(
@@ -1468,6 +1523,7 @@ def run_requirements_agent(
                     "spec_id": spec_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
             stream_mode="messages",
         ):
@@ -1505,6 +1561,7 @@ def run_requirements_agent(
                     "spec_id": spec_id,
                     "access_token": access_token,
                 },
+                "callbacks": [token_cb],
             },
         )
         evaluations = result.get("_rubric_evaluations", [])
@@ -1654,6 +1711,17 @@ def run_design_agent(
         system_prompt=f"{DESIGN_CREATOR_SYSTEM}",
     )
 
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Design",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
+
     result = agent.invoke(
         {
             "messages": [
@@ -1686,6 +1754,7 @@ def run_design_agent(
                 "spec_id": spec_id,
                 "access_token": access_token,
             },
+            "callbacks": [token_cb],
         },
     )
 
@@ -1867,6 +1936,17 @@ def run_tasks_agent(
         system_prompt=f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or TASKS_CREATOR_TEMPLATE}",
     )
 
+    token_cb = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="phase_generation",
+        stage="Tasks",
+        agent_role="Creador",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
+
     result = agent.invoke(
         {
             "messages": [
@@ -1887,6 +1967,7 @@ def run_tasks_agent(
                 "spec_id": spec_id,
                 "access_token": access_token,
             },
+            "callbacks": [token_cb],
         },
     )
 
@@ -1983,6 +2064,49 @@ def parse_llm_json(content_text: str) -> dict | None:
     return None
 
 
+def _log_chat_token_usage(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    provider: str,
+    model_name: str,
+    stage: str,
+    prompt_text: str,
+    res_ai_message: Any,
+):
+    try:
+        in_t = 0
+        out_t = 0
+        if hasattr(res_ai_message, "usage_metadata") and isinstance(res_ai_message.usage_metadata, dict):
+            in_t = res_ai_message.usage_metadata.get("input_tokens", 0)
+            out_t = res_ai_message.usage_metadata.get("output_tokens", 0)
+        elif hasattr(res_ai_message, "response_metadata") and isinstance(res_ai_message.response_metadata, dict):
+            tu = res_ai_message.response_metadata.get("token_usage") or res_ai_message.response_metadata.get("usage")
+            if isinstance(tu, dict):
+                in_t = tu.get("prompt_tokens") or tu.get("input_tokens", 0)
+                out_t = tu.get("completion_tokens") or tu.get("output_tokens", 0)
+
+        if in_t == 0 and out_t == 0:
+            content_str = str(getattr(res_ai_message, "content", ""))
+            out_t = max(10, len(content_str) // 4)
+            in_t = max(50, len(prompt_text) // 4)
+
+        record_token_usage(
+            project_id=project_id,
+            user_id=user_id,
+            feature="chat_assistant",
+            stage=stage,
+            agent_role="Chat Assistant",
+            provider=provider,
+            model=model_name,
+            input_tokens=in_t,
+            output_tokens=out_t,
+            access_token=access_token,
+        )
+    except Exception as e:
+        print(f"[_log_chat_token_usage] Error: {e}", flush=True)
+
+
 def run_discovery_chat_agent(
     project_id: str,
     user_id: str,
@@ -2011,6 +2135,7 @@ def run_discovery_chat_agent(
     try:
         full_prompt = f"{system_prompt}\n\n{user_prompt}"
         res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Brief", full_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2075,6 +2200,7 @@ def run_roadmap_chat_agent(
     try:
         full_prompt = f"{system_prompt}\n\n{user_prompt}"
         res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Roadmap", full_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2156,6 +2282,7 @@ def run_specs_chat_agent(
     try:
         full_prompt = f"{system_prompt}\n\n{user_prompt}"
         res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Specs", full_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2229,6 +2356,7 @@ def run_overview_chat_agent(
     try:
         full_prompt = f"{system_prompt}\n\n{user_prompt}"
         res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Overview", full_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2299,6 +2427,7 @@ def run_requirements_chat_agent(
     try:
         full_prompt = f"{system_prompt}\n\n{user_prompt}"
         res = resolved_model.invoke([HumanMessage(content=full_prompt)])
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Requirements", full_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
