@@ -293,6 +293,14 @@ export function fmtTokens(n: number) {
   return String(n);
 }
 
+export function fmtCost(val: number): string {
+  if (!val || val === 0) return "$0.00";
+  if (val < 0.01) {
+    return `$${val.toFixed(4)}`;
+  }
+  return `$${val.toFixed(2)}`;
+}
+
 export function MissingKeyHint({
   provider,
   onOpenApiKeys,
