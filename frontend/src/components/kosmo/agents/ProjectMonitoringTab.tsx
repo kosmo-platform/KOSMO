@@ -123,6 +123,7 @@ import {
   useProjectSpecs,
   useVisibleProjects,
 } from "@/hooks/use-project";
+import { useProjectMonitoring } from "@/hooks/use-monitoring";
 
 import {
   Card,
@@ -132,6 +133,7 @@ import {
   KpiCard,
   Donut,
   fmtTokens,
+  fmtCost,
   MissingKeyHint,
   PromptEditButton,
   IconBtn,
@@ -178,12 +180,14 @@ export function buildUsage(agents: AgentsConfig, seed: number): AgentUsage[] {
     google: 1.25,
     deepseek: 0.27,
     anthropic: 3.0,
+    github: 0,
   }; // $ / 1M
   const priceOut: Record<ProviderKey, number> = {
     openai: 10,
     google: 5,
     deepseek: 1.1,
     anthropic: 15,
+    github: 0,
   };
   const rows: AgentUsage[] = [];
   const push = (role: string, stage: string, spec: AgentSpec, i: number) => {
@@ -215,42 +219,55 @@ export function ProjectMonitoring({
   projectId: string;
   agents: AgentsConfig;
 }) {
-  const seed = projectId.split("").reduce((a, c) => a + c.charCodeAt(0), 0);
-  const usage = buildUsage(agents, seed);
-  const totalIn = usage.reduce((a, r) => a + r.inputTokens, 0);
-  const totalOut = usage.reduce((a, r) => a + r.outputTokens, 0);
-  const totalCost = usage.reduce((a, r) => a + r.inputCost + r.outputCost, 0);
-  const totalCostIn = usage.reduce((a, r) => a + r.inputCost, 0);
-  const totalCostOut = usage.reduce((a, r) => a + r.outputCost, 0);
-  const maxRowCost = Math.max(...usage.map((r) => r.inputCost + r.outputCost));
+  const { data: realMonitoring, isLoading } = useProjectMonitoring(projectId);
 
-  // Sparkline-style 14-day pseudo trend
-  const trend = Array.from({ length: 14 }, (_, i) => {
-    const v = 0.4 + 0.6 * Math.abs(Math.sin((seed + i * 3) * 0.7));
-    return v * (totalCost / 6);
-  });
+  const hasRealData = Boolean(realMonitoring?.hasRealData);
+
+  const usage: AgentUsage[] = hasRealData ? (realMonitoring!.agentUsage as AgentUsage[]) : [];
+
+  const totalIn = hasRealData ? realMonitoring!.totalInputTokens : 0;
+  const totalOut = hasRealData ? realMonitoring!.totalOutputTokens : 0;
+  const totalCost = hasRealData ? realMonitoring!.totalCost : 0;
+  const totalCostIn = hasRealData ? realMonitoring!.totalCostIn : 0;
+  const totalCostOut = hasRealData ? realMonitoring!.totalCostOut : 0;
+  const activeAgentsCount = hasRealData ? realMonitoring!.activeAgentsCount : 0;
+  const modelsInUseCount = hasRealData ? realMonitoring!.modelsInUseCount : 0;
+
+  const maxRowCost = usage.length > 0 ? Math.max(...usage.map((r) => r.inputCost + r.outputCost), 0.0001) : 1;
+
+  // Trend chart data (14 days)
+  const trend = hasRealData && realMonitoring!.trend14d.length > 0
+    ? realMonitoring!.trend14d.map((t) => t.cost)
+    : Array.from({ length: 14 }, () => 0);
   const maxTrend = Math.max(...trend, 0.0001);
 
   // Donut: cost share by stage
-  const stageGroups = ["Transversal", ...STAGES.map((s) => s.label)];
-  const stageColors = ["#a78bfa", "#6366f1", "#0ea5e9", "#10b981", "#f59e0b"];
-  const stageCosts = stageGroups.map((g) =>
-    usage.filter((r) => r.stage === g).reduce((a, r) => a + r.inputCost + r.outputCost, 0),
-  );
-  const donutTotal = stageCosts.reduce((a, b) => a + b, 0) || 1;
+  const stageItems = hasRealData && realMonitoring!.stageCosts.length > 0
+    ? realMonitoring!.stageCosts
+    : [];
+
+  const donutTotal = stageItems.reduce((a, b) => a + b.cost, 0);
   let cumulative = 0;
-  const segments = stageCosts.map((c, i) => {
-    const start = (cumulative / donutTotal) * 360;
-    cumulative += c;
-    const end = (cumulative / donutTotal) * 360;
+  const segments = stageItems.map((s) => {
+    const start = donutTotal > 0 ? (cumulative / donutTotal) * 360 : 0;
+    cumulative += s.cost;
+    const end = donutTotal > 0 ? (cumulative / donutTotal) * 360 : 0;
     return {
       start,
       end,
-      color: stageColors[i % stageColors.length],
-      label: stageGroups[i],
-      cost: c,
+      color: s.color || "#6366f1",
+      label: s.stage,
+      cost: s.cost,
     };
   });
+
+  if (isLoading) {
+    return (
+      <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
+        Cargando telemetría de monitoreo del proyecto...
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -265,20 +282,20 @@ export function ProjectMonitoring({
         <KpiCard
           icon={BarChart3}
           label="Costo total"
-          value={`$${totalCost.toFixed(2)}`}
-          sub={`$${totalCostIn.toFixed(2)} in · $${totalCostOut.toFixed(2)} out`}
+          value={fmtCost(totalCost)}
+          sub={`${fmtCost(totalCostIn)} in · ${fmtCost(totalCostOut)} out`}
         />
         <KpiCard
           icon={Bot}
           label="Agentes activos"
-          value={String(usage.length)}
-          sub="1 clarificador + 8 por etapa"
+          value={String(activeAgentsCount)}
+          sub={hasRealData ? "Telemetría real registrada" : "Sin agentes ejecutados aún"}
         />
         <KpiCard
           icon={Cpu}
           label="Modelos en uso"
-          value={String(new Set(usage.map((u) => u.model)).size)}
-          sub={`${new Set(usage.map((u) => u.provider)).size} proveedores`}
+          value={String(modelsInUseCount)}
+          sub={hasRealData ? "Modelos LLM invocados" : "Sin modelos invocados aún"}
         />
       </div>
 
@@ -290,8 +307,8 @@ export function ProjectMonitoring({
             {trend.map((v, i) => (
               <div key={i} className="flex-1 flex flex-col items-center gap-1">
                 <div
-                  className="w-full rounded-t bg-gradient-to-t from-indigo-500 to-violet-400"
-                  style={{ height: `${(v / maxTrend) * 100}%` }}
+                  className={`w-full rounded-t ${v > 0 ? "bg-gradient-to-t from-indigo-500 to-violet-400" : "bg-slate-100"}`}
+                  style={{ height: v > 0 ? `${(v / maxTrend) * 100}%` : "4px" }}
                 />
               </div>
             ))}
@@ -306,21 +323,29 @@ export function ProjectMonitoring({
         <Card>
           <CardHeader title="Costo por etapa" icon={Layers} />
           <div className="mt-4 flex items-center gap-4">
-            <Donut
-              size={120}
-              stroke={18}
-              segments={segments}
-              centerLabel={`$${donutTotal.toFixed(2)}`}
-            />
-            <div className="flex-1 space-y-1.5">
-              {segments.map((s) => (
-                <div key={s.label} className="flex items-center gap-2 text-xs">
-                  <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />
-                  <span className="flex-1 truncate text-slate-600">{s.label}</span>
-                  <span className="tabular-nums text-muted-foreground">${s.cost.toFixed(2)}</span>
+            {segments.length > 0 ? (
+              <>
+                <Donut
+                  size={120}
+                  stroke={18}
+                  segments={segments}
+                  centerLabel={fmtCost(donutTotal)}
+                />
+                <div className="flex-1 space-y-1.5">
+                  {segments.map((s) => (
+                    <div key={s.label} className="flex items-center gap-2 text-xs">
+                      <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />
+                      <span className="flex-1 truncate text-slate-600">{s.label}</span>
+                      <span className="tabular-nums text-muted-foreground">{fmtCost(s.cost)}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            ) : (
+              <div className="py-8 text-center text-xs text-slate-400 w-full">
+                Sin consumo registrado por etapa aún.
+              </div>
+            )}
           </div>
         </Card>
       </div>
@@ -344,57 +369,67 @@ export function ProjectMonitoring({
               </tr>
             </thead>
             <tbody>
-              {usage.map((r, i) => {
-                const total = r.inputCost + r.outputCost;
-                const pct = (total / maxRowCost) * 100;
-                return (
-                  <tr key={i} className="border-b border-slate-100 hover:bg-slate-50/60">
-                    <td className="py-2 pr-3">
-                      <div className="flex items-center gap-2">
-                        <div className="grid h-7 w-7 place-items-center rounded-md bg-indigo-50 text-indigo-600">
-                          <Bot className="h-3.5 w-3.5" />
+              {usage.length > 0 ? (
+                usage.map((r, i) => {
+                  const total = r.inputCost + r.outputCost;
+                  const pct = (total / maxRowCost) * 100;
+                  const providerLabel = PROVIDERS[r.provider]?.label || r.provider;
+                  return (
+                    <tr key={i} className="border-b border-slate-100 hover:bg-slate-50/60">
+                      <td className="py-2 pr-3">
+                        <div className="flex items-center gap-2">
+                          <div className="grid h-7 w-7 place-items-center rounded-md bg-indigo-50 text-indigo-600">
+                            <Bot className="h-3.5 w-3.5" />
+                          </div>
+                          <span className="font-medium">{r.role}</span>
                         </div>
-                        <span className="font-medium">{r.role}</span>
-                      </div>
-                    </td>
-                    <td className="py-2 pr-3 text-slate-600">{r.stage}</td>
-                    <td className="py-2 pr-3">
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                        {PROVIDERS[r.provider].label} · {r.model}
-                      </span>
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums text-slate-700">
-                      {fmtTokens(r.inputTokens)}
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums text-slate-700">
-                      {fmtTokens(r.outputTokens)}
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
-                      ${r.inputCost.toFixed(2)}
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
-                      ${r.outputCost.toFixed(2)}
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums font-semibold text-foreground">
-                      ${total.toFixed(2)}
-                    </td>
-                    <td className="py-2">
-                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      </td>
+                      <td className="py-2 pr-3 text-slate-600">{r.stage}</td>
+                      <td className="py-2 pr-3">
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                          {providerLabel} · {r.model}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-slate-700">
+                        {fmtTokens(r.inputTokens)}
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-slate-700">
+                        {fmtTokens(r.outputTokens)}
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
+                        {fmtCost(r.inputCost)}
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
+                        {fmtCost(r.outputCost)}
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums font-semibold text-foreground">
+                        {fmtCost(total)}
+                      </td>
+                      <td className="py-2">
+                        <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-xs text-slate-400">
+                    Aún no hay consumo registrado para este proyecto. El conteo de tokens comenzará automáticamente cuando ejecutes una acción de IA (chat asistido, generación de brief, especificaciones o código).
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
         <p className="mt-3 text-[11px] text-slate-400">
-          Los datos son simulados mientras no se conecten los proveedores. Una vez conectados, se
-          mostrará el consumo real por llamada.
+          {hasRealData
+            ? "Métricas en tiempo real registradas desde la ejecución de agentes y llamadas a modelos."
+            : "Telemetría real activada. El consumo por llamada se mostrará automáticamente aquí tan pronto como interactúes con la IA."}
         </p>
       </Card>
     </div>
