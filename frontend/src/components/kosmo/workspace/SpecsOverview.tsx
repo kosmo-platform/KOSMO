@@ -9,6 +9,7 @@ import {
   Terminal,
   Compass,
   GitFork,
+  MessageSquare,
 } from "lucide-react";
 import type { DocKey, SpecRef } from "@/lib/types";
 import { DOCS, SPEC_DOCS } from "@/lib/constants";
@@ -19,16 +20,30 @@ import { useTranslation } from "react-i18next";
 
 /* ── Helpers ── */
 
-function getDependencies(spec: SpecRef): string | null {
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function getDependencies(spec: SpecRef, allSpecs: SpecRef[] = []): string | null {
+  const idToName: Record<string, string> = {};
+  for (const s of allSpecs) {
+    if (s.id) idToName[s.id] = s.name;
+  }
+
+  const resolveName = (val: string): string =>
+    UUID_RE.test(val.trim()) ? (idToName[val.trim()] ?? val) : val;
+
   if (spec.dependencies) {
-    if (typeof spec.dependencies === "string" && spec.dependencies.trim()) {
-      return spec.dependencies.trim();
-    }
     if (Array.isArray(spec.dependencies) && spec.dependencies.length > 0) {
-      return spec.dependencies
-        .map((d: any) => (typeof d === "string" ? d : d?.name || JSON.stringify(d)))
-        .filter(Boolean)
-        .join(", ");
+      const names = spec.dependencies
+        .map((d: any) => {
+          const raw = typeof d === "string" ? d : d?.name || JSON.stringify(d);
+          return resolveName(raw);
+        })
+        .filter(Boolean);
+      if (names.length > 0) return names.join(", ");
+    }
+    if (typeof spec.dependencies === "string" && spec.dependencies.trim()) {
+      const parts = spec.dependencies.split(",").map((p) => resolveName(p.trim()));
+      return parts.join(", ");
     }
   }
   if (spec.description && typeof spec.description === "string") {
@@ -66,13 +81,17 @@ export function SpecsOverview({
   generatedLoaded,
   onNavigateSpec,
   onGenerateSpecs,
+  chatOpen,
+  onToggleChat,
 }: {
   projectId: string;
   specs: SpecRef[];
   generated: Record<string, boolean>;
   generatedLoaded: boolean;
   onNavigateSpec: (specId: string, doc: DocKey) => void;
-  onGenerateSpecs: () => void;
+  onGenerateSpecs?: () => void;
+  chatOpen?: boolean;
+  onToggleChat?: () => void;
 }) {
   const { t } = useTranslation();
   const hasSpecs = specs.length > 0;
@@ -108,13 +127,40 @@ export function SpecsOverview({
     <div className="h-full overflow-y-auto kosmo-scroll px-4 sm:px-6 py-6 w-full">
       <div className="w-full transition-all duration-300">
         {/* Header */}
-        <div className="mb-6 px-1">
-          <h2 className="text-lg font-semibold text-slate-800 tracking-tight">
-            {t("workspace.productSpecs")}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t("workspace.modulesIdentified", { count: specs.length })}
-          </p>
+        <div className="mb-6 px-1 flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-800 tracking-tight">
+              {t("workspace.productSpecs")}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t("workspace.modulesIdentified", { count: specs.length })}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleChat && (
+              <button
+                onClick={onToggleChat}
+                className={`inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  chatOpen
+                    ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                    : "bg-card text-slate-600 hover:bg-slate-50 hover:border-slate-300"
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>{t("workspace.chat")}</span>
+              </button>
+            )}
+            {onGenerateSpecs && (
+              <button
+                onClick={onGenerateSpecs}
+                title="Regenerar especificaciones del producto con IA"
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Regenerar</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* List Layout (Rows) */}
@@ -126,7 +172,7 @@ export function SpecsOverview({
             const totalPhases = SPEC_DOCS.length;
             const allDone = completedPhases === totalPhases;
             const progressPercent = Math.round((completedPhases / totalPhases) * 100);
-            const deps = getDependencies(spec);
+            const deps = getDependencies(spec, specs);
 
             const handleSpecClick = () => {
               // Expand the spec folder in the sidebar

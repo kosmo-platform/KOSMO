@@ -790,6 +790,8 @@ export function Workspace({
                   generated={generated}
                   generatedLoaded={generatedLoaded}
                   onNavigateSpec={(sId, dk) => onNav(sId, dk)}
+                  chatOpen={chatOpen}
+                  onToggleChat={onToggleChat}
                   onGenerateSpecs={() =>
                     setWorking({
                       specId: null,
@@ -848,16 +850,6 @@ export function Workspace({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              {/* Contextual actions: Chat for Specs */}
-              {isSpecsView && (
-                <button
-                  onClick={onToggleChat}
-                  className={`inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium transition-colors ${chatOpen ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-card text-slate-600 hover:bg-slate-50 hover:border-slate-300"}`}
-                >
-                  <MessageSquare className="h-3.5 w-3.5" /> {t("workspace.chat")}
-                </button>
-              )}
-
               {/* Generate / Next buttons */}
               {!generatedLoaded ? (
                 <button

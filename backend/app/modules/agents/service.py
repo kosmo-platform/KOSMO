@@ -531,7 +531,7 @@ def _read_brief_from_db(access_token: str, project_id: str) -> str | None:
 
 
 def _read_specs_from_db(access_token: str, project_id: str) -> list[dict]:
-    """Read all specs from DB."""
+    """Read all specs from DB and resolve dependency UUIDs into module names."""
     try:
         client = get_supabase_user_client(access_token)
         r = (
@@ -542,6 +542,14 @@ def _read_specs_from_db(access_token: str, project_id: str) -> list[dict]:
             .execute()
         )
         if r and r.data:
+            id_name_map = {s["id"]: s["name"] for s in r.data if "id" in s and "name" in s}
+            for s in r.data:
+                deps = s.get("dependencies")
+                if isinstance(deps, list) and deps:
+                    s["dependencies"] = [id_name_map.get(d, d) for d in deps]
+                elif isinstance(deps, str) and deps:
+                    parts = [p.strip() for p in deps.split(",")]
+                    s["dependencies"] = ", ".join(id_name_map.get(p, p) for p in parts)
             return r.data
     except Exception:
         pass
