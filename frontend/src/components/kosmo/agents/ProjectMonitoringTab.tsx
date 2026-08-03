@@ -213,6 +213,7 @@ export function buildUsage(agents: AgentsConfig, seed: number): AgentUsage[] {
 }
 
 const STAGE_RANK: Record<string, number> = {
+  Discovery: 1,
   Brief: 1,
   Descubrimiento: 1,
   Roadmap: 2,
@@ -231,21 +232,44 @@ const STAGE_RANK: Record<string, number> = {
 };
 
 const STAGE_COLOR_MAP_FRONTEND: Record<string, string> = {
-  Brief: "#6366f1",
-  Descubrimiento: "#6366f1",
-  Roadmap: "#0ea5e9",
-  Specs: "#8b5cf6",
-  Especificaciones: "#8b5cf6",
-  Overview: "#f97316",
-  Requirements: "#06b6d4",
+  Discovery: "#4f46e5",        // Deep Indigo
+  Brief: "#4f46e5",
+  Descubrimiento: "#4f46e5",
+  Roadmap: "#0284c7",          // Bright Electric Blue
+  Specs: "#9333ea",            // Vivid Purple
+  Especificaciones: "#9333ea",
+  Overview: "#f97316",         // Warm Orange
+  Requirements: "#06b6d4",     // Turquoise Cyan
   Requerimientos: "#06b6d4",
-  Design: "#10b981",
+  Design: "#10b981",           // Emerald Green
   Diseño: "#10b981",
-  Tasks: "#f59e0b",
+  Tasks: "#f59e0b",            // Amber Gold
   Tareas: "#f59e0b",
-  Code: "#d946ef",
-  Código: "#d946ef",
-  Transversal: "#a78bfa",
+  Code: "#ec4899",             // Hot Pink
+  Código: "#ec4899",
+  Transversal: "#8b5cf6",      // Soft Violet
+};
+
+const STAGE_BADGE_STYLE: Record<
+  string,
+  { bg: string; text: string; border: string; bar: string }
+> = {
+  Discovery: { bg: "bg-indigo-50", text: "text-indigo-600", border: "border-indigo-200", bar: "bg-indigo-600" },
+  Brief: { bg: "bg-indigo-50", text: "text-indigo-600", border: "border-indigo-200", bar: "bg-indigo-600" },
+  Descubrimiento: { bg: "bg-indigo-50", text: "text-indigo-600", border: "border-indigo-200", bar: "bg-indigo-600" },
+  Roadmap: { bg: "bg-sky-50", text: "text-sky-600", border: "border-sky-200", bar: "bg-sky-500" },
+  Specs: { bg: "bg-purple-50", text: "text-purple-600", border: "border-purple-200", bar: "bg-purple-600" },
+  Especificaciones: { bg: "bg-purple-50", text: "text-purple-600", border: "border-purple-200", bar: "bg-purple-600" },
+  Overview: { bg: "bg-orange-50", text: "text-orange-600", border: "border-orange-200", bar: "bg-orange-500" },
+  Requirements: { bg: "bg-cyan-50", text: "text-cyan-600", border: "border-cyan-200", bar: "bg-cyan-500" },
+  Requerimientos: { bg: "bg-cyan-50", text: "text-cyan-600", border: "border-cyan-200", bar: "bg-cyan-500" },
+  Design: { bg: "bg-emerald-50", text: "text-emerald-600", border: "border-emerald-200", bar: "bg-emerald-500" },
+  Diseño: { bg: "bg-emerald-50", text: "text-emerald-600", border: "border-emerald-200", bar: "bg-emerald-500" },
+  Tasks: { bg: "bg-amber-50", text: "text-amber-600", border: "border-amber-200", bar: "bg-amber-500" },
+  Tareas: { bg: "bg-amber-50", text: "text-amber-600", border: "border-amber-200", bar: "bg-amber-500" },
+  Code: { bg: "bg-pink-50", text: "text-pink-600", border: "border-pink-200", bar: "bg-pink-500" },
+  Código: { bg: "bg-pink-50", text: "text-pink-600", border: "border-pink-200", bar: "bg-pink-500" },
+  Transversal: { bg: "bg-violet-50", text: "text-violet-600", border: "border-violet-200", bar: "bg-violet-500" },
 };
 
 export function ProjectMonitoring({
@@ -561,17 +585,27 @@ export function ProjectMonitoring({
                   const total = r.inputCost + r.outputCost;
                   const pct = (total / maxRowCost) * 100;
                   const providerLabel = PROVIDERS[r.provider]?.label || r.provider;
+                  const stgStyle = STAGE_BADGE_STYLE[r.stage] || {
+                    bg: "bg-indigo-50",
+                    text: "text-indigo-600",
+                    border: "border-indigo-200",
+                    bar: "bg-indigo-600",
+                  };
                   return (
                     <tr key={i} className="border-b border-slate-100 hover:bg-slate-50/60">
                       <td className="py-2 pr-3">
                         <div className="flex items-center gap-2">
-                          <div className="grid h-7 w-7 place-items-center rounded-md bg-indigo-50 text-indigo-600">
+                          <div className={`grid h-7 w-7 place-items-center rounded-md ${stgStyle.bg} ${stgStyle.text}`}>
                             <Bot className="h-3.5 w-3.5" />
                           </div>
                           <span className="font-medium">{r.role}</span>
                         </div>
                       </td>
-                      <td className="py-2 pr-3 text-slate-600">{r.stage}</td>
+                      <td className="py-2 pr-3">
+                        <span className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2 py-0.5 text-xs font-medium`}>
+                          {r.stage}
+                        </span>
+                      </td>
                       <td className="py-2 pr-3">
                         <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                           {providerLabel} · {r.model}
@@ -595,7 +629,7 @@ export function ProjectMonitoring({
                       <td className="py-2">
                         <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400"
+                            className={`h-full rounded-full ${stgStyle.bar}`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>

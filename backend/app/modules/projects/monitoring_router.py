@@ -16,21 +16,22 @@ from app.modules.auth.dependencies import CurrentUser, get_current_user
 router = APIRouter(tags=["monitoring"])
 
 STAGE_COLOR_MAP: Dict[str, str] = {
-    "Transversal": "#a78bfa",
-    "Brief": "#6366f1",
-    "Descubrimiento": "#6366f1",
-    "Roadmap": "#0ea5e9",
-    "Specs": "#8b5cf6",
-    "Especificaciones": "#8b5cf6",
-    "Overview": "#f97316",
-    "Requirements": "#06b6d4",
+    "Discovery": "#4f46e5",        # Deep Indigo
+    "Brief": "#4f46e5",
+    "Descubrimiento": "#4f46e5",
+    "Roadmap": "#0284c7",          # Bright Electric Blue
+    "Specs": "#9333ea",            # Vivid Purple
+    "Especificaciones": "#9333ea",
+    "Overview": "#f97316",         # Warm Orange
+    "Requirements": "#06b6d4",     # Turquoise Cyan
     "Requerimientos": "#06b6d4",
-    "Design": "#10b981",
+    "Design": "#10b981",           # Emerald Green
     "Diseño": "#10b981",
-    "Tasks": "#f59e0b",
+    "Tasks": "#f59e0b",            # Amber Gold
     "Tareas": "#f59e0b",
-    "Code": "#d946ef",
-    "Código": "#d946ef",
+    "Code": "#ec4899",             # Hot Pink
+    "Código": "#ec4899",
+    "Transversal": "#8b5cf6",      # Soft Violet
 }
 
 
@@ -167,14 +168,18 @@ def get_project_monitoring_metrics(
     # 4. Compute Stage Costs (Donut Chart Data)
     stage_totals: Dict[str, float] = {}
     for l in logs:
-        stg = l.get("stage", "Transversal")
-        stage_totals[stg] = stage_totals.get(stg, 0.0) + float(l.get("total_cost", 0.0))
+        stg_raw = l.get("stage", "Transversal")
+        stg = "Discovery" if stg_raw in ("Brief", "Descubrimiento") else stg_raw
+        c_val = float(l.get("total_cost") or 0.0)
+        if c_val == 0.0:
+            c_val = float(l.get("input_cost", 0.0)) + float(l.get("output_cost", 0.0))
+        stage_totals[stg] = stage_totals.get(stg, 0.0) + c_val
 
     stage_costs = [
         StageCostItem(
             stage=stg_name,
-            cost=round(stg_cost, 4),
-            color=STAGE_COLOR_MAP.get(stg_name, "#6366f1"),
+            cost=round(stg_cost, 6),
+            color=STAGE_COLOR_MAP.get(stg_name, "#4f46e5"),
         )
         for stg_name, stg_cost in stage_totals.items()
     ]
@@ -183,9 +188,11 @@ def get_project_monitoring_metrics(
     # Group logs by (agent_role, stage, provider, model)
     agent_grouping: Dict[tuple, Dict[str, Any]] = {}
     for l in logs:
+        stg_raw = l.get("stage", "Transversal")
+        stg = "Discovery" if stg_raw in ("Brief", "Descubrimiento") else stg_raw
         key = (
             l.get("agent_role", "Agente"),
-            l.get("stage", "Transversal"),
+            stg,
             l.get("provider", "openai"),
             l.get("model", "gpt-4o"),
         )

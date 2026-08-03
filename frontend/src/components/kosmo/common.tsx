@@ -249,9 +249,11 @@ export function Donut({
 }: {
   size: number;
   stroke: number;
-  segments: { start: number; end: number; color: string }[];
+  segments: { start: number; end: number; color: string; label?: string; cost?: number }[];
   centerLabel?: string;
 }) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
   const r = (size - stroke) / 2;
   const c = size / 2;
   const circ = 2 * Math.PI * r;
@@ -259,28 +261,98 @@ export function Donut({
     const len = ((end - start) / 360) * circ;
     return `${len} ${circ - len}`;
   };
+
+  const totalVal = segments.reduce((a, b) => a + (b.cost || 0), 0);
+
+  // Active slice pointer coordinates
+  let pointerInfo: {
+    pInnerX: number;
+    pInnerY: number;
+    pOuterX: number;
+    pOuterY: number;
+    isRight: boolean;
+    isBottom: boolean;
+    seg: (typeof segments)[0];
+  } | null = null;
+
+  if (hoveredIdx !== null && segments[hoveredIdx]) {
+    const s = segments[hoveredIdx];
+    const midAngle = (s.start + s.end) / 2;
+    const rad = (midAngle - 90) * (Math.PI / 180);
+    const pOuterX = c + (r + 14) * Math.cos(rad);
+    const pOuterY = c + (r + 14) * Math.sin(rad);
+
+    pointerInfo = {
+      pOuterX,
+      pOuterY,
+      isRight: Math.cos(rad) >= 0,
+      isBottom: Math.sin(rad) >= 0,
+      seg: s,
+    };
+  }
+
   return (
-    <div className="relative" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90 overflow-visible">
         <circle cx={c} cy={c} r={r} fill="none" stroke="#f1f5f9" strokeWidth={stroke} />
-        {segments.map((s, i) => (
-          <circle
-            key={i}
-            cx={c}
-            cy={c}
-            r={r}
-            fill="none"
-            stroke={s.color}
-            strokeWidth={stroke}
-            strokeDasharray={toDash(s.start, s.end)}
-            strokeDashoffset={-(s.start / 360) * circ}
-            strokeLinecap="butt"
-          />
-        ))}
+        {segments.map((s, i) => {
+          const isHovered = hoveredIdx === i;
+          return (
+            <circle
+              key={i}
+              cx={c}
+              cy={c}
+              r={r}
+              fill="none"
+              stroke={s.color}
+              strokeWidth={isHovered ? stroke + 6 : stroke}
+              strokeDasharray={toDash(s.start, s.end)}
+              strokeDashoffset={-(s.start / 360) * circ}
+              strokeLinecap="butt"
+              className="transition-all duration-200 cursor-pointer origin-center hover:opacity-95"
+              onMouseEnter={() => setHoveredIdx(i)}
+              onMouseLeave={() => setHoveredIdx(null)}
+            />
+          );
+        })}
       </svg>
-      {centerLabel && (
-        <div className="absolute inset-0 grid place-items-center">
-          <div className="text-sm font-semibold tracking-tight">{centerLabel}</div>
+
+      {/* Center Label always fixed */}
+      <div className="absolute inset-0 flex items-center justify-center text-center pointer-events-none">
+        <div className="text-sm font-semibold tracking-tight text-slate-900">{centerLabel}</div>
+      </div>
+
+      {/* Floating Callout Mini Modal Tooltip */}
+      {pointerInfo && (
+        <div
+          className="absolute z-40 pointer-events-none transition-all duration-200 ease-out"
+          style={{
+            left: `${(pointerInfo.pOuterX / size) * 100}%`,
+            top: `${(pointerInfo.pOuterY / size) * 100}%`,
+            transform: `translate(${pointerInfo.isRight ? "8px" : "calc(-100% - 8px)"}, ${pointerInfo.isBottom ? "0px" : "-100%"})`,
+          }}
+        >
+          <div className="flex items-center gap-2.5 rounded-lg border border-slate-200/90 bg-white/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md whitespace-nowrap">
+            <span
+              className="h-2.5 w-2.5 rounded-full ring-2 ring-white shadow-sm flex-shrink-0"
+              style={{ background: pointerInfo.seg.color }}
+            />
+            <div className="flex flex-col">
+              <span className="font-semibold text-slate-800 text-[11px] leading-tight">
+                {pointerInfo.seg.label}
+              </span>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="font-bold text-slate-900 text-xs">
+                  {fmtCost(pointerInfo.seg.cost || 0)}
+                </span>
+                {totalVal > 0 && pointerInfo.seg.cost ? (
+                  <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-600">
+                    {((pointerInfo.seg.cost / totalVal) * 100).toFixed(0)}%
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
