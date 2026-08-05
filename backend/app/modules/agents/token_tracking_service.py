@@ -18,20 +18,22 @@ logger = logging.getLogger(__name__)
 # Prices per 1 Million (1,000,000) tokens in USD
 MODEL_PRICING: Dict[str, Dict[str, Dict[str, float]]] = {
     "deepseek": {
-        "deepseek-v4-flash": {"in": 0.27, "out": 1.10},
-        "deepseek-v4-pro": {"in": 0.55, "out": 2.19},
-        "_default": {"in": 0.27, "out": 1.10},
+        "deepseek-v4-flash": {"in": 0.14, "out": 0.28},
+        "deepseek-v4-pro": {"in": 0.435, "out": 0.87},
+        "_default": {"in": 0.14, "out": 0.28},
     },
     "google": {
         "gemini-2.5-flash": {"in": 0.15, "out": 0.60},
         "gemini-2.5-pro": {"in": 1.25, "out": 5.00},
         "gemini-2.0-flash": {"in": 0.10, "out": 0.40},
+        "gemini-3.1-flash-lite": {"in": 0.075, "out": 0.30},
         "_default": {"in": 0.15, "out": 0.60},
     },
     "google_genai": {
         "gemini-2.5-flash": {"in": 0.15, "out": 0.60},
         "gemini-2.5-pro": {"in": 1.25, "out": 5.00},
         "gemini-2.0-flash": {"in": 0.10, "out": 0.40},
+        "gemini-3.1-flash-lite": {"in": 0.075, "out": 0.30},
         "_default": {"in": 0.15, "out": 0.60},
     },
     "openai": {
