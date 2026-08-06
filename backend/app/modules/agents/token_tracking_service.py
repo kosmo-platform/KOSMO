@@ -7,7 +7,8 @@ Includes a LangChain BaseCallbackHandler to intercept model execution steps auto
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
+
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
@@ -16,7 +17,7 @@ from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
 logger = logging.getLogger(__name__)
 
 # Prices per 1 Million (1,000,000) tokens in USD
-MODEL_PRICING: Dict[str, Dict[str, Dict[str, float]]] = {
+MODEL_PRICING: dict[str, dict[str, dict[str, float]]] = {
     "deepseek": {
         "deepseek-v4-flash": {"in": 0.14, "out": 0.28},
         "deepseek-v4-pro": {"in": 0.435, "out": 0.87},
@@ -58,7 +59,7 @@ def calculate_token_cost(
     model: str,
     input_tokens: int,
     output_tokens: int,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """Calculate input, output, and total costs based on model provider pricing."""
     p_rates = MODEL_PRICING.get(provider.lower())
     if not p_rates:
@@ -88,8 +89,8 @@ def record_token_usage(
     model: str,
     input_tokens: int,
     output_tokens: int,
-    access_token: Optional[str] = None,
-) -> Dict[str, Any]:
+    access_token: str | None = None,
+) -> dict[str, Any]:
     """
     Log token usage entry into public.token_usage_logs.
     Triggers automatic accumulation on public.projects table.
@@ -153,7 +154,7 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
         agent_role: str = "Creador",
         provider: str = "openai",
         model: str = "gpt-4o",
-        access_token: Optional[str] = None,
+        access_token: str | None = None,
     ):
         super().__init__()
         self.project_id = project_id

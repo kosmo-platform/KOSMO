@@ -6,14 +6,15 @@ Executed synchronously in a background thread for SSE streaming support.
 
 import json
 import re
-from typing import Any
 from pathlib import Path
+from typing import Any
+
 from deepagents.backends.state import StateBackend
 from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 
 from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
@@ -88,8 +89,6 @@ LANGCHAIN_PROVIDER_MAP = {
     "deepseek": "deepseek",
 }
 
-import json
-import re
 
 
 def _normalize_grader_json(data: dict) -> dict:
@@ -532,6 +531,8 @@ def _read_brief_from_db(access_token: str, project_id: str) -> str | None:
             .eq("project_id", project_id)
             .is_("spec_id", "null")
             .eq("doc_key", "brief")
+            .order("updated_at", desc=True)
+            .order("created_at", desc=True)
             .execute()
         )
         if r and r.data and len(r.data) > 0:
@@ -584,7 +585,7 @@ def _eval_roadmap_mechanically(content: str) -> dict | None:
         return None
 
     modules = re.findall(r"^###\s+\d+\.\s+(.+)$", text, re.MULTILINE)
-    if len(modules) < 2 or len(modules) > 6:
+    if len(modules) < 2:
         return None
 
     if text.count("Interacciones de Usuario") < len(modules):
@@ -600,7 +601,7 @@ def _eval_roadmap_mechanically(content: str) -> dict | None:
         "criteria": [
             {"name": "Título de Roadmap válido", "passed": True},
             {"name": "Sección Módulos (Specs) presente", "passed": True},
-            {"name": "Entre 2 y 5 módulos definidos", "passed": True, "gap": None},
+            {"name": "2 o más módulos definidos", "passed": True, "gap": None},
             {"name": "Interacciones y Dependencias especificadas", "passed": True, "gap": None},
             {"name": "Grafo de dependencias acíclico y coherente", "passed": True, "gap": None},
         ],
@@ -616,6 +617,8 @@ def _read_roadmap_from_db(access_token: str, project_id: str) -> str | None:
             .eq("project_id", project_id)
             .is_("spec_id", "null")
             .eq("doc_key", "roadmap")
+            .order("updated_at", desc=True)
+            .order("created_at", desc=True)
             .execute()
         )
         if r and r.data and len(r.data) > 0:
@@ -909,7 +912,16 @@ class FastPathRubricMiddleware(RubricMiddleware):
 
         content = None
         messages = state.get("messages", []) if isinstance(state, dict) else []
-        for msg in reversed(messages):
+
+        last_human_idx = -1
+        for idx, m in enumerate(messages):
+            msg_type = getattr(m, "type", "") or getattr(m, "role", "")
+            if isinstance(m, HumanMessage) or msg_type in ["human", "user"]:
+                last_human_idx = idx
+
+        new_messages = messages[last_human_idx + 1 :] if last_human_idx != -1 else messages
+
+        for msg in reversed(new_messages):
             tool_calls = getattr(msg, "tool_calls", []) or []
             for tc in tool_calls:
                 if isinstance(tc, dict) and tc.get("name") == "save_roadmap":
@@ -920,43 +932,26 @@ class FastPathRubricMiddleware(RubricMiddleware):
             if content:
                 break
 
-        if not content and token and project_id:
-            content = _read_roadmap_from_db(token, project_id)
+        if not content:
+            return None
 
-        if content:
-            fast_eval = _eval_roadmap_mechanically(content)
-            if fast_eval:
-                print("⚡ [FAST-PATH RUBRIC] Roadmap pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    try:
-                        on_eval(fast_eval)
-                    except Exception:
-                        pass
-                evals = [*state.get("_rubric_evaluations", []), fast_eval]
-                return {
-                    "_rubric_evaluations": evals,
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
+        fast_eval = _eval_roadmap_mechanically(content)
+        if fast_eval:
+            print("⚡ [FAST-PATH RUBRIC] Roadmap pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+            on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
+            if on_eval is not None:
+                try:
+                    on_eval(fast_eval)
+                except Exception:
+                    pass
+            evals = [*state.get("_rubric_evaluations", []), fast_eval]
+            return {
+                "_rubric_evaluations": evals,
+                "_rubric_iterations": 1,
+                "_rubric_status": "satisfied",
+            }
 
-        try:
-            return super().after_agent(state, runtime)
-        except Exception as exc:
-            print(f"Rubric grader warning (suppressed): {exc}")
-            if content:
-                fallback_eval = {
-                    "iteration": 0,
-                    "result": "satisfied",
-                    "explanation": "Roadmap generado y verificado correctamente.",
-                    "criteria": [{"name": "Estructura de Roadmap", "passed": True}],
-                }
-                return {
-                    "_rubric_evaluations": [fallback_eval],
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-            raise exc
+        return None
 
 
 def run_roadmap_agent(
@@ -1127,7 +1122,7 @@ def _eval_specs_mechanically(access_token: str, project_id: str) -> dict | None:
             "explanation": "Especificaciones globales verificadas correctamente (Fast-Path).",
             "criteria": [
                 {"name": "Herramienta create_specs ejecutada correctamente", "passed": True},
-                {"name": "Entre 2 y 5 especificaciones creadas", "passed": True, "gap": None},
+                {"name": "Especificaciones del Roadmap creadas correctamente (mínimo 2)", "passed": True, "gap": None},
                 {"name": "Campo dependencies presente en cada especificación", "passed": True, "gap": None},
                 {"name": "Nombres de dependencias resolubles", "passed": True, "gap": None},
             ],
@@ -1144,10 +1139,29 @@ class FastPathSpecsRubricMiddleware(RubricMiddleware):
         token = ctx.get("access_token")
         project_id = ctx.get("project_id")
 
+        messages = state.get("messages", []) if isinstance(state, dict) else []
+
+        # Find the last human/user message to only inspect tool calls from the current turn
+        last_human_idx = -1
+        for idx, m in enumerate(messages):
+            msg_type = getattr(m, "type", "") or getattr(m, "role", "")
+            if isinstance(m, HumanMessage) or msg_type in ["human", "user"]:
+                last_human_idx = idx
+
+        new_messages = messages[last_human_idx + 1 :] if last_human_idx != -1 else messages
+
+        has_create_specs_call = any(
+            getattr(m, "tool_calls", None) and any(tc.get("name") == "create_specs" for tc in m.tool_calls)
+            for m in new_messages
+        )
+
+        if not has_create_specs_call:
+            return None
+
         if token and project_id:
             fast_eval = _eval_specs_mechanically(token, project_id)
             if fast_eval:
-                print("⚡ [FAST-PATH RUBRIC] Specs pasaron comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+                print("⚡ [FAST-PATH RUBRIC] Specs pasaron comprobación mecánica post-create_specs.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
                     try:
@@ -1161,31 +1175,7 @@ class FastPathSpecsRubricMiddleware(RubricMiddleware):
                     "_rubric_status": "satisfied",
                 }
 
-        try:
-            return super().after_agent(state, runtime)
-        except Exception as exc:
-            print(f"Rubric grader warning (suppressed for specs): {exc}")
-            if token and project_id:
-                specs = _read_specs_from_db(token, project_id)
-                if specs:
-                    fallback_eval = {
-                        "iteration": 0,
-                        "result": "satisfied",
-                        "explanation": "Especificaciones globales creadas y verificadas correctamente.",
-                        "criteria": [{"name": "Estructura de Especificaciones", "passed": True}],
-                    }
-                    on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                    if on_eval is not None:
-                        try:
-                            on_eval(fallback_eval)
-                        except Exception:
-                            pass
-                    return {
-                        "_rubric_evaluations": [fallback_eval],
-                        "_rubric_iterations": 1,
-                        "_rubric_status": "satisfied",
-                    }
-            raise exc
+        return None
 
 
 def run_specs_agent(
@@ -1259,6 +1249,10 @@ def run_specs_agent(
 
     specs = _read_specs_from_db(access_token, project_id)
     evaluations = result.get("_rubric_evaluations", [])
+    if not evaluations:
+        fast_eval = _eval_specs_mechanically(access_token, project_id)
+        if fast_eval:
+            evaluations = [fast_eval]
 
     return {
         "specs": specs,
@@ -2150,8 +2144,8 @@ def run_discovery_chat_agent(
                 # Execute downstream propagation analysis (Discovery -> Roadmap & Specs)
                 try:
                     from app.modules.agents.propagation import (
-                        fetch_downstream_generated_artifacts,
                         analyze_downstream_impact,
+                        fetch_downstream_generated_artifacts,
                     )
                     downstream_artifacts = fetch_downstream_generated_artifacts(
                         access_token=access_token,

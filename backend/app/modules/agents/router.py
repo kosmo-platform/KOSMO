@@ -11,7 +11,6 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-
 from pydantic import BaseModel
 
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
@@ -23,24 +22,25 @@ from app.modules.agents.schemas import (
     PromptUpdateRequest,
 )
 from app.modules.agents.service import (
+    get_chat_history_from_db,
     run_design_agent,
     run_discovery_agent,
     run_discovery_chat_agent,
-    run_overview_chat_agent,
-    run_requirements_chat_agent,
-    run_roadmap_chat_agent,
-    run_specs_chat_agent,
     run_overview_agent,
+    run_overview_chat_agent,
     run_requirements_agent,
+    run_requirements_chat_agent,
     run_roadmap_agent,
+    run_roadmap_chat_agent,
     run_specs_agent,
+    run_specs_chat_agent,
     run_tasks_agent,
-    get_chat_history_from_db,
     save_chat_message_to_db,
     update_chat_message_proposal_status,
 )
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+
 
 class UpdateMessageStatusRequest(BaseModel):
     status: str
@@ -217,17 +217,18 @@ async def generate_discovery_stream(
                     yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
                 else:
                     yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 yield ": keepalive\n\n"
 
         try:
             result = future.result()
+            evaluations = result.get("evaluations", []) if isinstance(result, dict) else []
             if doc_key == "specs":
-                yield f"event: complete\ndata: {json.dumps({'specs': result.get('specs', [])})}\n\n"
+                yield f"event: complete\ndata: {json.dumps({'specs': result.get('specs', []), 'evaluations': evaluations})}\n\n"
             elif doc_key == "design":
-                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'design_routes': result.get('design_routes', ''), 'design_api': result.get('design_api', ''), 'design_files': result.get('design_files', '')})}\n\n"
+                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations, 'design_routes': result.get('design_routes', ''), 'design_api': result.get('design_api', ''), 'design_files': result.get('design_files', '')})}\n\n"
             else:
-                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', '')})}\n\n"
+                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations})}\n\n"
         except Exception as exc:
             yield f"event: error\ndata: {json.dumps({'error': {'message': str(exc)}})}\n\n"
         finally:
@@ -434,6 +435,9 @@ async def project_phase_chat(
         proposal_data = res.get("proposal") if res.get("has_proposal") else None
         if proposal_data and isinstance(proposal_data, dict):
             proposal_data["status"] = "pending"
+            if res.get("downstream_impacts"):
+                proposal_data["downstream_impacts"] = res.get("downstream_impacts")
+                res["proposal"]["downstream_impacts"] = res.get("downstream_impacts")
         elif not proposal_data and res.get("architecture_alert"):
             proposal_data = {"architecture_alert": res.get("architecture_alert")}
 
