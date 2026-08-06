@@ -178,6 +178,7 @@ export function VibeChat({
                   changes: propJson.changes || [],
                   proposed_content: propJson.proposed_content || "",
                   status: propJson.status || "pending",
+                  downstream_impacts: propJson.downstream_impacts || [],
                 };
               }
             }
@@ -383,6 +384,7 @@ export function VibeChat({
 
       let propObj: ProposalData | undefined = undefined;
       if (hasProposal && data.proposal) {
+        const downstreamImpacts = data.proposal.downstream_impacts || (data as any).downstream_impacts || [];
         propObj = {
           id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
           messageId: data.proposal.message_id || data.proposal.id,
@@ -390,6 +392,7 @@ export function VibeChat({
           changes: data.proposal.changes || [],
           proposed_content: data.proposal.proposed_content || currentContent,
           status: "pending",
+          downstream_impacts: downstreamImpacts,
         };
         setActiveProposal(propObj);
       }

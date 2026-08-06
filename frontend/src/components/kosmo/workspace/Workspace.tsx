@@ -259,6 +259,35 @@ export function Workspace({
 
   const handleApplyProposal = async (prop: ProposalData) => {
     handleApplyProposalContent(prop.proposed_content);
+
+    // Apply downstream impacts if present
+    if (prop.downstream_impacts && prop.downstream_impacts.length > 0) {
+      for (const impact of prop.downstream_impacts) {
+        if (impact.impact_level === "sin_cambio") continue;
+        try {
+          const htmlContent = impact.proposed_content.trim().startsWith("<")
+            ? impact.proposed_content
+            : mdToHtml(impact.proposed_content);
+
+          const impactKey = docKey(impact.spec_id, impact.doc_key);
+          const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
+          localStorage.setItem(storageKey, htmlContent);
+
+          if (token) {
+            await apiClient.put(
+              `/projects/${projectId}/documents/${impact.doc_key}`,
+              { content: impact.proposed_content, spec_id: impact.spec_id },
+              token
+            );
+          }
+
+          setGenerated((g) => ({ ...g, [impactKey]: htmlContent }));
+        } catch (e) {
+          console.error(`[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`, e);
+        }
+      }
+    }
+
     setActiveProposal(null);
     const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try { localStorage.removeItem(key); } catch {}

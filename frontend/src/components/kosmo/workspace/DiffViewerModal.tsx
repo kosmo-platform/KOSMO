@@ -1,6 +1,22 @@
 import { useState, useRef } from "react";
-import { Check, X, FileDiff, Eye, Sparkles, ArrowLeftRight } from "lucide-react";
+import { Check, X, FileDiff, Eye, Sparkles, ArrowLeftRight, CheckCircle2 } from "lucide-react";
 import { mdToHtml } from "@/lib/markdown";
+
+export type DownstreamImpact = {
+  doc_key: string;
+  spec_id: string | null;
+  name: string;
+  impact_level: "sin_cambio" | "cambio_menor" | "cambio_mayor";
+  reasoning: string;
+  proposed_summary: string;
+  changes: Array<{
+    action: "modify" | "add" | "delete";
+    section: string;
+    detail: string;
+  }>;
+  original_content: string;
+  proposed_content: string;
+};
 
 export type ProposalData = {
   id: string;
@@ -13,6 +29,20 @@ export type ProposalData = {
   }>;
   proposed_content: string;
   status?: "pending" | "applied" | "discarded";
+  downstream_impacts?: DownstreamImpact[];
+};
+
+type PhaseTab = {
+  key: string;
+  label: string;
+  doc_key: string;
+  spec_id: string | null;
+  impact_level: "source" | "sin_cambio" | "cambio_menor" | "cambio_mayor";
+  reasoning?: string;
+  proposed_summary: string;
+  changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }>;
+  original_content: string;
+  proposed_content: string;
 };
 
 function formatToHtml(content: string): string {
@@ -143,10 +173,40 @@ export function DiffViewerModal({
   onApply: (proposal: ProposalData) => void;
   onDiscard?: (proposal: ProposalData) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"split" | "proposed">("split");
+  const [viewMode, setViewMode] = useState<"split" | "proposed">("split");
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
   const isSyncingRef = useRef<boolean>(false);
+
+  // Build Phase Tabs array
+  const phaseTabs: PhaseTab[] = [
+    {
+      key: "brief",
+      label: "Discovery Brief",
+      doc_key: "brief",
+      spec_id: null,
+      impact_level: "source",
+      proposed_summary: proposal?.summary || "Propuesta de cambios",
+      changes: proposal?.changes || [],
+      original_content: currentContent || "",
+      proposed_content: proposal?.proposed_content || "",
+    },
+    ...(proposal?.downstream_impacts || []).map((imp) => ({
+      key: `${imp.doc_key}_${imp.spec_id || "global"}`,
+      label: imp.name,
+      doc_key: imp.doc_key,
+      spec_id: imp.spec_id,
+      impact_level: imp.impact_level,
+      reasoning: imp.reasoning,
+      proposed_summary: imp.proposed_summary,
+      changes: imp.changes || [],
+      original_content: imp.original_content || "",
+      proposed_content: imp.proposed_content || "",
+    })),
+  ];
+
+  const [activePhaseKey, setActivePhaseKey] = useState<string>("brief");
+  const activePhase = phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
 
   if (!isOpen || !proposal) return null;
 
@@ -173,15 +233,26 @@ export function DiffViewerModal({
     }
   };
 
-  const changes = proposal.changes || [];
-  const leftHtml = diffHighlightHtml(currentContent, proposal.proposed_content, "current", changes);
-  const rightHtml = diffHighlightHtml(proposal.proposed_content, currentContent, "proposed", changes);
+  const changes = activePhase.changes || [];
+  const isNoChange = activePhase.impact_level === "sin_cambio";
+
+  const leftHtml = isNoChange
+    ? formatToHtml(activePhase.original_content)
+    : diffHighlightHtml(activePhase.original_content, activePhase.proposed_content, "current", changes);
+
+  const rightHtml = isNoChange
+    ? ""
+    : diffHighlightHtml(activePhase.proposed_content, activePhase.original_content, "proposed", changes);
+
+  const phasesWithChanges = phaseTabs.filter(
+    (t) => t.impact_level === "source" || t.impact_level === "cambio_menor" || t.impact_level === "cambio_mayor"
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 sm:p-6 animate-in fade-in duration-200">
-      <div className="flex h-[86vh] w-[92vw] max-w-[1400px] flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-300/80">
+      <div className="flex h-[88vh] w-[92vw] max-w-[1400px] flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-300/80">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/90 px-6 py-3.5 shrink-0">
+        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/90 px-6 py-3 shrink-0">
           <div className="flex items-center gap-3">
             <div className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-600 text-white shadow-xs">
               <FileDiff className="h-4.5 w-4.5" />
@@ -189,40 +260,43 @@ export function DiffViewerModal({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900 tracking-tight">
-                  Revisión de Propuesta de Cambios
+                  Revisión de Propuesta Multi-Fase
                 </h3>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 border border-indigo-200/60">
-                  Discovery Brief
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200/60">
+                  {activePhase.label}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 font-normal mt-0.5 leading-tight">{proposal.summary}</p>
+              <p className="text-xs text-slate-500 font-normal mt-0.5 leading-tight">
+                {activePhase.proposed_summary}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            {/* View Toggle */}
-            <div className="flex items-center rounded-xl bg-slate-200/60 p-1 text-xs font-medium text-slate-600">
-              <button
-                onClick={() => setActiveTab("split")}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition-all ${
-                  activeTab === "split"
-                    ? "bg-white text-slate-900 shadow-xs font-semibold"
-                    : "hover:text-slate-900 text-slate-500"
-                }`}
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5" /> Comparación Split-View
-              </button>
-              <button
-                onClick={() => setActiveTab("proposed")}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition-all ${
-                  activeTab === "proposed"
-                    ? "bg-white text-slate-900 shadow-xs font-semibold"
-                    : "hover:text-slate-900 text-slate-500"
-                }`}
-              >
-                <Eye className="h-3.5 w-3.5" /> Vista Previa Completa
-              </button>
-            </div>
+            {!isNoChange && (
+              <div className="flex items-center rounded-xl bg-slate-200/60 p-1 text-xs font-medium text-slate-600">
+                <button
+                  onClick={() => setViewMode("split")}
+                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition-all ${
+                    viewMode === "split"
+                      ? "bg-white text-slate-900 shadow-xs font-semibold"
+                      : "hover:text-slate-900 text-slate-500"
+                  }`}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" /> Comparación Split-View
+                </button>
+                <button
+                  onClick={() => setViewMode("proposed")}
+                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition-all ${
+                    viewMode === "proposed"
+                      ? "bg-white text-slate-900 shadow-xs font-semibold"
+                      : "hover:text-slate-900 text-slate-500"
+                  }`}
+                >
+                  <Eye className="h-3.5 w-3.5" /> Vista Previa Completa
+                </button>
+              </div>
+            )}
 
             <button
               onClick={onClose}
@@ -233,15 +307,71 @@ export function DiffViewerModal({
           </div>
         </div>
 
-        {/* Affected Sections Summary Pill Bar */}
-        {proposal.changes && proposal.changes.length > 0 && (
+        {/* Multi-Phase Navigation Bar */}
+        {phaseTabs.length > 1 && (
+          <div className="border-b border-slate-200 bg-slate-100/60 px-6 pt-2.5 pb-0 flex items-center gap-1.5 overflow-x-auto shrink-0 kosmo-scroll">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-2 shrink-0">
+              Fases Impactadas:
+            </span>
+            {phaseTabs.map((tab) => {
+              const isActive = activePhaseKey === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  onClick={() => setActivePhaseKey(tab.key)}
+                  className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-xl border-t border-x transition-all shrink-0 cursor-pointer ${
+                    isActive
+                      ? "bg-white border-slate-300 text-indigo-900 shadow-2xs font-bold border-b-white -mb-[1px]"
+                      : "bg-slate-200/50 border-transparent text-slate-600 hover:bg-slate-200/80 hover:text-slate-900"
+                  }`}
+                >
+                  {tab.impact_level === "source" && (
+                    <span className="h-2 w-2 rounded-full bg-indigo-600 shadow-2xs" />
+                  )}
+                  {tab.impact_level === "cambio_mayor" && (
+                    <span className="h-2 w-2 rounded-full bg-rose-500 shadow-2xs animate-pulse" />
+                  )}
+                  {tab.impact_level === "cambio_menor" && (
+                    <span className="h-2 w-2 rounded-full bg-amber-500 shadow-2xs" />
+                  )}
+                  {tab.impact_level === "sin_cambio" && (
+                    <span className="h-2 w-2 rounded-full bg-slate-400" />
+                  )}
+
+                  <span>{tab.label}</span>
+
+                  {tab.impact_level === "sin_cambio" ? (
+                    <span className="rounded-full bg-slate-200/80 px-2 py-0.2 text-[10px] font-medium text-slate-500">
+                      Sin cambios
+                    </span>
+                  ) : tab.impact_level === "cambio_mayor" ? (
+                    <span className="rounded-full bg-rose-100 px-2 py-0.2 text-[10px] font-bold text-rose-800 border border-rose-200/60">
+                      Impacto Mayor
+                    </span>
+                  ) : tab.impact_level === "cambio_menor" ? (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.2 text-[10px] font-bold text-amber-800 border border-amber-200/60">
+                      Impacto Menor
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.2 text-[10px] font-bold text-indigo-800 border border-indigo-200/60">
+                      Fase Origen
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Affected Sections Summary Pill Bar (Only if phase has changes) */}
+        {!isNoChange && changes.length > 0 && (
           <div className="border-b border-slate-200/80 bg-slate-50/50 px-6 py-2.5 flex items-center gap-3 overflow-x-auto text-xs shrink-0">
             <span className="font-semibold text-slate-600 whitespace-nowrap flex items-center gap-1.5 shrink-0 text-[11px]">
               <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-              Secciones Afectadas:
+              Secciones Afectadas ({activePhase.label}):
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              {proposal.changes.map((c, i) => (
+              {changes.map((c, i) => (
                 <span
                   key={i}
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
@@ -265,14 +395,41 @@ export function DiffViewerModal({
 
         {/* Main Body Content */}
         <div className="flex-1 overflow-hidden bg-slate-50/30">
-          {activeTab === "split" ? (
+          {isNoChange ? (
+            /* Single Left View when NO CHANGE is required for active phase */
+            <div className="flex flex-col h-full overflow-hidden bg-white">
+              <div className="bg-slate-100/90 border-b border-slate-200 px-6 py-3 text-xs font-bold text-slate-700 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2 text-slate-700">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <span>Contenido Actual de {activePhase.label} — Sin Cambios Necesarios</span>
+                </div>
+                <span className="text-[11px] text-slate-500 font-medium bg-slate-200/70 px-2.5 py-0.5 rounded-md">
+                  Evaluado por IA como Compatible
+                </span>
+              </div>
+
+              {activePhase.reasoning && (
+                <div className="bg-slate-50 border-b border-slate-200/70 px-6 py-2.5 text-xs text-slate-600 italic">
+                  💡 {activePhase.reasoning}
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto p-8 kosmo-scroll">
+                <div
+                  className="markdown-body prose max-w-none text-slate-800 text-sm leading-relaxed"
+                  dangerouslySetInnerHTML={{ __html: leftHtml }}
+                />
+              </div>
+            </div>
+          ) : viewMode === "split" ? (
+            /* Split View when active phase HAS changes */
             <div className="grid h-full grid-cols-[1fr_auto_1fr] overflow-hidden">
               {/* Left Pane: Current Version */}
               <div className="flex flex-col h-full overflow-hidden bg-white">
                 <div className="bg-slate-100/90 border-b border-slate-200/90 px-6 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between shrink-0">
                   <div className="flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full bg-slate-400" />
-                    <span className="font-bold text-slate-800">Versión Actual</span>
+                    <span className="font-bold text-slate-800">Versión Actual ({activePhase.label})</span>
                   </div>
                   <span className="text-[11px] text-slate-500 font-medium bg-slate-200/70 px-2.5 py-0.5 rounded-md">
                     Base de Datos
@@ -302,7 +459,7 @@ export function DiffViewerModal({
                 <div className="bg-emerald-50/60 border-b border-emerald-100 px-6 py-2.5 text-xs font-bold text-emerald-950 flex items-center justify-between shrink-0">
                   <div className="flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
-                    <span className="font-bold text-emerald-950">Versión Propuesta (Sugerida por IA)</span>
+                    <span className="font-bold text-emerald-950">Versión Propuesta ({activePhase.label})</span>
                   </div>
                   <span className="text-[11px] text-slate-700 bg-white border border-slate-200 px-2.5 py-0.5 rounded-md flex items-center gap-2 font-medium">
                     <span className="text-amber-700 font-bold">● Ámbar = Modificación</span>
@@ -323,17 +480,17 @@ export function DiffViewerModal({
               </div>
             </div>
           ) : (
-            /* Full Preview Tab */
+            /* Full Preview Tab when active phase HAS changes */
             <div className="h-full overflow-y-auto p-8 w-full kosmo-scroll">
               <div className="mb-6 p-4 bg-indigo-50/70 border border-indigo-200/80 rounded-xl text-xs font-medium text-indigo-900 flex items-center gap-2.5 shadow-2xs">
                 <Eye className="h-4.5 w-4.5 shrink-0 text-indigo-600" />
                 <span>
-                  Vista previa completa de cómo se renderizará el documento en la pantalla de edición al aplicar la propuesta.
+                  Vista previa completa del documento {activePhase.label} actualizado tras aplicar la propuesta.
                 </span>
               </div>
               <div
                 className="markdown-body prose max-w-none bg-white p-10 rounded-2xl border border-slate-200/90 shadow-sm w-full"
-                dangerouslySetInnerHTML={{ __html: formatToHtml(proposal.proposed_content) }}
+                dangerouslySetInnerHTML={{ __html: formatToHtml(activePhase.proposed_content) }}
               />
             </div>
           )}
@@ -359,7 +516,10 @@ export function DiffViewerModal({
               }}
               className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
             >
-              <Check className="h-3.5 w-3.5" /> Aceptar y Aplicar Cambios al Documento
+              <Check className="h-3.5 w-3.5" />
+              {phasesWithChanges.length > 1
+                ? `Aceptar y Aplicar Cambios en ${phasesWithChanges.length} Fases`
+                : "Aceptar y Aplicar Cambios al Documento"}
             </button>
           </div>
         </div>
