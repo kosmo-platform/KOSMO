@@ -29,23 +29,19 @@ def _get_db_client(ctx: dict):
 
 
 def _save_document_clean(client, project_id: str, doc_key: str, content: str, spec_id: str | None = None):
-    from datetime import datetime, timezone
-    now_iso = datetime.now(timezone.utc).isoformat()
-
     query = client.table("documents").select("id").eq("project_id", project_id).eq("doc_key", doc_key)
     if spec_id:
         query = query.eq("spec_id", spec_id)
     else:
         query = query.is_("spec_id", "null")
 
-    existing = query.order("updated_at", desc=True).order("created_at", desc=True).execute()
+    existing = query.order("created_at", desc=True).execute()
 
     if existing and existing.data and len(existing.data) > 0:
         doc_id = existing.data[0]["id"]
         client.table("documents").update({
             "content": content,
             "generated": True,
-            "updated_at": now_iso,
         }).eq("id", doc_id).execute()
 
         if len(existing.data) > 1:
@@ -62,7 +58,6 @@ def _save_document_clean(client, project_id: str, doc_key: str, content: str, sp
             "doc_key": doc_key,
             "content": content,
             "generated": True,
-            "updated_at": now_iso,
         }
         if spec_id:
             data["spec_id"] = spec_id
@@ -688,7 +683,6 @@ def read_full_roadmap() -> str:
             .eq("project_id", ctx["project_id"])
             .is_("spec_id", "null")
             .eq("doc_key", "roadmap")
-            .order("updated_at", desc=True)
             .order("created_at", desc=True)
             .execute()
         )

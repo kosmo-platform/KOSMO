@@ -64,7 +64,7 @@ def get_document(
     )
     query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
-    result = query.order("updated_at", desc=True).order("created_at", desc=True).execute()
+    result = query.order("created_at", desc=True).execute()
 
     if result and result.data and len(result.data) > 0:
         return {
@@ -82,7 +82,6 @@ def update_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content and remove duplicate rows if any exist."""
-    from datetime import datetime, timezone
     client = get_supabase_user_client(current_user.access_token)
 
     query = (
@@ -96,20 +95,17 @@ def update_document(
     else:
         query = query.is_("spec_id", "null")
 
-    existing = query.order("updated_at", desc=True).order("created_at", desc=True).execute()
+    existing = query.order("created_at", desc=True).execute()
     content_to_save = payload.content
     if doc_key == "brief":
         from app.modules.agents.service import sanitize_brief_content
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
-
-    now_iso = datetime.now(timezone.utc).isoformat()
 
     if existing and existing.data and len(existing.data) > 0:
         doc_id = existing.data[0]["id"]
         client.table("documents").update({
             "content": content_to_save,
             "generated": True,
-            "updated_at": now_iso,
         }).eq("id", doc_id).execute()
 
         # Delete any duplicate rows to keep documents table clean (1 row per doc_key/spec_id)
@@ -127,7 +123,6 @@ def update_document(
             "doc_key": doc_key,
             "content": content_to_save,
             "generated": True,
-            "updated_at": now_iso,
         }
         if payload.spec_id:
             data["spec_id"] = payload.spec_id

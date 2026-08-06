@@ -132,7 +132,7 @@ class TestDiscoveryPropagation(unittest.TestCase):
 
         mock_existing = MagicMock()
         mock_existing.data = [{"id": "doc_uuid_123", "generated": True}]
-        mock_client.table.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.order.return_value.order.return_value.execute.return_value = mock_existing
+        mock_client.table.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.order.return_value.execute.return_value = mock_existing
 
         user_mock = MagicMock()
         user_mock.access_token = "fake_jwt"
