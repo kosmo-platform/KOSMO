@@ -345,7 +345,7 @@ export function Workspace({
           const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
           localStorage.setItem(storageKey, htmlContent);
 
-          if (token) {
+          if (token && impact.doc_key !== "specs") {
             try {
               const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
               await apiClient.put(
