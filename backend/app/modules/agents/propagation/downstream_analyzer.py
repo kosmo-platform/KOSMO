@@ -1,0 +1,131 @@
+"""Downstream analyzer module for KOSMO propagation system.
+
+Invokes LLM to evaluate downstream change impact and generate updated proposed_content for downstream documents.
+"""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+
+from app.modules.agents.propagation.schemas import DownstreamImpact
+
+_KIT_DIR = Path(__file__).resolve().parents[4] / "framework-discovery-assistant-kit"
+_PROPAGATION_SYSTEM_PATH = _KIT_DIR / "prompts" / "discovery-propagation-system.md"
+
+
+def _load_propagation_system() -> str:
+    try:
+        if _PROPAGATION_SYSTEM_PATH.exists():
+            return _PROPAGATION_SYSTEM_PATH.read_text(encoding="utf-8")
+    except Exception as e:
+        print(f"[_load_propagation_system] Warning: Could not read prompt file: {e}")
+
+    return (
+        "Eres un Senior Product Architect & Change Impact Analyst. "
+        "Evalúa si el cambio propuesto en Discovery Brief afecta al documento downstream y responde en JSON estricto."
+    )
+
+
+def parse_llm_json(content_text: str) -> dict | None:
+    if not content_text:
+        return None
+    clean_text = content_text.strip()
+    if "```json" in clean_text:
+        clean_text = re.sub(r"^```json\s*", "", clean_text)
+        clean_text = re.sub(r"\s*```$", "", clean_text)
+    if "```" in clean_text:
+        clean_text = re.sub(r"^```\s*", "", clean_text)
+        clean_text = re.sub(r"\s*```$", "", clean_text)
+
+    match = re.search(r"\{[\s\S]*\}", clean_text)
+    if match:
+        try:
+            return json.loads(match.group(0), strict=False)
+        except Exception:
+            pass
+    return None
+
+
+def analyze_downstream_impact(
+    model: Any,
+    source_original_content: str,
+    source_proposed_content: str,
+    proposed_change_summary: str,
+    downstream_artifact: dict[str, Any],
+) -> DownstreamImpact:
+    """Analyze impact of Discovery Brief change on a downstream artifact (Roadmap or Specs)."""
+    orig_content = downstream_artifact.get("content", "")
+    art_name = downstream_artifact.get("name", "Artefacto")
+    art_doc_key = downstream_artifact.get("doc_key", "")
+    art_spec_id = downstream_artifact.get("spec_id")
+
+    system_prompt = _load_propagation_system()
+    user_prompt = (
+        f"DISCOVERY BRIEF ANTERIOR (Fuente de Verdad Original):\n"
+        f"```markdown\n{source_original_content}\n```\n\n"
+        f"DISCOVERY BRIEF PROPUESTO (Nueva Fuente de Verdad):\n"
+        f"```markdown\n{source_proposed_content}\n```\n\n"
+        f"RESUMEN DEL CAMPIO PROPUESTO EN DISCOVERY BRIEF:\n"
+        f"{proposed_change_summary}\n\n"
+        f"DOCUMENTO DOWNSTREAM A ANALIZAR:\n"
+        f"- Nombre: {art_name}\n"
+        f"- Tipo (doc_key): {art_doc_key}\n"
+        f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
+        "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
+    )
+
+    full_prompt = f"{system_prompt}\n\n{user_prompt}"
+
+    try:
+        res = model.invoke([HumanMessage(content=full_prompt)])
+        content_text = getattr(res, "content", "")
+        if isinstance(content_text, list):
+            content_text = "".join(
+                str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text
+            )
+
+        parsed = parse_llm_json(content_text)
+        if parsed and isinstance(parsed, dict) and "impact_level" in parsed:
+            impact_level = str(parsed.get("impact_level", "sin_cambio"))
+            if impact_level not in ("sin_cambio", "cambio_menor", "cambio_mayor"):
+                impact_level = "sin_cambio"
+
+            reasoning = str(parsed.get("reasoning", "Análisis de impacto completado."))
+            proposed_summary = str(parsed.get("proposed_summary", "Sin cambios necesarios."))
+            changes = parsed.get("changes") if isinstance(parsed.get("changes"), list) else []
+
+            p_content = str(parsed.get("proposed_content", ""))
+            if impact_level == "sin_cambio" or not p_content.strip():
+                p_content = orig_content
+                changes = []
+
+            return DownstreamImpact(
+                doc_key=art_doc_key,
+                spec_id=art_spec_id,
+                name=art_name,
+                impact_level=impact_level,  # type: ignore
+                reasoning=reasoning,
+                proposed_summary=proposed_summary,
+                changes=changes,
+                original_content=orig_content,
+                proposed_content=p_content,
+            )
+    except Exception as e:
+        print(f"[analyze_downstream_impact] Error evaluating {art_name}: {e}")
+
+    # Fallback if evaluation fails
+    return DownstreamImpact(
+        doc_key=art_doc_key,
+        spec_id=art_spec_id,
+        name=art_name,
+        impact_level="sin_cambio",
+        reasoning="Sin modificación detectada (evaluación por defecto).",
+        proposed_summary="Sin cambios necesarios.",
+        changes=[],
+        original_content=orig_content,
+        proposed_content=orig_content,
+    )
