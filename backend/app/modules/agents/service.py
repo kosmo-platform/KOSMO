@@ -2146,6 +2146,38 @@ def run_discovery_chat_agent(
                 p_content = parsed["proposal"].get("proposed_content", "")
                 if p_content:
                     parsed["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
+
+                # Execute downstream propagation analysis (Discovery -> Roadmap & Specs)
+                try:
+                    from app.modules.agents.propagation import (
+                        fetch_downstream_generated_artifacts,
+                        analyze_downstream_impact,
+                    )
+                    downstream_artifacts = fetch_downstream_generated_artifacts(
+                        access_token=access_token,
+                        project_id=project_id,
+                        source_doc_key="brief",
+                    )
+                    if downstream_artifacts:
+                        original_brief = current_brief
+                        proposed_brief = parsed["proposal"].get("proposed_content", "")
+                        change_summary = parsed["proposal"].get("summary", "Cambio en Discovery Brief")
+                        impacts = []
+                        for artifact in downstream_artifacts:
+                            impact = analyze_downstream_impact(
+                                model=resolved_model,
+                                source_original_content=original_brief,
+                                source_proposed_content=proposed_brief,
+                                proposed_change_summary=change_summary,
+                                downstream_artifact=artifact,
+                            )
+                            impacts.append(impact.model_dump())
+                        parsed["downstream_impacts"] = impacts
+                    else:
+                        parsed["downstream_impacts"] = []
+                except Exception as prop_err:
+                    print(f"[run_discovery_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
         print(f"[run_discovery_chat_agent] Error: {e}", flush=True)
