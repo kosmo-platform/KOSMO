@@ -178,6 +178,8 @@ export function DiffViewerModal({
   const rightPaneRef = useRef<HTMLDivElement>(null);
   const isSyncingRef = useRef<boolean>(false);
 
+  const isProposalApplied = proposal?.status === "applied";
+
   // Build Phase Tabs array
   const phaseTabs: PhaseTab[] = [
     {
@@ -188,7 +190,7 @@ export function DiffViewerModal({
       impact_level: "source",
       proposed_summary: proposal?.summary || "Propuesta de cambios",
       changes: proposal?.changes || [],
-      original_content: currentContent || "",
+      original_content: isProposalApplied ? (proposal?.proposed_content || "") : (currentContent || ""),
       proposed_content: proposal?.proposed_content || "",
     },
     ...(proposal?.downstream_impacts || []).map((imp) => ({
@@ -200,7 +202,7 @@ export function DiffViewerModal({
       reasoning: imp.reasoning,
       proposed_summary: imp.proposed_summary,
       changes: imp.changes || [],
-      original_content: imp.original_content || "",
+      original_content: isProposalApplied ? (imp.proposed_content || "") : (imp.original_content || ""),
       proposed_content: imp.proposed_content || "",
     })),
   ];

@@ -174,6 +174,7 @@ import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
 import { DiffViewerModal, type ProposalData } from "@/components/kosmo/workspace/DiffViewerModal";
 import { ArchitecturalAuditModal, type ArchitectureAlertData } from "@/components/kosmo/workspace/ArchitecturalAuditModal";
 import { supabase } from "@/integrations/supabase/client";
+import { apiClient } from "@/lib/api/client";
 
 export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
 
@@ -199,6 +200,77 @@ function getSavedProposal(pId: string, dKey: string, sId?: string | null): Propo
     }
   } catch {}
   return null;
+}
+
+function parseSpecsMarkdown(markdown: string): { name: string; description: string; dependencies?: string }[] {
+  const parsedSpecs: { name: string; description: string; dependencies?: string }[] = [];
+  if (!markdown || !markdown.trim()) return parsedSpecs;
+
+  const lines = markdown.split("\n");
+  let currentSpec: { name: string; description: string; dependencies?: string } | null = null;
+  let currentDescLines: string[] = [];
+  let currentDepsLines: string[] = [];
+  let mode: "desc" | "deps" | "none" = "none";
+
+  for (const line of lines) {
+    const headerMatch = line.match(/^#{2,3}\s+(?:\d+[\.\-]\s*)?(.+)/);
+    if (headerMatch) {
+      const title = headerMatch[1].trim();
+      if (
+        title.toLowerCase().includes("especificaciones") ||
+        title.toLowerCase().includes("módulos identificados") ||
+        title.toLowerCase().includes("matriz de dependencias")
+      ) {
+        continue;
+      }
+
+      if (currentSpec) {
+        currentSpec.description = currentDescLines.join(" ").trim();
+        if (currentDepsLines.length > 0) {
+          currentSpec.dependencies = currentDepsLines.join(" ").trim();
+        }
+        parsedSpecs.push(currentSpec);
+      }
+
+      currentSpec = { name: title, description: "", dependencies: "Ninguna" };
+      currentDescLines = [];
+      currentDepsLines = [];
+      mode = "desc";
+      continue;
+    }
+
+    if (!currentSpec) continue;
+
+    if (line.match(/^\s*-\s*\*\*Dependencias:\*\*/i) || line.match(/^\s*\*\*Dependencias:\*\*/i)) {
+      mode = "deps";
+      const depVal = line.replace(/^\s*-\s*\*\*Dependencias:\*\*/i, "").replace(/^\s*\*\*Dependencias:\*\*/i, "").trim();
+      if (depVal) currentDepsLines.push(depVal);
+      continue;
+    }
+
+    if (line.match(/^\s*-\s*\*\*Descripción:\*\*/i) || line.match(/^\s*\*\*Descripción:\*\*/i)) {
+      mode = "desc";
+      const descVal = line.replace(/^\s*-\s*\*\*Descripción:\*\*/i, "").replace(/^\s*\*\*Descripción:\*\*/i, "").trim();
+      if (descVal) currentDescLines.push(descVal);
+      continue;
+    }
+
+    if (mode === "deps") {
+      if (line.trim()) currentDepsLines.push(line.trim());
+    } else if (mode === "desc") {
+      if (line.trim()) currentDescLines.push(line.trim());
+    }
+  }
+
+  if (currentSpec) {
+    currentSpec.description = currentDescLines.join(" ").trim();
+    if (currentDepsLines.length > 0) {
+      currentSpec.dependencies = currentDepsLines.join(" ").trim();
+    }
+    parsedSpecs.push(currentSpec);
+  }
+
+  return parsedSpecs;
 }
 
 export function Workspace({
@@ -258,7 +330,7 @@ export function Workspace({
   const [proposalStatusUpdate, setProposalStatusUpdate] = useState<{ id: string; status: "applied" | "discarded" } | null>(null);
 
   const handleApplyProposal = async (prop: ProposalData) => {
-    handleApplyProposalContent(prop.proposed_content);
+    await handleApplyProposalContent(prop.proposed_content);
 
     // Apply downstream impacts if present
     if (prop.downstream_impacts && prop.downstream_impacts.length > 0) {
@@ -274,11 +346,42 @@ export function Workspace({
           localStorage.setItem(storageKey, htmlContent);
 
           if (token) {
+            const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
             await apiClient.put(
-              `/projects/${projectId}/documents/${impact.doc_key}`,
+              `/projects/${projectId}/documents/${realImpactDocKey}`,
               { content: impact.proposed_content, spec_id: impact.spec_id },
               token
             );
+          }
+
+          if (impact.doc_key === "specs") {
+            const parsedSpecs = parseSpecsMarkdown(impact.proposed_content);
+
+            if (parsedSpecs.length > 0 && token) {
+              const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+              try {
+                const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({ specs: parsedSpecs }),
+                });
+                if (res.ok) {
+                  const data = await res.json();
+                  const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
+                  try {
+                    localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
+                  } catch {}
+                  window.dispatchEvent(
+                    new CustomEvent("kosmo:specs_updated", { detail: { projectId, specs: updatedSpecs } }),
+                  );
+                }
+              } catch (err) {
+                console.error("Failed to sync specs with backend:", err);
+              }
+            }
           }
 
           setGenerated((g) => ({ ...g, [impactKey]: htmlContent }));
@@ -376,51 +479,43 @@ export function Workspace({
       setCurrentDocContent(htmlContent);
 
       if (slot.doc === "specs") {
-        const parsedSpecs: { name: string; description: string; dependencies?: string }[] = [];
-        const blocks = proposedContent.split(/(?=###\s+\d+\.)/g);
-        for (const block of blocks) {
-          const matchName = block.match(/###\s+\d+\.\s+(.+)/);
-          if (matchName) {
-            const name = matchName[1].trim();
-            const matchDesc = block.match(/-\s+\*\*Descripción:\*\*\s+([\s\S]*?)(?=-\s+\*\*Dependencias:|\n###|\n\n#|$)/i);
-            let description = matchDesc ? matchDesc[1].trim() : "";
-            const matchDeps = block.match(/-\s+\*\*Dependencias:\*\*\s+([\s\S]*?)(?=\n###|\n\n#|$)/i);
-            const dependencies = matchDeps ? matchDeps[1].trim() : "Ninguna";
-
-            if (dependencies && !description.includes("Dependencias:")) {
-              description = `${description}\n- **Dependencias:** ${dependencies}`;
-            }
-
-            parsedSpecs.push({ name, description, dependencies });
-          }
-        }
+        const parsedSpecs = parseSpecsMarkdown(proposedContent);
 
         if (parsedSpecs.length > 0 && token) {
           const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
-          await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ specs: parsedSpecs }),
-          }).catch(() => {});
-
-          window.dispatchEvent(
-            new CustomEvent("kosmo:specs_updated", { detail: { projectId, specs: parsedSpecs } }),
-          );
+          try {
+            const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ specs: parsedSpecs }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
+              try {
+                localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
+              } catch {}
+              window.dispatchEvent(
+                new CustomEvent("kosmo:specs_updated", { detail: { projectId, specs: updatedSpecs } }),
+              );
+            }
+          } catch (err) {
+            console.error("Failed to sync specs with backend:", err);
+          }
         }
       }
 
-      await supabase.from("documents").upsert(
-        {
-          project_id: projectId,
-          spec_id: slot.specId || null,
-          doc_key: slot.doc,
-          content: proposedContent,
-        },
-        { onConflict: "project_id,spec_id,doc_key" }
-      );
+      const realDocKey = slot.doc === "discovery" ? "brief" : slot.doc;
+      if (token) {
+        await apiClient.put(
+          `/projects/${projectId}/documents/${realDocKey}`,
+          { content: proposedContent, spec_id: slot.specId || null },
+          token
+        );
+      }
       setEditorKey((k) => k + 1);
     } catch (e) {
       console.error("Error applying proposal content:", e);

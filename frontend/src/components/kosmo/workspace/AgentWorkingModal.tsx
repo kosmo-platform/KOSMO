@@ -224,6 +224,9 @@ export function AgentWorkingModal({
         setThinkingLogs((prev) => [...prev, "Evaluando rúbrica y criterios de calidad…"]);
       },
       (data) => {
+        if (data.evaluations && Array.isArray(data.evaluations) && data.evaluations.length > 0) {
+          setSseEvaluations(data.evaluations);
+        }
         if (sseDocKey === "specs") {
           setSseContent(data.specs ? JSON.stringify(data.specs) : "");
         } else if (sseDocKey === "design") {
