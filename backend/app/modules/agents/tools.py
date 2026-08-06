@@ -28,6 +28,47 @@ def _get_db_client(ctx: dict):
         return get_supabase_user_client(ctx.get("access_token", ""))
 
 
+def _save_document_clean(client, project_id: str, doc_key: str, content: str, spec_id: str | None = None):
+    from datetime import datetime, timezone
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    query = client.table("documents").select("id").eq("project_id", project_id).eq("doc_key", doc_key)
+    if spec_id:
+        query = query.eq("spec_id", spec_id)
+    else:
+        query = query.is_("spec_id", "null")
+
+    existing = query.order("updated_at", desc=True).order("created_at", desc=True).execute()
+
+    if existing and existing.data and len(existing.data) > 0:
+        doc_id = existing.data[0]["id"]
+        client.table("documents").update({
+            "content": content,
+            "generated": True,
+            "updated_at": now_iso,
+        }).eq("id", doc_id).execute()
+
+        if len(existing.data) > 1:
+            for dup in existing.data[1:]:
+                dup_id = dup.get("id")
+                if dup_id:
+                    try:
+                        client.table("documents").delete().eq("id", dup_id).execute()
+                    except Exception:
+                        pass
+    else:
+        data = {
+            "project_id": project_id,
+            "doc_key": doc_key,
+            "content": content,
+            "generated": True,
+            "updated_at": now_iso,
+        }
+        if spec_id:
+            data["spec_id"] = spec_id
+        client.table("documents").insert(data).execute()
+
+
 _DESIGN_SCHEMA = None
 _ROADMAP_SCHEMA = None
 
@@ -147,17 +188,7 @@ def save_brief(content: str) -> str:
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": None,
-            "doc_key": "brief",
-            "content": _sanitize_brief(content),
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
+    _save_document_clean(client, ctx["project_id"], "brief", _sanitize_brief(content), None)
     return "Brief saved successfully."
 
 
@@ -202,38 +233,71 @@ def create_specs(specs_json: str) -> str:
     if not isinstance(specs, list):
         return "Error: expected a JSON array"
 
-    client.table("specs").delete().eq("project_id", ctx["project_id"]).execute()
+    # Fetch existing specs for in-place matching
+    existing_res = (
+        client.table("specs")
+        .select("*")
+        .eq("project_id", ctx["project_id"])
+        .order("position")
+        .execute()
+    )
+    existing_specs = existing_res.data if existing_res and existing_res.data else []
+    existing_by_name = {str(s.get("name", "")).strip().lower(): s for s in existing_specs if s.get("name")}
+    existing_by_pos = {s.get("position"): s for s in existing_specs if "position" in s}
 
-    # Pass 1: Insert all specs
+    # Pass 1: Upsert all specs
     created_map = {}
     created_list = []
+    processed_ids = set()
+
     for i, spec in enumerate(specs):
         if not isinstance(spec, dict) or "name" not in spec:
             continue
+        spec_name = str(spec["name"]).strip()
         deps_val = spec.get("dependencies", "Ninguna")
         if isinstance(deps_val, list):
             deps_str = ", ".join(deps_val) if deps_val else "Ninguna"
         else:
             deps_str = str(deps_val) if deps_val else "Ninguna"
 
+        match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
+
         spec_data = {
             "project_id": ctx["project_id"],
-            "name": spec["name"],
+            "name": spec_name,
             "description": spec.get("description", ""),
             "position": i,
             "dependencies": deps_str,
         }
 
-        try:
-            result = client.table("specs").insert(spec_data).execute()
-        except Exception:
-            spec_data.pop("dependencies", None)
-            result = client.table("specs").insert(spec_data).execute()
+        if match and "id" in match:
+            spec_id = match["id"]
+            processed_ids.add(spec_id)
+            try:
+                result = client.table("specs").update(spec_data).eq("id", spec_id).execute()
+            except Exception:
+                spec_data.pop("dependencies", None)
+                result = client.table("specs").update(spec_data).eq("id", spec_id).execute()
+        else:
+            try:
+                result = client.table("specs").insert(spec_data).execute()
+            except Exception:
+                spec_data.pop("dependencies", None)
+                result = client.table("specs").insert(spec_data).execute()
 
         if result and result.data:
             spec_id = result.data[0]["id"]
-            created_map[spec["name"]] = spec_id
-            created_list.append({"id": spec_id, "name": spec["name"], "dependencies": deps_str})
+            created_map[spec_name] = spec_id
+            created_list.append({"id": spec_id, "name": spec_name, "dependencies": deps_str})
+
+    # Cleanup unreferenced old specs if any
+    for old_spec in existing_specs:
+        old_id = old_spec.get("id")
+        if old_id and old_id not in processed_ids:
+            try:
+                client.table("specs").delete().eq("id", old_id).execute()
+            except Exception:
+                pass
 
     # Pass 2: Update dependencies
     for spec in specs:
@@ -243,13 +307,12 @@ def create_specs(specs_json: str) -> str:
         if not isinstance(deps, list) or not deps:
             continue
 
-        spec_id = created_map.get(spec["name"])
+        spec_id = created_map.get(str(spec["name"]).strip())
         if not spec_id:
             continue
 
         dep_ids = []
         for dep_name in deps:
-            # Fuzzy matching to prevent missing dependencies due to LLM typos
             matches = difflib.get_close_matches(dep_name, list(created_map.keys()), n=1, cutoff=0.7)
             if matches:
                 matched_name = matches[0]
@@ -607,17 +670,7 @@ def save_roadmap(content: str) -> str:
     ctx = _get_context()
     client = get_supabase_user_client(ctx["access_token"])
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": None,
-            "doc_key": "roadmap",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
+    _save_document_clean(client, ctx["project_id"], "roadmap", content, None)
     return "Roadmap saved successfully."
 
 
@@ -635,6 +688,8 @@ def read_full_roadmap() -> str:
             .eq("project_id", ctx["project_id"])
             .is_("spec_id", "null")
             .eq("doc_key", "roadmap")
+            .order("updated_at", desc=True)
+            .order("created_at", desc=True)
             .execute()
         )
         if result and result.data and len(result.data) > 0:

@@ -64,7 +64,7 @@ def get_document(
     )
     query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
-    result = query.execute()
+    result = query.order("updated_at", desc=True).order("created_at", desc=True).execute()
 
     if result and result.data and len(result.data) > 0:
         return {
@@ -81,13 +81,13 @@ def update_document(
     payload: DocumentUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Upsert a document's content."""
+    """Upsert a document's content and remove duplicate rows if any exist."""
+    from datetime import datetime, timezone
     client = get_supabase_user_client(current_user.access_token)
 
-    # We upsert based on project_id, doc_key and optionally spec_id
     query = (
         client.table("documents")
-        .select("generated")
+        .select("id, generated")
         .eq("project_id", project_id)
         .eq("doc_key", doc_key)
     )
@@ -96,26 +96,43 @@ def update_document(
     else:
         query = query.is_("spec_id", "null")
 
-    existing = query.execute()
-    is_generated = False
-    if existing and existing.data and len(existing.data) > 0:
-        is_generated = existing.data[0].get("generated", False)
-
+    existing = query.order("updated_at", desc=True).order("created_at", desc=True).execute()
     content_to_save = payload.content
     if doc_key == "brief":
         from app.modules.agents.service import sanitize_brief_content
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
 
-    data = {
-        "project_id": project_id,
-        "doc_key": doc_key,
-        "content": content_to_save,
-        "generated": is_generated,
-    }
-    if payload.spec_id:
-        data["spec_id"] = payload.spec_id
+    now_iso = datetime.now(timezone.utc).isoformat()
 
-    client.table("documents").upsert(data, on_conflict="project_id,doc_key,spec_id").execute()
+    if existing and existing.data and len(existing.data) > 0:
+        doc_id = existing.data[0]["id"]
+        client.table("documents").update({
+            "content": content_to_save,
+            "generated": True,
+            "updated_at": now_iso,
+        }).eq("id", doc_id).execute()
+
+        # Delete any duplicate rows to keep documents table clean (1 row per doc_key/spec_id)
+        if len(existing.data) > 1:
+            for dup in existing.data[1:]:
+                dup_id = dup.get("id")
+                if dup_id:
+                    try:
+                        client.table("documents").delete().eq("id", dup_id).execute()
+                    except Exception:
+                        pass
+    else:
+        data = {
+            "project_id": project_id,
+            "doc_key": doc_key,
+            "content": content_to_save,
+            "generated": True,
+            "updated_at": now_iso,
+        }
+        if payload.spec_id:
+            data["spec_id"] = payload.spec_id
+        client.table("documents").insert(data).execute()
+
     return {"status": "success"}
 
 
@@ -156,33 +173,70 @@ def sync_project_specs(
     payload: SpecsSyncRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Sync/Replace all specs for a project from parsed markdown."""
+    """Sync/Upsert specs for a project from parsed markdown without breaking foreign keys."""
     client = get_supabase_user_client(current_user.access_token)
 
-    client.table("specs").delete().eq("project_id", project_id).execute()
+    # 1. Fetch existing specs for the project
+    existing_res = (
+        client.table("specs")
+        .select("*")
+        .eq("project_id", project_id)
+        .order("position")
+        .execute()
+    )
+    existing_specs = existing_res.data if existing_res and existing_res.data else []
+    existing_by_name = {str(s.get("name", "")).strip().lower(): s for s in existing_specs if s.get("name")}
+    existing_by_pos = {s.get("position"): s for s in existing_specs if "position" in s}
 
     created_list = []
+    processed_ids = set()
+
     for i, spec in enumerate(payload.specs):
         if not isinstance(spec, dict) or "name" not in spec:
             continue
+
+        spec_name = str(spec["name"]).strip()
+        spec_desc = str(spec.get("description", ""))
+        spec_deps = spec.get("dependencies", "Ninguna")
+
+        # Match by name or position
+        match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
+
         spec_data = {
             "project_id": project_id,
-            "name": spec["name"],
-            "description": spec.get("description", ""),
+            "name": spec_name,
+            "description": spec_desc,
             "position": i,
         }
         if "dependencies" in spec:
-            spec_data["dependencies"] = spec.get("dependencies", "Ninguna")
+            spec_data["dependencies"] = spec_deps
 
-        try:
-            res = client.table("specs").insert(spec_data).execute()
-        except Exception:
-            # Fallback if column dependencies doesn't exist in DB schema yet
-            spec_data.pop("dependencies", None)
-            res = client.table("specs").insert(spec_data).execute()
+        if match and "id" in match:
+            spec_id = match["id"]
+            processed_ids.add(spec_id)
+            try:
+                res = client.table("specs").update(spec_data).eq("id", spec_id).execute()
+            except Exception:
+                spec_data.pop("dependencies", None)
+                res = client.table("specs").update(spec_data).eq("id", spec_id).execute()
+        else:
+            try:
+                res = client.table("specs").insert(spec_data).execute()
+            except Exception:
+                spec_data.pop("dependencies", None)
+                res = client.table("specs").insert(spec_data).execute()
 
         if res and res.data:
             created_list.append(res.data[0])
+
+    # 2. Cleanup unreferenced old specs if any
+    for old_spec in existing_specs:
+        old_id = old_spec.get("id")
+        if old_id and old_id not in processed_ids:
+            try:
+                client.table("specs").delete().eq("id", old_id).execute()
+            except Exception:
+                pass  # Ignore if referenced by foreign keys
 
     return {"status": "success", "specs": created_list}
 
