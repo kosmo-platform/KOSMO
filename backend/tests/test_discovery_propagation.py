@@ -5,6 +5,8 @@ from unittest.mock import MagicMock, patch
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
 from app.modules.agents.propagation.downstream_fetcher import fetch_downstream_generated_artifacts
 from app.modules.agents.propagation.schemas import DownstreamImpact
+from app.modules.projects.schemas import DocumentUpdateRequest
+from app.modules.projects.router import update_document
 
 
 class TestDiscoveryPropagation(unittest.TestCase):
@@ -122,6 +124,31 @@ class TestDiscoveryPropagation(unittest.TestCase):
         self.assertEqual(result.proposed_summary, "Se incorporó el Módulo 3.")
         self.assertIn("Módulo 3", result.proposed_content)
         self.assertEqual(len(result.changes), 1)
+
+    @patch("app.modules.projects.router.get_supabase_user_client")
+    def test_update_document_existing_row(self, mock_get_client):
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
+
+        mock_existing = MagicMock()
+        mock_existing.data = [{"id": "doc_uuid_123", "generated": True}]
+        mock_client.table.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.order.return_value.order.return_value.execute.return_value = mock_existing
+
+        user_mock = MagicMock()
+        user_mock.access_token = "fake_jwt"
+
+        res = update_document(
+            project_id="proj_1",
+            doc_key="roadmap",
+            payload=DocumentUpdateRequest(content="# Updated Roadmap Content", spec_id=None),
+            current_user=user_mock,
+        )
+
+        self.assertEqual(res, {"status": "success"})
+        self.assertTrue(mock_client.table.return_value.update.called)
+        args, kwargs = mock_client.table.return_value.update.call_args
+        self.assertEqual(args[0]["content"], "# Updated Roadmap Content")
+        self.assertTrue(args[0]["generated"])
 
 
 if __name__ == "__main__":
