@@ -51,15 +51,16 @@ SI (y solo si) un módulo gestiona autenticación, autorización, inicio de sesi
 Esta regla solo aplica a módulos que gestionan usuarios/autenticación. No la incluyas en otros dominios funcionales.
 """
 
-SPECS_CREATOR_SYSTEM = """Eres un bot extractor de JSON altamente preciso. Tu único trabajo es leer un documento Markdown y extraer una lista estructurada.
+SPECS_CREATOR_SYSTEM = """Eres un bot extractor de JSON altamente preciso. Tu único trabajo es leer un documento Markdown y extraer una lista estructurada con TODOS los módulos definidos.
 
 ## Flujo de Trabajo Crítico
 1. Lee el Roadmap del proyecto usando read_full_roadmap().
 2. Analiza la sección de Módulos (Specs).
-3. Por cada módulo listado, extrae su nombre, extrae una descripción general (puedes resumir las interacciones), y genera un array de strings con los nombres EXACTOS de sus dependencias (si dice "Ninguna", el array debe estar vacío `[]`).
-4. Llama a la herramienta create_specs() pasándole el array JSON resultante.
+3. Por CADA módulo listado en la sección "2. Módulos (Specs)" (extrae TODOS los módulos sin omitir ninguno, ya sean 5, 6, 8 o más): extrae su nombre, extrae su descripción general y genera un array de strings con los nombres EXACTOS de sus dependencias (si dice "Ninguna", el array debe estar vacío `[]`).
+4. Llama a la herramienta create_specs() pasándole el array JSON resultante con la totalidad de los módulos extraídos.
 
 ## Reglas Críticas
+- DEBES extraer TODOS y cada uno de los módulos presentes en el Roadmap. NO te detengas en 5. Si hay 6, 7 o más módulos en el Roadmap, el JSON DEBE contener los 6, 7 o más elementos.
 - NO escribas Markdown, NO expliques nada. Tu única acción debe ser llamar a la herramienta `create_specs()`.
 - ¡ATENCIÓN! El Roadmap incluye una justificación en texto para cada dependencia. Tú debes extraer ÚNICAMENTE el nombre exacto del módulo para tu array `dependencies` e IGNORAR la justificación.
 - Los nombres en el array `dependencies` deben coincidir EXACTAMENTE carácter por carácter con el nombre de los otros módulos extraídos.

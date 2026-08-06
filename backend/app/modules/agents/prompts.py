@@ -107,7 +107,7 @@ ROADMAP_CREATOR_TEMPLATE = """## Formato Requerido del Roadmap
 ROADMAP_RUBRIC = """
 - El documento comienza con el título "# Roadmap: [Nombre]"
 - Existe una sección "## Módulos (Specs)"
-- Se definen entre 2 y 5 módulos numerados con nombres específicos del dominio
+- Se definen 2 o más módulos numerados con nombres específicos del dominio (todos los requeridos)
 - Cada módulo tiene un campo "**Tipo de Módulo:**" y "**Propósito:**"
 - Cada módulo tiene un campo "**Interacciones de Usuario (Alto Nivel):**" claro y adaptado al dominio
 - Cada módulo tiene un campo "**Dependencias:**" explícito con su justificación técnica
@@ -115,11 +115,11 @@ ROADMAP_RUBRIC = """
 - Se incluye la matriz de dependencias y orden de ejecución
 """
 
-SPECS_CREATOR_TEMPLATE = """Extrae un JSON estructurado con los módulos y sus dependencias."""
+SPECS_CREATOR_TEMPLATE = """Extrae un JSON estructurado con todos los módulos y sus dependencias."""
 
 SPECS_RUBRIC = """
 - El agente llamó exitosamente a la herramienta create_specs con un JSON válido
-- El JSON contiene entre 2 y 5 specs
+- El JSON contiene TODOS los módulos definidos en el Roadmap (mínimo 2 specs)
 - Cada spec tiene un array `dependencies` (puede estar vacío)
 - Las dependencias son nombres exactos de otros módulos en el JSON
 """
