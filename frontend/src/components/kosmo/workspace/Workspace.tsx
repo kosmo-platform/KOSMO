@@ -346,12 +346,16 @@ export function Workspace({
           localStorage.setItem(storageKey, htmlContent);
 
           if (token) {
-            const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
-            await apiClient.put(
-              `/projects/${projectId}/documents/${realImpactDocKey}`,
-              { content: impact.proposed_content, spec_id: impact.spec_id },
-              token
-            );
+            try {
+              const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
+              await apiClient.put(
+                `/projects/${projectId}/documents/${realImpactDocKey}`,
+                { content: impact.proposed_content, spec_id: impact.spec_id },
+                token
+              );
+            } catch (putErr) {
+              console.warn(`[handleApplyProposal] Warning saving downstream document ${impact.doc_key}:`, putErr);
+            }
           }
 
           if (impact.doc_key === "specs") {

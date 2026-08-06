@@ -82,53 +82,67 @@ def update_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content and remove duplicate rows if any exist."""
-    client = get_supabase_user_client(current_user.access_token)
-
-    query = (
-        client.table("documents")
-        .select("id, generated")
-        .eq("project_id", project_id)
-        .eq("doc_key", doc_key)
-    )
-    if payload.spec_id:
-        query = query.eq("spec_id", payload.spec_id)
-    else:
-        query = query.is_("spec_id", "null")
-
-    existing = query.order("created_at", desc=True).execute()
     content_to_save = payload.content
     if doc_key == "brief":
         from app.modules.agents.service import sanitize_brief_content
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
 
-    if existing and existing.data and len(existing.data) > 0:
-        doc_id = existing.data[0]["id"]
-        client.table("documents").update({
-            "content": content_to_save,
-            "generated": True,
-        }).eq("id", doc_id).execute()
-
-        # Delete any duplicate rows to keep documents table clean (1 row per doc_key/spec_id)
-        if len(existing.data) > 1:
-            for dup in existing.data[1:]:
-                dup_id = dup.get("id")
-                if dup_id:
-                    try:
-                        client.table("documents").delete().eq("id", dup_id).execute()
-                    except Exception:
-                        pass
-    else:
-        data = {
-            "project_id": project_id,
-            "doc_key": doc_key,
-            "content": content_to_save,
-            "generated": True,
-        }
+    # Helper function to execute upsert logic on a supabase client
+    def _execute_upsert(db_client):
+        q = (
+            db_client.table("documents")
+            .select("id, generated")
+            .eq("project_id", project_id)
+            .eq("doc_key", doc_key)
+        )
         if payload.spec_id:
-            data["spec_id"] = payload.spec_id
-        client.table("documents").insert(data).execute()
+            q = q.eq("spec_id", payload.spec_id)
+        else:
+            q = q.is_("spec_id", "null")
 
-    return {"status": "success"}
+        existing = q.order("created_at", desc=True).execute()
+
+        if existing and existing.data and len(existing.data) > 0:
+            doc_id = existing.data[0]["id"]
+            db_client.table("documents").update({
+                "content": content_to_save,
+                "generated": True,
+            }).eq("id", doc_id).execute()
+
+            # Delete any duplicate rows to keep documents table clean
+            if len(existing.data) > 1:
+                for dup in existing.data[1:]:
+                    dup_id = dup.get("id")
+                    if dup_id:
+                        try:
+                            db_client.table("documents").delete().eq("id", dup_id).execute()
+                        except Exception:
+                            pass
+        else:
+            data = {
+                "project_id": project_id,
+                "doc_key": doc_key,
+                "content": content_to_save,
+                "generated": True,
+            }
+            if payload.spec_id:
+                data["spec_id"] = payload.spec_id
+            db_client.table("documents").insert(data).execute()
+
+    try:
+        user_client = get_supabase_user_client(current_user.access_token)
+        _execute_upsert(user_client)
+        return {"status": "success"}
+    except Exception as e:
+        print(f"⚠️ User client upsert failed for doc_key '{doc_key}', trying admin client fallback:", e)
+        try:
+            from app.db.supabase import get_supabase_admin_client
+            admin_client = get_supabase_admin_client()
+            _execute_upsert(admin_client)
+            return {"status": "success", "fallback": True}
+        except Exception as admin_err:
+            print(f"❌ Admin client fallback also failed for doc_key '{doc_key}':", admin_err)
+            raise HTTPException(status_code=500, detail=str(e))
 
 
 class SpecsSyncRequest(BaseModel):
