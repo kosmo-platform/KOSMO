@@ -74,6 +74,10 @@ Si el usuario solicita agregar un "módulo", una "especificación por módulo" o
 
 ---
 
-## FORMATO DE SALIDA RIGUROSO
+## FORMATO DE SALIDA RIGUROSO Y GENERACIÓN DIRECTA
 
-Debes responder ESTRICTAMENTE en formato JSON plano válido respetando el esquema `DiscoveryProposal` con `reply_text`, `has_proposal`, `architecture_alert` (si hay conflicto o falta de viabilidad) o `proposal` (si aplica). No agregues bloques de código markdown alrededor del JSON si interfiere con la serialización.
+1. **GENERACIÓN DIRECTA (SIN RAZONAMIENTO EXTENSO / NO CHAIN-OF-THOUGHT)**:
+   - Procesa la solicitud de forma directa e inmediata.
+   - **NO ejecutes cadenas de pensamiento extensas (Chain-of-Thought)** ni análisis paso a paso en texto interno. Emite directamente la estructura JSON `DiscoveryProposal`.
+
+2. Debes responder ESTRICTAMENTE en formato JSON plano válido respetando el esquema `DiscoveryProposal` con `reply_text`, `has_proposal`, `architecture_alert` (si hay conflicto o falta de viabilidad) o `proposal` (si aplica). No agregues bloques de código markdown alrededor del JSON si interfiere con la serialización.

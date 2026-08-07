@@ -454,6 +454,12 @@ def run_discovery_agent(
                             if tc_name == "save_brief":
                                 tool_saved_emitted = True
                                 on_status(f"⚙ Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
+
+                    # Single-turn optimization: stop agent loop after tool execution
+                    msg_type = getattr(chunk, "type", None) or getattr(chunk, "role", None)
+                    if (msg_type == "tool" or hasattr(chunk, "tool_call_id")) and tool_saved_emitted:
+                        print("⚡ [SINGLE-TURN OPTIMIZATION] Discovery Brief guardado en DB. Finalizando loop para omitir 2do turno.", flush=True)
+                        break
                 except Exception:
                     pass
     except Exception as e:
@@ -1060,6 +1066,12 @@ def run_roadmap_agent(
                             if tc_name == "save_roadmap":
                                 tool_saved_emitted = True
                                 on_status(f"⚙ Paso 6: Persistiendo artefacto con herramienta {tc_name}...")
+
+                    # Single-turn optimization: stop agent loop after tool execution
+                    msg_type = getattr(chunk, "type", None) or getattr(chunk, "role", None)
+                    if (msg_type == "tool" or hasattr(chunk, "tool_call_id")) and tool_saved_emitted:
+                        print("⚡ [SINGLE-TURN OPTIMIZATION] Roadmap guardado en DB. Finalizando loop para omitir 2do turno redundante.", flush=True)
+                        break
                 except Exception:
                     pass
     except Exception as e:
@@ -2154,16 +2166,20 @@ def run_discovery_chat_agent(
                         original_brief = current_brief
                         proposed_brief = parsed["proposal"].get("proposed_content", "")
                         change_summary = parsed["proposal"].get("summary", "Cambio en Discovery Brief")
-                        impacts = []
-                        for artifact in downstream_artifacts:
-                            impact = analyze_downstream_impact(
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        def _eval_impact(art):
+                            return analyze_downstream_impact(
                                 model=resolved_model,
                                 source_original_content=original_brief,
                                 source_proposed_content=proposed_brief,
                                 proposed_change_summary=change_summary,
-                                downstream_artifact=artifact,
-                            )
-                            impacts.append(impact.model_dump())
+                                downstream_artifact=art,
+                            ).model_dump()
+
+                        with ThreadPoolExecutor(max_workers=min(4, len(downstream_artifacts))) as executor:
+                            impacts = list(executor.map(_eval_impact, downstream_artifacts))
+
                         parsed["downstream_impacts"] = impacts
                     else:
                         parsed["downstream_impacts"] = []
