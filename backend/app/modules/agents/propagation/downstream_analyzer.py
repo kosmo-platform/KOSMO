@@ -55,6 +55,7 @@ def analyze_downstream_impact(
     source_proposed_content: str,
     proposed_change_summary: str,
     downstream_artifact: dict[str, Any],
+    roadmap_context: str | None = None,
 ) -> DownstreamImpact:
     """Analyze impact of Discovery Brief change on a downstream artifact (Roadmap or Specs)."""
     orig_content = downstream_artifact.get("content", "")
@@ -63,13 +64,22 @@ def analyze_downstream_impact(
     art_spec_id = downstream_artifact.get("spec_id")
 
     system_prompt = _load_propagation_system()
+
+    roadmap_prompt_section = (
+        f"\n\nROADMAP MAESTRO ACTUALIZADO (Dicta la lista de módulos exactos que DEBEN coincidir 1 a 1 en las Specs):\n"
+        f"```markdown\n{roadmap_context}\n```\n"
+        if (roadmap_context and art_doc_key == "specs")
+        else ""
+    )
+
     user_prompt = (
         f"DISCOVERY BRIEF ANTERIOR (Fuente de Verdad Original):\n"
         f"```markdown\n{source_original_content}\n```\n\n"
         f"DISCOVERY BRIEF PROPUESTO (Nueva Fuente de Verdad):\n"
         f"```markdown\n{source_proposed_content}\n```\n\n"
-        f"RESUMEN DEL CAMPIO PROPUESTO EN DISCOVERY BRIEF:\n"
-        f"{proposed_change_summary}\n\n"
+        f"RESUMEN DEL CAMBIO PROPUESTO EN DISCOVERY BRIEF:\n"
+        f"{proposed_change_summary}"
+        f"{roadmap_prompt_section}\n\n"
         f"DOCUMENTO DOWNSTREAM A ANALIZAR:\n"
         f"- Nombre: {art_name}\n"
         f"- Tipo (doc_key): {art_doc_key}\n"

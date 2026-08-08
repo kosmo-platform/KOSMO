@@ -2166,19 +2166,37 @@ def run_discovery_chat_agent(
                         original_brief = current_brief
                         proposed_brief = parsed["proposal"].get("proposed_content", "")
                         change_summary = parsed["proposal"].get("summary", "Cambio en Discovery Brief")
-                        from concurrent.futures import ThreadPoolExecutor
 
-                        def _eval_impact(art):
-                            return analyze_downstream_impact(
+                        roadmap_arts = [a for a in downstream_artifacts if a.get("doc_key") == "roadmap"]
+                        other_arts = [a for a in downstream_artifacts if a.get("doc_key") != "roadmap"]
+
+                        impacts = []
+                        updated_roadmap_content = None
+
+                        # 1. Process Roadmap first to establish the master architectural module list
+                        for r_art in roadmap_arts:
+                            imp = analyze_downstream_impact(
                                 model=resolved_model,
                                 source_original_content=original_brief,
                                 source_proposed_content=proposed_brief,
                                 proposed_change_summary=change_summary,
-                                downstream_artifact=art,
-                            ).model_dump()
+                                downstream_artifact=r_art,
+                            )
+                            impacts.append(imp.model_dump())
+                            if imp.proposed_content and imp.proposed_content.strip():
+                                updated_roadmap_content = imp.proposed_content
 
-                        with ThreadPoolExecutor(max_workers=min(4, len(downstream_artifacts))) as executor:
-                            impacts = list(executor.map(_eval_impact, downstream_artifacts))
+                        # 2. Process Specs and remaining artifacts, passing the updated Roadmap as architectural context
+                        for o_art in other_arts:
+                            imp = analyze_downstream_impact(
+                                model=resolved_model,
+                                source_original_content=original_brief,
+                                source_proposed_content=proposed_brief,
+                                proposed_change_summary=change_summary,
+                                downstream_artifact=o_art,
+                                roadmap_context=updated_roadmap_content,
+                            )
+                            impacts.append(imp.model_dump())
 
                         parsed["downstream_impacts"] = impacts
                     else:

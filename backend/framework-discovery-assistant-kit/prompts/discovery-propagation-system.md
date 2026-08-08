@@ -67,6 +67,10 @@ Eres un **Senior Product Architect & Change Impact Analyst**. Tu objetivo es ana
    - NO agregues módulos innecesarios o no justificados por el Discovery Brief.
    - Preserva los módulos existentes que sigan siendo válidos.
 
+4. **REGLA DE CONSISTENCIA ESTRICTA ENTRE ROADMAP Y ESPECIFICACIONES (SPECS)**:
+   - Si estás evaluando el artefacto de **Especificaciones de Módulos (`specs`)**, la cantidad, numeración y nombres de los módulos DEBEN COINCIDIR EXACTAMENTE 1 A 1 con los módulos definidos en el **Roadmap Maestro** recién actualizado.
+   - Si el Roadmap Maestro contiene 6 módulos, Especificaciones DEBE contener exactamente esos mismos 6 módulos. Queda ESTRICTAMENTE PROHIBIDO crear módulos extra o dejar módulos huérfanos.
+
 ---
 
 ## FORMATO DE SALIDA RIGUROSO (JSON PLANO)
@@ -77,7 +81,7 @@ Debes responder ESTRICTAMENTE en formato JSON plano válido respetando el siguie
 {
   "impact_level": "sin_cambio" | "cambio_menor" | "cambio_mayor",
   "reasoning": "Explicación breve y rigurosa en español de por qué se requiere o no modificación.",
-  "proposed_summary": "Resumen conciso en español de los ajustes aplicados al artefacto downstream (o 'Sin cambios necesarios').",
+  "proposed_summary": "Resumen ULTRA-CONCISO de máximo 1 oración (máximo 15 palabras) en español describiendo los ajustes aplicados (ej. 'Se actualiza el Roadmap para incluir Observabilidad de Pruebas.').",
   "changes": [
     {
       "action": "modify" | "add" | "delete",

@@ -1,5 +1,17 @@
 import { useState, useRef } from "react";
-import { Check, X, FileDiff, Eye, Sparkles, ArrowLeftRight, CheckCircle2 } from "lucide-react";
+import {
+  Check,
+  X,
+  FileDiff,
+  Eye,
+  Sparkles,
+  ArrowLeftRight,
+  CheckCircle2,
+  CheckCheck,
+  Ban,
+  ShieldCheck,
+  AlertCircle,
+} from "lucide-react";
 import { mdToHtml } from "@/lib/markdown";
 
 export type DownstreamImpact = {
@@ -45,6 +57,8 @@ type PhaseTab = {
   proposed_content: string;
 };
 
+export type ChangeDecision = "accepted" | "rejected" | "pending";
+
 function formatToHtml(content: string): string {
   if (!content || !content.trim()) return "";
   const trimmed = content.trim();
@@ -58,7 +72,8 @@ function diffHighlightHtml(
   content: string,
   referenceText: string,
   mode: "proposed" | "current",
-  changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = []
+  changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
+  decisionsMap: Record<number, ChangeDecision> = {}
 ): string {
   const html = formatToHtml(content);
   const refHtml = formatToHtml(referenceText);
@@ -72,83 +87,195 @@ function diffHighlightHtml(
     const doc = parser.parseFromString(html, "text/html");
     const refDoc = parser.parseFromString(refHtml, "text/html");
 
+    // Build reference text set from original content (strip empty text)
     const refTexts = new Set(
       Array.from(refDoc.body.querySelectorAll("h1, h2, h3, h4, p, li, blockquote"))
         .map((el) => el.textContent?.trim())
         .filter(Boolean)
     );
 
-    const modifyTerms = changes
-      .filter((c) => c.action === "modify")
-      .flatMap((c) => [c.section, c.detail])
-      .map((s) => s.toLowerCase().trim())
-      .filter(Boolean);
+    // If mode is "current" (left pane): strikethrough for removed items
+    if (mode === "current") {
+      const elements = doc.body.querySelectorAll("p, li, blockquote");
+      elements.forEach((el) => {
+        const txt = el.textContent?.trim() || "";
+        if (txt && !refTexts.has(txt)) {
+          el.classList.add("bg-slate-100", "text-slate-500", "line-through", "opacity-75");
+        }
+      });
+      return doc.body.innerHTML;
+    }
 
-    const elements = doc.body.querySelectorAll("h1, h2, h3, h4, p, li, blockquote");
-    elements.forEach((el) => {
-      const txt = el.textContent?.trim() || "";
-      if (txt && !refTexts.has(txt)) {
-        if (mode === "proposed") {
-          const lowerTxt = txt.toLowerCase();
+    // For "proposed" (right pane):
+    // Target strictly ATOMIC content items (li, p, blockquote). NEVER container tags like ul, ol, section!
+    const atomicContentElements = Array.from(
+      doc.body.querySelectorAll("li, p, blockquote, h3, h4")
+    ) as HTMLElement[];
 
-          // 1. Matches modify term in proposal.changes
-          const isModifyFromProposal = modifyTerms.some(
-            (term) => lowerTxt.includes(term) || (term.length > 5 && lowerTxt.includes(term.slice(0, 20)))
-          );
+    changes.forEach((c, changeIdx) => {
+      const decision = decisionsMap[changeIdx] || "pending";
+      const sectionQuery = c.section.toLowerCase().trim();
+      const detailQuery = (c.detail || "").toLowerCase().trim();
+      const detailKeyPhrase = detailQuery.split(":")[0]?.trim() || detailQuery.slice(0, 25);
 
-          // 2. Or title / first words exist in reference text (indicates modified item)
-          const firstWords = lowerTxt.split(":")[0]?.trim() || lowerTxt.split(" ").slice(0, 3).join(" ");
-          const existsInLeftPartial =
-            firstWords.length > 4 &&
-            Array.from(refTexts).some((rt) => rt.toLowerCase().includes(firstWords));
+      // Strategy 1: Pinpoint specific atomic <li> or <p> element matching detail keyphrase
+      let targetEl = atomicContentElements.find((el) => {
+        if (el.hasAttribute("data-change-idx")) return false;
+        const txt = (el.textContent || "").toLowerCase();
+        return detailKeyPhrase.length > 4 && txt.includes(detailKeyPhrase);
+      });
 
-          const isModify = isModifyFromProposal || existsInLeftPartial;
+      // Strategy 2: Look under section heading for the SPECIFIC child <li> or <p> that is not in referenceText
+      if (!targetEl && sectionQuery.length > 2) {
+        const headings = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4"));
+        const secHeading = headings.find((h) => (h.textContent || "").toLowerCase().includes(sectionQuery));
 
-          if (isModify) {
-            // Elegant Amber Highlight for Modifications
-            el.classList.add(
-              "bg-amber-50/90",
-              "border-l-3",
-              "border-amber-500",
-              "text-amber-950",
-              "pl-3.5",
-              "pr-2",
-              "py-1.5",
-              "my-2",
-              "rounded-r-md",
-              "transition-colors"
-            );
-          } else {
-            // Elegant Emerald Highlight for New Additions
-            el.classList.add(
-              "bg-emerald-50/90",
-              "border-l-3",
-              "border-emerald-500",
-              "text-emerald-950",
-              "pl-3.5",
-              "pr-2",
-              "py-1.5",
-              "my-2",
-              "rounded-r-md",
-              "transition-colors"
-            );
+        if (secHeading) {
+          let curr = secHeading.nextElementSibling;
+          while (curr && !["H1", "H2"].includes(curr.tagName)) {
+            // Find atomic child elements inside container
+            const childItems = Array.from(curr.querySelectorAll("li, p, blockquote")) as HTMLElement[];
+            const candidates = ["LI", "P", "BLOCKQUOTE"].includes(curr.tagName)
+              ? [curr as HTMLElement, ...childItems]
+              : childItems;
+
+            for (const cand of candidates) {
+              const txt = cand.textContent?.trim() || "";
+              if (txt && !refTexts.has(txt) && !cand.hasAttribute("data-change-idx")) {
+                targetEl = cand;
+                break;
+              }
+            }
+            if (targetEl) break;
+            curr = curr.nextElementSibling;
           }
-        } else {
-          // Deletion -> Rose Highlight
-          el.classList.add(
-            "bg-rose-50/75",
-            "border-l-3",
+        }
+      }
+
+      // Strategy 3: Find any unassigned atomic <li> or <p> element in document that is NOT in referenceText
+      if (!targetEl) {
+        targetEl = atomicContentElements.find((el) => {
+          if (el.hasAttribute("data-change-idx")) return false;
+          const txt = el.textContent?.trim() || "";
+          return txt && !refTexts.has(txt);
+        });
+      }
+
+      // Pinpoint highlight and toolbar on targetEl ONLY
+      if (targetEl) {
+        targetEl.setAttribute("id", `change-idx-${changeIdx}`);
+        targetEl.setAttribute("data-change-idx", String(changeIdx));
+
+        const isModify = c.action === "modify";
+
+        if (decision === "accepted") {
+          targetEl.classList.add(
+            "bg-emerald-50/90",
+            "border-l-4",
+            "border-emerald-500",
+            "text-emerald-950",
+            "pl-4",
+            "pr-3",
+            "py-2",
+            "my-2.5",
+            "rounded-r-xl",
+            "shadow-2xs",
+            "transition-all"
+          );
+        } else if (decision === "rejected") {
+          targetEl.classList.add(
+            "bg-rose-50/60",
+            "border-l-4",
             "border-rose-400",
-            "text-rose-950",
+            "text-rose-900",
             "line-through",
-            "pl-3.5",
-            "pr-2",
-            "py-1.5",
-            "my-2",
-            "rounded-r-md",
-            "opacity-75"
+            "opacity-60",
+            "pl-4",
+            "pr-3",
+            "py-2",
+            "my-2.5",
+            "rounded-r-xl",
+            "transition-all"
+          );
+        } else {
+          // Pending
+          targetEl.classList.add(
+            isModify ? "bg-amber-50/90" : "bg-emerald-50/90",
+            "border-l-4",
+            isModify ? "border-amber-500" : "border-emerald-500",
+            "text-slate-900",
+            "pl-4",
+            "pr-3",
+            "py-2",
+            "my-2.5",
+            "rounded-r-xl",
+            "shadow-2xs",
+            "transition-all"
           );
         }
+
+        // Inject Inline Action Controls Container directly on/inside targetEl ONLY
+        const toolbarContainer = doc.createElement("div");
+        toolbarContainer.className =
+          "not-prose my-1.5 flex items-center justify-between gap-2 rounded-xl bg-white/95 px-3 py-1.5 border border-slate-200 shadow-2xs text-xs font-sans not-italic font-normal";
+
+        let statusBadgeHtml = "";
+        if (decision === "accepted") {
+          statusBadgeHtml = `
+            <div class="flex items-center gap-1.5 text-emerald-800 font-bold text-[11px]">
+              <span class="inline-flex items-center justify-center h-4 w-4 rounded-full bg-emerald-600 text-white text-[9px]">✓</span>
+              <span>Cambio Aceptado</span>
+            </div>
+          `;
+        } else if (decision === "rejected") {
+          statusBadgeHtml = `
+            <div class="flex items-center gap-1.5 text-rose-800 font-bold text-[11px]">
+              <span class="inline-flex items-center justify-center h-4 w-4 rounded-full bg-rose-600 text-white text-[9px]">✕</span>
+              <span>Cambio Rechazado</span>
+            </div>
+          `;
+        } else {
+          statusBadgeHtml = `
+            <div class="flex items-center gap-1.5 text-amber-800 font-semibold text-[11px]">
+              <span class="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
+              <span>Cambio Propuesto #${changeIdx + 1}: ${c.section}</span>
+            </div>
+          `;
+        }
+
+        const isAccepted = decision === "accepted";
+        const isRejected = decision === "rejected";
+
+        toolbarContainer.innerHTML = `
+          ${statusBadgeHtml}
+          <div class="flex items-center gap-1.5">
+            <button data-action="accept" data-idx="${changeIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+              isAccepted
+                ? "bg-emerald-600 text-white shadow-2xs ring-2 ring-emerald-600/30"
+                : "bg-slate-100 text-slate-600 hover:bg-emerald-100 hover:text-emerald-700"
+            }">
+              ✓ Aceptar
+            </button>
+
+            <button data-action="reject" data-idx="${changeIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+              isRejected
+                ? "bg-rose-600 text-white shadow-2xs ring-2 ring-rose-600/30"
+                : "bg-slate-100 text-slate-600 hover:bg-rose-100 hover:text-rose-700"
+            }">
+              ✕ Rechazar
+            </button>
+
+            ${
+              decision !== "pending"
+                ? `<button data-action="reset" data-idx="${changeIdx}" title="Restablecer estado" class="inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-400 hover:bg-slate-200 hover:text-slate-700 transition cursor-pointer">
+                    ↺
+                  </button>`
+                : ""
+            }
+          </div>
+        `;
+
+        targetEl.appendChild(toolbarContainer);
       }
     });
 
@@ -210,120 +337,346 @@ export function DiffViewerModal({
   const [activePhaseKey, setActivePhaseKey] = useState<string>("brief");
   const activePhase = phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
 
+  // Granular Item Decisions State per Phase: Record<phaseKey, Record<changeIndex, 'accepted' | 'rejected' | 'pending'>>
+  const [decisions, setDecisions] = useState<Record<string, Record<number, ChangeDecision>>>(() => {
+    const initial: Record<string, Record<number, ChangeDecision>> = {};
+    phaseTabs.forEach((tab) => {
+      initial[tab.key] = {};
+      (tab.changes || []).forEach((_, idx) => {
+        initial[tab.key][idx] = "pending";
+      });
+    });
+    return initial;
+  });
+
   if (!isOpen || !proposal) return null;
 
-  // Synchronized scroll handlers
+  // Smart Proportional Scroll Synchronization Handlers
   const handleScrollLeft = () => {
     if (isSyncingRef.current) return;
-    if (leftPaneRef.current && rightPaneRef.current) {
-      isSyncingRef.current = true;
-      rightPaneRef.current.scrollTop = leftPaneRef.current.scrollTop;
-      requestAnimationFrame(() => {
-        isSyncingRef.current = false;
-      });
-    }
+    const left = leftPaneRef.current;
+    const right = rightPaneRef.current;
+    if (!left || !right) return;
+
+    const maxLeft = left.scrollHeight - left.clientHeight;
+    const maxRight = right.scrollHeight - right.clientHeight;
+
+    if (maxLeft <= 0 || maxRight <= 0) return;
+
+    isSyncingRef.current = true;
+    const ratio = left.scrollTop / maxLeft;
+    right.scrollTop = ratio * maxRight;
+
+    requestAnimationFrame(() => {
+      isSyncingRef.current = false;
+    });
   };
 
   const handleScrollRight = () => {
     if (isSyncingRef.current) return;
-    if (leftPaneRef.current && rightPaneRef.current) {
-      isSyncingRef.current = true;
-      leftPaneRef.current.scrollTop = rightPaneRef.current.scrollTop;
-      requestAnimationFrame(() => {
-        isSyncingRef.current = false;
+    const left = leftPaneRef.current;
+    const right = rightPaneRef.current;
+    if (!left || !right) return;
+
+    const maxLeft = left.scrollHeight - left.clientHeight;
+    const maxRight = right.scrollHeight - right.clientHeight;
+
+    if (maxLeft <= 0 || maxRight <= 0) return;
+
+    isSyncingRef.current = true;
+    const ratio = right.scrollTop / maxRight;
+    left.scrollTop = ratio * maxLeft;
+
+    requestAnimationFrame(() => {
+      isSyncingRef.current = false;
+    });
+  };
+
+  // Helper to set individual decision
+  const setItemDecision = (phaseKey: string, changeIndex: number, decision: ChangeDecision) => {
+    setDecisions((prev) => ({
+      ...prev,
+      [phaseKey]: {
+        ...(prev[phaseKey] || {}),
+        [changeIndex]: decision,
+      },
+    }));
+  };
+
+  // Bulk actions
+  const handleAcceptAllInPhase = (phaseKey: string) => {
+    const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
+    if (!targetPhase) return;
+    setDecisions((prev) => {
+      const nextPhaseMap = { ...(prev[phaseKey] || {}) };
+      (targetPhase.changes || []).forEach((_, idx) => {
+        nextPhaseMap[idx] = "accepted";
       });
+      return { ...prev, [phaseKey]: nextPhaseMap };
+    });
+  };
+
+  const handleRejectAllInPhase = (phaseKey: string) => {
+    const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
+    if (!targetPhase) return;
+    setDecisions((prev) => {
+      const nextPhaseMap = { ...(prev[phaseKey] || {}) };
+      (targetPhase.changes || []).forEach((_, idx) => {
+        nextPhaseMap[idx] = "rejected";
+      });
+      return { ...prev, [phaseKey]: nextPhaseMap };
+    });
+  };
+
+  const handleAcceptAllGlobal = () => {
+    setDecisions(() => {
+      const globalNext: Record<string, Record<number, ChangeDecision>> = {};
+      phaseTabs.forEach((tab) => {
+        globalNext[tab.key] = {};
+        (tab.changes || []).forEach((_, idx) => {
+          globalNext[tab.key][idx] = "accepted";
+        });
+      });
+      return globalNext;
+    });
+  };
+
+  // Click delegation for inline action buttons inside the proposed document
+  const handleRightPaneClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const btn = (e.target as HTMLElement).closest("button[data-action]");
+    if (!btn) return;
+
+    const action = btn.getAttribute("data-action");
+    const idxStr = btn.getAttribute("data-idx");
+    if (!action || idxStr === null) return;
+
+    const idx = parseInt(idxStr, 10);
+    if (isNaN(idx)) return;
+
+    if (action === "accept") {
+      setItemDecision(activePhase.key, idx, "accepted");
+    } else if (action === "reject") {
+      setItemDecision(activePhase.key, idx, "rejected");
+    } else if (action === "reset") {
+      setItemDecision(activePhase.key, idx, "pending");
     }
   };
 
-  const changes = activePhase.changes || [];
+  // Scroll to section when pill is clicked
+  const handleScrollToChange = (changeIdx: number) => {
+    if (!rightPaneRef.current) return;
+    const targetEl = rightPaneRef.current.querySelector(`#change-idx-${changeIdx}`);
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
+  // Metrics for active phase — Strictly bounded to `activePhase.changes.length`
+  const activeChanges = activePhase.changes || [];
+  const activeDecisionsMap = decisions[activePhase.key] || {};
+  let activeAcceptedCount = 0;
+  let activeRejectedCount = 0;
+
+  activeChanges.forEach((_, idx) => {
+    const dec = activeDecisionsMap[idx] || "pending";
+    if (dec === "accepted") activeAcceptedCount++;
+    else if (dec === "rejected") activeRejectedCount++;
+  });
+
+  const activePendingCount = Math.max(0, activeChanges.length - activeAcceptedCount - activeRejectedCount);
+
+  // Global metrics across all phases with changes
+  let totalChangesGlobal = 0;
+  let totalAcceptedGlobal = 0;
+  let totalRejectedGlobal = 0;
+  let totalPendingGlobal = 0;
+
+  phaseTabs.forEach((tab) => {
+    if (tab.impact_level === "sin_cambio") return;
+    const tabChanges = tab.changes || [];
+    const tabDecisions = decisions[tab.key] || {};
+    totalChangesGlobal += tabChanges.length;
+
+    let tAcc = 0;
+    let tRej = 0;
+
+    tabChanges.forEach((_, idx) => {
+      const dec = tabDecisions[idx] || "pending";
+      if (dec === "accepted") tAcc++;
+      else if (dec === "rejected") tRej++;
+    });
+
+    totalAcceptedGlobal += tAcc;
+    totalRejectedGlobal += tRej;
+    totalPendingGlobal += Math.max(0, tabChanges.length - tAcc - tRej);
+  });
+
+  const isAllGlobalResolved = totalPendingGlobal === 0;
   const isNoChange = activePhase.impact_level === "sin_cambio";
 
   const leftHtml = isNoChange
     ? formatToHtml(activePhase.original_content)
-    : diffHighlightHtml(activePhase.original_content, activePhase.proposed_content, "current", changes);
+    : diffHighlightHtml(activePhase.original_content, activePhase.proposed_content, "current", activeChanges, activeDecisionsMap);
 
   const rightHtml = isNoChange
     ? ""
-    : diffHighlightHtml(activePhase.proposed_content, activePhase.original_content, "proposed", changes);
+    : diffHighlightHtml(activePhase.proposed_content, activePhase.original_content, "proposed", activeChanges, activeDecisionsMap);
 
-  const phasesWithChanges = phaseTabs.filter(
-    (t) => t.impact_level === "source" || t.impact_level === "cambio_menor" || t.impact_level === "cambio_mayor"
-  );
+  // Final apply handler
+  const handleFinalApplySubmit = () => {
+    // 1. Brief
+    const briefDecisionsMap = decisions["brief"] || {};
+    const briefChanges = proposal.changes || [];
+    const briefAccepted = briefChanges.filter((_, idx) => (briefDecisionsMap[idx] || "pending") === "accepted");
+    const briefAllRejected = briefChanges.length > 0 && briefAccepted.length === 0;
+
+    const synthesizedBriefContent = briefAllRejected
+      ? currentContent
+      : proposal.proposed_content;
+
+    // 2. Downstream Impacts
+    const synthesizedImpacts: DownstreamImpact[] = (proposal.downstream_impacts || []).map((imp) => {
+      const phaseKey = `${imp.doc_key}_${imp.spec_id || "global"}`;
+      const impDecisionsMap = decisions[phaseKey] || {};
+      const impChanges = imp.changes || [];
+      const impAccepted = impChanges.filter((_, idx) => (impDecisionsMap[idx] || "pending") === "accepted");
+      const impAllRejected = impChanges.length > 0 && impAccepted.length === 0;
+
+      return {
+        ...imp,
+        impact_level: impAllRejected ? "sin_cambio" : imp.impact_level,
+        changes: impAccepted,
+        proposed_content: impAllRejected ? imp.original_content : imp.proposed_content,
+      };
+    });
+
+    const finalSynthesizedProposal: ProposalData = {
+      ...proposal,
+      changes: briefAccepted,
+      proposed_content: synthesizedBriefContent,
+      downstream_impacts: synthesizedImpacts,
+    };
+
+    onApply(finalSynthesizedProposal);
+    onClose();
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 sm:p-6 animate-in fade-in duration-200">
-      <div className="flex h-[88vh] w-[92vw] max-w-[1400px] flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-300/80">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/90 px-6 py-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-600 text-white shadow-xs">
-              <FileDiff className="h-4.5 w-4.5" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 animate-in fade-in duration-200">
+      {/* Custom Ultra-Thin Scrollbar CSS */}
+      <style>{`
+        .custom-thin-scroll::-webkit-scrollbar {
+          height: 4px;
+          width: 4px;
+        }
+        .custom-thin-scroll::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .custom-thin-scroll::-webkit-scrollbar-thumb {
+          background: #cbd5e1;
+          border-radius: 9999px;
+        }
+        .custom-thin-scroll::-webkit-scrollbar-thumb:hover {
+          background: #94a3b8;
+        }
+      `}</style>
+
+      <div className="flex h-[92vh] w-[95vw] max-w-[1440px] flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-300/80">
+        {/* Header - Fixed Height & Protected Against Text Overflows */}
+        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/95 px-6 py-3 shrink-0 gap-4">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo-600 text-white shadow-xs">
+              <FileDiff className="h-4.5 w-4.5 shrink-0" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900 tracking-tight">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2.5">
+                <h3 className="text-sm font-bold text-slate-900 tracking-tight shrink-0">
                   Revisión de Propuesta Multi-Fase
                 </h3>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200/60">
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200/60 shrink-0">
                   {activePhase.label}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 font-normal mt-0.5 leading-tight">
+              <p
+                className="text-xs text-slate-500 font-normal mt-0.5 leading-snug line-clamp-1 max-w-2xl"
+                title={activePhase.proposed_summary}
+              >
                 {activePhase.proposed_summary}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Global Bulk Shortcut */}
+            <button
+              onClick={handleAcceptAllGlobal}
+              className="flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/90 px-3.5 py-1.5 text-xs font-bold text-indigo-800 shadow-2xs hover:bg-indigo-600 hover:text-white transition-all cursor-pointer whitespace-nowrap shrink-0"
+              title="Aceptar todos los cambios en todas las fases con un clic"
+            >
+              <CheckCheck className="h-3.5 w-3.5 shrink-0" /> Aceptar Todo en Todas las Fases
+            </button>
+
             {!isNoChange && (
-              <div className="flex items-center rounded-xl bg-slate-200/60 p-1 text-xs font-medium text-slate-600">
+              <div className="flex items-center rounded-xl bg-slate-200/60 p-1 text-xs font-medium text-slate-600 shrink-0">
                 <button
                   onClick={() => setViewMode("split")}
-                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition-all ${
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all whitespace-nowrap ${
                     viewMode === "split"
                       ? "bg-white text-slate-900 shadow-xs font-semibold"
                       : "hover:text-slate-900 text-slate-500"
                   }`}
                 >
-                  <ArrowLeftRight className="h-3.5 w-3.5" /> Comparación Split-View
+                  <ArrowLeftRight className="h-3.5 w-3.5" /> Split-View
                 </button>
                 <button
                   onClick={() => setViewMode("proposed")}
-                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition-all ${
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all whitespace-nowrap ${
                     viewMode === "proposed"
                       ? "bg-white text-slate-900 shadow-xs font-semibold"
                       : "hover:text-slate-900 text-slate-500"
                   }`}
                 >
-                  <Eye className="h-3.5 w-3.5" /> Vista Previa Completa
+                  <Eye className="h-3.5 w-3.5" /> Vista Previa
                 </button>
               </div>
             )}
 
             <button
               onClick={onClose}
-              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 transition"
+              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 transition shrink-0"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Multi-Phase Navigation Bar */}
+        {/* Multi-Phase Navigation Tabs */}
         {phaseTabs.length > 1 && (
-          <div className="border-b border-slate-200 bg-slate-100/60 px-6 pt-2.5 pb-0 flex items-center gap-1.5 overflow-x-auto shrink-0 kosmo-scroll">
+          <div className="border-b border-slate-200 bg-slate-100/70 px-6 pt-2 pb-0 flex items-center gap-1.5 overflow-x-auto shrink-0 custom-thin-scroll">
             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-2 shrink-0">
               Fases Impactadas:
             </span>
             {phaseTabs.map((tab) => {
               const isActive = activePhaseKey === tab.key;
+              const tabChanges = tab.changes || [];
+              const tabDecisionsMap = decisions[tab.key] || {};
+              let tAcc = 0;
+              let tRej = 0;
+              tabChanges.forEach((_, idx) => {
+                const dec = tabDecisionsMap[idx] || "pending";
+                if (dec === "accepted") tAcc++;
+                else if (dec === "rejected") tRej++;
+              });
+              const tPend = Math.max(0, tabChanges.length - tAcc - tRej);
+              const isTabResolved = tabChanges.length > 0 && tPend === 0;
+
               return (
                 <button
                   key={tab.key}
                   onClick={() => setActivePhaseKey(tab.key)}
-                  className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-xl border-t border-x transition-all shrink-0 cursor-pointer ${
+                  className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-xl border-t border-x transition-all shrink-0 cursor-pointer ${
                     isActive
-                      ? "bg-white border-slate-300 text-indigo-900 shadow-2xs font-bold border-b-white -mb-[1px]"
+                      ? "bg-white border-slate-300 text-indigo-950 shadow-2xs font-bold border-b-white -mb-[1px]"
                       : "bg-slate-200/50 border-transparent text-slate-600 hover:bg-slate-200/80 hover:text-slate-900"
                   }`}
                 >
@@ -346,17 +699,13 @@ export function DiffViewerModal({
                     <span className="rounded-full bg-slate-200/80 px-2 py-0.2 text-[10px] font-medium text-slate-500">
                       Sin cambios
                     </span>
-                  ) : tab.impact_level === "cambio_mayor" ? (
-                    <span className="rounded-full bg-rose-100 px-2 py-0.2 text-[10px] font-bold text-rose-800 border border-rose-200/60">
-                      Impacto Mayor
-                    </span>
-                  ) : tab.impact_level === "cambio_menor" ? (
-                    <span className="rounded-full bg-amber-100 px-2 py-0.2 text-[10px] font-bold text-amber-800 border border-amber-200/60">
-                      Impacto Menor
+                  ) : isTabResolved ? (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.2 text-[10px] font-bold text-emerald-800 border border-emerald-200/60 flex items-center gap-1">
+                      <Check className="h-3 w-3 text-emerald-600" /> {tAcc}/{tabChanges.length} OK
                     </span>
                   ) : (
-                    <span className="rounded-full bg-indigo-100 px-2 py-0.2 text-[10px] font-bold text-indigo-800 border border-indigo-200/60">
-                      Fase Origen
+                    <span className="rounded-full bg-amber-100 px-2 py-0.2 text-[10px] font-bold text-amber-800 border border-amber-200/60 flex items-center gap-1">
+                      <AlertCircle className="h-3 w-3 text-amber-600" /> {tPend} pend.
                     </span>
                   )}
                 </button>
@@ -365,32 +714,66 @@ export function DiffViewerModal({
           </div>
         )}
 
-        {/* Affected Sections Summary Pill Bar (Only if phase has changes) */}
-        {!isNoChange && changes.length > 0 && (
-          <div className="border-b border-slate-200/80 bg-slate-50/50 px-6 py-2.5 flex items-center gap-3 overflow-x-auto text-xs shrink-0">
-            <span className="font-semibold text-slate-600 whitespace-nowrap flex items-center gap-1.5 shrink-0 text-[11px]">
-              <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-              Secciones Afectadas ({activePhase.label}):
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {changes.map((c, i) => (
-                <span
-                  key={i}
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
-                    c.action === "add"
-                      ? "bg-emerald-50/80 text-emerald-800 border-emerald-200/80"
-                      : c.action === "delete"
-                      ? "bg-rose-50/80 text-rose-800 border-rose-200/80"
-                      : "bg-amber-50/80 text-amber-800 border-amber-200/80"
-                  }`}
-                >
-                  <span className="font-bold font-mono text-[9px] uppercase tracking-wider">
-                    {c.action}
+        {/* Clean 2-Row Top Bar */}
+        {!isNoChange && activeChanges.length > 0 && (
+          <div className="border-b border-slate-200/80 bg-slate-50/70 px-6 py-2.5 flex flex-col gap-2 shrink-0 text-xs">
+            {/* Row 1: Header title & Bulk Actions */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2 font-semibold text-slate-800 text-xs">
+                <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                <span className="font-bold text-slate-900">Secciones Afectadas ({activePhase.label}):</span>
+                <span className="text-[11px] text-slate-500 font-normal">
+                  ({activeAcceptedCount} Aceptados · {activeRejectedCount} Rechazados ·{" "}
+                  <span className={activePendingCount > 0 ? "font-bold text-amber-600" : "text-slate-500"}>
+                    {activePendingCount} Pendientes
                   </span>
-                  <span className="font-semibold text-slate-800">{c.section}:</span>
-                  <span className="truncate max-w-xs text-slate-600">{c.detail}</span>
+                  )
                 </span>
-              ))}
+              </div>
+
+              {/* Bulk Actions for Active Phase */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => handleAcceptAllInPhase(activePhase.key)}
+                  className="flex items-center gap-1 px-3 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200/90 hover:bg-emerald-600 hover:text-white font-bold transition cursor-pointer text-[11px] shadow-2xs"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" /> Aceptar Todos en esta fase
+                </button>
+                <button
+                  onClick={() => handleRejectAllInPhase(activePhase.key)}
+                  className="flex items-center gap-1 px-3 py-1 rounded-xl bg-rose-50 text-rose-800 border border-rose-200/90 hover:bg-rose-600 hover:text-white font-bold transition cursor-pointer text-[11px] shadow-2xs"
+                >
+                  <Ban className="h-3.5 w-3.5" /> Rechazar Todos en esta fase
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Section Pills Container with Custom Thin Scrollbar */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 custom-thin-scroll">
+              {activeChanges.map((c, i) => {
+                const dec = activeDecisionsMap[i] || "pending";
+                return (
+                  <button
+                    key={i}
+                    onClick={() => handleScrollToChange(i)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer shrink-0 shadow-2xs ${
+                      dec === "accepted"
+                        ? "bg-emerald-100 text-emerald-900 border-emerald-300 font-bold"
+                        : dec === "rejected"
+                        ? "bg-rose-100 text-rose-900 border-rose-300 line-through opacity-75"
+                        : "bg-white text-slate-800 border-amber-200/90 hover:border-indigo-300"
+                    }`}
+                    title="Hacer clic para ir directamente al texto en el documento"
+                  >
+                    <span className="font-bold font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.2 rounded-md bg-slate-100">
+                      {c.action}
+                    </span>
+                    <span className="font-semibold text-slate-800">{c.section}</span>
+                    {dec === "accepted" && <span className="text-emerald-700 font-bold ml-0.5">✓</span>}
+                    {dec === "rejected" && <span className="text-rose-700 font-bold ml-0.5">✕</span>}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -449,14 +832,14 @@ export function DiffViewerModal({
                 </div>
               </div>
 
-              {/* Distinct Center Divider Line with Badge */}
+              {/* Center Divider */}
               <div className="w-[3px] bg-slate-300/90 relative flex items-center justify-center shrink-0">
                 <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 z-10 grid h-7 w-7 place-items-center rounded-full bg-white border border-slate-300 shadow-xs text-slate-500">
                   <ArrowLeftRight className="h-3.5 w-3.5 text-indigo-600" />
                 </div>
               </div>
 
-              {/* Right Pane: Proposed Version */}
+              {/* Right Pane: Proposed Version with Inline Action Controls */}
               <div className="flex flex-col h-full overflow-hidden bg-white">
                 <div className="bg-emerald-50/60 border-b border-emerald-100 px-6 py-2.5 text-xs font-bold text-emerald-950 flex items-center justify-between shrink-0">
                   <div className="flex items-center gap-2">
@@ -464,14 +847,14 @@ export function DiffViewerModal({
                     <span className="font-bold text-emerald-950">Versión Propuesta ({activePhase.label})</span>
                   </div>
                   <span className="text-[11px] text-slate-700 bg-white border border-slate-200 px-2.5 py-0.5 rounded-md flex items-center gap-2 font-medium">
-                    <span className="text-amber-700 font-bold">● Ámbar = Modificación</span>
-                    <span>·</span>
-                    <span className="text-emerald-700 font-bold">● Verde = Nuevo</span>
+                    <span className="text-amber-700 font-bold">● Resuelve los cambios directamente en el texto</span>
                   </span>
                 </div>
+
                 <div
                   ref={rightPaneRef}
                   onScroll={handleScrollRight}
+                  onClick={handleRightPaneClick}
                   className="flex-1 overflow-y-auto p-8 kosmo-scroll"
                 >
                   <div
@@ -482,12 +865,12 @@ export function DiffViewerModal({
               </div>
             </div>
           ) : (
-            /* Full Preview Tab when active phase HAS changes */
+            /* Full Preview Tab */
             <div className="h-full overflow-y-auto p-8 w-full kosmo-scroll">
               <div className="mb-6 p-4 bg-indigo-50/70 border border-indigo-200/80 rounded-xl text-xs font-medium text-indigo-900 flex items-center gap-2.5 shadow-2xs">
                 <Eye className="h-4.5 w-4.5 shrink-0 text-indigo-600" />
                 <span>
-                  Vista previa completa del documento {activePhase.label} actualizado tras aplicar la propuesta.
+                  Vista previa del documento {activePhase.label} con los cambios aceptados.
                 </span>
               </div>
               <div
@@ -498,8 +881,8 @@ export function DiffViewerModal({
           )}
         </div>
 
-        {/* Footer Actions */}
-        <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/90 px-6 py-3.5 shrink-0">
+        {/* Footer Actions & Gatekeeping Button */}
+        <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/95 px-6 py-3.5 shrink-0">
           <button
             onClick={() => {
               if (onDiscard) onDiscard(proposal);
@@ -507,22 +890,34 @@ export function DiffViewerModal({
             }}
             className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-2 text-xs font-semibold text-rose-700 shadow-2xs hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all duration-200 cursor-pointer"
           >
-            <X className="h-3.5 w-3.5" /> Descartar Propuesta
+            <X className="h-3.5 w-3.5" /> Descartar Toda la Propuesta
           </button>
 
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => {
-                onApply(proposal);
-                onClose();
-              }}
-              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
-            >
-              <Check className="h-3.5 w-3.5" />
-              {phasesWithChanges.length > 1
-                ? `Aceptar y Aplicar Cambios en ${phasesWithChanges.length} Fases`
-                : "Aceptar y Aplicar Cambios al Documento"}
-            </button>
+            {/* Gatekeeping apply button */}
+            {!isAllGlobalResolved ? (
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-amber-700 font-semibold bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 text-amber-600 animate-pulse" />
+                  Resuelve todos los cambios en el texto ({totalPendingGlobal} pendientes)
+                </span>
+                <button
+                  disabled
+                  className="flex items-center gap-2 rounded-xl bg-slate-300 px-6 py-2 text-xs font-bold text-slate-500 shadow-none cursor-not-allowed opacity-70"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Aplicar Propuesta Final
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleFinalApplySubmit}
+                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-xs font-bold text-white shadow-md hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                Aplicar Propuesta Final ({totalAcceptedGlobal} Aceptados / {totalRejectedGlobal} Rechazados)
+              </button>
+            )}
           </div>
         </div>
       </div>
