@@ -15,6 +15,22 @@ def _get_db(access_token: str):
         return get_supabase_user_client(access_token)
 
 
+def resolve_specs_dependencies_in_content(content: str, specs_from_db: list[dict[str, Any]]) -> str:
+    """Replaces raw UUIDs in dependencies markdown with human-readable module names."""
+    if not content or not specs_from_db:
+        return content
+
+    id_name_map = {str(s["id"]): str(s["name"]) for s in specs_from_db if s.get("id") and s.get("name")}
+    if not id_name_map:
+        return content
+
+    resolved = content
+    for uuid_str, name_str in id_name_map.items():
+        if uuid_str in resolved:
+            resolved = resolved.replace(uuid_str, name_str)
+    return resolved
+
+
 def fetch_downstream_generated_artifacts(
     access_token: str,
     project_id: str,
@@ -33,6 +49,15 @@ def fetch_downstream_generated_artifacts(
 
     db = _get_db(access_token)
     downstream_list: list[dict[str, Any]] = []
+
+    # Fetch project name for consistent document headers
+    proj_name = ""
+    try:
+        p_res = db.table("projects").select("name").eq("id", project_id).execute()
+        if p_res and p_res.data:
+            proj_name = str(p_res.data[0].get("name", "")).strip()
+    except Exception:
+        pass
 
     # 1. Fetch documents from DB
     docs_by_key_and_spec: dict[tuple[str, str | None], str] = {}
@@ -53,14 +78,16 @@ def fetch_downstream_generated_artifacts(
     except Exception as e:
         print(f"[fetch_downstream_generated_artifacts] Error fetching docs: {e}")
 
-    # 2. Fetch specs list from DB if specs doc is missing
+    # 2. Fetch specs list from DB
     specs_from_db: list[dict[str, Any]] = []
     try:
-        s_res = db.table("specs").select("id, name, description, dependencies").eq("project_id", project_id).execute()
+        s_res = db.table("specs").select("id, name, description, dependencies").eq("project_id", project_id).order("position").execute()
         if s_res and s_res.data:
             specs_from_db = s_res.data
     except Exception as e:
         print(f"[fetch_downstream_generated_artifacts] Error fetching specs table: {e}")
+
+    id_name_map = {str(s["id"]): str(s["name"]) for s in specs_from_db if s.get("id") and s.get("name")}
 
     # 3. Add Roadmap Maestro if present
     roadmap_content = docs_by_key_and_spec.get(("roadmap", None))
@@ -76,11 +103,27 @@ def fetch_downstream_generated_artifacts(
 
     # 4. Add Specs if present (from documents table or generated from specs table)
     specs_content = docs_by_key_and_spec.get(("specs", None))
-    if not specs_content and specs_from_db:
-        lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
+
+    if specs_content and specs_content.strip():
+        # Clean any raw UUIDs present in documents table markdown
+        specs_content = resolve_specs_dependencies_in_content(specs_content.strip(), specs_from_db)
+    elif specs_from_db:
+        h1_title = f"# Especificaciones del Producto: {proj_name}" if proj_name else "# Especificaciones del Producto"
+        lines = [f"{h1_title}\n\n## Módulos Identificados\n"]
         for idx, s in enumerate(specs_from_db, start=1):
-            deps = s.get("dependencies", "Ninguna")
-            deps_str = ", ".join(deps) if isinstance(deps, list) else (str(deps) if deps else "Ninguna")
+            deps_raw = s.get("dependencies", "Ninguna")
+            if isinstance(deps_raw, list):
+                resolved_deps = [id_name_map.get(str(d), str(d)) for d in deps_raw]
+                deps_str = ", ".join(resolved_deps) if resolved_deps else "Ninguna."
+            elif isinstance(deps_raw, str) and deps_raw:
+                parts = [p.strip() for p in deps_raw.split(",")]
+                deps_str = ", ".join(id_name_map.get(p, p) for p in parts)
+            else:
+                deps_str = "Ninguna."
+
+            if not deps_str.endswith("."):
+                deps_str += "."
+
             lines.append(
                 f"### {idx}. {s.get('name', '')}\n"
                 f"- **Descripción:** {s.get('description', '')}\n"
