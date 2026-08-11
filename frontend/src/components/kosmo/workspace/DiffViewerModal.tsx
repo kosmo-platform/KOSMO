@@ -106,168 +106,209 @@ function diffHighlightHtml(
       return doc.body.innerHTML;
     }
 
-    // For "proposed" (right pane):
-    // Target strictly ATOMIC content items (li, p, blockquote). NEVER container tags like ul, ol, section!
-    const atomicContentElements = Array.from(
-      doc.body.querySelectorAll("li, p, blockquote, h3, h4")
+    // For "proposed" (right pane): Clean, unified Module-Level Block Highlighting & Guaranteed Single Action Toolbar per Section
+    const extractNum = (str: string, detail: string = "") => {
+      const m1 = str.match(/^#?\s*(\d+)/) || str.match(/módul?o\s*(\d+)/i) || str.match(/#(\d+)/);
+      if (m1) return m1[1];
+      const m2 = detail.match(/módul?o\s*(\d+)/i) || detail.match(/#(\d+)/);
+      return m2 ? m2[1] : "";
+    };
+
+    const allElements = Array.from(
+      doc.body.querySelectorAll("h1, h2, h3, h4, p, li, blockquote, table")
     ) as HTMLElement[];
 
-    changes.forEach((c, changeIdx) => {
-      const decision = decisionsMap[changeIdx] || "pending";
-      const sectionQuery = c.section.toLowerCase().trim();
-      const detailQuery = (c.detail || "").toLowerCase().trim();
-      const detailKeyPhrase = detailQuery.split(":")[0]?.trim() || detailQuery.slice(0, 25);
+    // Group changes by section / module number to ensure exactly 1 Toolbar per Module Section!
+    const changeGroups: Array<{
+      groupIdx: number;
+      changeIndices: number[];
+      section: string;
+      detail: string;
+      num: string;
+    }> = [];
 
-      // Strategy 1: Pinpoint specific atomic <li> or <p> element matching detail keyphrase
-      let targetEl = atomicContentElements.find((el) => {
-        if (el.hasAttribute("data-change-idx")) return false;
-        const txt = (el.textContent || "").toLowerCase();
-        return detailKeyPhrase.length > 4 && txt.includes(detailKeyPhrase);
+    const getCoreSubject = (section: string, detail: string = "") => {
+      const mMatch = detail.match(/módul?o\s*\d+\s*[\:\-]?\s*([^,\.\n]+)/i) ||
+                     section.match(/módul?o\s*\d+\s*[\:\-]?\s*([^,\.\n]+)/i) ||
+                     section.match(/\d+[\.\)]\s*([^,\.\n]+)/i);
+      let subject = mMatch ? mMatch[1] : section;
+      return subject
+        .toLowerCase()
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/\bmódul?o\b\s*\d*/gi, "")
+        .replace(/^#?\s*\d+[\.\)]\s*/g, "")
+        .replace(/[^\w\s]/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    };
+
+    changes.forEach((c, changeIdx) => {
+      let resolvedSection = c.section.trim();
+      const num = extractNum(c.section, c.detail);
+
+      if (
+        resolvedSection.toLowerCase().includes("módulos (specs)") ||
+        resolvedSection.toLowerCase().includes("módulos identificados") ||
+        resolvedSection === "Módulos"
+      ) {
+        const detailMatch = c.detail.match(/(?:módul?o\s*\d+\s*[\:\-]?\s*[^,\.\n]+)/i);
+        if (detailMatch) {
+          resolvedSection = detailMatch[0].trim();
+        }
+      }
+
+      const subjectA = getCoreSubject(resolvedSection, c.detail);
+
+      const existingGroup = changeGroups.find((g) => {
+        if (num && g.num && num === g.num) return true;
+        const subjectB = getCoreSubject(g.section, g.detail);
+        return subjectA.length > 3 && subjectB.length > 3 && (subjectA === subjectB || subjectA.includes(subjectB) || subjectB.includes(subjectA));
       });
 
-      // Strategy 2: Look under section heading for the SPECIFIC child <li> or <p> that is not in referenceText
-      if (!targetEl && sectionQuery.length > 2) {
-        const headings = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4"));
-        const secHeading = headings.find((h) => (h.textContent || "").toLowerCase().includes(sectionQuery));
-
-        if (secHeading) {
-          let curr = secHeading.nextElementSibling;
-          while (curr && !["H1", "H2"].includes(curr.tagName)) {
-            // Find atomic child elements inside container
-            const childItems = Array.from(curr.querySelectorAll("li, p, blockquote")) as HTMLElement[];
-            const candidates = ["LI", "P", "BLOCKQUOTE"].includes(curr.tagName)
-              ? [curr as HTMLElement, ...childItems]
-              : childItems;
-
-            for (const cand of candidates) {
-              const txt = cand.textContent?.trim() || "";
-              if (txt && !refTexts.has(txt) && !cand.hasAttribute("data-change-idx")) {
-                targetEl = cand;
-                break;
-              }
-            }
-            if (targetEl) break;
-            curr = curr.nextElementSibling;
-          }
-        }
-      }
-
-      // Strategy 3: Find any unassigned atomic <li> or <p> element in document that is NOT in referenceText
-      if (!targetEl) {
-        targetEl = atomicContentElements.find((el) => {
-          if (el.hasAttribute("data-change-idx")) return false;
-          const txt = el.textContent?.trim() || "";
-          return txt && !refTexts.has(txt);
+      if (existingGroup) {
+        existingGroup.changeIndices.push(changeIdx);
+      } else {
+        changeGroups.push({
+          groupIdx: changeGroups.length,
+          changeIndices: [changeIdx],
+          section: resolvedSection,
+          detail: c.detail,
+          num: num,
         });
       }
+    });
 
-      // Pinpoint highlight and toolbar on targetEl ONLY
-      if (targetEl) {
-        targetEl.setAttribute("id", `change-idx-${changeIdx}`);
-        targetEl.setAttribute("data-change-idx", String(changeIdx));
+    changeGroups.forEach((g) => {
+      const primaryIdx = g.changeIndices[0];
+      const decision = decisionsMap[primaryIdx] || "pending";
+      const isAccepted = decision === "accepted";
+      const isRejected = decision === "rejected";
 
-        const isModify = c.action === "modify";
+      const numC = g.num;
+      const groupSubject = getCoreSubject(g.section, g.detail);
 
-        if (decision === "accepted") {
-          targetEl.classList.add(
-            "bg-emerald-50/90",
-            "border-l-4",
-            "border-emerald-500",
-            "text-emerald-950",
-            "pl-4",
-            "pr-3",
-            "py-2",
-            "my-2.5",
-            "rounded-r-xl",
-            "shadow-2xs",
-            "transition-all"
-          );
-        } else if (decision === "rejected") {
-          targetEl.classList.add(
-            "bg-rose-50/60",
-            "border-l-4",
-            "border-rose-400",
-            "text-rose-900",
-            "line-through",
-            "opacity-60",
-            "pl-4",
-            "pr-3",
-            "py-2",
-            "my-2.5",
-            "rounded-r-xl",
-            "transition-all"
-          );
-        } else {
-          // Pending
-          targetEl.classList.add(
-            isModify ? "bg-amber-50/90" : "bg-emerald-50/90",
-            "border-l-4",
-            isModify ? "border-amber-500" : "border-emerald-500",
-            "text-slate-900",
-            "pl-4",
-            "pr-3",
-            "py-2",
-            "my-2.5",
-            "rounded-r-xl",
-            "shadow-2xs",
-            "transition-all"
-          );
+      // Pass 1: Search HEADINGS ONLY (h1-h6) first to guarantee matching the exact module title
+      const headingCandidates = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6")) as HTMLElement[];
+
+      let targetEl: HTMLElement | null = headingCandidates.find((el) => {
+        if (el.hasAttribute("data-change-idx")) return false;
+        const txt = (el.textContent || "").trim();
+        const txtLower = txt.toLowerCase();
+
+        if (numC && (txtLower.includes("módulos (specs)") || txtLower.includes("módulos identificados") || txtLower.includes("visión y estrategia"))) {
+          return false;
         }
 
-        // Inject Inline Action Controls Container directly on/inside targetEl ONLY
+        const numH = extractNum(txt);
+        if (numC && numH && numC === numH) return true;
+
+        const elSubject = getCoreSubject(txt, "");
+        if (groupSubject.length > 3 && elSubject.length > 3) {
+          if (groupSubject === elSubject || groupSubject.includes(elSubject) || elSubject.includes(groupSubject)) {
+            return true;
+          }
+        }
+
+        return false;
+      }) || null;
+
+      // Pass 2: Search Table / Table Elements (for Matriz de Dependencias)
+      if (!targetEl) {
+        const tableCandidates = Array.from(doc.body.querySelectorAll("table, th, td")) as HTMLElement[];
+        targetEl = tableCandidates.find((el) => {
+          if (el.hasAttribute("data-change-idx")) return false;
+          const txtLower = (el.textContent || "").toLowerCase();
+          const cleanS = groupSubject;
+          return cleanS.length > 3 && txtLower.includes(cleanS);
+        }) || null;
+      }
+
+      // Pass 3: Fallback for generic body elements (li, p)
+      if (!targetEl) {
+        const bodyCandidates = Array.from(doc.body.querySelectorAll("li, p")) as HTMLElement[];
+        targetEl = bodyCandidates.find((el) => {
+          if (el.hasAttribute("data-change-idx")) return false;
+          const txt = (el.textContent || "").trim();
+          const numH = extractNum(txt);
+          if (numC && numH && numC === numH) return true;
+          const elSubject = getCoreSubject(txt, "");
+          return groupSubject.length > 3 && elSubject.length > 3 && (groupSubject === elSubject || elSubject.includes(groupSubject));
+        }) || null;
+      }
+
+      if (targetEl) {
+        // Enforce Heading target (H1-H6) to prevent inserting cards inside paragraphs or dependency lists
+        const headingEl = (
+          targetEl.tagName.match(/^H[1-6]$/i)
+            ? targetEl
+            : (targetEl.closest("h1, h2, h3, h4, h5, h6") as HTMLElement) || targetEl
+        );
+
+        const insertTarget = headingEl.closest("table") || headingEl;
+        if (!insertTarget.parentNode) return;
+
+        g.changeIndices.forEach((idx) => {
+          targetEl!.setAttribute(`id`, `change-idx-${idx}`);
+        });
+        targetEl.setAttribute("data-change-idx", String(primaryIdx));
+
         const toolbarContainer = doc.createElement("div");
         toolbarContainer.className =
-          "not-prose my-1.5 flex items-center justify-between gap-2 rounded-xl bg-white/95 px-3 py-1.5 border border-slate-200 shadow-2xs text-xs font-sans not-italic font-normal";
+          "not-prose my-2.5 flex items-center justify-between gap-2 rounded-xl bg-white px-3.5 py-2 border border-slate-200 shadow-md text-xs font-sans not-italic font-normal text-slate-800";
+
+        // Clean & truncate long section titles for display badge
+        const rawTitle = g.section.trim();
+        let shortTitle = rawTitle.split(/\s+para\s+/i)[0].split(/\s+por\s+/i)[0].trim();
+        if (shortTitle.length > 55) {
+          shortTitle = shortTitle.slice(0, 52) + "...";
+        }
 
         let statusBadgeHtml = "";
-        if (decision === "accepted") {
+        if (isAccepted) {
           statusBadgeHtml = `
-            <div class="flex items-center gap-1.5 text-emerald-800 font-bold text-[11px]">
-              <span class="inline-flex items-center justify-center h-4 w-4 rounded-full bg-emerald-600 text-white text-[9px]">✓</span>
-              <span>Cambio Aceptado</span>
+            <div class="flex items-center gap-1.5 text-emerald-700 font-bold text-[11px] min-w-0">
+              <span class="inline-flex items-center justify-center h-4.5 w-4.5 shrink-0 rounded-full bg-emerald-600 text-white text-[10px]">✓</span>
+              <span class="truncate max-w-[300px]" title="${rawTitle}">Cambio Aceptado: ${shortTitle}</span>
             </div>
           `;
-        } else if (decision === "rejected") {
+        } else if (isRejected) {
           statusBadgeHtml = `
-            <div class="flex items-center gap-1.5 text-rose-800 font-bold text-[11px]">
-              <span class="inline-flex items-center justify-center h-4 w-4 rounded-full bg-rose-600 text-white text-[9px]">✕</span>
-              <span>Cambio Rechazado</span>
+            <div class="flex items-center gap-1.5 text-rose-700 font-bold text-[11px] min-w-0">
+              <span class="inline-flex items-center justify-center h-4.5 w-4.5 shrink-0 rounded-full bg-rose-600 text-white text-[10px]">✕</span>
+              <span class="truncate max-w-[300px]" title="${rawTitle}">Cambio Rechazado: ${shortTitle}</span>
             </div>
           `;
         } else {
           statusBadgeHtml = `
-            <div class="flex items-center gap-1.5 text-amber-800 font-semibold text-[11px]">
-              <span class="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
-              <span>Cambio Propuesto #${changeIdx + 1}: ${c.section}</span>
+            <div class="flex items-center gap-1.5 text-amber-800 font-semibold text-[11px] min-w-0">
+              <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500 animate-pulse"></span>
+              <span class="truncate max-w-[300px]" title="${rawTitle}">Cambio Propuesto: ${shortTitle}</span>
             </div>
           `;
         }
-
-        const isAccepted = decision === "accepted";
-        const isRejected = decision === "rejected";
 
         toolbarContainer.innerHTML = `
           ${statusBadgeHtml}
-          <div class="flex items-center gap-1.5">
-            <button data-action="accept" data-idx="${changeIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button data-action="accept" data-idx="${primaryIdx}" class="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
               isAccepted
-                ? "bg-emerald-600 text-white shadow-2xs ring-2 ring-emerald-600/30"
-                : "bg-slate-100 text-slate-600 hover:bg-emerald-100 hover:text-emerald-700"
+                ? "bg-emerald-600 text-white shadow-2xs ring-2 ring-emerald-500/50"
+                : "bg-slate-100 text-slate-700 hover:bg-emerald-600 hover:text-white"
             }">
-              ✓ Aceptar
+              ✓ Aceptar Módulo
             </button>
 
-            <button data-action="reject" data-idx="${changeIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+            <button data-action="reject" data-idx="${primaryIdx}" class="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
               isRejected
-                ? "bg-rose-600 text-white shadow-2xs ring-2 ring-rose-600/30"
-                : "bg-slate-100 text-slate-600 hover:bg-rose-100 hover:text-rose-700"
+                ? "bg-rose-600 text-white shadow-2xs ring-2 ring-rose-500/50"
+                : "bg-slate-100 text-slate-700 hover:bg-rose-600 hover:text-white"
             }">
               ✕ Rechazar
             </button>
 
             ${
               decision !== "pending"
-                ? `<button data-action="reset" data-idx="${changeIdx}" title="Restablecer estado" class="inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-400 hover:bg-slate-200 hover:text-slate-700 transition cursor-pointer">
+                ? `<button data-action="reset" data-idx="${primaryIdx}" title="Restablecer estado" class="inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer">
                     ↺
                   </button>`
                 : ""
@@ -275,7 +316,44 @@ function diffHighlightHtml(
           </div>
         `;
 
-        targetEl.appendChild(toolbarContainer);
+        targetEl.classList.add(
+          isAccepted ? "bg-emerald-50/90" : isRejected ? "bg-rose-50/90" : "bg-amber-50/90",
+          "border-l-4",
+          isAccepted ? "border-emerald-500" : isRejected ? "border-rose-400" : "border-amber-500",
+          isAccepted ? "text-emerald-950" : isRejected ? "text-rose-950" : "text-slate-900",
+          "pl-4",
+          "pr-3",
+          "py-2",
+          "my-2",
+          "rounded-r-xl",
+          "transition-all"
+        );
+        if (isRejected) targetEl.classList.add("line-through", "opacity-75");
+
+        insertTarget.parentNode.insertBefore(toolbarContainer, insertTarget);
+
+        // Highlight sibling elements under section heading
+        if (["H1", "H2", "H3", "H4"].includes(targetEl.tagName)) {
+          let curr = targetEl.nextElementSibling;
+          while (curr && !["H1", "H2", "H3", "H4"].includes(curr.tagName)) {
+            if (!curr.classList.contains("not-prose")) {
+              curr.classList.add(
+                isAccepted ? "bg-emerald-50/90" : isRejected ? "bg-rose-50/90" : "bg-amber-50/90",
+                "border-l-4",
+                isAccepted ? "border-emerald-500" : isRejected ? "border-rose-400" : "border-amber-500",
+                isAccepted ? "text-emerald-950" : isRejected ? "text-rose-950" : "text-slate-900",
+                "pl-4",
+                "pr-3",
+                "py-2",
+                "my-2",
+                "rounded-r-xl",
+                "transition-all"
+              );
+              if (isRejected) curr.classList.add("line-through", "opacity-75");
+            }
+            curr = curr.nextElementSibling;
+          }
+        }
       }
     });
 
@@ -308,11 +386,32 @@ export function DiffViewerModal({
   const isProposalApplied = proposal?.status === "applied";
 
   // Build Phase Tabs array
+  const getDocLabel = (docKey: string) => {
+    switch (docKey) {
+      case "roadmap":
+        return "Roadmap Maestro";
+      case "specs":
+        return "Especificaciones de Módulos";
+      case "brief":
+      case "discovery":
+        return "Discovery Brief";
+      case "overview":
+        return "Visión General";
+      case "architecture":
+        return "Arquitectura";
+      case "tasks":
+        return "Plan de Trabajo";
+      default:
+        return "Documento Maestro";
+    }
+  };
+
+  const primaryDocKey = proposal?.doc_key || "roadmap";
   const phaseTabs: PhaseTab[] = [
     {
-      key: "brief",
-      label: "Discovery Brief",
-      doc_key: "brief",
+      key: primaryDocKey,
+      label: getDocLabel(primaryDocKey),
+      doc_key: primaryDocKey,
       spec_id: null,
       impact_level: "source",
       proposed_summary: proposal?.summary || "Propuesta de cambios",
@@ -322,7 +421,7 @@ export function DiffViewerModal({
     },
     ...(proposal?.downstream_impacts || []).map((imp) => ({
       key: `${imp.doc_key}_${imp.spec_id || "global"}`,
-      label: imp.name,
+      label: imp.name || getDocLabel(imp.doc_key),
       doc_key: imp.doc_key,
       spec_id: imp.spec_id,
       impact_level: imp.impact_level,
@@ -334,7 +433,7 @@ export function DiffViewerModal({
     })),
   ];
 
-  const [activePhaseKey, setActivePhaseKey] = useState<string>("brief");
+  const [activePhaseKey, setActivePhaseKey] = useState<string>(primaryDocKey);
   const activePhase = phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
 
   // Granular Item Decisions State per Phase: Record<phaseKey, Record<changeIndex, 'accepted' | 'rejected' | 'pending'>>
@@ -392,15 +491,53 @@ export function DiffViewerModal({
     });
   };
 
-  // Helper to set individual decision
+  // Helper to set decision with Module-Level Cascading Auto-Resolution
   const setItemDecision = (phaseKey: string, changeIndex: number, decision: ChangeDecision) => {
-    setDecisions((prev) => ({
-      ...prev,
-      [phaseKey]: {
-        ...(prev[phaseKey] || {}),
-        [changeIndex]: decision,
-      },
-    }));
+    const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
+    if (!targetPhase) return;
+
+    const changes = targetPhase.changes || [];
+    const targetChange = changes[changeIndex];
+    if (!targetChange) return;
+
+    const extractNum = (str: string, detail: string = "") => {
+      const m1 = str.match(/^#?\s*(\d+)/) || str.match(/módul?o\s*(\d+)/i) || str.match(/#(\d+)/);
+      if (m1) return m1[1];
+      const m2 = detail.match(/módul?o\s*(\d+)/i) || detail.match(/#(\d+)/);
+      return m2 ? m2[1] : "";
+    };
+    const cleanStr = (str: string) => str.toLowerCase().replace(/^#?\s*\d+[\.\)]\s*/, "").replace(/[^\w\s]/gi, "").trim();
+
+    const targetNum = extractNum(targetChange.section, targetChange.detail);
+    const targetClean = cleanStr(targetChange.section);
+
+    setDecisions((prev) => {
+      const nextPhaseMap = { ...(prev[phaseKey] || {}) };
+      nextPhaseMap[changeIndex] = decision;
+
+      changes.forEach((c, idx) => {
+        const cNum = extractNum(c.section, c.detail);
+        const cClean = cleanStr(c.section);
+
+        // 1. Strict Module Number Isolation: If both have module numbers, ONLY match if numbers are identical!
+        if (targetNum && cNum) {
+          if (targetNum === cNum) {
+            nextPhaseMap[idx] = decision;
+          }
+          return; // STOP! Do not fall through to loose string matching!
+        }
+
+        // 2. Match ONLY by exact clean section title (no loose includes)
+        if (targetClean && cClean && targetClean === cClean) {
+          nextPhaseMap[idx] = decision;
+        }
+      });
+
+      return {
+        ...prev,
+        [phaseKey]: nextPhaseMap,
+      };
+    });
   };
 
   // Bulk actions
@@ -524,13 +661,13 @@ export function DiffViewerModal({
 
   // Final apply handler
   const handleFinalApplySubmit = () => {
-    // 1. Brief
-    const briefDecisionsMap = decisions["brief"] || {};
-    const briefChanges = proposal.changes || [];
-    const briefAccepted = briefChanges.filter((_, idx) => (briefDecisionsMap[idx] || "pending") === "accepted");
-    const briefAllRejected = briefChanges.length > 0 && briefAccepted.length === 0;
+    // 1. Primary document (e.g. "roadmap", "brief", "specs")
+    const primaryDecisionsMap = decisions[primaryDocKey] || {};
+    const primaryChanges = proposal.changes || [];
+    const primaryAccepted = primaryChanges.filter((_, idx) => (primaryDecisionsMap[idx] || "pending") === "accepted");
+    const primaryAllRejected = primaryChanges.length > 0 && primaryAccepted.length === 0;
 
-    const synthesizedBriefContent = briefAllRejected
+    const synthesizedPrimaryContent = primaryAllRejected
       ? currentContent
       : proposal.proposed_content;
 
@@ -552,8 +689,8 @@ export function DiffViewerModal({
 
     const finalSynthesizedProposal: ProposalData = {
       ...proposal,
-      changes: briefAccepted,
-      proposed_content: synthesizedBriefContent,
+      changes: primaryAccepted,
+      proposed_content: synthesizedPrimaryContent,
       downstream_impacts: synthesizedImpacts,
     };
 

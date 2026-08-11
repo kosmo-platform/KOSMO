@@ -331,6 +331,10 @@ export function Workspace({
 
   const handleApplyProposal = async (prop: ProposalData) => {
     await handleApplyProposalContent(prop.proposed_content);
+    const primaryHtml = prop.proposed_content.trim().startsWith("<")
+      ? prop.proposed_content
+      : mdToHtml(prop.proposed_content);
+    setGenerated((g) => ({ ...g, [currentKey]: primaryHtml }));
 
     // Apply downstream impacts if present
     if (prop.downstream_impacts && prop.downstream_impacts.length > 0) {

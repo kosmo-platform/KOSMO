@@ -42,9 +42,11 @@ def fetch_downstream_generated_artifacts(
     For source_doc_key in ("brief", "discovery"):
       - Roadmap Maestro (doc_key="roadmap", spec_id=None)
       - Especificaciones de Módulos (doc_key="specs", spec_id=None)
+    For source_doc_key == "roadmap":
+      - Especificaciones de Módulos (doc_key="specs", spec_id=None)
     """
     dk = source_doc_key.lower()
-    if dk not in ("brief", "discovery"):
+    if dk not in ("brief", "discovery", "roadmap"):
         return []
 
     db = _get_db(access_token)
@@ -89,17 +91,18 @@ def fetch_downstream_generated_artifacts(
 
     id_name_map = {str(s["id"]): str(s["name"]) for s in specs_from_db if s.get("id") and s.get("name")}
 
-    # 3. Add Roadmap Maestro if present
-    roadmap_content = docs_by_key_and_spec.get(("roadmap", None))
-    if roadmap_content and roadmap_content.strip():
-        downstream_list.append(
-            {
-                "doc_key": "roadmap",
-                "spec_id": None,
-                "name": "Roadmap Maestro",
-                "content": roadmap_content.strip(),
-            }
-        )
+    # 3. Add Roadmap Maestro ONLY if source is Discovery Brief
+    if dk in ("brief", "discovery"):
+        roadmap_content = docs_by_key_and_spec.get(("roadmap", None))
+        if roadmap_content and roadmap_content.strip():
+            downstream_list.append(
+                {
+                    "doc_key": "roadmap",
+                    "spec_id": None,
+                    "name": "Roadmap Maestro",
+                    "content": roadmap_content.strip(),
+                }
+            )
 
     # 4. Add Specs if present (from documents table or generated from specs table)
     specs_content = docs_by_key_and_spec.get(("specs", None))

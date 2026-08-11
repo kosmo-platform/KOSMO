@@ -2243,13 +2243,22 @@ def run_roadmap_chat_agent(
     """Execute the roadmap conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
     current_roadmap = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
+    brief_content = _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
 
     system_prompt = _load_roadmap_chat_system()
 
+    brief_context_str = (
+        f"DISCOVERY BRIEF DE NOCIÓN DEL PROYECTO (Fuente de Verdad de solo lectura):\n"
+        f"```markdown\n{brief_content}\n```\n\n"
+        if brief_content
+        else ""
+    )
+
     user_prompt = (
         f"PROYECTO: {proj_name}\n\n"
+        f"{brief_context_str}"
         f"DOCUMENTO ROADMAP ACTUAL:\n```markdown\n{current_roadmap}\n```\n\n"
         f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema RoadmapProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
@@ -2265,6 +2274,43 @@ def run_roadmap_chat_agent(
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            if parsed.get("has_proposal") and parsed.get("proposal"):
+                try:
+                    from app.modules.agents.propagation import (
+                        analyze_downstream_impact,
+                        fetch_downstream_generated_artifacts,
+                    )
+                    downstream_artifacts = fetch_downstream_generated_artifacts(
+                        access_token=access_token,
+                        project_id=project_id,
+                        source_doc_key="roadmap",
+                    )
+
+                    if downstream_artifacts:
+                        original_roadmap = current_roadmap
+                        proposed_roadmap = parsed["proposal"].get("proposed_content", "")
+                        change_summary = parsed["proposal"].get("summary", "Modificación del Roadmap Maestro")
+
+                        impacts = []
+                        for art in downstream_artifacts:
+                            imp = analyze_downstream_impact(
+                                model=resolved_model,
+                                source_original_content=original_roadmap,
+                                source_proposed_content=proposed_roadmap,
+                                proposed_change_summary=change_summary,
+                                downstream_artifact=art,
+                                source_doc_key="roadmap",
+                                upstream_brief_context=brief_content,
+                            )
+                            impacts.append(imp.model_dump())
+
+                        parsed["downstream_impacts"] = impacts
+                    else:
+                        parsed["downstream_impacts"] = []
+                except Exception as prop_err:
+                    print(f"[run_roadmap_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    parsed["downstream_impacts"] = []
+
             return parsed
     except Exception as e:
         print(f"[run_roadmap_chat_agent] Error: {e}", flush=True)

@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
@@ -176,13 +178,134 @@ def get_project_specs(
     return []
 
 
+def _format_deps(deps_raw: Any, existing_specs: list[dict[str, Any]]) -> list[str]:
+    if not deps_raw:
+        return []
+
+    # Map module names -> Supabase Spec UUID IDs
+    name_id_map: dict[str, str] = {}
+    for s in existing_specs:
+        s_id = str(s.get("id", "")).strip()
+        s_name = str(s.get("name", "")).strip()
+        if s_id and s_name:
+            name_id_map[s_name.lower()] = s_id
+            name_id_map[s_id] = s_id
+
+    resolved_ids: list[str] = []
+
+    if isinstance(deps_raw, list):
+        for item in deps_raw:
+            str_item = str(item).strip()
+            if not str_item or str_item.lower() in ("ninguna", "ninguna.", "ninguno", "n/a", "none"):
+                continue
+            if str_item in name_id_map:
+                resolved_ids.append(name_id_map[str_item])
+            elif str_item.lower() in name_id_map:
+                resolved_ids.append(name_id_map[str_item.lower()])
+            else:
+                for name_lower, spec_id in name_id_map.items():
+                    if name_lower in str_item.lower() or str_item.lower() in name_lower:
+                        resolved_ids.append(spec_id)
+                        break
+
+    elif isinstance(deps_raw, str):
+        raw_str = deps_raw.strip()
+        if raw_str and raw_str.lower() not in ("ninguna", "ninguna.", "ninguno", "n/a", "none"):
+            for name_lower, spec_id in name_id_map.items():
+                if name_lower in raw_str.lower():
+                    resolved_ids.append(spec_id)
+
+    return list(dict.fromkeys(resolved_ids))
+
+
+def reduce_transitive_dependencies(specs_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Applies Transitive Reduction on module dependencies (DAG).
+    If A -> B and B -> C, then A -> C is redundant and gets removed from C's direct dependencies.
+    """
+    direct_map: dict[str, set[str]] = {}
+    for s in specs_list:
+        s_id = str(s.get("id", "")).strip()
+        if not s_id:
+            continue
+        deps = s.get("dependencies") or []
+        if isinstance(deps, list):
+            direct_map[s_id] = {str(d).strip() for d in deps if d and str(d).strip() != s_id}
+        else:
+            direct_map[s_id] = set()
+
+    def get_ancestors(node_id: str, visited: set[str] | None = None) -> set[str]:
+        if visited is None:
+            visited = set()
+        ancestors = set()
+        parents = direct_map.get(node_id, set())
+        for p in parents:
+            if p not in visited:
+                visited.add(p)
+                ancestors.add(p)
+                ancestors.update(get_ancestors(p, visited))
+        return ancestors
+
+    for s in specs_list:
+        s_id = str(s.get("id", "")).strip()
+        if not s_id or s_id not in direct_map:
+            continue
+        deps = direct_map[s_id]
+        redundant = set()
+        for d1 in deps:
+            ancestors_of_d1 = get_ancestors(d1)
+            for d2 in deps:
+                if d1 != d2 and d2 in ancestors_of_d1:
+                    redundant.add(d2)
+        minimal_deps = list(deps - redundant)
+        s["dependencies"] = minimal_deps
+
+    return specs_list
+
+
+def topological_sort_specs(specs_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Sorts modules logically & topologically:
+    1. Core foundation (Núcleo) -> Tier 0
+    2. Operational feature slices (Conciliación, Cobranzas, Anomalías, Presupuestos, Financiamiento) -> Tier 100
+    3. Forecasting (Predicción) -> Tier 900
+    4. Aggregation Dashboard (Panel de Tesorería) -> ALWAYS FINAL TIER 999!
+    """
+    if not specs_list:
+        return []
+
+    def get_tier(spec: dict) -> int:
+        name_lower = str(spec.get("name", "")).lower()
+        if "núcleo" in name_lower or "core" in name_lower:
+            return 0
+        if "panel" in name_lower or "exportación" in name_lower or "dashboard" in name_lower:
+            return 999
+        if "predicción" in name_lower or "forecast" in name_lower:
+            return 900
+        return 100
+
+    sorted_specs = sorted(
+        specs_list,
+        key=lambda s: (
+            get_tier(s),
+            len(s.get("dependencies") or []),
+            s.get("position", 0)
+        )
+    )
+
+    for idx, s in enumerate(sorted_specs):
+        s["position"] = idx
+
+    return sorted_specs
+
+
 @router.post("/{project_id}/specs/sync")
 def sync_project_specs(
     project_id: str,
     payload: SpecsSyncRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Sync/Upsert specs for a project from parsed markdown without breaking foreign keys."""
+    """Sync/Upsert specs for a project with Transitive Dependency Reduction & Topological Module Sorting."""
     client = get_supabase_user_client(current_user.access_token)
 
     # 1. Fetch existing specs for the project
@@ -200,15 +323,15 @@ def sync_project_specs(
     created_list = []
     processed_ids = set()
 
+    # Pass 1: Upsert modules & assign IDs
     for i, spec in enumerate(payload.specs):
         if not isinstance(spec, dict) or "name" not in spec:
             continue
 
         spec_name = str(spec["name"]).strip()
         spec_desc = str(spec.get("description", ""))
-        spec_deps = spec.get("dependencies", "Ninguna")
+        spec_deps = _format_deps(spec.get("dependencies", "Ninguna"), existing_specs)
 
-        # Match by name or position
         match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
 
         spec_data = {
@@ -216,36 +339,58 @@ def sync_project_specs(
             "name": spec_name,
             "description": spec_desc,
             "position": i,
+            "dependencies": spec_deps,
         }
-        if "dependencies" in spec:
-            spec_data["dependencies"] = spec_deps
 
         if match and "id" in match:
             spec_id = match["id"]
             processed_ids.add(spec_id)
             try:
                 res = client.table("specs").update(spec_data).eq("id", spec_id).execute()
-            except Exception:
+            except Exception as update_err:
+                print(f"[sync_project_specs] Error updating spec {spec_name}: {update_err}")
                 spec_data.pop("dependencies", None)
                 res = client.table("specs").update(spec_data).eq("id", spec_id).execute()
         else:
             try:
                 res = client.table("specs").insert(spec_data).execute()
-            except Exception:
+            except Exception as insert_err:
+                print(f"[sync_project_specs] Error inserting spec {spec_name}: {insert_err}")
                 spec_data.pop("dependencies", None)
                 res = client.table("specs").insert(spec_data).execute()
 
         if res and res.data:
             created_list.append(res.data[0])
 
-    # 2. Cleanup unreferenced old specs if any
+    # Pass 2: Apply Transitive Reduction & Topological Sorting
+    try:
+        reduced_list = reduce_transitive_dependencies(created_list)
+        sorted_list = topological_sort_specs(reduced_list)
+
+        for s in sorted_list:
+            s_id = s.get("id")
+            s_deps = s.get("dependencies", [])
+            s_pos = s.get("position", 0)
+            if s_id:
+                try:
+                    client.table("specs").update({
+                        "dependencies": s_deps,
+                        "position": s_pos,
+                    }).eq("id", s_id).execute()
+                except Exception:
+                    pass
+        created_list = sorted_list
+    except Exception as trans_err:
+        print(f"[sync_project_specs] Warning applying Transitive Reduction/Sorting: {trans_err}")
+
+    # Cleanup unreferenced old specs if any
     for old_spec in existing_specs:
         old_id = old_spec.get("id")
         if old_id and old_id not in processed_ids:
             try:
                 client.table("specs").delete().eq("id", old_id).execute()
             except Exception:
-                pass  # Ignore if referenced by foreign keys
+                pass
 
     return {"status": "success", "specs": created_list}
 
