@@ -389,6 +389,7 @@ export function VibeChat({
           id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
           messageId: data.proposal.message_id || data.proposal.id,
           summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
+          doc_key: data.proposal.doc_key || docKey || "brief",
           changes: data.proposal.changes || [],
           proposed_content: data.proposal.proposed_content || currentContent,
           status: "pending",

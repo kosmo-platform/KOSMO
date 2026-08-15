@@ -34,6 +34,7 @@ export type ProposalData = {
   id: string;
   messageId?: string;
   summary: string;
+  doc_key?: string;
   changes: Array<{
     action: "modify" | "add" | "delete";
     section: string;
@@ -87,14 +88,12 @@ function diffHighlightHtml(
     const doc = parser.parseFromString(html, "text/html");
     const refDoc = parser.parseFromString(refHtml, "text/html");
 
-    // Build reference text set from original content (strip empty text)
     const refTexts = new Set(
       Array.from(refDoc.body.querySelectorAll("h1, h2, h3, h4, p, li, blockquote"))
         .map((el) => el.textContent?.trim())
         .filter(Boolean)
     );
 
-    // If mode is "current" (left pane): strikethrough for removed items
     if (mode === "current") {
       const elements = doc.body.querySelectorAll("p, li, blockquote");
       elements.forEach((el) => {
@@ -106,7 +105,6 @@ function diffHighlightHtml(
       return doc.body.innerHTML;
     }
 
-    // For "proposed" (right pane): Clean, unified Module-Level Block Highlighting & Guaranteed Single Action Toolbar per Section
     const extractNum = (str: string, detail: string = "") => {
       const m1 = str.match(/^#?\s*(\d+)/) || str.match(/módul?o\s*(\d+)/i) || str.match(/#(\d+)/);
       if (m1) return m1[1];
@@ -114,11 +112,6 @@ function diffHighlightHtml(
       return m2 ? m2[1] : "";
     };
 
-    const allElements = Array.from(
-      doc.body.querySelectorAll("h1, h2, h3, h4, p, li, blockquote, table")
-    ) as HTMLElement[];
-
-    // Group changes by section / module number to ensure exactly 1 Toolbar per Module Section!
     const changeGroups: Array<{
       groupIdx: number;
       changeIndices: number[];
@@ -143,30 +136,21 @@ function diffHighlightHtml(
     };
 
     changes.forEach((c, changeIdx) => {
-      let resolvedSection = c.section.trim();
       const num = extractNum(c.section, c.detail);
+      const resolvedSection = c.section || c.detail || "Módulo";
+      const subject = getCoreSubject(resolvedSection, c.detail);
 
-      if (
-        resolvedSection.toLowerCase().includes("módulos (specs)") ||
-        resolvedSection.toLowerCase().includes("módulos identificados") ||
-        resolvedSection === "Módulos"
-      ) {
-        const detailMatch = c.detail.match(/(?:módul?o\s*\d+\s*[\:\-]?\s*[^,\.\n]+)/i);
-        if (detailMatch) {
-          resolvedSection = detailMatch[0].trim();
+      let group = changeGroups.find((g) => {
+        if (num && g.num) return num === g.num;
+        if (subject.length > 3 && g.section.length > 3) {
+          const gSubject = getCoreSubject(g.section, g.detail);
+          return subject === gSubject || subject.includes(gSubject) || gSubject.includes(subject);
         }
-      }
-
-      const subjectA = getCoreSubject(resolvedSection, c.detail);
-
-      const existingGroup = changeGroups.find((g) => {
-        if (num && g.num && num === g.num) return true;
-        const subjectB = getCoreSubject(g.section, g.detail);
-        return subjectA.length > 3 && subjectB.length > 3 && (subjectA === subjectB || subjectA.includes(subjectB) || subjectB.includes(subjectA));
+        return false;
       });
 
-      if (existingGroup) {
-        existingGroup.changeIndices.push(changeIdx);
+      if (group) {
+        group.changeIndices.push(changeIdx);
       } else {
         changeGroups.push({
           groupIdx: changeGroups.length,
@@ -184,71 +168,50 @@ function diffHighlightHtml(
       const isAccepted = decision === "accepted";
       const isRejected = decision === "rejected";
 
-      const numC = g.num;
-      const groupSubject = getCoreSubject(g.section, g.detail);
-
-      // Pass 1: Search HEADINGS ONLY (h1-h6) first to guarantee matching the exact module title
+      // Pass 1: Headings (H1-H6)
       const headingCandidates = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6")) as HTMLElement[];
-
-      let targetEl: HTMLElement | null = headingCandidates.find((el) => {
+      let targetEl = headingCandidates.find((el) => {
         if (el.hasAttribute("data-change-idx")) return false;
         const txt = (el.textContent || "").trim();
-        const txtLower = txt.toLowerCase();
-
-        if (numC && (txtLower.includes("módulos (specs)") || txtLower.includes("módulos identificados") || txtLower.includes("visión y estrategia"))) {
-          return false;
-        }
-
         const numH = extractNum(txt);
-        if (numC && numH && numC === numH) return true;
-
+        if (g.num && numH && g.num === numH) return true;
         const elSubject = getCoreSubject(txt, "");
-        if (groupSubject.length > 3 && elSubject.length > 3) {
-          if (groupSubject === elSubject || groupSubject.includes(elSubject) || elSubject.includes(groupSubject)) {
-            return true;
-          }
-        }
-
-        return false;
+        const groupSubject = getCoreSubject(g.section, g.detail);
+        return groupSubject.length > 3 && elSubject.length > 3 && (groupSubject === elSubject || groupSubject.includes(elSubject) || elSubject.includes(groupSubject));
       }) || null;
 
-      // Pass 2: Search Table / Table Elements (for Matriz de Dependencias)
+      // Pass 2: Tables & Table Cells (e.g. Matriz de Dependencias)
       if (!targetEl) {
-        const tableCandidates = Array.from(doc.body.querySelectorAll("table, th, td")) as HTMLElement[];
+        const tableCandidates = Array.from(doc.body.querySelectorAll("tr, td, th")) as HTMLElement[];
         targetEl = tableCandidates.find((el) => {
           if (el.hasAttribute("data-change-idx")) return false;
-          const txtLower = (el.textContent || "").toLowerCase();
-          const cleanS = groupSubject;
-          return cleanS.length > 3 && txtLower.includes(cleanS);
+          const txt = (el.textContent || "").toLowerCase();
+          const groupSubject = getCoreSubject(g.section, g.detail);
+          return groupSubject.length > 3 && txt.includes(groupSubject);
         }) || null;
       }
 
-      // Pass 3: Fallback for generic body elements (li, p)
+      // Pass 3: List Items & Paragraphs (e.g. Visión y Estrategia list items)
       if (!targetEl) {
-        const bodyCandidates = Array.from(doc.body.querySelectorAll("li, p")) as HTMLElement[];
+        const bodyCandidates = Array.from(doc.body.querySelectorAll("li, p, blockquote")) as HTMLElement[];
         targetEl = bodyCandidates.find((el) => {
           if (el.hasAttribute("data-change-idx")) return false;
           const txt = (el.textContent || "").trim();
           const numH = extractNum(txt);
-          if (numC && numH && numC === numH) return true;
+          if (g.num && numH && g.num === numH) return true;
           const elSubject = getCoreSubject(txt, "");
-          return groupSubject.length > 3 && elSubject.length > 3 && (groupSubject === elSubject || elSubject.includes(groupSubject));
+          const groupSubject = getCoreSubject(g.section, g.detail);
+          return groupSubject.length > 3 && elSubject.length > 3 && (groupSubject === elSubject || elSubject.includes(groupSubject) || groupSubject.includes(elSubject));
         }) || null;
       }
 
       if (targetEl) {
-        // Enforce Heading target (H1-H6) to prevent inserting cards inside paragraphs or dependency lists
-        const headingEl = (
-          targetEl.tagName.match(/^H[1-6]$/i)
-            ? targetEl
-            : (targetEl.closest("h1, h2, h3, h4, h5, h6") as HTMLElement) || targetEl
-        );
-
-        const insertTarget = headingEl.closest("table") || headingEl;
-        if (!insertTarget.parentNode) return;
+        const insertTarget = targetEl.tagName.match(/^(TD|TH|TR)$/i)
+          ? (targetEl.closest("table") || targetEl)
+          : targetEl;
 
         g.changeIndices.forEach((idx) => {
-          targetEl!.setAttribute(`id`, `change-idx-${idx}`);
+          targetEl!.setAttribute("id", `change-idx-${idx}`);
         });
         targetEl.setAttribute("data-change-idx", String(primaryIdx));
 
@@ -406,7 +369,7 @@ export function DiffViewerModal({
     }
   };
 
-  const primaryDocKey = proposal?.doc_key || "roadmap";
+  const primaryDocKey = proposal?.doc_key || "brief";
   const phaseTabs: PhaseTab[] = [
     {
       key: primaryDocKey,

@@ -2004,15 +2004,57 @@ _DISCOVERY_CHAT_SYSTEM_PATH = _DISCOVERY_CHAT_KIT_DIR / "prompts" / "discovery-c
 
 
 def _load_discovery_chat_system() -> str:
+    base_prompt = (
+        "Eres un Senior Product Strategist y Change Impact Analyst de nivel consultor ejecutivo.\n"
+        "Tu responsabilidad es analizar las solicitudes de modificación que el usuario propone para el Discovery Brief del proyecto.\n\n"
+        "## EVALUACIÓN GENÉRICA DE COHERENCIA DE DOMINIO Y ARQUITECTURA\n"
+        "Antes de generar cualquier propuesta de cambio, debes evaluar semánticamente si la solicitud del usuario se alinea con el dominio central del producto definido en el Discovery Brief actual (Resumen Ejecutivo, Problema, Propuesta de Valor, Público Objetivo y Alcance):\n\n"
+        "1. **`aligned` (Extensión Viable Directa / Alineado)**:\n"
+        "   - La funcionalidad o cambio solicitado complementa o apoya directamente el ecosistema operativo del producto (ej. agregar facturación/cobro a un sistema de inventario o ventas).\n"
+        "   - **Acción**: Establece `has_proposal: true`, genera la `proposal` con el contenido Markdown actualizado del Brief y un resumen ejecutivo claro de los cambios.\n\n"
+        "2. **`adaptable_extension` (Extensión Adyacente / Acoplable con Nota de Arquitectura)**:\n"
+        "   - La funcionalidad solicitada proviene de un dominio secundario o tangencial (ej. agregar control de asistencia/turnos de operadores de almacén o un programa de recompensas a un sistema de compras e inventarios).\n"
+        "   - No pertenece al núcleo primario del producto, pero **SÍ es técnicamente acoplable** adaptando los límites y supuestos del alcance.\n"
+        "   - **Acción OBLIGATORIA**: Establece `has_proposal: true`, genera la `proposal` con la actualización en el Brief. En `reply_text` DEBES INCLUIR EXPLÍCITAMENTE una nota transparente al usuario indicando:\n"
+        "     '💡 **Nota de Arquitectura / Acoplamiento de Dominio**: La funcionalidad solicitada pertenece al dominio secundario de [Nombre del Dominio Adyacente]. Aunque no es parte del núcleo primario del producto, se ha integrado como una extensión acoplable adaptando el alcance para mantener la coherencia del sistema.'\n\n"
+        "3. **`incompatible` (Conflicto de Arquitectura / Fuera de Dominio)**:\n"
+        "   - La funcionalidad solicitada pertenece a un dominio completamente ajeno o incompatible que distorsiona la propuesta de valor y la frontera conceptual del producto (ej. agregar reserva de mesas de restaurante a una app de citas médicas, o un motor de contabilidad tributaria compleja a un juego móvil).\n"
+        "   - **Acción**: Establece `has_proposal: false`. Explica de forma profesional, clara y fundamentada en `reply_text` por qué la solicitud rompe la frontera del producto y representa un conflicto de arquitectura.\n\n"
+        "4. **`ambiguous` (Aclaración Requerida)**:\n"
+        "   - La solicitud es vaga o no proporciona suficiente contexto para determinar su impacto.\n"
+        "   - **Acción**: Establece `has_proposal: false`. Realiza preguntas concretas de aclaración en `reply_text`.\n\n"
+        "## ESQUEMA JSON OBLIGATORIO DE RESPUESTA\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido con la siguiente estructura:\n"
+        "{\n"
+        '  "reply_text": "Respuesta conversacional explicativa para el usuario (incluye la 💡 Nota de Arquitectura si es un dominio adyacente acoplable).",\n'
+        '  "has_proposal": true o false,\n'
+        '  "domain_evaluation": {\n'
+        '    "status": "aligned" | "adaptable_extension" | "incompatible" | "ambiguous",\n'
+        '    "reasoning": "Explicación breve sobre la alineación, acoplamiento adyacente o conflicto de dominio."\n'
+        '  },\n'
+        '  "proposal": {\n'
+        '    "title": "Revisión de Propuesta Multi-Fase",\n'
+        '    "summary": "Resumen ejecutivo de las modificaciones en el Brief",\n'
+        '    "doc_key": "brief",\n'
+        '    "original_content": "<contenido actual del brief>",\n'
+        '    "proposed_content": "<documento brief completo en Markdown con los cambios aplicados>",\n'
+        '    "changes": [\n'
+        '      {\n'
+        '        "section": "Capacidades Clave",\n'
+        '        "type": "add",\n'
+        '        "detail": "Detalle del cambio en esta sección"\n'
+        '      }\n'
+        '    ]\n'
+        '  }\n'
+        "}\n\n"
+        "REGLA: Si status es 'incompatible' o 'ambiguous', 'has_proposal' DEBE SER false y 'proposal' DEBE SER null."
+    )
     try:
         if _DISCOVERY_CHAT_SYSTEM_PATH.exists():
-            return _DISCOVERY_CHAT_SYSTEM_PATH.read_text(encoding="utf-8")
+            return f"{_DISCOVERY_CHAT_SYSTEM_PATH.read_text(encoding='utf-8')}\n\n{base_prompt}"
     except Exception:
         pass
-    return (
-        "Eres un asistente de IA experto en refinar el Discovery Brief de un proyecto. "
-        "Analiza la solicitud del usuario y responde en JSON respetando el esquema DiscoveryProposal."
-    )
+    return base_prompt
 
 
 def parse_llm_json(content_text: str) -> dict | None:
@@ -2146,7 +2188,25 @@ def run_discovery_chat_agent(
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            domain_eval = parsed.get("domain_evaluation") if isinstance(parsed.get("domain_evaluation"), dict) else {}
+            eval_status = str(domain_eval.get("status", "")).lower()
+
+            if eval_status == "incompatible" or parsed.get("is_domain_conflict"):
+                parsed["has_proposal"] = False
+                parsed["proposal"] = None
+                conflict_reason = domain_eval.get("reasoning") or parsed.get("reply_text") or "La funcionalidad solicitada pertenece a un dominio ajeno que rompe la frontera conceptual del producto."
+                parsed["architecture_alert"] = {
+                    "title": "Conflicto de Arquitectura y Dominio Detectado",
+                    "conflict_type": "incompatible_domain",
+                    "conflict": conflict_reason,
+                    "description": conflict_reason,
+                    "impact": "Incompatibilidad de Dominio y Coherencia de Producto.",
+                    "recommendation": "Se recomienda mantener el alcance acotado al dominio central definido en el Discovery Brief o considerar la creación de un producto independiente.",
+                }
+                return parsed
+
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
+                parsed["proposal"]["doc_key"] = "brief"
                 p_content = parsed["proposal"].get("proposed_content", "")
                 if p_content:
                     parsed["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
@@ -2274,7 +2334,8 @@ def run_roadmap_chat_agent(
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
-            if parsed.get("has_proposal") and parsed.get("proposal"):
+            if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
+                parsed["proposal"]["doc_key"] = "roadmap"
                 try:
                     from app.modules.agents.propagation import (
                         analyze_downstream_impact,
