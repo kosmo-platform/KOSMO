@@ -1120,6 +1120,7 @@ export function Workspace({
           proposal={diffModalProposal}
           onApply={handleApplyProposal}
           onDiscard={handleDiscardProposal}
+          specs={specs}
         />
       )}
 
