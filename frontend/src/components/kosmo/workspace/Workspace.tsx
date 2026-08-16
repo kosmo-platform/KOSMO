@@ -196,7 +196,16 @@ function getSavedProposal(pId: string, dKey: string, sId?: string | null): Propo
     const saved = localStorage.getItem(key);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed && parsed.id && (parsed.status === "pending" || !parsed.status)) return parsed;
+      if (parsed && parsed.id && (parsed.status === "pending" || !parsed.status)) {
+        const expectedDoc = dKey === "discovery" ? "brief" : dKey;
+        const propDoc = parsed.doc_key === "discovery" ? "brief" : (parsed.doc_key || expectedDoc);
+        if (propDoc === expectedDoc && (parsed.spec_id || null) === (sId || null)) {
+          return parsed;
+        } else {
+          // Stale / leaked cross-phase proposal -> clean it up immediately
+          localStorage.removeItem(key);
+        }
+      }
     }
   } catch {}
   return null;
@@ -625,13 +634,17 @@ export function Workspace({
     setActiveProposal(saved);
   }, [projectId, slot.doc, slot.specId]);
 
-  // Persist active proposal changes to LocalStorage immediately
+  // Persist active proposal changes to LocalStorage immediately (only if matching current slot)
   useEffect(() => {
     if (!projectId || !slot.doc) return;
     const proposalStorageKey = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try {
       if (activeProposal) {
-        localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
+        const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
+        const propDoc = activeProposal.doc_key === "discovery" ? "brief" : (activeProposal.doc_key || expectedDoc);
+        if (propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null)) {
+          localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
+        }
       } else {
         localStorage.removeItem(proposalStorageKey);
       }
@@ -648,10 +661,17 @@ export function Workspace({
 
   const stageTheme = STAGE_COLORS[stageKey] || STAGE_COLORS.discovery;
 
+  // Verify active proposal belongs strictly to current slot
+  const isMatchingProposal = activeProposal && (() => {
+    const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
+    const propDoc = activeProposal.doc_key === "discovery" ? "brief" : (activeProposal.doc_key || expectedDoc);
+    return propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null);
+  })();
+
   return (
     <div className="flex h-full flex-col">
       {/* Active Proposal Floating Banner */}
-      {activeProposal && (
+      {isMatchingProposal && (
         <div className={`px-6 py-2.5 flex items-center justify-between shadow-2xs border-b z-30 animate-in slide-in-from-top-2 duration-300 transition-colors ${stageTheme.bg} ${stageTheme.border} dark:bg-slate-900 dark:border-slate-800`}>
           <div className="flex items-center gap-3">
             <div className={`grid h-7 w-7 place-items-center rounded-lg ${stageTheme.iconBg} shadow-2xs`}>

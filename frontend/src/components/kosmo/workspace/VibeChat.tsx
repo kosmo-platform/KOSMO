@@ -218,16 +218,20 @@ export function VibeChat({
     } catch {}
   }, [messages, chatStorageKey]);
 
-  // Persist active proposal to LocalStorage
+  // Persist active proposal to LocalStorage only if it matches current doc_key
   useEffect(() => {
     try {
       if (activeProposal) {
-        localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
+        const expectedDoc = docKey === "discovery" ? "brief" : docKey;
+        const propDoc = activeProposal.doc_key === "discovery" ? "brief" : (activeProposal.doc_key || expectedDoc);
+        if (propDoc === expectedDoc && (activeProposal.spec_id || null) === (specId || null)) {
+          localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
+        }
       } else {
         localStorage.removeItem(proposalStorageKey);
       }
     } catch {}
-  }, [activeProposal, proposalStorageKey]);
+  }, [activeProposal, proposalStorageKey, docKey, specId]);
 
   // Sync proposal status updates triggered externally (from DiffViewerModal or Plan Bar)
   useEffect(() => {
