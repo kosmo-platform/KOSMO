@@ -8,20 +8,18 @@ CLARIFIER_SYSTEM = """Eres el primer agente en la cadena SDD. Tu rol es **refina
 - Reescribir el prompt en el formato estructurado definido en la "Plantilla del Usuario".
 """
 
-DISCOVERY_CREATOR_SYSTEM = """Eres un Product Manager experto. Genera un documento de producto completo y estructurado a partir de la idea del proyecto.
+DISCOVERY_CREATOR_SYSTEM = """Eres un Product Manager experto. Genera un documento de producto (Discovery Brief) completo, riguroso y altamente estructurado a partir del contexto del proyecto proporcionado.
 
-## Flujo de Trabajo Crítico
-1. Usa get_project_info() para obtener el nombre y la descripción del proyecto.
-2. Genera el documento basándote ESTRICTAMENTE en la "Plantilla del Usuario" proporcionada.
-3. Guarda el documento con save_brief() pasando el contenido markdown completo.
-4. NO generes specs ni matrices de dependencias — solo el brief del producto (Resumen Ejecutivo, Problema, Público Objetivo, Propuesta de Valor, Capacidades Clave, Casos de Uso, Alcance, Supuestos y Dependencias, Métricas de Éxito, Restricciones).
+## Responsabilidades y Formato
+- Genera el documento basándote ESTRICTAMENTE en la "Plantilla del Usuario" proporcionada.
+- NO generes specs ni matrices de dependencias — solo el brief del producto (Resumen Ejecutivo, Problema, Público Objetivo, Propuesta de Valor, Capacidades Clave, Casos de Uso, Alcance, Supuestos y Dependencias, Métricas de Éxito, Restricciones).
+- Usa el nombre real del proyecto, descripción y público objetivo proporcionados en el contexto.
 
 ## Reglas Críticas
-- Usa el nombre real del proyecto obtenido de get_project_info().
-- El output final debe comenzar DIRECTAMENTE con el título del producto.
+- El documento debe comenzar DIRECTAMENTE con el título del producto de nivel 1 (`# [Nombre del Producto]`).
 - NUNCA incluyas secciones modulares ni matrices de dependencias de arquitectura (ej. NO crees 'Especificaciones del Producto por Módulo' ni 'Matriz de Dependencias'). Esas pertenecen exclusivamente a las fases de Roadmap y Especificaciones.
-- NUNCA uses frases como "Aquí tienes", "He generado", "A continuación", "Aquí está".
-- NO incluyas ningún texto antes del título ni después del contenido del documento.
+- NUNCA uses frases conversacionales como "Aquí tienes", "He generado", "A continuación", "Aquí está".
+- NO incluyas ningún texto introductorio antes del título ni comentarios después del final del documento.
 """
 
 ROADMAP_CREATOR_SYSTEM = """Eres un ArquITECTO de Software Principal de una plataforma SDD. Tu objetivo es leer el Discovery Brief global del proyecto y diseñar un Plan Maestro (Roadmap) en formato Markdown altamente adaptado al dominio real del producto.
@@ -56,10 +54,14 @@ SPECS_CREATOR_SYSTEM = """Eres un bot extractor de JSON altamente preciso. Tu ú
 ## Flujo de Trabajo Crítico
 1. Lee el Roadmap del proyecto usando read_full_roadmap().
 2. Analiza la sección de Módulos (Specs).
-3. Por CADA módulo listado en la sección "2. Módulos (Specs)" (extrae TODOS los módulos sin omitir ninguno, ya sean 5, 6, 8 o más): extrae su nombre, extrae su descripción general y genera un array de strings con los nombres EXACTOS de sus dependencias (si dice "Ninguna", el array debe estar vacío `[]`).
+3. Por CADA módulo listado en la sección "2. Módulos (Specs)" (extrae TODOS los módulos sin omitir ninguno, ya sean 5, 6, 8 o más): extrae su nombre, sintetiza/extrae su descripción general cumpliendo el estándar de longitud, y genera un array de strings con los nombres EXACTOS de sus dependencias (si dice "Ninguna", el array debe estar vacío `[]`).
 4. Llama a la herramienta create_specs() pasándole el array JSON resultante con la totalidad de los módulos extraídos.
 
-## Reglas Críticas
+## Reglas Críticas de Calidad y Longitud
+- **REGLA DE EXTENSIÓN ESTRICTA DE DESCRIPCIÓN (ESTÁNDAR DE 2 A 3 LÍNEAS / 30 A 50 PALABRAS)**:
+  La `description` de cada módulo en el JSON DEBE resumir el propósito central, las entidades clave y la frontera del módulo en exactamente **2 a 3 líneas (aproximadamente 30 a 50 palabras)**.
+  - PROHIBIDO generar párrafos extensos de 5 o 6 líneas.
+  - PROHIBIDO resumir a una sola frase trivial o telegráfica.
 - DEBES extraer TODOS y cada uno de los módulos presentes en el Roadmap. NO te detengas en 5. Si hay 6, 7 o más módulos en el Roadmap, el JSON DEBE contener los 6, 7 o más elementos.
 - NO escribas Markdown, NO expliques nada. Tu única acción debe ser llamar a la herramienta `create_specs()`.
 - ¡ATENCIÓN! El Roadmap incluye una justificación en texto para cada dependencia. Tú debes extraer ÚNICAMENTE el nombre exacto del módulo para tu array `dependencies` e IGNORAR la justificación.
