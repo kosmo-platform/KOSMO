@@ -279,13 +279,16 @@ function diffHighlightHtml(
             ? "bg-rose-50 text-rose-700 border-rose-200"
             : "bg-indigo-50 text-indigo-700 border-indigo-200";
 
+        let actionVerb =
+          g.action === "add" ? "Nuevo Módulo" : g.action === "delete" ? "Módulo Eliminado" : "Módulo Modificado";
+
         let statusBadgeHtml = "";
         if (isAccepted) {
           statusBadgeHtml = `
             <div class="flex items-center gap-2 text-emerald-700 font-semibold text-[11px] min-w-0">
               <span class="inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-emerald-600 text-white text-[9px] font-bold">✓</span>
               <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle}">Cambio Aceptado: ${shortTitle}</span>
+              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">${actionVerb}: ${shortTitle}</span>
             </div>
           `;
         } else if (isRejected) {
@@ -293,7 +296,7 @@ function diffHighlightHtml(
             <div class="flex items-center gap-2 text-rose-700 font-semibold text-[11px] min-w-0">
               <span class="inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-rose-600 text-white text-[9px] font-bold">✕</span>
               <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle}">Cambio Rechazado: ${shortTitle}</span>
+              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">Rechazado: ${shortTitle}</span>
             </div>
           `;
         } else {
@@ -301,7 +304,7 @@ function diffHighlightHtml(
             <div class="flex items-center gap-2 text-slate-700 font-medium text-[11px] min-w-0">
               <span class="h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse"></span>
               <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle}">Cambio Propuesto: ${shortTitle}</span>
+              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">${actionVerb}: ${shortTitle}</span>
             </div>
           `;
         }
