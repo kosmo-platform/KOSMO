@@ -109,7 +109,7 @@ async def generate_discovery_stream(
                 elif p == "anthropic":
                     model_name = "claude-3-5-sonnet-20241022"
                 elif p == "deepseek":
-                    model_name = "deepseek-v4-flash"
+                    model_name = "deepseek-chat"
                 break
 
     if not api_key:
@@ -351,7 +351,7 @@ async def project_phase_chat(
                 elif p == "anthropic":
                     model_name = "claude-3-5-sonnet-20241022"
                 elif p == "deepseek":
-                    model_name = "deepseek-v4-flash"
+                    model_name = "deepseek-chat"
                 break
 
     if not api_key:
