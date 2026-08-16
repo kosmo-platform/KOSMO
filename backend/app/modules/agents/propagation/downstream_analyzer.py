@@ -37,6 +37,9 @@ def _load_propagation_system(source_doc_key: str = "discovery") -> str:
     )
 
 
+import json_repair
+
+
 def parse_llm_json(content_text: str) -> dict | None:
     if not content_text:
         return None
@@ -48,20 +51,78 @@ def parse_llm_json(content_text: str) -> dict | None:
         clean_text = re.sub(r"^```\s*", "", clean_text)
         clean_text = re.sub(r"\s*```$", "", clean_text)
 
+    try:
+        return json_repair.loads(clean_text)
+    except Exception:
+        pass
+
     match = re.search(r"\{[\s\S]*\}", clean_text)
     if match:
         raw_json = match.group(0)
         try:
+            return json_repair.loads(raw_json)
+        except Exception:
+            pass
+        try:
             return json.loads(raw_json, strict=False)
-        except Exception as e1:
-            try:
-                # Sanitize control characters inside JSON text
-                fixed_json = re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda m: f"\\u{ord(m.group(0)):04x}", raw_json)
-                return json.loads(fixed_json, strict=False)
-            except Exception:
-                pass
-            print(f"[parse_llm_json] Fallback failed for JSON payload: {e1}", flush=True)
+        except Exception:
+            pass
     return None
+
+
+def _consolidate_changes(raw_changes: list[dict]) -> list[dict]:
+    """Consolidates multiple fragmented changes for the same section/module into a single cohesive change item."""
+    if not raw_changes:
+        return []
+
+    merged_items: list[dict] = []
+    for ch in raw_changes:
+        if not isinstance(ch, dict):
+            continue
+        sec = str(ch.get("section", "")).strip()
+        act = str(ch.get("action", "modify")).lower()
+        det = str(ch.get("detail", "")).strip()
+
+        clean_sec = re.sub(r"^(?:###\s*\d+\.?\s*|Módulo\s*(?:de\s*)?\d*:\s*|\d+\.\s*)", "", sec, flags=re.IGNORECASE).strip()
+        norm_key = clean_sec.lower()
+
+        matched_idx = None
+        for i, existing in enumerate(merged_items):
+            e_norm = existing["clean_sec"].lower()
+            if (
+                norm_key == e_norm
+                or (len(norm_key) >= 10 and norm_key in e_norm)
+                or (len(e_norm) >= 10 and e_norm in norm_key)
+            ):
+                matched_idx = i
+                break
+
+        if matched_idx is None:
+            merged_items.append({
+                "action": act,
+                "section": sec,
+                "clean_sec": clean_sec,
+                "details": [det] if det else [],
+            })
+        else:
+            existing = merged_items[matched_idx]
+            if len(sec) > len(existing["section"]):
+                existing["section"] = sec
+                existing["clean_sec"] = clean_sec
+            if act in ("add", "delete") and existing["action"] == "modify":
+                existing["action"] = act
+            if det and det not in existing["details"]:
+                existing["details"].append(det)
+
+    result = []
+    for item in merged_items:
+        merged_detail = " | ".join(item["details"]) if item["details"] else "Ajuste en especificación del módulo."
+        result.append({
+            "action": item["action"],
+            "section": item["section"],
+            "detail": merged_detail,
+        })
+    return result
 
 
 def analyze_downstream_impact(
@@ -138,6 +199,7 @@ def analyze_downstream_impact(
                 str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text
             )
 
+
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "impact_level" in parsed:
             impact_level = str(parsed.get("impact_level", "sin_cambio"))
@@ -146,7 +208,8 @@ def analyze_downstream_impact(
 
             reasoning = str(parsed.get("reasoning", "Análisis de impacto completado."))
             proposed_summary = str(parsed.get("proposed_summary", "Sin cambios necesarios."))
-            changes = parsed.get("changes") if isinstance(parsed.get("changes"), list) else []
+            raw_changes = parsed.get("changes") if isinstance(parsed.get("changes"), list) else []
+            changes = _consolidate_changes(raw_changes)
 
             p_content = str(parsed.get("proposed_content", ""))
             if impact_level == "sin_cambio" or not p_content.strip():
