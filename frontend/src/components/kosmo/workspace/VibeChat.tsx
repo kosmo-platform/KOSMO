@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2, ChevronDown, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
+import { streamChatMessage } from "@/lib/api/api";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
 import { mdToHtml } from "@/lib/markdown";
 import type { StageKey, DocKey } from "@/lib/types";
@@ -91,6 +92,8 @@ export function VibeChat({
 
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const handleScroll = () => {
     const el = feedRef.current;
@@ -361,70 +364,98 @@ export function VibeChat({
     const query = (text ?? input).trim();
     if (!query || busy || !projectId) return;
 
+    if (!token) {
+      alert("Debes iniciar sesión para interactuar con el asistente.");
+      return;
+    }
+
     const userMsg: Msg = { from: "user", text: query };
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setBusy(true);
+    setStreamingText("");
 
-    try {
-      const data = await apiClient.post<{
-        reply_text?: string;
-        has_proposal?: boolean;
-        proposal?: any;
-      }>(
-        `/agents/projects/${projectId}/chat`,
-        {
-          message: query,
-          doc_key: docKey,
-          spec_id: specId || null,
-          current_content: currentContent,
-        },
-        token
-      );
-
-      const replyText = data.reply_text || "Procesado correctamente.";
-      const hasProposal = Boolean(data.has_proposal && data.proposal);
-      const archAlert = data.architecture_alert || undefined;
-
-      let propObj: ProposalData | undefined = undefined;
-      if (hasProposal && data.proposal) {
-        const downstreamImpacts = data.proposal.downstream_impacts || (data as any).downstream_impacts || [];
-        propObj = {
-          id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
-          messageId: data.proposal.message_id || data.proposal.id,
-          summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
-          doc_key: data.proposal.doc_key || docKey || "brief",
-          changes: data.proposal.changes || [],
-          proposed_content: data.proposal.proposed_content || currentContent,
-          status: "pending",
-          downstream_impacts: downstreamImpacts,
-        };
-        setActiveProposal(propObj);
-      }
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          from: "agent",
-          agent: `Asistente de ${docMeta.label}`,
-          text: replyText,
-          proposal: propObj,
-          architecture_alert: archAlert,
-        },
-      ]);
-    } catch (err: any) {
-      const errMsg = err?.message || "Ocurrió un inconveniente al procesar tu solicitud. Por favor intenta de nuevo.";
-      setMessages((prev) => [
-        ...prev,
-        {
-          from: "agent",
-          agent: `Asistente de ${docMeta.label}`,
-          text: errMsg,
-        },
-      ]);
-    } finally {
-      setBusy(false);
+    if (streamAbortRef.current) {
+      try {
+        streamAbortRef.current.abort();
+      } catch {}
     }
+
+    setTimeout(() => scrollToBottom(true), 50);
+
+    const controller = streamChatMessage(
+      token,
+      projectId,
+      docKey,
+      query,
+      currentContent,
+      specId,
+      // onChunk
+      (chunk: string) => {
+        setStreamingText((prev) => {
+          const next = prev + chunk;
+          return next;
+        });
+        feedRef.current?.scrollTo({
+          top: feedRef.current.scrollHeight,
+          behavior: "smooth",
+        });
+      },
+      // onComplete
+      (data: any) => {
+        setStreamingText("");
+        setBusy(false);
+
+        const replyText = data.reply_text || "Procesado correctamente.";
+        const hasProposal = Boolean(data.has_proposal && data.proposal);
+        const archAlert = data.architecture_alert || undefined;
+
+        let propObj: ProposalData | undefined = undefined;
+        if (hasProposal && data.proposal) {
+          const downstreamImpacts = data.proposal.downstream_impacts || data.downstream_impacts || [];
+          propObj = {
+            id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
+            messageId: data.proposal.message_id || data.proposal.id,
+            summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
+            doc_key: data.proposal.doc_key || docKey || "brief",
+            changes: data.proposal.changes || [],
+            proposed_content: data.proposal.proposed_content || currentContent,
+            status: "pending",
+            downstream_impacts: downstreamImpacts,
+          };
+          setActiveProposal(propObj);
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            from: "agent",
+            agent: `Asistente de ${docMeta.label}`,
+            text: replyText,
+            proposal: propObj,
+            architecture_alert: archAlert,
+          },
+        ]);
+        setTimeout(() => scrollToBottom(true), 50);
+      },
+      // onError
+      (err: any) => {
+        setStreamingText("");
+        setBusy(false);
+        const errMsg = typeof err === "string" ? err : (err?.message || "Ocurrió un inconveniente al procesar tu solicitud.");
+        setMessages((prev) => [
+          ...prev,
+          {
+            from: "agent",
+            agent: `Asistente de ${docMeta.label}`,
+            text: errMsg,
+          },
+        ]);
+        setTimeout(() => scrollToBottom(true), 50);
+      }
+    );
+
+    streamAbortRef.current = controller;
   };
 
   return (
@@ -452,7 +483,7 @@ export function VibeChat({
           </button>
           <button
             onClick={onClose}
-            aria-label="Close chat"
+            title="Cerrar Asistente"
             className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
           >
             <X className="h-4 w-4" />
@@ -468,6 +499,7 @@ export function VibeChat({
       >
         {messages.map((m, i) => (
           <div key={i} className={m.from === "user" ? "flex justify-end" : "space-y-2"}>
+            {/* Bubble */}
             <div
               className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs ${
                 m.from === "user"
@@ -478,7 +510,7 @@ export function VibeChat({
               {m.from === "agent" && (
                 <div className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}>
                   <Bot className="h-3 w-3" />
-                  <span>{m.agent}</span>
+                  <span>{m.agent || `Asistente de ${docMeta.label}`}</span>
                 </div>
               )}
               <div
@@ -491,8 +523,8 @@ export function VibeChat({
               />
             </div>
 
-            {/* In-Chat Architecture Alert Card */}
-            {m.architecture_alert && (
+            {/* Architecture Alert Card */}
+            {m.architecture_alert && onOpenAuditModal && (
               <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300">
                 <div className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-200">
                   <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
@@ -500,19 +532,19 @@ export function VibeChat({
                 </div>
 
                 <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
-                  Se detectó una inconsistencia técnica o de producto en tu solicitud. Haz clic abajo para revisar la auditoría del arquitecto.
+                  {m.architecture_alert.conflict || m.architecture_alert.description}
                 </p>
 
                 <button
-                  onClick={() => onOpenAuditModal?.(m.architecture_alert!)}
+                  onClick={() => onOpenAuditModal(m.architecture_alert!)}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 dark:bg-amber-700 dark:hover:bg-amber-600 text-white py-1.5 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
                 >
-                  <ShieldAlert className="h-3.5 w-3.5" /> Ver Auditoría del Arquitecto
+                  <ShieldAlert className="h-3.5 w-3.5" /> Revisar Auditoría de Arquitectura
                 </button>
               </div>
             )}
 
-            {/* In-Chat Proposal Card */}
+            {/* Proposal Card Attached to Agent Message */}
             {m.proposal && (
               <div
                 className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 ${
@@ -602,9 +634,27 @@ export function VibeChat({
         ))}
 
         {busy && (
-          <div className="flex items-center gap-2 p-3 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 shadow-xs animate-pulse">
-            <Bot className={`h-4 w-4 ${stageTheme.text}`} />
-            <span>Analizando contexto y generando propuesta...</span>
+          <div className="space-y-2">
+            <div className="max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+              <div className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}>
+                <Bot className="h-3 w-3" />
+                <span>{`Asistente de ${docMeta.label}`}</span>
+                <span className="inline-flex items-center gap-1 ml-1.5 text-[10px] text-indigo-500 font-mono font-normal">
+                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-ping" /> escribiendo...
+                </span>
+              </div>
+              {streamingText ? (
+                <div
+                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 text-slate-800 dark:text-slate-100"
+                  dangerouslySetInnerHTML={{ __html: formatChatMessage(streamingText) }}
+                />
+              ) : (
+                <div className="flex items-center gap-1.5 text-slate-400 text-xs py-0.5 animate-pulse">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Analizando solicitud...</span>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
