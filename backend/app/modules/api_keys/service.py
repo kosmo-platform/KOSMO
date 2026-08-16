@@ -69,7 +69,7 @@ class ApiKeysService:
         "openai": "gpt-4o-mini",
         "google": "gemini-1.5-flash",
         "anthropic": "claude-3-5-haiku",
-        "deepseek": "deepseek-v4-flash",
+        "deepseek": "deepseek-chat",
     }
 
     SLOTS: ClassVar[list[str]] = [

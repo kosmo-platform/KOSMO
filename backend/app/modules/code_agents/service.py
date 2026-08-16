@@ -248,7 +248,7 @@ class CodeAgentService:
             provider = request.provider or "deepseek"
 
             best_model = {
-                "deepseek": "deepseek-v4-flash",
+                "deepseek": "deepseek-chat",
                 "google": "gemini-2.5-flash",
                 "openai": "gpt-4o",
                 "anthropic": "claude-sonnet-4",
@@ -294,7 +294,7 @@ class CodeAgentService:
             yield self._sse("log", f"Using ports: backend={backend_port}, frontend={frontend_port}")
             llm = init_chat_model(f"{provider}:{model_name}", api_key=api_key)
             # Cheaper LLM for verification steps (no creativity needed)
-            verify_model = "deepseek-v4-flash" if provider == "deepseek" else "gpt-4o-mini"
+            verify_model = "deepseek-chat" if provider == "deepseek" else "gpt-4o-mini"
             verify_llm = init_chat_model(f"{provider}:{verify_model}", api_key=api_key)
             tools = get_code_agent_tools(sandbox)
 

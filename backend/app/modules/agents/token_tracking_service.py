@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 # Prices per 1 Million (1,000,000) tokens in USD
 MODEL_PRICING: dict[str, dict[str, dict[str, float]]] = {
     "deepseek": {
+        "deepseek-chat": {"in": 0.14, "out": 0.28},
+        "deepseek-reasoner": {"in": 0.55, "out": 2.19},
         "deepseek-v4-flash": {"in": 0.14, "out": 0.28},
         "deepseek-v4-pro": {"in": 0.435, "out": 0.87},
         "_default": {"in": 0.14, "out": 0.28},
