@@ -81,7 +81,12 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
   // If the JSON is already an Apollon model (e.g. fetched from DB where it was overwritten)
   const semObj = semantic as Record<string, unknown> | null;
   if (semObj && semObj.type === "ClassDiagram" && Array.isArray(semObj.nodes)) {
-    return semantic as unknown as ApollonModel;
+    const rawModel = semantic as unknown as ApollonModel;
+    rawModel.nodes = (rawModel.nodes || []).map((n) => ({
+      ...n,
+      type: "class",
+    }));
+    return rawModel;
   }
 
   if (!semantic) return { nodes: [], edges: [] };
@@ -91,7 +96,7 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
   const classIdMap = new Map<string, string>();
 
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "TB", ranksep: 80, nodesep: 100 });
+  g.setGraph({ rankdir: "TB", ranksep: 110, nodesep: 140 });
   g.setDefaultEdgeLabel(() => ({}));
 
   for (const c of semantic.classes || []) {
@@ -108,10 +113,10 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
       c.name.length,
       ...methods.map((m) => m.name.length),
       ...attributes.map((a) => a.name.length),
-      15, // Minimum width buffer
+      20,
     );
-    const width = Math.max(160, maxTextLen * 8);
-    const height = 40 + (methods.length + attributes.length) * 30;
+    const width = Math.max(200, maxTextLen * 8.5);
+    const height = Math.max(100, 45 + (methods.length + attributes.length) * 26);
 
     g.setNode(classId, { width, height });
 
@@ -131,19 +136,45 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
     });
   }
 
+  // Helper to map relation string to Apollon UML relationship type
+  const mapRelationType = (typeStr?: string): string => {
+    const t = (typeStr || "").toLowerCase();
+    if (t.includes("herencia") || t.includes("inheritance") || t.includes("extends") || t.includes("generaliz")) {
+      return "ClassInheritance";
+    }
+    if (t.includes("composi") || t.includes("composition")) {
+      return "ClassComposition";
+    }
+    if (t.includes("agrega") || t.includes("aggregation")) {
+      return "ClassAggregation";
+    }
+    if (t.includes("realiz") || t.includes("implements") || t.includes("implementa")) {
+      return "ClassRealization";
+    }
+    if (t.includes("bidirec") || t.includes("asociación bidireccional")) {
+      return "ClassBidirectional";
+    }
+    if (t.includes("dep") || t.includes("dependencia") || t.includes("use")) {
+      return "ClassDependency";
+    }
+    return "ClassUnidirectional";
+  };
+
   for (const r of semantic.relationships || []) {
     const sourceId = classIdMap.get(r.source);
     const targetId = classIdMap.get(r.target);
 
-    if (sourceId && targetId) {
+    if (sourceId && targetId && sourceId !== targetId) {
       const edgeId = crypto.randomUUID();
-      g.setEdge(sourceId, targetId, { id: edgeId });
+      try {
+        g.setEdge(sourceId, targetId, { id: edgeId });
+      } catch {}
 
       edges.push({
         id: edgeId,
         source: sourceId,
         target: targetId,
-        type: r.type || "ClassUnidirectional",
+        type: mapRelationType(r.type),
         sourceHandle: "bottom",
         targetHandle: "top",
         data: { points: [] },
@@ -153,12 +184,27 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
 
   dagre.layout(g);
 
+  // Compute minimum bounding box to normalize all node coordinates positively
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const node of nodes) {
+    const dagreNode = g.node(node.id);
+    if (dagreNode) {
+      const nx = dagreNode.x - dagreNode.width / 2;
+      const ny = dagreNode.y - dagreNode.height / 2;
+      if (nx < minX) minX = nx;
+      if (ny < minY) minY = ny;
+    }
+  }
+  if (!isFinite(minX)) minX = 0;
+  if (!isFinite(minY)) minY = 0;
+
   for (const node of nodes) {
     const dagreNode = g.node(node.id);
     if (dagreNode) {
       node.position = {
-        x: dagreNode.x - dagreNode.width / 2,
-        y: dagreNode.y - dagreNode.height / 2,
+        x: Math.max(60, Math.round(dagreNode.x - dagreNode.width / 2 - minX + 80)),
+        y: Math.max(60, Math.round(dagreNode.y - dagreNode.height / 2 - minY + 80)),
       };
     }
   }

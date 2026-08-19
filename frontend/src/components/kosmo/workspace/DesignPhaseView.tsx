@@ -166,7 +166,7 @@ export interface FileTreeNode {
   extension?: string;
 }
 
-function parseDirectoryTree(treeText: string): {
+export function parseDirectoryTree(treeText: string): {
   nodes: FileTreeNode[];
   stats: { totalFiles: number; totalFolders: number; existingCount: number; newCount: number };
 } {
@@ -276,7 +276,7 @@ function parseDirectoryTree(treeText: string): {
   };
 }
 
-function DirectoryTreeTab({ content, loading }: { content: string; loading: boolean }) {
+export function DirectoryTreeTab({ content, loading }: { content: string; loading?: boolean }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
   const [selectedNode, setSelectedNode] = useState<FileTreeNode | null>(null);
