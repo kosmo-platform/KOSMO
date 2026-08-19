@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import "@tumaet/apollon/style.css";
 import {
   Check,
   X,
@@ -17,9 +18,17 @@ import {
   FolderTree,
   GripHorizontal,
   GripVertical,
+  Search,
+  Folder,
+  FolderOpen,
+  FileCode2,
+  Loader2,
 } from "lucide-react";
 import { mdToHtml } from "@/lib/markdown";
 import type { SpecRef } from "@/lib/types";
+import { DirectoryTreeTab, parseDirectoryTree, type FileTreeNode } from "./DesignPhaseView";
+import { parseApollonDesign, type ApollonModel, type SemanticDesign } from "@/lib/apollon-parser";
+import dagre from "dagre";
 
 export type DownstreamImpact = {
   doc_key: string;
@@ -76,17 +85,886 @@ const SUBPHASE_LABELS: Record<string, string> = {
   overview: "Overview",
   requirements: "Requerimientos",
   design: "Diseño",
-  tasks: "Tareas",
-  code: "Código",
 };
 
-function formatToHtml(content: string): string {
+export function normalizeDesignContent(content: string): string {
   if (!content || !content.trim()) return "";
   const trimmed = content.trim();
-  if (trimmed.startsWith("<")) {
+
+  // If it's already Python code (e.g. starts with class or contains class X:), return it directly
+  if (
+    /^(?:class\s+\w+|#\s+.*?class\s+\w+)/m.test(trimmed) &&
+    !trimmed.startsWith("{") &&
+    !trimmed.startsWith("[")
+  ) {
     return trimmed;
   }
-  return mdToHtml(trimmed);
+
+  // Try to parse as JSON (Apollon model or Semantic Design)
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    const match = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+    if (match) {
+      try {
+        parsed = JSON.parse(match[1]);
+      } catch {}
+    }
+  }
+
+  if (!parsed || typeof parsed !== "object") {
+    return trimmed;
+  }
+
+  const lines: string[] = [];
+
+  // 1. Apollon format: { nodes: [...], edges: [...] }
+  if (Array.isArray(parsed.nodes)) {
+    parsed.nodes.forEach((node: any) => {
+      const data = node.data || {};
+      const name = data.name || node.name || "ClaseSinNombre";
+      const stereotype = data.stereotype ? `  # <<${data.stereotype}>>` : "";
+      lines.push(`class ${name}:${stereotype}`);
+
+      const attributes = Array.isArray(data.attributes) ? data.attributes : [];
+      if (attributes.length > 0) {
+        attributes.forEach((attr: any) => {
+          const attrName = typeof attr === "string" ? attr : attr?.name || "";
+          if (attrName) lines.push(`    ${attrName}`);
+        });
+      } else {
+        lines.push(`    # (sin atributos definidos)`);
+      }
+
+      const methods = Array.isArray(data.methods) ? data.methods : [];
+      if (methods.length > 0) {
+        lines.push("");
+        methods.forEach((meth: any) => {
+          const methName = typeof meth === "string" ? meth : meth?.name || "";
+          if (methName) {
+            if (methName.startsWith("def ")) {
+              lines.push(`    ${methName}`);
+              lines.push(`        pass`);
+            } else {
+              lines.push(`    def ${methName}:`);
+              lines.push(`        pass`);
+            }
+          }
+        });
+      }
+
+      lines.push("");
+    });
+
+    if (Array.isArray(parsed.edges) && parsed.edges.length > 0) {
+      lines.push("# ── Relaciones de Arquitectura ──");
+      parsed.edges.forEach((edge: any) => {
+        const src = edge.source || edge.sourceId || "?";
+        const tgt = edge.target || edge.targetId || "?";
+        const type = edge.type || edge.data?.type || "asociación";
+        lines.push(`# ${src} ──[${type}]──> ${tgt}`);
+      });
+    }
+
+    return lines.join("\n").trim();
+  }
+
+  // 2. Semantic Design format: { classes: [...], relationships: [...] }
+  if (Array.isArray(parsed.classes)) {
+    parsed.classes.forEach((cls: any) => {
+      const name = cls.name || "ClaseSinNombre";
+      const stereotype = cls.stereotype ? `  # <<${cls.stereotype}>>` : "";
+      lines.push(`class ${name}:${stereotype}`);
+
+      const attributes = Array.isArray(cls.attributes) ? cls.attributes : [];
+      if (attributes.length > 0) {
+        attributes.forEach((attr: string) => {
+          lines.push(`    ${attr}`);
+        });
+      } else {
+        lines.push(`    # (sin atributos definidos)`);
+      }
+
+      const methods = Array.isArray(cls.methods) ? cls.methods : [];
+      if (methods.length > 0) {
+        lines.push("");
+        methods.forEach((meth: string) => {
+          if (meth.startsWith("def ")) {
+            lines.push(`    ${meth}`);
+            lines.push(`        pass`);
+          } else {
+            lines.push(`    def ${meth}:`);
+            lines.push(`        pass`);
+          }
+        });
+      }
+
+      lines.push("");
+    });
+
+    if (Array.isArray(parsed.relationships) && parsed.relationships.length > 0) {
+      lines.push("# ── Relaciones de Arquitectura ──");
+      parsed.relationships.forEach((rel: any) => {
+        lines.push(`# ${rel.source} ──[${rel.type || "relación"}]──> ${rel.target}`);
+      });
+    }
+
+    return lines.join("\n").trim();
+  }
+
+  return trimmed;
+}
+
+export interface ParsedDesignClass {
+  id: string;
+  name: string;
+  stereotype?: string;
+  attributes: string[];
+  methods: string[];
+  relationships?: string[];
+  status: "add" | "modify" | "existing";
+  changeIndex?: number;
+}
+
+export function extractDesignClasses(
+  content: string,
+  changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
+): {
+  classes: ParsedDesignClass[];
+  relationships: Array<{ source: string; target: string; type: string }>;
+} {
+  if (!content || !content.trim()) return { classes: [], relationships: [] };
+  const trimmed = content.trim();
+
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    const match = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+    if (match) {
+      try {
+        parsed = JSON.parse(match[1]);
+      } catch {}
+    }
+  }
+
+  const resultClasses: ParsedDesignClass[] = [];
+  const resultRelationships: Array<{ source: string; target: string; type: string }> = [];
+
+  const matchChangeStatus = (
+    name: string,
+  ): { status: "add" | "modify" | "existing"; changeIndex?: number } => {
+    const cleanLower = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    for (let i = 0; i < changes.length; i++) {
+      const ch = changes[i];
+      const secLower = (ch.section || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const detLower = (ch.detail || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (
+        secLower.includes(cleanLower) ||
+        detLower.includes(cleanLower) ||
+        cleanLower.includes(secLower)
+      ) {
+        return {
+          status: ch.action === "add" ? "add" : ch.action === "modify" ? "modify" : "modify",
+          changeIndex: i,
+        };
+      }
+    }
+    return { status: "existing" };
+  };
+
+  // 1. Apollon JSON format: { nodes: [...], edges: [...] }
+  if (parsed && Array.isArray(parsed.nodes)) {
+    parsed.nodes.forEach((node: any, idx: number) => {
+      const data = node.data || {};
+      const name = data.name || node.name || `Class_${idx + 1}`;
+      const stereotype = data.stereotype || "entity";
+      const attrs = Array.isArray(data.attributes)
+        ? data.attributes
+            .map((a: any) => (typeof a === "string" ? a : a?.name || ""))
+            .filter(Boolean)
+        : [];
+      const meths = Array.isArray(data.methods)
+        ? data.methods
+            .map((m: any) => (typeof m === "string" ? m : m?.name || ""))
+            .filter(Boolean)
+        : [];
+      const match = matchChangeStatus(name);
+
+      resultClasses.push({
+        id: node.id || `cls-${idx}-${name}`,
+        name,
+        stereotype,
+        attributes: attrs,
+        methods: meths,
+        status: match.status,
+        changeIndex: match.changeIndex,
+      });
+    });
+
+    if (Array.isArray(parsed.edges)) {
+      parsed.edges.forEach((edge: any) => {
+        resultRelationships.push({
+          source: edge.source || edge.sourceId || "?",
+          target: edge.target || edge.targetId || "?",
+          type: edge.type || edge.data?.type || "asociación",
+        });
+      });
+    }
+
+    return { classes: resultClasses, relationships: resultRelationships };
+  }
+
+  // 2. Semantic Design format: { classes: [...], relationships: [...] }
+  if (parsed && Array.isArray(parsed.classes)) {
+    parsed.classes.forEach((cls: any, idx: number) => {
+      const name = cls.name || `Class_${idx + 1}`;
+      const stereotype = cls.stereotype || "entity";
+      const attrs = Array.isArray(cls.attributes) ? cls.attributes : [];
+      const meths = Array.isArray(cls.methods) ? cls.methods : [];
+      const match = matchChangeStatus(name);
+
+      resultClasses.push({
+        id: `sem-${idx}-${name}`,
+        name,
+        stereotype,
+        attributes: attrs,
+        methods: meths,
+        status: match.status,
+        changeIndex: match.changeIndex,
+      });
+    });
+
+    if (Array.isArray(parsed.relationships)) {
+      parsed.relationships.forEach((rel: any) => {
+        resultRelationships.push({
+          source: rel.source,
+          target: rel.target,
+          type: rel.type || "asociación",
+        });
+      });
+    }
+
+    return { classes: resultClasses, relationships: resultRelationships };
+  }
+
+  // 3. Python Code text format
+  const normalized = normalizeDesignContent(trimmed);
+  const classBlocks = normalized.split(/(?=^class\s+)/m);
+  const foundClassNames = new Set<string>();
+
+  classBlocks.forEach((block) => {
+    const headerMatch = block.match(
+      /^class\s+([A-Za-z0-9_]+)(?:\(([^)]*)\))?:\s*(?:#\s*<<?([A-Za-z0-9_]+)>?>?)?/m,
+    );
+    if (headerMatch) {
+      foundClassNames.add(headerMatch[1]);
+    }
+  });
+
+  classBlocks.forEach((block, idx) => {
+    const headerMatch = block.match(
+      /^class\s+([A-Za-z0-9_]+)(?:\(([^)]*)\))?:\s*(?:#\s*<<?([A-Za-z0-9_]+)>?>?)?/m,
+    );
+    if (!headerMatch) return;
+
+    const name = headerMatch[1];
+    const lowerName = name.toLowerCase();
+    const stereotype =
+      headerMatch[3] ||
+      (name.endsWith("Create") || name.endsWith("Out") || name.endsWith("DTO") || name.endsWith("Schema") || lowerName.includes("schema")
+        ? "schema"
+        : name.endsWith("Service") || lowerName.includes("service")
+          ? "service"
+          : name.endsWith("Repository") || name.endsWith("Repo") || lowerName.includes("repository")
+            ? "repository"
+            : name.endsWith("Controller") || name.endsWith("Router") || lowerName.includes("controller") || lowerName.includes("router")
+              ? "controller"
+              : "entity");
+    const lines = block.split("\n");
+    const attrs: string[] = [];
+    const meths: string[] = [];
+
+    lines.forEach((line) => {
+      const trimmedLine = line.trim();
+      if (trimmedLine.startsWith("def ")) {
+        meths.push(trimmedLine.replace(/^def\s+/, "").replace(/:$/, ""));
+      } else if (
+        trimmedLine &&
+        !trimmedLine.startsWith("class ") &&
+        !trimmedLine.startsWith("#") &&
+        !trimmedLine.startsWith("pass")
+      ) {
+        if (trimmedLine.includes(":") && !trimmedLine.startsWith("def ")) {
+          attrs.push(trimmedLine);
+        }
+      }
+
+      // Check for referenced classes using exact whole-word boundary regex to avoid partial substring matching
+      foundClassNames.forEach((targetCls) => {
+        if (targetCls !== name) {
+          const wordRegex = new RegExp(`\\b${targetCls}\\b`);
+          if (wordRegex.test(trimmedLine)) {
+            const alreadyExists = resultRelationships.some(
+              (r) => r.source === name && r.target === targetCls,
+            );
+            if (!alreadyExists) {
+              const isFK = trimmedLine.includes("FK") || trimmedLine.includes("id");
+              resultRelationships.push({
+                source: name,
+                target: targetCls,
+                type: isFK ? "ClassComposition" : "ClassUnidirectional",
+              });
+            }
+          }
+        }
+      });
+    });
+
+    const match = matchChangeStatus(name);
+
+    resultClasses.push({
+      id: `py-${idx}-${name}`,
+      name,
+      stereotype,
+      attributes: attrs,
+      methods: meths,
+      status: match.status,
+      changeIndex: match.changeIndex,
+    });
+  });
+
+  // Also parse explicit relation comments from full text
+  const relCommentMatches = trimmed.matchAll(/#\s*([A-Za-z0-9_]+)\s*(?:──\[([^\]]+)\]──>|->|──>)\s*([A-Za-z0-9_]+)/g);
+  for (const m of relCommentMatches) {
+    const src = m[1];
+    const relType = m[2] || "ClassUnidirectional";
+    const tgt = m[3];
+    if (src && tgt && src !== tgt) {
+      const already = resultRelationships.some((r) => r.source === src && r.target === tgt);
+      if (!already) {
+        resultRelationships.push({ source: src, target: tgt, type: relType });
+      }
+    }
+  }
+
+  return { classes: resultClasses, relationships: resultRelationships };
+}
+
+export function ensureApollonModel(
+  content: string,
+  changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
+): ApollonModel {
+  let model: ApollonModel = {
+    version: "4.0.0",
+    id: crypto.randomUUID(),
+    type: "ClassDiagram",
+    title: "Class Diagram",
+    nodes: [],
+    edges: [],
+    assessments: {},
+  };
+
+  const trimmed = (content || "").trim();
+
+  // 1. Try parseApollonDesign directly
+  if (trimmed) {
+    try {
+      const parsed = parseApollonDesign(trimmed);
+      if (parsed && Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
+        model = parsed;
+      }
+    } catch {
+      // Fallback to text parsing
+      try {
+        const { classes, relationships } = extractDesignClasses(trimmed, changes);
+        if (classes.length > 0) {
+          const semantic: SemanticDesign = {
+            classes: classes.map((c) => ({
+              name: c.name,
+              stereotype: c.stereotype,
+              attributes: c.attributes,
+              methods: c.methods,
+            })),
+            relationships: relationships.map((r) => ({
+              source: r.source,
+              target: r.target,
+              type: r.type,
+            })),
+          };
+          model = parseApollonDesign(JSON.stringify(semantic));
+        }
+      } catch (e) {
+        console.error("Error generating Apollon model fallback:", e);
+      }
+    }
+  }
+
+  // 2. Guarantee that EVERY class in `changes` (especially new ones) exists in model.nodes
+  const nameToNodeMap = new Map<string, ApollonNode>();
+  model.nodes.forEach((n) => {
+    const nName = (n.data?.name || (n as any).name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+    if (nName) nameToNodeMap.set(nName, n);
+  });
+
+  changes.forEach((ch) => {
+    const rawName = ch.section.split("(")[0].trim();
+    const cleanName = rawName.replace(/[^a-zA-Z0-9_]/g, "");
+    if (!cleanName) return;
+
+    const lowerClean = cleanName.toLowerCase();
+    let existingNode = nameToNodeMap.get(lowerClean);
+    if (!existingNode) {
+      // Check partial match
+      for (const [key, node] of nameToNodeMap.entries()) {
+        if (key.includes(lowerClean) || lowerClean.includes(key)) {
+          existingNode = node;
+          break;
+        }
+      }
+    }
+
+    if (!existingNode) {
+      // Parse stereotype (prioritize schema before entity)
+      const secLower = ch.section.toLowerCase();
+      let stereotype: string | undefined;
+      if (
+        cleanName.endsWith("Create") ||
+        cleanName.endsWith("Out") ||
+        cleanName.endsWith("DTO") ||
+        cleanName.endsWith("Schema") ||
+        secLower.includes("schema") ||
+        secLower.includes("dto")
+      ) {
+        stereotype = "schema";
+      } else if (cleanName.endsWith("Service") || secLower.includes("service")) {
+        stereotype = "service";
+      } else if (cleanName.endsWith("Repository") || cleanName.endsWith("Repo") || secLower.includes("repository")) {
+        stereotype = "repository";
+      } else if (cleanName.endsWith("Controller") || cleanName.endsWith("Router") || secLower.includes("controller") || secLower.includes("router")) {
+        stereotype = "controller";
+      } else {
+        stereotype = "entity";
+      }
+
+      // Parse attributes and methods from detail
+      const attrs: Array<{ id: string; name: string }> = [];
+      const meths: Array<{ id: string; name: string }> = [];
+
+      if (ch.detail) {
+        const parts = ch.detail.split(/[,;\n]+/);
+        parts.forEach((p) => {
+          const t = p.trim();
+          if (t.includes("(") && t.includes(")")) {
+            meths.push({ id: crypto.randomUUID(), name: t.replace(/^método\s+/i, "") });
+          } else if (t.includes(":")) {
+            attrs.push({
+              id: crypto.randomUUID(),
+              name: t.replace(/^atributo\s+/i, "").replace(/^atributos:\s*/i, ""),
+            });
+          }
+        });
+      }
+
+      if (attrs.length === 0 && meths.length === 0) {
+        attrs.push({ id: crypto.randomUUID(), name: "id: int" });
+        attrs.push({ id: crypto.randomUUID(), name: "created_at: datetime" });
+      }
+
+      const maxLen = Math.max(
+        cleanName.length,
+        ...attrs.map((a) => a.name.length),
+        ...meths.map((m) => m.name.length),
+        18,
+      );
+      const width = Math.max(200, maxLen * 8.5);
+      const height = Math.max(100, 45 + (attrs.length + meths.length) * 26);
+
+      const newNode: ApollonNode = {
+        id: crypto.randomUUID(),
+        type: "class",
+        width,
+        height,
+        position: { x: 0, y: 0 },
+        data: {
+          name: cleanName,
+          stereotype,
+          attributes: attrs,
+          methods: meths,
+          fillColor: "#ecfdf5", // Light emerald green for new classes
+          strokeColor: "#10b981", // Emerald border for new classes
+        },
+        measured: { width, height },
+      };
+
+      model.nodes.push(newNode);
+      nameToNodeMap.set(lowerClean, newNode);
+    }
+  });
+
+  // 3. Connect orphaned edges that reference class names instead of UUIDs
+  model.edges.forEach((edge) => {
+    if (!model.nodes.some((n) => n.id === edge.source)) {
+      const srcMatch = nameToNodeMap.get(edge.source.toLowerCase().replace(/[^a-z0-9_]/g, ""));
+      if (srcMatch) edge.source = srcMatch.id;
+    }
+    if (!model.nodes.some((n) => n.id === edge.target)) {
+      const tgtMatch = nameToNodeMap.get(edge.target.toLowerCase().replace(/[^a-z0-9_]/g, ""));
+      if (tgtMatch) edge.target = tgtMatch.id;
+    }
+  });
+
+  // Filter out any ghost edges whose source or target do not exist, self-loops, or duplicate pairs
+  const validNodeIds = new Set(model.nodes.map((n) => n.id));
+  const seenEdgePairs = new Set<string>();
+
+  model.edges = (model.edges || []).filter((edge) => {
+    if (!edge || !edge.source || !edge.target) return false;
+    if (!validNodeIds.has(edge.source) || !validNodeIds.has(edge.target)) return false;
+    if (edge.source === edge.target) return false;
+    const pair = `${edge.source}->${edge.target}`;
+    if (seenEdgePairs.has(pair)) return false;
+    seenEdgePairs.add(pair);
+    return true;
+  });
+
+  // 4. Re-calculate Dagre layout on all combined nodes to ensure clean visual flow
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: "TB", ranksep: 110, nodesep: 140 });
+  g.setDefaultEdgeLabel(() => ({}));
+
+  const nodeMap = new Map<string, ApollonNode>();
+  model.nodes.forEach((node) => {
+    nodeMap.set(node.id, node);
+    g.setNode(node.id, {
+      width: node.width || node.measured?.width || 200,
+      height: node.height || node.measured?.height || 100,
+    });
+  });
+
+  model.edges.forEach((edge) => {
+    if (nodeMap.has(edge.source) && nodeMap.has(edge.target) && edge.source !== edge.target) {
+      try {
+        g.setEdge(edge.source, edge.target, { id: edge.id });
+      } catch {}
+    }
+  });
+
+  dagre.layout(g);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  model.nodes.forEach((node) => {
+    const dagreNode = g.node(node.id);
+    if (dagreNode) {
+      const nx = dagreNode.x - dagreNode.width / 2;
+      const ny = dagreNode.y - dagreNode.height / 2;
+      if (nx < minX) minX = nx;
+      if (ny < minY) minY = ny;
+    }
+  });
+  if (!isFinite(minX)) minX = 0;
+  if (!isFinite(minY)) minY = 0;
+
+  model.nodes.forEach((node) => {
+    const dagreNode = g.node(node.id);
+    if (dagreNode) {
+      node.position = {
+        x: Math.max(60, Math.round(dagreNode.x - dagreNode.width / 2 - minX + 80)),
+        y: Math.max(60, Math.round(dagreNode.y - dagreNode.height / 2 - minY + 80)),
+      };
+    }
+  });
+
+  return model;
+}
+
+export function ApollonDiffCanvas({
+  content,
+  changes = [],
+  decisionsMap = {},
+  onSetDecision,
+  phaseLabel,
+  onAcceptAll,
+  onRejectAll,
+}: {
+  content: string;
+  changes?: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }>;
+  decisionsMap?: Record<number, ChangeDecision>;
+  onSetDecision: (changeIndex: number, decision: ChangeDecision) => void;
+  phaseLabel: string;
+  onAcceptAll?: () => void;
+  onRejectAll?: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const editorRef = useRef<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [modelStats, setModelStats] = useState<{ nodes: number; edges: number }>({
+    nodes: 0,
+    edges: 0,
+  });
+
+  useEffect(() => {
+    let destroyed = false;
+    if (!containerRef.current) return;
+
+    setLoading(true);
+
+    const model = ensureApollonModel(content, changes);
+    setModelStats({
+      nodes: model.nodes?.length || 0,
+      edges: model.edges?.length || 0,
+    });
+
+    // Dynamic import of Apollon editor bundle
+    import("@tumaet/apollon").then((apollon) => {
+      if (destroyed || !containerRef.current) return;
+
+      const { ApollonEditor, UMLDiagramType, ApollonMode, Locale } = apollon;
+
+      if (editorRef.current) {
+        try {
+          editorRef.current.destroy();
+        } catch {}
+        editorRef.current = null;
+      }
+
+      const editor = new ApollonEditor(containerRef.current, {
+        type: UMLDiagramType.ClassDiagram,
+        mode: ApollonMode.Modelling,
+        locale: Locale.en,
+        model: model,
+      });
+
+      editorRef.current = editor;
+      setLoading(false);
+    });
+
+    return () => {
+      destroyed = true;
+      if (editorRef.current) {
+        try {
+          editorRef.current.destroy();
+        } catch {}
+        editorRef.current = null;
+      }
+    };
+  }, [content, changes]);
+
+  const handleFocusChangeNode = (sectionName: string) => {
+    const cleanTargetName = sectionName
+      .split("(")[0]
+      .replace(/[^a-zA-Z0-9_]/g, "")
+      .toLowerCase();
+
+    if (!cleanTargetName) return;
+
+    // 1. Search in Apollon nodes (prioritize exact match first)
+    const nodes = editorRef.current?.getNodes?.() || [];
+    let targetNode = nodes.find((n: any) => {
+      const nodeName = (n.data?.name || n.name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+      return nodeName === cleanTargetName;
+    });
+
+    if (!targetNode) {
+      targetNode = nodes.find((n: any) => {
+        const nodeName = (n.data?.name || n.name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+        return nodeName && (nodeName.startsWith(cleanTargetName) || cleanTargetName.startsWith(nodeName));
+      });
+    }
+
+    if (targetNode) {
+      // Pan/Zoom to node using ReactFlow instance with ultra-snappy fast animation (180ms)
+      const rf = (editorRef.current as any)?.reactFlowInstance;
+      if (rf && typeof rf.setCenter === "function") {
+        const posX = targetNode.position?.x ?? 0;
+        const posY = targetNode.position?.y ?? 0;
+        const w = targetNode.width || targetNode.measured?.width || 200;
+        const h = targetNode.height || targetNode.measured?.height || 100;
+        rf.setCenter(posX + w / 2, posY + h / 2, { zoom: 1.15, duration: 180 });
+      } else if (typeof editorRef.current?.fitView === "function") {
+        editorRef.current.fitView({
+          nodes: [{ id: targetNode.id }],
+          duration: 180,
+          padding: 0.8,
+        });
+      }
+
+      // Highlight the DOM element with swift, snappy glowing effect
+      if (containerRef.current) {
+        const domEl = containerRef.current.querySelector(
+          `[data-id="${targetNode.id}"]`,
+        ) as HTMLElement | null;
+        if (domEl) {
+          domEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+          domEl.style.transition = "all 0.15s cubic-bezier(0.4, 0, 0.2, 1)";
+          domEl.style.transform = "scale(1.08)";
+          domEl.style.boxShadow =
+            "0 0 0 4px #10b981, 0 10px 25px -5px rgba(16, 185, 129, 0.5)";
+          domEl.style.zIndex = "1000";
+
+          setTimeout(() => {
+            domEl.style.transform = "scale(1)";
+            domEl.style.boxShadow = "";
+            domEl.style.zIndex = "";
+          }, 1000);
+        }
+      }
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full w-full relative overflow-hidden bg-slate-100">
+      {/* Apollon Canvas Mount Point — 100% full height & width */}
+      <div className="flex-1 min-h-0 relative w-full h-full">
+        {/* Loading Spinner */}
+        {loading && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-white/80 backdrop-blur-xs">
+            <Loader2 className="h-8 w-8 text-indigo-600 animate-spin mb-2" />
+            <span className="text-xs font-semibold text-slate-600">
+              Cargando diagrama en lienzo Apollon…
+            </span>
+          </div>
+        )}
+
+        <div ref={containerRef} className="h-full w-full" style={{ minHeight: "450px" }} />
+      </div>
+
+      {/* Docked BOTTOM Toolbar with Architecture Metrics and Per-Change Action Pills */}
+      <div className="bg-white border-t border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-sm z-10">
+        {/* Left: Info badge */}
+        <div className="flex items-center gap-2">
+          <div className="p-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200">
+            <Layers className="h-4 w-4" />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold text-slate-800">
+              Lienzo Apollon ({phaseLabel})
+            </h4>
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <span className="font-semibold text-slate-700">{modelStats.nodes} Clases</span>
+              <span>·</span>
+              <span className="font-semibold text-indigo-600">
+                {modelStats.edges} Relaciones Conectadas
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Center: Interactive Change Pills with Instant Accept/Reject & Focus Click */}
+        {changes.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto max-w-2xl py-0.5 custom-thin-scroll">
+            {changes.map((ch, idx) => {
+              const dec = decisionsMap[idx] || "pending";
+              const isAdd = ch.action === "add";
+              const isModify = ch.action === "modify";
+              const isAccepted = dec === "accepted";
+              const isRejected = dec === "rejected";
+
+              return (
+                <div
+                  key={idx}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-all shrink-0 ${
+                    isAccepted
+                      ? "bg-emerald-50 text-emerald-950 border-emerald-300 shadow-2xs"
+                      : isRejected
+                        ? "bg-rose-50 text-rose-950 border-rose-300 opacity-75"
+                        : "bg-slate-50 text-slate-800 border-slate-200"
+                  }`}
+                  title={`${ch.section}: ${ch.detail} (Haz clic en el nombre para enfocar en el lienzo)`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleFocusChangeNode(ch.section)}
+                    className="flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition text-left"
+                    title={`Enfocar ${ch.section} en el diagrama`}
+                  >
+                    <span
+                      className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded ${
+                        isAdd
+                          ? "bg-emerald-200 text-emerald-800"
+                          : isModify
+                            ? "bg-indigo-200 text-indigo-800"
+                            : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {isAdd ? "+ ADD" : isModify ? "~ EDIT" : "CHG"}
+                    </span>
+                    <span className="font-bold text-xs truncate max-w-[140px] hover:underline">
+                      {ch.section}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center gap-1 ml-1 pl-1 border-l border-slate-300/80">
+                    <button
+                      type="button"
+                      onClick={() => onSetDecision(idx, isAccepted ? "pending" : "accepted")}
+                      className={`p-1 rounded cursor-pointer transition ${
+                        isAccepted
+                          ? "bg-emerald-600 text-white shadow-2xs font-bold"
+                          : "hover:bg-emerald-100 text-emerald-700"
+                      }`}
+                      title="Aceptar este cambio"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetDecision(idx, isRejected ? "pending" : "rejected")}
+                      className={`p-1 rounded cursor-pointer transition ${
+                        isRejected
+                          ? "bg-rose-600 text-white shadow-2xs font-bold"
+                          : "hover:bg-rose-100 text-rose-700"
+                      }`}
+                      title="Rechazar este cambio"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Right: Bulk Actions */}
+        {changes.length > 0 && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onAcceptAll && (
+              <button
+                onClick={onAcceptAll}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
+              >
+                <CheckCheck className="h-3 w-3" /> Aceptar Todos
+              </button>
+            )}
+            {onRejectAll && (
+              <button
+                onClick={onRejectAll}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
+              >
+                <Ban className="h-3 w-3" /> Rechazar Todos
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function formatToHtml(content: string, isDesign: boolean = false): string {
+  if (!content || !content.trim()) return "";
+  let text = content.trim();
+  if (isDesign) {
+    text = normalizeDesignContent(text);
+  }
+  if (text.startsWith("<")) {
+    return text;
+  }
+  return mdToHtml(text);
 }
 
 function diffHighlightHtml(
@@ -95,9 +973,12 @@ function diffHighlightHtml(
   mode: "proposed" | "current",
   changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
   decisionsMap: Record<number, ChangeDecision> = {},
+  isDesign: boolean = false,
 ): string {
-  const html = formatToHtml(content);
-  const refHtml = formatToHtml(referenceText);
+  const normContent = isDesign ? normalizeDesignContent(content) : content;
+  const normRef = isDesign ? normalizeDesignContent(referenceText) : referenceText;
+  const html = formatToHtml(normContent, isDesign);
+  const refHtml = formatToHtml(normRef, isDesign);
 
   if (typeof window === "undefined" || typeof DOMParser === "undefined") {
     return html;
@@ -432,7 +1313,7 @@ export function DiffViewerModal({
       case "roadmap":
         return "Roadmap";
       case "specs":
-        return "Specifications";
+        return "Especificaciones de Módulos";
       case "brief":
       case "discovery":
         return "Discovery";
@@ -451,8 +1332,34 @@ export function DiffViewerModal({
     }
   };
 
-  const primaryDocKey = proposal?.doc_key || "brief";
-  const primarySpecId = proposal?.spec_id || null;
+  const detectDocKeyFromContent = (content?: string): string | null => {
+    if (!content) return null;
+    const trimmed = content.trim();
+    if (trimmed.startsWith("# Roadmap") || trimmed.includes("Visión y Estrategia de Arquitectura") || trimmed.includes("Roadmap:")) return "roadmap";
+    if (trimmed.startsWith("# Especificaciones") || trimmed.includes("Módulos Identificados") || trimmed.includes("Especificaciones del Producto")) return "specs";
+    if (trimmed.startsWith("# Visión General") || trimmed.includes("Propósito del Módulo") || trimmed.includes("Visión General:")) return "overview";
+    if (trimmed.startsWith("# Requerimientos") || trimmed.includes("Requerimientos Funcionales") || trimmed.includes("Requerimientos:")) return "requirements";
+    if (trimmed.includes("class ") || trimmed.includes("ClassDiagram") || trimmed.includes("@tumaet/apollon")) return "design";
+    if (trimmed.startsWith("# Discovery") || trimmed.includes("Brief de Noción") || trimmed.includes("Executive Summary")) return "brief";
+    return null;
+  };
+
+  const detectedKeyFromContent = detectDocKeyFromContent(
+    proposal?.proposed_content || proposal?.original_content || currentContent,
+  );
+  const primaryDocKey =
+    proposal?.doc_key && proposal.doc_key !== "brief" && proposal.doc_key !== "discovery"
+      ? proposal.doc_key
+      : detectedKeyFromContent || proposal?.doc_key || "brief";
+
+  const isPrimarySubphase = ["overview", "requirements", "design"].includes(primaryDocKey);
+  const primarySpecId =
+    proposal?.spec_id ||
+    (isPrimarySubphase
+      ? proposal?.downstream_impacts?.find((i) => i.spec_id)?.spec_id || specs?.[0]?.id || null
+      : null);
+  const primaryCategory: "global" | "spec" =
+    isPrimarySubphase || primarySpecId ? "spec" : "global";
 
   // 1. Build list of phase tabs from proposal & downstream impacts
   const phaseTabs = useMemo<PhaseTab[]>(
@@ -463,7 +1370,7 @@ export function DiffViewerModal({
         doc_key: primaryDocKey,
         spec_id: primarySpecId,
         spec_name: proposal?.spec_name,
-        category: primarySpecId ? "spec" : "global",
+        category: primaryCategory,
         impact_level: "source",
         proposed_summary: proposal?.summary || "Propuesta de cambios",
         changes: proposal?.changes || [],
@@ -472,31 +1379,42 @@ export function DiffViewerModal({
           : currentContent || "",
         proposed_content: proposal?.proposed_content || "",
       },
-      ...(proposal?.downstream_impacts || []).map((imp) => ({
-        key: `${imp.doc_key}_${imp.spec_id || "global"}`,
-        label: imp.name || getDocLabel(imp.doc_key),
-        doc_key: imp.doc_key,
-        spec_id: imp.spec_id,
-        spec_name: imp.spec_name,
-        category: (imp.spec_id ? "spec" : "global") as "global" | "spec",
-        impact_level: imp.impact_level,
-        reasoning: imp.reasoning,
-        proposed_summary: imp.proposed_summary,
-        changes: imp.changes || [],
-        original_content: isProposalApplied
-          ? imp.proposed_content || ""
-          : imp.original_content || "",
-        proposed_content: imp.proposed_content || "",
-      })),
+      ...(proposal?.downstream_impacts || []).map((imp) => {
+        const isImpSub = ["overview", "requirements", "design"].includes(imp.doc_key);
+        const impCategory: "global" | "spec" = isImpSub || imp.spec_id ? "spec" : "global";
+        return {
+          key: `${imp.doc_key}_${imp.spec_id || "global"}`,
+          label: imp.name || getDocLabel(imp.doc_key),
+          doc_key: imp.doc_key,
+          spec_id: imp.spec_id,
+          spec_name: imp.spec_name,
+          category: impCategory,
+          impact_level: imp.impact_level,
+          reasoning: imp.reasoning,
+          proposed_summary: imp.proposed_summary,
+          changes: imp.changes || [],
+          original_content: isProposalApplied
+            ? imp.proposed_content || ""
+            : imp.original_content || "",
+          proposed_content: imp.proposed_content || "",
+        };
+      }),
     ],
-    [primaryDocKey, primarySpecId, proposal, isProposalApplied, currentContent],
+    [primaryDocKey, primarySpecId, primaryCategory, proposal, isProposalApplied, currentContent],
   );
 
-  const specSubphaseKeys = ["overview", "requirements", "design", "tasks", "code"];
+  const specSubphaseKeys = ["overview", "requirements", "design"];
   const globalTabs = phaseTabs.filter((t) => t.category === "global");
 
-  // Track expanded state for spec modules in the left sidebar tree (closed by default)
-  const [expandedSpecs, setExpandedSpecs] = useState<Record<string, boolean>>({});
+  // Track expanded state for spec modules in the left sidebar tree (auto-expand specs with changes)
+  const [expandedSpecs, setExpandedSpecs] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    if (primarySpecId) initial[primarySpecId] = true;
+    (proposal?.downstream_impacts || []).forEach((imp) => {
+      if (imp.spec_id) initial[imp.spec_id] = true;
+    });
+    return initial;
+  });
 
   const toggleSpecExpand = (specId: string) => {
     setExpandedSpecs((prev) => ({
@@ -510,6 +1428,51 @@ export function DiffViewerModal({
   );
 
   const activePhase = phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
+
+  // Design Phase Views: 'uml' (Class Diagram) or 'structure' (Directory Tree)
+  const [designTab, setDesignTab] = useState<"uml" | "structure">("uml");
+  const [designFilesContent, setDesignFilesContent] = useState<string>("");
+  const [treeSearchQuery, setTreeSearchQuery] = useState<string>("");
+  const [expandedTreePaths, setExpandedTreePaths] = useState<Set<string>>(new Set());
+
+  // Load directory tree content for active spec when active phase is design
+  useEffect(() => {
+    if (activePhase.doc_key === "design") {
+      const keys = Object.keys(localStorage).filter(
+        (k) =>
+          k.includes("design_files") &&
+          (activePhase.spec_id ? k.includes(activePhase.spec_id) : true),
+      );
+      let content = "";
+      if (keys.length > 0) {
+        content = localStorage.getItem(keys[0]) || "";
+      }
+      if (!content) {
+        const specNameClean = (activePhase.spec_name || activePhase.label || "module")
+          .toLowerCase()
+          .replace(/\s+/g, "_");
+        content = `backend/\n├── app/\n│   ├── modules/\n│   │   └── ${specNameClean}/\n│   │       ├── router.py [Existente]\n│   │       ├── service.py [Modificado]\n│   │       ├── schemas.py [Modificado]\n│   │       └── models.py [Existente]\nfrontend/\n├── src/\n│   └── components/\n│       └── ${specNameClean}/`;
+      }
+      setDesignFilesContent(content);
+    }
+  }, [activePhase.doc_key, activePhase.spec_id, activePhase.spec_name, activePhase.label]);
+
+  const treeData = useMemo(() => {
+    if (!designFilesContent) return { nodes: [], stats: { totalFiles: 0, totalFolders: 0, existingCount: 0, newCount: 0 } };
+    return parseDirectoryTree(designFilesContent);
+  }, [designFilesContent]);
+
+  useEffect(() => {
+    const allPaths = new Set<string>();
+    const collectPaths = (n: FileTreeNode) => {
+      if (n.isFolder) {
+        allPaths.add(n.path);
+        n.children.forEach(collectPaths);
+      }
+    };
+    treeData.nodes.forEach(collectPaths);
+    setExpandedTreePaths(allPaths);
+  }, [treeData]);
 
   // Granular Item Decisions State per Phase
   const [decisions, setDecisions] = useState<Record<string, Record<number, ChangeDecision>>>(() => {
@@ -798,14 +1761,17 @@ export function DiffViewerModal({
   const isAllGlobalResolved = totalPendingGlobal === 0;
   const isNoChange = activePhase.impact_level === "sin_cambio";
 
+  const isDesign = activePhase.doc_key === "design";
+
   const leftHtml = isNoChange
-    ? formatToHtml(activePhase.original_content)
+    ? formatToHtml(activePhase.original_content, isDesign)
     : diffHighlightHtml(
         activePhase.original_content,
         activePhase.proposed_content,
         "current",
         activeChanges,
         activeDecisionsMap,
+        isDesign,
       );
 
   const rightHtml = isNoChange
@@ -816,6 +1782,7 @@ export function DiffViewerModal({
         "proposed",
         activeChanges,
         activeDecisionsMap,
+        isDesign,
       );
 
   // Final apply handler
@@ -1348,6 +2315,45 @@ export function DiffViewerModal({
                   </span>
                 </div>
 
+                {/* When active phase is Design, show toggle between UML Diagram, Code Diff and Directory Tree */}
+                {activePhase.doc_key === "design" && (
+                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 shrink-0">
+                    <button
+                      onClick={() => setDesignTab("uml")}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all cursor-pointer ${
+                        designTab === "uml"
+                          ? "bg-white text-emerald-800 shadow-2xs border border-slate-200"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Layers className="h-3 w-3 text-emerald-600" />
+                      <span>Lienzo Apollon (UML)</span>
+                    </button>
+                    <button
+                      onClick={() => setDesignTab("code")}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all cursor-pointer ${
+                        designTab === "code"
+                          ? "bg-white text-indigo-800 shadow-2xs border border-slate-200"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <FileDiff className="h-3 w-3 text-indigo-600" />
+                      <span>Split-View Código</span>
+                    </button>
+                    <button
+                      onClick={() => setDesignTab("structure")}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all cursor-pointer ${
+                        designTab === "structure"
+                          ? "bg-white text-amber-800 shadow-2xs border border-slate-200"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <FolderTree className="h-3 w-3 text-amber-600" />
+                      <span>Estructura de Directorios</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Bulk Actions for Active Phase */}
                 <div className="flex items-center gap-2 shrink-0">
                   <button
@@ -1368,7 +2374,21 @@ export function DiffViewerModal({
 
             {/* Main Diff Content */}
             <div className="flex-1 overflow-hidden">
-              {isNoChange ? (
+              {activePhase.doc_key === "design" && designTab === "structure" ? (
+                /* Interactive Directory Tree View for Design */
+                <DirectoryTreeTab content={designFilesContent} />
+              ) : activePhase.doc_key === "design" && designTab === "uml" ? (
+                /* Real Apollon Interactive UML Canvas with Docked Architectural Changes Bar */
+                <ApollonDiffCanvas
+                  content={activePhase.proposed_content}
+                  changes={activeChanges}
+                  decisionsMap={activeDecisionsMap}
+                  onSetDecision={(idx, dec) => setItemDecision(activePhase.key, idx, dec)}
+                  phaseLabel={activePhase.label}
+                  onAcceptAll={() => handleAcceptAllInPhase(activePhase.key)}
+                  onRejectAll={() => handleRejectAllInPhase(activePhase.key)}
+                />
+              ) : isNoChange ? (
                 /* No changes needed view */
                 <div className="flex flex-col h-full overflow-hidden bg-white">
                   <div className="bg-slate-100/70 border-b border-slate-200 px-6 py-2.5 text-xs font-semibold text-slate-700 flex items-center justify-between shrink-0">
