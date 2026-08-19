@@ -156,12 +156,9 @@ import {
   MenuItem,
   ProjectTree,
 } from "@/components/kosmo/common";
+import type { TFunction } from "i18next";
 
-function buildProviderOptions(
-  keys: ApiKeys,
-  currentProvider: ProviderKey | "",
-  t: (key: string, fallback?: string) => string,
-) {
+function buildProviderOptions(keys: ApiKeys, currentProvider: ProviderKey | "", t: TFunction) {
   const all = Object.keys(PROVIDERS) as ProviderKey[];
   const withKeys = all.filter((k) => !!keys[k]?.trim());
   const currentHasKey = currentProvider ? !!keys[currentProvider]?.trim() : false;
@@ -222,7 +219,8 @@ export function AgentRow({
 }) {
   const { t } = useTranslation();
   const hasKey = spec.provider ? !!keys[spec.provider]?.trim() : false;
-  const models = spec.provider ? PROVIDERS[spec.provider].models : [];
+  const models: string[] =
+    spec.provider && PROVIDERS[spec.provider]?.models ? PROVIDERS[spec.provider].models! : [];
   return (
     <div className="rounded-lg border border-border p-4">
       <div className="flex items-center gap-3">
@@ -252,7 +250,7 @@ export function AgentRow({
             value={spec.provider || ""}
             onChange={(e) => {
               const p = e.target.value as ProviderKey;
-              onChange({ provider: p, model: PROVIDERS[p]?.models[0] || "" });
+              onChange({ provider: p, model: (p && PROVIDERS[p]?.models?.[0]) || "" });
             }}
             className="mt-1 w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           >
@@ -279,7 +277,7 @@ export function AgentRow({
           </select>
         </div>
       </div>
-      {!hasKey && spec.provider !== "" && (
+      {!hasKey && Boolean(spec.provider) && (
         <MissingKeyHint provider={spec.provider} onOpenApiKeys={onOpenApiKeys} />
       )}
     </div>

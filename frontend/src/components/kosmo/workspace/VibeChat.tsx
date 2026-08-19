@@ -464,14 +464,14 @@ export function VibeChat({
           const downstreamImpacts =
             data.proposal.downstream_impacts || data.downstream_impacts || [];
           propObj = {
-            id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
-            messageId: data.proposal.message_id || data.proposal.id,
+            id: data.proposal.id || data.proposal.messageId || `prop_${Date.now()}`,
+            messageId: data.proposal.messageId || data.proposal.id,
             summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
             doc_key: data.proposal.doc_key || docKey || "brief",
             changes: data.proposal.changes || [],
             proposed_content: data.proposal.proposed_content || currentContent,
             status: "pending",
-            downstream_impacts: downstreamImpacts,
+            downstream_impacts: downstreamImpacts as ProposalData["downstream_impacts"],
           };
           setActiveProposal(propObj);
         }
@@ -614,7 +614,7 @@ export function VibeChat({
                 </div>
 
                 <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
-                  {m.architecture_alert.conflict || m.architecture_alert.description}
+                  {m.architecture_alert.conflict || m.architecture_alert.impact}
                 </p>
 
                 <button

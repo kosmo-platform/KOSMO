@@ -266,8 +266,8 @@ export function Donut({
 
   // Active slice pointer coordinates
   let pointerInfo: {
-    pInnerX: number;
-    pInnerY: number;
+    pInnerX?: number;
+    pInnerY?: number;
     pOuterX: number;
     pOuterY: number;
     isRight: boolean;
@@ -450,12 +450,13 @@ export function ProjectTree({
     view.doc === doc;
   const activeSettings = view.kind === "project-settings" && view.projectId === projectId;
 
+  const viewSpecId = view.kind === "workspace" ? view.specId : null;
   useEffect(() => {
-    if (view.kind === "workspace" && view.specId) {
+    if (view.kind === "workspace" && viewSpecId) {
       setSpecsRootOpen(true);
-      setOpenSpecs((prev) => ({ ...prev, [view.specId!]: true }));
+      setOpenSpecs((prev) => ({ ...prev, [viewSpecId]: true }));
     }
-  }, [view.kind, view.specId, setOpenSpecs]);
+  }, [view.kind, viewSpecId, setOpenSpecs]);
 
   // Una fase solo es navegable si ya está generada. Brief (Discovery) es el punto de entrada.
   const unlocked = (specId: string | null, doc: DocKey) => {

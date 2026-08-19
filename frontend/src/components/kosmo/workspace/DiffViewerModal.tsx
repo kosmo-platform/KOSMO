@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Check,
   X,
@@ -358,7 +358,7 @@ function diffHighlightHtml(
         );
         if (isRejected) targetEl.classList.add("line-through", "opacity-75");
 
-        insertTarget.parentNode.insertBefore(toolbarContainer, insertTarget);
+        insertTarget.parentNode?.insertBefore(toolbarContainer, insertTarget);
 
         if (["H1", "H2", "H3", "H4"].includes(targetEl.tagName)) {
           let curr = targetEl.nextElementSibling;

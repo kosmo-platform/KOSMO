@@ -14,14 +14,45 @@ export interface SemanticRelationship {
 }
 
 export interface SemanticDesign {
-  classes: SemanticClass[];
-  relationships: SemanticRelationship[];
+  classes?: SemanticClass[];
+  relationships?: SemanticRelationship[];
 }
 
-export function parseApollonDesign(jsonStr: string) {
-  let semantic: Record<string, unknown> | null = null;
+export interface ApollonNode {
+  id: string;
+  width: number;
+  height: number;
+  type: string;
+  position: { x: number; y: number };
+  data: Record<string, unknown>;
+  measured?: { width: number; height: number };
+}
+
+export interface ApollonEdge {
+  id: string;
+  source: string;
+  target: string;
+  type?: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface ApollonModel {
+  version?: string;
+  id?: string;
+  type?: string;
+  title?: string;
+  size?: { width: number; height: number };
+  nodes: ApollonNode[];
+  edges: ApollonEdge[];
+  assessments?: Record<string, unknown>;
+}
+
+export function parseApollonDesign(jsonStr: string): ApollonModel {
+  let semantic: SemanticDesign | null = null;
   try {
-    semantic = JSON.parse(jsonStr);
+    semantic = JSON.parse(jsonStr) as SemanticDesign;
   } catch {
     // Attempt to extract JSON if it's wrapped in markdown code blocks
     const match = jsonStr.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
@@ -39,7 +70,7 @@ export function parseApollonDesign(jsonStr: string) {
     if (extracted) {
       try {
         semantic = JSON.parse(extracted);
-      } catch (err) {
+      } catch {
         throw new Error("Invalid JSON structure returned by AI");
       }
     } else {
@@ -48,15 +79,16 @@ export function parseApollonDesign(jsonStr: string) {
   }
 
   // If the JSON is already an Apollon model (e.g. fetched from DB where it was overwritten)
-  if (semantic && semantic.type === "ClassDiagram" && Array.isArray(semantic.nodes)) {
-    return semantic;
+  const semObj = semantic as Record<string, unknown> | null;
+  if (semObj && semObj.type === "ClassDiagram" && Array.isArray(semObj.nodes)) {
+    return semantic as unknown as ApollonModel;
   }
 
+  if (!semantic) return { nodes: [], edges: [] };
+
+  const nodes: ApollonNode[] = [];
+  const edges: ApollonEdge[] = [];
   const classIdMap = new Map<string, string>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const nodes: any[] = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const edges: any[] = [];
 
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: "TB", ranksep: 80, nodesep: 100 });
@@ -66,8 +98,11 @@ export function parseApollonDesign(jsonStr: string) {
     const classId = crypto.randomUUID();
     classIdMap.set(c.name, classId);
 
-    const methods = (c.methods || []).map((m) => ({ id: crypto.randomUUID(), name: m }));
-    const attributes = (c.attributes || []).map((a) => ({ id: crypto.randomUUID(), name: a }));
+    const methods = (c.methods || []).map((m: string) => ({ id: crypto.randomUUID(), name: m }));
+    const attributes = (c.attributes || []).map((a: string) => ({
+      id: crypto.randomUUID(),
+      name: a,
+    }));
 
     const maxTextLen = Math.max(
       c.name.length,

@@ -357,7 +357,7 @@ export function Workspace({
     const primaryHtml = prop.proposed_content.trim().startsWith("<")
       ? prop.proposed_content
       : mdToHtml(prop.proposed_content);
-    setGenerated((g) => ({ ...g, [currentKey]: primaryHtml }));
+    setGenerated({ [currentKey]: true });
 
     // Apply downstream impacts if present
     if (prop.downstream_impacts && prop.downstream_impacts.length > 0) {
@@ -368,7 +368,7 @@ export function Workspace({
             ? impact.proposed_content
             : mdToHtml(impact.proposed_content);
 
-          const impactKey = docKey(impact.spec_id, impact.doc_key);
+          const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
           const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
           localStorage.setItem(storageKey, htmlContent);
 
@@ -426,7 +426,7 @@ export function Workspace({
             }
           }
 
-          setGenerated((g) => ({ ...g, [impactKey]: htmlContent }));
+          setGenerated({ [impactKey]: true });
         } catch (e) {
           console.error(
             `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
@@ -565,7 +565,7 @@ export function Workspace({
         }
       }
 
-      const realDocKey = slot.doc === "discovery" ? "brief" : slot.doc;
+      const realDocKey = slot.doc;
       if (token) {
         await apiClient.put(
           `/projects/${projectId}/documents/${realDocKey}`,
@@ -682,7 +682,7 @@ export function Workspace({
     const proposalStorageKey = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try {
       if (activeProposal) {
-        const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
+        const expectedDoc = slot.doc;
         const propDoc =
           activeProposal.doc_key === "discovery" ? "brief" : activeProposal.doc_key || expectedDoc;
         if (propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null)) {
@@ -708,7 +708,7 @@ export function Workspace({
   const isMatchingProposal =
     activeProposal &&
     (() => {
-      const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
+      const expectedDoc = slot.doc;
       const propDoc =
         activeProposal.doc_key === "discovery" ? "brief" : activeProposal.doc_key || expectedDoc;
       return propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null);
@@ -1342,7 +1342,7 @@ export function Workspace({
                     ];
                     for (const doc of designDocs) {
                       if (doc.content) {
-                        const storageKey = `kosmo.phase.${projectId}.${docKey(working.specId, doc.key)}`;
+                        const storageKey = `kosmo.phase.${projectId}.${docKey(working.specId, doc.key as DocKey)}`;
                         localStorage.setItem(storageKey, mdToHtml(doc.content));
                         window.dispatchEvent(
                           new CustomEvent("kosmo:local", {

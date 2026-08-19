@@ -151,7 +151,9 @@ export function AgentWorkingModal({
   const [sseEvaluations, setSseEvaluations] = useState<Evaluation[]>([]);
   const [sseFinished, setSseFinished] = useState(false);
   const [sseContent, setSseContent] = useState<string | null>(null);
-  const [sseError, setSseError] = useState<string | null>(null);
+  const [sseError, setSseError] = useState<
+    string | { code?: string; message?: string } | Error | null
+  >(null);
   const [liveStatus, setLiveStatus] = useState<string>("Iniciando agente y cargando contexto…");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -630,15 +632,22 @@ export function AgentWorkingModal({
                   {t("workspace.errorGeneric", "Ha ocurrido un error")}
                 </p>
                 <p className="text-red-700 leading-relaxed text-xs">
-                  {sseError.code === "insufficient_balance" &&
-                    t("workspace.errorInsufficientBalance")}
-                  {sseError.code === "invalid_key" && t("workspace.errorInvalidKey")}
-                  {sseError.code === "rate_limit" && t("workspace.errorRateLimit")}
-                  {sseError.code === "network_error" && t("workspace.errorNetwork")}
-                  {sseError.code === "unknown_error" &&
-                    (sseError.message || t("workspace.errorGeneric"))}
-                  {!sseError.code &&
-                    (typeof sseError === "string" ? sseError : JSON.stringify(sseError))}
+                  {(() => {
+                    const errObj =
+                      typeof sseError === "object" && sseError !== null
+                        ? (sseError as { code?: string; message?: string })
+                        : null;
+                    if (errObj?.code === "insufficient_balance")
+                      return t("workspace.errorInsufficientBalance");
+                    if (errObj?.code === "invalid_key") return t("workspace.errorInvalidKey");
+                    if (errObj?.code === "rate_limit") return t("workspace.errorRateLimit");
+                    if (errObj?.code === "network_error") return t("workspace.errorNetwork");
+                    if (errObj?.code === "unknown_error")
+                      return errObj.message || t("workspace.errorGeneric");
+                    return typeof sseError === "string"
+                      ? sseError
+                      : (sseError as Error)?.message || JSON.stringify(sseError);
+                  })()}
                 </p>
               </div>
             </div>

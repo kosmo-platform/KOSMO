@@ -48,7 +48,7 @@ export function ApollonDesignEditor({
   onToggleChat: () => void;
   outlineOpen: boolean;
   onToggleOutline: () => void;
-  onRegenerate: () => void;
+  onRegenerate?: () => void;
   isGenerated: boolean;
 }) {
   const { session } = useAuth();

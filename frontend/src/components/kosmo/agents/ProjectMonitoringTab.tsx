@@ -438,8 +438,10 @@ export function ProjectMonitoring({
       valB = b[sortField];
     }
 
-    if (typeof valA === "string") {
-      return sortDir === "asc" ? valA.localeCompare(valB) : valB.localeCompare(valA);
+    if (typeof valA === "string" || typeof valB === "string") {
+      const sA = String(valA ?? "");
+      const sB = String(valB ?? "");
+      return sortDir === "asc" ? sA.localeCompare(sB) : sB.localeCompare(sA);
     }
     return sortDir === "asc"
       ? (valA as number) - (valB as number)

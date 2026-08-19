@@ -156,11 +156,12 @@ import {
   ProjectTree,
 } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 export function buildProviderOptions(
   keys: ApiKeys,
   currentProvider: ProviderKey | "",
-  t: (key: string, fallback?: string) => string,
+  t: TFunction,
 ) {
   const all = Object.keys(PROVIDERS) as ProviderKey[];
   const withKeys = all.filter((k) => !!keys[k]?.trim());
@@ -236,7 +237,8 @@ export function AgentPickerInner({
 }) {
   const { t } = useTranslation();
   const hasKey = spec.provider ? !!keys[spec.provider]?.trim() : false;
-  const models = spec.provider ? PROVIDERS[spec.provider].models : [];
+  const models: string[] =
+    spec.provider && PROVIDERS[spec.provider]?.models ? PROVIDERS[spec.provider].models! : [];
   return (
     <div>
       <div className="grid gap-3 md:grid-cols-2">
@@ -248,7 +250,7 @@ export function AgentPickerInner({
             value={spec.provider}
             onChange={(e) => {
               const p = e.target.value as ProviderKey;
-              onChange({ provider: p, model: PROVIDERS[p].models[0] });
+              onChange({ provider: p, model: PROVIDERS[p]?.models?.[0] ?? "" });
             }}
             className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           >
@@ -276,7 +278,7 @@ export function AgentPickerInner({
           </select>
         </div>
       </div>
-      {!hasKey && !hideMissingKey && spec.provider !== "" && (
+      {!hasKey && !hideMissingKey && Boolean(spec.provider) && (
         <MissingKeyHint provider={spec.provider} onOpenApiKeys={onOpenApiKeys} />
       )}
     </div>

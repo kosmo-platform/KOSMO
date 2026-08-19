@@ -94,20 +94,26 @@ export async function getProject(token: string, projectId: string): Promise<Proj
   return apiClient.get<ProjectResponse>(`/projects/${projectId}`, token);
 }
 
+export type DocumentItem = {
+  id?: string;
+  project_id?: string;
+  spec_id?: string | null;
+  doc_key: string;
+  content?: string;
+  generated?: boolean;
+};
+
 /** GET /projects/:id/specs – get specs for a project */
 export async function fetchSpecs(
   token: string,
   projectId: string,
-): Promise<Record<string, unknown>[]> {
-  return apiClient.get<Record<string, unknown>[]>(`/projects/${projectId}/specs`, token);
+): Promise<import("../types").SpecRef[]> {
+  return apiClient.get<import("../types").SpecRef[]>(`/projects/${projectId}/specs`, token);
 }
 
 /** GET /projects/:id/documents – get all documents for a project */
-export async function fetchDocuments(
-  token: string,
-  projectId: string,
-): Promise<Record<string, unknown>[]> {
-  return apiClient.get<Record<string, unknown>[]>(`/projects/${projectId}/documents`, token);
+export async function fetchDocuments(token: string, projectId: string): Promise<DocumentItem[]> {
+  return apiClient.get<DocumentItem[]>(`/projects/${projectId}/documents`, token);
 }
 
 /** PATCH /projects/:id – update a project */
