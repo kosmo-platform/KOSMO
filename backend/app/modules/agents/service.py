@@ -15,7 +15,7 @@ from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
@@ -2076,6 +2076,32 @@ def _log_chat_token_usage(
         print(f"[_log_chat_token_usage] Error: {e}", flush=True)
 
 
+def _get_conversation_history_messages(
+    access_token: str,
+    project_id: str,
+    doc_key: str,
+    spec_id: str | None = None,
+    limit: int = 8,
+) -> list[BaseMessage]:
+    """Retrieves previous chat messages from DB and converts them to LangChain HumanMessage / AIMessage."""
+    history = get_chat_history_from_db(access_token, project_id, doc_key, spec_id)
+    if not history:
+        return []
+
+    recent = history[-limit:]
+    messages: list[BaseMessage] = []
+    for m in recent:
+        role = m.get("role")
+        text = str(m.get("message_text", "") or "").strip()
+        if not text:
+            continue
+        if role == "user":
+            messages.append(HumanMessage(content=text))
+        elif role == "agent":
+            messages.append(AIMessage(content=text))
+    return messages
+
+
 def run_discovery_chat_agent(
     project_id: str,
     user_id: str,
@@ -2101,10 +2127,16 @@ def run_discovery_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema DiscoveryProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
     )
 
+    history_msgs = _get_conversation_history_messages(access_token, project_id, "brief", None, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
+
     try:
-        full_prompt = f"{system_prompt}\n\n{user_prompt}"
-        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Brief", full_prompt, res)
+        res = resolved_model.invoke(messages)
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Brief", user_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2247,10 +2279,16 @@ def run_roadmap_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema RoadmapProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
     )
 
+    history_msgs = _get_conversation_history_messages(access_token, project_id, "roadmap", None, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
+
     try:
-        full_prompt = f"{system_prompt}\n\n{user_prompt}"
-        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Roadmap", full_prompt, res)
+        res = resolved_model.invoke(messages)
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Roadmap", user_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2388,10 +2426,16 @@ def run_specs_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema SpecsProposal con 'reply_text', 'has_proposal', 'architecture_alert' (si hay conflicto de módulo no definido en Roadmap) o 'proposal' (si aplica)."
     )
 
+    history_msgs = _get_conversation_history_messages(access_token, project_id, "specs", None, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
+
     try:
-        full_prompt = f"{system_prompt}\n\n{user_prompt}"
-        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Specs", full_prompt, res)
+        res = resolved_model.invoke(messages)
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Specs", user_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2425,7 +2469,7 @@ def _load_overview_chat_system() -> str:
     except Exception:
         pass
     return (
-        "Eres un asistente de IA experto en refinar el documento Overview (Brief de Especificación) de un módulo. "
+        "Eres un asistente de IA experto en refinar el Overview de un módulo específico. "
         "Analiza la solicitud del usuario y responde en JSON respetando el esquema OverviewProposal."
     )
 
@@ -2443,35 +2487,36 @@ def run_overview_chat_agent(
 ) -> dict:
     """Execute the overview conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_overview = (current_content and current_content.strip()) or _read_overview_from_db(access_token, project_id, spec_id) or ""
+    current_doc = (current_content and current_content.strip()) or _read_overview_from_db(access_token, project_id, spec_id) or ""
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-    spec_name = spec_info.get("name", "Módulo Actual")
-    spec_desc = spec_info.get("description", "")
-    spec_deps = spec_info.get("dependencies", "Ninguna")
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
 
     system_prompt = _load_overview_chat_system()
 
+    brief_section = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_section = f"ROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+
     user_prompt = (
-        f"INFORMACIÓN DEL MÓDULO ACTUAL:\n"
-        f"- Nombre: {spec_name}\n"
-        f"- Descripción: {spec_desc}\n"
-        f"- Dependencias Upstream: {spec_deps}\n\n"
-        f"=== DISCOVERY BRIEF GLOBAL ===\n"
-        f"```markdown\n{brief_content}\n```\n\n"
-        f"=== ROADMAP Y ARQUITECTURA ===\n"
-        f"```markdown\n{roadmap_content}\n```\n\n"
-        f"DOCUMENTO OVERVIEW ACTUAL DEL MÓDULO:\n"
-        f"```markdown\n{current_overview}\n```\n\n"
+        f"PROYECTO: {proj_name}\n\n"
+        f"{brief_section}"
+        f"{roadmap_section}"
+        f"DOCUMENTO OVERVIEW ACTUAL DEL MÓDULO:\n```markdown\n{current_doc}\n```\n\n"
         f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
-        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal' y 'proposal' (o 'architecture_alert' si hay conflicto)."
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
     )
 
+    history_msgs = _get_conversation_history_messages(access_token, project_id, "overview", spec_id, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
+
     try:
-        full_prompt = f"{system_prompt}\n\n{user_prompt}"
-        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Overview", full_prompt, res)
+        res = resolved_model.invoke(messages)
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Overview", user_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2483,7 +2528,7 @@ def run_overview_chat_agent(
         print(f"[run_overview_chat_agent] Error: {e}", flush=True)
 
     return {
-        "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en las secciones de Problema, Objetivo, Usuarios o Alcance del Overview?",
+        "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en el Overview de este módulo?",
         "has_proposal": False
     }
 
@@ -2499,7 +2544,7 @@ def _load_requirements_chat_system() -> str:
     except Exception:
         pass
     return (
-        "Eres un asistente de IA experto en refinar el documento de Requisitos (sintaxis EARS) de un módulo. "
+        "Eres un analista de requerimientos experto en refinar Requisitos y Criterios EARS de un módulo. "
         "Analiza la solicitud del usuario y responde en JSON respetando el esquema RequirementsProposal."
     )
 
@@ -2517,32 +2562,39 @@ def run_requirements_chat_agent(
 ) -> dict:
     """Execute the requirements conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_requirements = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
+    current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
+    brief_content = _read_brief_from_db(access_token, project_id) or ""
+    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
-    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-    spec_name = spec_info.get("name", "Módulo Actual")
-    spec_desc = spec_info.get("description", "")
-    spec_deps = spec_info.get("dependencies", "Ninguna")
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
 
     system_prompt = _load_requirements_chat_system()
 
+    brief_section = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_section = f"ROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    overview_section = f"OVERVIEW DEL MÓDULO:\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
+
     user_prompt = (
-        f"INFORMACIÓN DEL MÓDULO ACTUAL:\n"
-        f"- Nombre: {spec_name}\n"
-        f"- Descripción: {spec_desc}\n"
-        f"- Dependencias Upstream: {spec_deps}\n\n"
-        f"=== DOCUMENTO OVERVIEW Y LÍMITES ===\n"
-        f"```markdown\n{overview_content}\n```\n\n"
-        f"DOCUMENTO DE REQUISITOS ACTUAL DEL MÓDULO:\n"
-        f"```markdown\n{current_requirements}\n```\n\n"
+        f"PROYECTO: {proj_name}\n\n"
+        f"{brief_section}"
+        f"{roadmap_section}"
+        f"{overview_section}"
+        f"DOCUMENTO REQUISITOS ACTUAL DEL MÓDULO:\n```markdown\n{current_doc}\n```\n\n"
         f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
-        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal' y 'proposal' (o 'architecture_alert' si hay conflicto de alcance)."
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
     )
 
+    history_msgs = _get_conversation_history_messages(access_token, project_id, "requirements", spec_id, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
+
     try:
-        full_prompt = f"{system_prompt}\n\n{user_prompt}"
-        res = resolved_model.invoke([HumanMessage(content=full_prompt)])
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Requirements", full_prompt, res)
+        res = resolved_model.invoke(messages)
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Requirements", user_prompt, res)
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
@@ -2571,37 +2623,61 @@ async def stream_chat_agent(
     current_content: str | None = None,
     spec_id: str | None = None,
 ):
-    """Async generator for streaming chat agent responses with real-time SSE chunks."""
+    """Async generator for streaming chat agent responses with real-time SSE chunks and multi-turn history."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    if doc_key == "specs":
-        if current_content and current_content.strip():
+    raw_doc_key = doc_key
+    if doc_key == "brief":
+        raw_doc_key = "brief"
+
+    if raw_doc_key == "specs":
+        if current_content and current_content.strip() and "###" in current_content:
             current_doc = current_content.strip()
         else:
             specs_list = _read_specs_from_db(access_token, project_id)
             if specs_list:
                 lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
                 for idx, s in enumerate(specs_list, start=1):
-                    lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n")
+                    deps_raw = s.get("dependencies", "Ninguna")
+                    deps_str = ", ".join(deps_raw) if isinstance(deps_raw, list) else str(deps_raw or "Ninguna")
+                    lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n- **Dependencias:** {deps_str}\n")
                 current_doc = "\n".join(lines)
             else:
-                current_doc = "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
+                current_doc = (current_content and current_content.strip()) or "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
         system_prompt = _load_specs_chat_system()
-        doc_label = "Especificaciones"
-    elif doc_key == "roadmap":
+        brief_content = _read_brief_from_db(access_token, project_id) or ""
+        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+        brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable Aguas Arriba):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+        roadmap_sec = f"ROADMAP MAESTRO DEL PROYECTO (Fuente de Verdad de Módulos y Arquitectura - Inmutable Aguas Arriba):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+        upstream_context = f"{brief_sec}{roadmap_sec}"
+        doc_label = "Especificaciones y Módulos"
+
+    elif raw_doc_key == "roadmap":
         current_doc = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
         system_prompt = _load_roadmap_chat_system()
+        brief_content = _read_brief_from_db(access_token, project_id) or ""
+        upstream_context = f"DISCOVERY BRIEF DE NOCIÓN DEL PROYECTO (Fuente de Verdad de solo lectura):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
         doc_label = "Roadmap"
-    elif doc_key == "overview":
+
+    elif raw_doc_key == "overview":
         current_doc = (current_content and current_content.strip()) or _read_overview_from_db(access_token, project_id, spec_id) or ""
         system_prompt = _load_overview_chat_system()
+        brief_content = _read_brief_from_db(access_token, project_id) or ""
+        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+        upstream_context = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\nROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if (brief_content or roadmap_content) else ""
         doc_label = "Overview"
-    elif doc_key == "requirements":
+
+    elif raw_doc_key == "requirements":
         current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
         system_prompt = _load_requirements_chat_system()
+        brief_content = _read_brief_from_db(access_token, project_id) or ""
+        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+        upstream_context = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\nROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if (brief_content or roadmap_content) else ""
         doc_label = "Requisitos"
+
     else:
         current_doc = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
         system_prompt = _load_discovery_chat_system()
+        upstream_context = ""
         doc_label = "Discovery Brief"
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
@@ -2609,22 +2685,35 @@ async def stream_chat_agent(
 
     user_prompt = (
         f"PROYECTO: {proj_name}\n\n"
+        f"{upstream_context}"
         f"DOCUMENTO {doc_label.upper()} ACTUAL:\n```markdown\n{current_doc}\n```\n\n"
         f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
-        "Responde ESTRICTAMENTE en formato JSON plano válido con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+        "Responde ESTRICTAMENTE en formato JSON plano válido con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
-    full_prompt = f"{system_prompt}\n\n{user_prompt}"
+    history_msgs = _get_conversation_history_messages(access_token, project_id, raw_doc_key, spec_id, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
 
     accumulated = ""
     last_yielded_len = 0
+    logged_proposal_started = False
+    logged_changes_started = False
+
+    yield {"event": "log", "data": {"text": f"Iniciando análisis de {doc_label} con {model_name}..."}}
 
     try:
-        async for chunk in resolved_model.astream([HumanMessage(content=full_prompt)]):
+        async for chunk in resolved_model.astream(messages):
             chunk_text = chunk.content if hasattr(chunk, "content") else str(chunk)
             if isinstance(chunk_text, list):
                 chunk_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in chunk_text)
             accumulated += str(chunk_text)
+
+            # Stream every single raw token in real-time
+            yield {"event": "raw_chunk", "data": {"text": str(chunk_text)}}
 
             match_reply = re.search(r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)', accumulated)
             if match_reply:
@@ -2637,22 +2726,111 @@ async def stream_chat_agent(
                 new_delta = current_clean[last_yielded_len:]
                 if new_delta:
                     last_yielded_len = len(current_clean)
-                    yield {"event": "reply_chunk", "chunk": new_delta}
+                    yield {"event": "chunk", "data": {"text": new_delta}}
+
+            if not logged_proposal_started and ('"proposed_content"' in accumulated or '"proposal"' in accumulated):
+                logged_proposal_started = True
+                yield {"event": "log", "data": {"text": "Redactando contenido propuesto y reestructuración..."}}
+
+            if not logged_changes_started and '"changes"' in accumulated:
+                logged_changes_started = True
+                yield {"event": "log", "data": {"text": "Mapeando acciones por sección (ADD / EDIT / DEL)..."}}
+
     except Exception as e:
         print(f"[stream_chat_agent] Error during streaming: {e}", flush=True)
+        yield {"event": "log", "data": {"text": f"Error en generación: {e}"}}
 
+    yield {"event": "log", "data": {"text": "Validando estructura de la respuesta JSON..."}}
     parsed_result = parse_llm_json(accumulated)
     if not (parsed_result and isinstance(parsed_result, dict) and "reply_text" in parsed_result):
         parsed_result = {
             "reply_text": f"He analizado tu mensaje. ¿Deseas hacer algún cambio específico en {doc_label}?",
             "has_proposal": False,
         }
-    elif doc_key == "brief" and parsed_result.get("has_proposal") and isinstance(parsed_result.get("proposal"), dict):
-        p_content = parsed_result["proposal"].get("proposed_content", "")
-        if p_content:
-            parsed_result["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
+    else:
+        if parsed_result.get("has_proposal") and isinstance(parsed_result.get("proposal"), dict):
+            from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
+            raw_changes = parsed_result["proposal"].get("changes", [])
+            if isinstance(raw_changes, list):
+                parsed_result["proposal"]["changes"] = _consolidate_changes(raw_changes)
+            parsed_result["proposal"]["doc_key"] = raw_doc_key
 
-    yield {"event": "final_response", "payload": parsed_result}
+            if raw_doc_key == "brief":
+                p_content = parsed_result["proposal"].get("proposed_content", "")
+                if p_content:
+                    parsed_result["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
+
+            # Downstream propagation for discovery / roadmap
+            if raw_doc_key in ("brief", "discovery", "roadmap"):
+                try:
+                    from app.modules.agents.propagation import (
+                        analyze_downstream_impact,
+                        fetch_downstream_generated_artifacts,
+                    )
+                    source_key = "discovery" if raw_doc_key in ("brief", "discovery") else "roadmap"
+                    downstream_artifacts = fetch_downstream_generated_artifacts(
+                        access_token=access_token,
+                        project_id=project_id,
+                        source_doc_key="brief" if raw_doc_key in ("brief", "discovery") else "roadmap",
+                    )
+                    if downstream_artifacts:
+                        orig = current_doc
+                        prop = parsed_result["proposal"].get("proposed_content", "")
+                        summ = parsed_result["proposal"].get("summary", "Modificación del documento")
+                        impacts = []
+                        if source_key == "discovery":
+                            r_arts = [a for a in downstream_artifacts if a.get("doc_key") == "roadmap"]
+                            other_arts = [a for a in downstream_artifacts if a.get("doc_key") != "roadmap"]
+                            up_r = None
+                            for r_art in r_arts:
+                                yield {"event": "log", "data": {"text": "🔍 Analizando impacto aguas abajo en Roadmap Maestro..."}}
+                                imp = analyze_downstream_impact(resolved_model, orig, prop, summ, r_art)
+                                impacts.append(imp.model_dump())
+                                if imp.proposed_content:
+                                    up_r = imp.proposed_content
+                            for o_art in other_arts:
+                                yield {"event": "log", "data": {"text": f"🔍 Analizando impacto aguas abajo en {o_art.get('name', 'Especificaciones')}..."}}
+                                imp = analyze_downstream_impact(resolved_model, orig, prop, summ, o_art, roadmap_context=up_r)
+                                impacts.append(imp.model_dump())
+                        else:
+                            brief_c = _read_brief_from_db(access_token, project_id) or ""
+                            for art in downstream_artifacts:
+                                yield {"event": "log", "data": {"text": f"🔍 Analizando propagación en {art.get('name', 'Especificaciones')}..."}}
+                                imp = analyze_downstream_impact(resolved_model, orig, prop, summ, art, source_doc_key="roadmap", upstream_brief_context=brief_c)
+                                impacts.append(imp.model_dump())
+                        parsed_result["downstream_impacts"] = impacts
+                except Exception as p_err:
+                    print(f"[stream_chat_agent] Propagation error: {p_err}", flush=True)
+                    yield {"event": "log", "data": {"text": f"Nota: Propagación completada con observaciones ({p_err})"}}
+
+    yield {"event": "log", "data": {"text": "Guardando propuesta y finalizando respuesta..."}}
+    proposal_data = parsed_result.get("proposal") if parsed_result.get("has_proposal") else None
+    if proposal_data and isinstance(proposal_data, dict):
+        proposal_data["status"] = "pending"
+        if parsed_result.get("downstream_impacts"):
+            proposal_data["downstream_impacts"] = parsed_result.get("downstream_impacts")
+    elif not proposal_data and parsed_result.get("architecture_alert"):
+        proposal_data = {"architecture_alert": parsed_result.get("architecture_alert")}
+
+    saved_msg = save_chat_message_to_db(
+        access_token=access_token,
+        user_id=user_id,
+        project_id=project_id,
+        doc_key=raw_doc_key,
+        spec_id=spec_id,
+        role="agent",
+        agent_name=f"Asistente de {raw_doc_key.capitalize()}",
+        message_text=parsed_result.get("reply_text", ""),
+        proposal_json=proposal_data,
+    )
+
+    if saved_msg and parsed_result.get("has_proposal") and parsed_result.get("proposal"):
+        msg_id = str(saved_msg.get("id"))
+        parsed_result["proposal"]["id"] = msg_id
+        parsed_result["proposal"]["message_id"] = msg_id
+        parsed_result["proposal"]["status"] = "pending"
+
+    yield {"event": "complete", "data": parsed_result}
 
 
 def save_chat_message_to_db(

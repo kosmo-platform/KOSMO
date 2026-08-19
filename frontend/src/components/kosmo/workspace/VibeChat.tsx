@@ -93,7 +93,10 @@ export function VibeChat({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [streamingText, setStreamingText] = useState("");
+  const [rawStreamText, setRawStreamText] = useState("");
+  const [liveLogs, setLiveLogs] = useState<string[]>([]);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const logBoxRef = useRef<HTMLDivElement>(null);
 
   const handleScroll = () => {
     const el = feedRef.current;
@@ -374,6 +377,7 @@ export function VibeChat({
     setInput("");
     setBusy(true);
     setStreamingText("");
+    setLiveLogs(["Iniciando análisis del asistente..."]);
 
     if (streamAbortRef.current) {
       try {
@@ -404,6 +408,8 @@ export function VibeChat({
       // onComplete
       (data: any) => {
         setStreamingText("");
+        setRawStreamText("");
+        setLiveLogs([]);
         setBusy(false);
 
         const replyText = data.reply_text || "Procesado correctamente.";
@@ -441,6 +447,8 @@ export function VibeChat({
       // onError
       (err: any) => {
         setStreamingText("");
+        setRawStreamText("");
+        setLiveLogs([]);
         setBusy(false);
         const errMsg = typeof err === "string" ? err : (err?.message || "Ocurrió un inconveniente al procesar tu solicitud.");
         setMessages((prev) => [
@@ -452,6 +460,29 @@ export function VibeChat({
           },
         ]);
         setTimeout(() => scrollToBottom(true), 50);
+      },
+      // onLog
+      (log: string) => {
+        setLiveLogs((prev) => {
+          if (prev.length > 0 && prev[prev.length - 1] === log) return prev;
+          return [...prev, log];
+        });
+        setTimeout(() => {
+          logBoxRef.current?.scrollTo({
+            top: logBoxRef.current.scrollHeight,
+            behavior: "smooth",
+          });
+        }, 20);
+      },
+      // onRawChunk
+      (rawChunk: string) => {
+        setRawStreamText((prev) => prev + rawChunk);
+        setTimeout(() => {
+          logBoxRef.current?.scrollTo({
+            top: logBoxRef.current.scrollHeight,
+            behavior: "auto",
+          });
+        }, 10);
       }
     );
 
@@ -645,15 +676,53 @@ export function VibeChat({
               </div>
               {streamingText ? (
                 <div
-                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 text-slate-800 dark:text-slate-100"
+                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 text-slate-800 dark:text-slate-100 mb-2"
                   dangerouslySetInnerHTML={{ __html: formatChatMessage(streamingText) }}
                 />
               ) : (
-                <div className="flex items-center gap-1.5 text-slate-400 text-xs py-0.5 animate-pulse">
+                <div className="flex items-center gap-1.5 text-slate-400 text-xs py-0.5 animate-pulse mb-1">
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>Analizando solicitud...</span>
                 </div>
               )}
+
+              {/* Real-time Agent Activity / Chunk-by-Chunk Scroll Box */}
+              <div className="mt-2 rounded-lg bg-slate-900 border border-slate-800 p-2.5 text-slate-300 font-mono text-[10px] shadow-inner">
+                <div className="flex items-center justify-between pb-1 mb-1.5 border-b border-slate-800 text-[9px] text-slate-400 font-semibold uppercase tracking-wider">
+                  <span className="flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Streaming en Vivo (Chunk por Chunk)
+                  </span>
+                  <span className="text-slate-500 font-normal">output stream</span>
+                </div>
+                <div
+                  ref={logBoxRef}
+                  className="max-h-36 overflow-y-auto space-y-1.5 pr-1 scroll-smooth kosmo-scroll"
+                >
+                  {rawStreamText ? (
+                    <div className="whitespace-pre-wrap font-mono text-emerald-400/90 leading-relaxed break-words text-[10px]">
+                      {rawStreamText}
+                      <span className="inline-block h-3 w-1.5 bg-emerald-400 animate-pulse ml-0.5" />
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-1 text-emerald-400/90 leading-tight">
+                      <span className="text-slate-500 shrink-0 select-none">&gt;</span>
+                      <span>Esperando chunks del modelo...</span>
+                    </div>
+                  )}
+
+                  {liveLogs.length > 0 && (
+                    <div className="pt-1 mt-1 border-t border-slate-800/80 space-y-0.5">
+                      {liveLogs.map((log, idx) => (
+                        <div key={idx} className="flex items-start gap-1 text-amber-300/90 text-[9.5px] leading-tight animate-in fade-in">
+                          <span className="text-slate-500 shrink-0 select-none">&gt;</span>
+                          <span className="break-all">{log}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}

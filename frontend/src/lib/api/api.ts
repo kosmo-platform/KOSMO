@@ -258,3 +258,141 @@ export function streamDiscovery(
 
   return controller;
 }
+
+export function streamChatMessage(
+  token: string,
+  projectId: string,
+  docKey: string,
+  message: string,
+  currentContent: string,
+  specId: string | null | undefined,
+  onChunk: (chunk: string) => void,
+  onComplete: (data: Record<string, unknown>) => void,
+  onError: (error: any) => void,
+  onLog?: (log: string) => void,
+  onRawChunk?: (rawText: string) => void,
+  provider?: string,
+  model?: string,
+): AbortController {
+  const controller = new AbortController();
+  const url = `${BACKEND_URL}/api/v1/agents/projects/${projectId}/chat/stream`;
+
+  async function startStream(authToken: string) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          provider,
+          model,
+          doc_key: docKey,
+          message,
+          current_content: currentContent,
+          spec_id: specId || null,
+        }),
+        signal: controller.signal,
+      });
+
+      if (response.status === 401) {
+        try {
+          const { data } = await supabase.auth.refreshSession();
+          if (data.session?.access_token) {
+            return startStream(data.session.access_token);
+          }
+        } catch {}
+        onError("La sesión ha expirado o el token es inválido.");
+        return;
+      }
+
+      if (!response.ok) {
+        const text = await response.text();
+        let detail = text;
+        try {
+          detail = JSON.parse(text).detail;
+        } catch {}
+        onError(detail);
+        return;
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        onError("No response body");
+        return;
+      }
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        let eventType = "";
+        for (const line of lines) {
+          if (line.startsWith("event: ")) {
+            eventType = line.slice(7).trim();
+          } else if (line.startsWith("data: ")) {
+            const data = line.slice(6);
+            if (eventType === "raw_chunk") {
+              if (onRawChunk) {
+                try {
+                  const parsed = JSON.parse(data);
+                  const rawDelta = parsed.text || (typeof parsed === "string" ? parsed : "");
+                  if (rawDelta) onRawChunk(rawDelta);
+                } catch {
+                  if (data) onRawChunk(data);
+                }
+              }
+            } else if (eventType === "chunk" || eventType === "reply_chunk") {
+              try {
+                const parsed = JSON.parse(data);
+                const textDelta = parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
+                if (textDelta) onChunk(textDelta);
+              } catch {
+                onChunk(data);
+              }
+            } else if (eventType === "log" || eventType === "status") {
+              if (onLog) {
+                try {
+                  const parsed = JSON.parse(data);
+                  const logText = parsed.text || parsed.message || (typeof parsed === "string" ? parsed : "");
+                  if (logText) onLog(logText);
+                } catch {
+                  if (data) onLog(data);
+                }
+              }
+            } else if (eventType === "complete" || eventType === "final_response") {
+              try {
+                const parsed = JSON.parse(data);
+                onComplete(parsed);
+              } catch {}
+              return;
+            } else if (eventType === "error") {
+              try {
+                const parsed = JSON.parse(data);
+                onError(parsed.error || "Error en el chat");
+              } catch {
+                onError("Error en el chat");
+              }
+              return;
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err.name !== "AbortError") {
+        onError(err.message || "Error de conexión en el asistente");
+      }
+    }
+  }
+
+  startStream(token);
+  return controller;
+}

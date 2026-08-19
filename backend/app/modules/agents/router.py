@@ -36,6 +36,7 @@ from app.modules.agents.service import (
     run_specs_chat_agent,
     run_tasks_agent,
     save_chat_message_to_db,
+    stream_chat_agent,
     update_chat_message_proposal_status,
 )
 from app.modules.api_keys.service import ApiKeysService
@@ -462,6 +463,96 @@ async def project_phase_chat(
         return res
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/projects/{project_id}/chat/stream")
+@router.post("/agents/projects/{project_id}/chat/stream")
+async def project_phase_chat_stream(
+    project_id: str,
+    body: ChatRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """SSE streaming endpoint for in-context chat assistant per phase. Streams real-time chunks and completes with proposal."""
+    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
+    configs = AgentConfigService().get_or_default(
+        current_user.access_token, current_user.id, project_id
+    )
+
+    dk = body.doc_key if body and body.doc_key else "discovery"
+    raw_doc_key = dk
+    if dk == "brief":
+        dk = "discovery"
+    slot_key = f"{dk}.creator"
+    slot_config = configs.get(slot_key, {})
+
+    provider = (body.provider if body and body.provider else None) or slot_config.get(
+        "provider", "openai"
+    )
+    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
+
+    api_key = keys.get(provider)
+    if not api_key:
+        for p, k in keys.items():
+            if k and not str(p).startswith("_"):
+                provider = p
+                api_key = k
+                if p == "openai":
+                    model_name = "gpt-4o"
+                elif p == "google":
+                    model_name = "gemini-2.5-flash"
+                elif p == "anthropic":
+                    model_name = "claude-3-5-sonnet-20241022"
+                elif p == "deepseek":
+                    model_name = "deepseek-chat"
+                break
+
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
+        )
+
+    # 1. Save user message to DB immediately
+    save_chat_message_to_db(
+        access_token=current_user.access_token,
+        user_id=current_user.id,
+        project_id=project_id,
+        doc_key=raw_doc_key,
+        spec_id=body.spec_id,
+        role="user",
+        agent_name=None,
+        message_text=body.message,
+    )
+
+    async def sse_generator():
+        try:
+            async for ev in stream_chat_agent(
+                doc_key=raw_doc_key,
+                project_id=project_id,
+                user_id=current_user.id,
+                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+                spec_id=body.spec_id,
+            ):
+                event_name = ev.get("event", "chunk")
+                data_payload = ev.get("data", ev.get("chunk", ev.get("payload", {})))
+                yield f"event: {event_name}\ndata: {json.dumps(data_payload)}\n\n"
+        except Exception as exc:
+            yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+
+    return StreamingResponse(
+        sse_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.patch("/chat-messages/{message_id}/status")
