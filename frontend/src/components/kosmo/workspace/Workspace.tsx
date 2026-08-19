@@ -1327,38 +1327,21 @@ export function Workspace({
                     );
                     setEditorKey((k) => k + 1);
                   } else if (working.doc === "design") {
-                    // Save each design document to localStorage
                     const win = window as unknown as Record<string, unknown>;
-                    const designDocs = [
-                      {
-                        key: "design_routes",
-                        content: win.__kosmo_design_routes as string | undefined,
-                      },
-                      { key: "design_api", content: win.__kosmo_design_api as string | undefined },
-                      {
-                        key: "design_files",
-                        content: win.__kosmo_design_files as string | undefined,
-                      },
-                    ];
-                    for (const doc of designDocs) {
-                      if (doc.content) {
-                        const storageKey = `kosmo.phase.${projectId}.${docKey(working.specId, doc.key as DocKey)}`;
-                        localStorage.setItem(storageKey, mdToHtml(doc.content));
-                        window.dispatchEvent(
-                          new CustomEvent("kosmo:local", {
-                            detail: { key: storageKey, value: mdToHtml(doc.content) },
-                          }),
-                        );
-                      }
-                    }
-                    // Also save legacy design_doc for backward compat
-                    if (content) {
-                      const legacyKey = `kosmo.phase.${projectId}.${docKey(working.specId, "design_doc")}`;
-                      localStorage.setItem(legacyKey, mdToHtml(content));
+                    const filesContent = (win.__kosmo_design_files as string | undefined) || "";
+                    if (filesContent) {
+                      const filesKey = `kosmo.phase.${projectId}.${docKey(working.specId, "design_files")}`;
+                      localStorage.setItem(filesKey, filesContent);
+                      window.dispatchEvent(
+                        new CustomEvent("kosmo:local", {
+                          detail: { key: filesKey, value: filesContent },
+                        }),
+                      );
                     }
                     delete win.__kosmo_design_routes;
                     delete win.__kosmo_design_api;
                     delete win.__kosmo_design_files;
+
                     const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
                     if (content) {
                       try {
@@ -1366,6 +1349,11 @@ export function Workspace({
                         const parsed = parseApollonDesign(content);
                         const parsedStr = JSON.stringify(parsed);
                         localStorage.setItem(storageKey, parsedStr);
+                        window.dispatchEvent(
+                          new CustomEvent("kosmo:local", {
+                            detail: { key: storageKey, value: parsedStr },
+                          }),
+                        );
                         // Overwrite the semantic JSON in the DB with the actual Apollon JSON
                         import("@/lib/api/client").then(({ apiClient }) => {
                           apiClient
@@ -1378,7 +1366,6 @@ export function Workspace({
                         });
                       } catch (err) {
                         console.error("Failed to parse AI design JSON", err);
-                        // In case of error, we remove the key so it falls back to the blank diagram
                         localStorage.removeItem(storageKey);
                       }
                     } else if (content === undefined) {

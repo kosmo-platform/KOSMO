@@ -9,8 +9,6 @@ export type DocKey =
   | "overview"
   | "requirements"
   | "design"
-  | "design_routes"
-  | "design_api"
   | "design_files"
   | "design_doc"
   | "design_json"

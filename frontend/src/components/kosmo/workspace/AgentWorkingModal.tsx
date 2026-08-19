@@ -243,17 +243,11 @@ export function AgentWorkingModal({
         if (sseDocKey === "specs") {
           setSseContent(data.specs ? JSON.stringify(data.specs) : "");
         } else if (sseDocKey === "design") {
-          // New format: separate design documents + UML
-          const designContent =
-            (data.design_routes as string) ||
-            (data.design_api as string) ||
-            (data.design_files as string) ||
-            (data.content as string) ||
-            "";
+          const designDiagramContent = (data.content as string) || "";
+          const designFilesContent = (data.design_files as string) || "";
           const win = window as unknown as Record<string, unknown>;
-          win.__kosmo_design_routes = data.design_routes || "";
-          win.__kosmo_design_api = data.design_api || "";
-          win.__kosmo_design_files = data.design_files || "";
+          win.__kosmo_design_files = designFilesContent;
+          setSseContent(designDiagramContent || designFilesContent || "{}");
         } else {
           setSseContent((data.content as string) || "");
         }

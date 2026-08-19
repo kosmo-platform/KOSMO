@@ -51,44 +51,44 @@ export function DesignPhaseView({
   onRegenerate: () => void;
   isGenerated: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<"routes" | "api" | "structure" | "uml">("routes");
+  const [activeTab, setActiveTab] = useState<"structure" | "uml">("uml");
   const { session } = useAuth();
   const token = session?.access_token ?? null;
-  const [designRoutesContent, setDesignRoutesContent] = useState<string>("");
-  const [designApiContent, setDesignApiContent] = useState<string>("");
   const [designFilesContent, setDesignFilesContent] = useState<string>("");
   const [loadingDoc, setLoadingDoc] = useState<boolean>(false);
 
-  const scopeKey = specId ? `${specId}_design_doc` : "design_doc";
+  const filesKey = `kosmo.phase.${projectId}.${specId ? `${specId}_design_files` : "design_files"}`;
 
   useEffect(() => {
+    const cached = localStorage.getItem(filesKey);
+    if (cached) {
+      setDesignFilesContent(cached);
+    }
+
     if (!token || !projectId) return;
-    setLoadingDoc(true);
+    setLoadingDoc(!cached);
     const specQuery = specId ? `?spec_id=${specId}` : "";
 
-    // Fetch all 3 design documents
-    Promise.all([
-      apiClient.get<{ content: string | null }>(
-        `/projects/${projectId}/documents/design_routes${specQuery}`,
-        token,
-      ),
-      apiClient.get<{ content: string | null }>(
-        `/projects/${projectId}/documents/design_api${specQuery}`,
-        token,
-      ),
-      apiClient.get<{ content: string | null }>(
+    apiClient
+      .get<{ content: string | null }>(
         `/projects/${projectId}/documents/design_files${specQuery}`,
         token,
-      ),
-    ])
-      .then(([routesRes, apiRes, filesRes]) => {
-        if (routesRes?.content) setDesignRoutesContent(routesRes.content);
-        if (apiRes?.content) setDesignApiContent(apiRes.content);
+      )
+      .then((filesRes) => {
         if (filesRes?.content) setDesignFilesContent(filesRes.content);
       })
       .catch(() => {})
       .finally(() => setLoadingDoc(false));
-  }, [token, projectId, specId]);
+
+    const handleLocal = (e: Event) => {
+      const custom = e as CustomEvent<{ key: string; value: string }>;
+      if (custom.detail?.key === filesKey && custom.detail?.value) {
+        setDesignFilesContent(custom.detail.value);
+      }
+    };
+    window.addEventListener("kosmo:local", handleLocal);
+    return () => window.removeEventListener("kosmo:local", handleLocal);
+  }, [token, projectId, specId, isGenerated, filesKey]);
 
   return (
     <div className="flex flex-col h-full min-h-0 w-full overflow-hidden bg-card text-card-foreground">
@@ -96,27 +96,15 @@ export function DesignPhaseView({
       <div className="flex items-center justify-between px-3 py-2 bg-slate-100/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 shrink-0 rounded-t-2xl">
         <div className="flex items-center gap-1.5 overflow-x-auto kosmo-scroll">
           <button
-            onClick={() => setActiveTab("routes")}
+            onClick={() => setActiveTab("uml")}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-              activeTab === "routes"
-                ? "bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200 dark:border-slate-700"
+              activeTab === "uml"
+                ? "bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-xs border border-slate-200 dark:border-slate-700"
                 : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
             }`}
           >
-            <FileText className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-            <span>Rutas y Componentes</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("api")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-              activeTab === "api"
-                ? "bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 shadow-xs border border-slate-200 dark:border-slate-700"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
-            }`}
-          >
-            <Code2 className="h-3.5 w-3.5 text-blue-500 dark:text-blue-400" />
-            <span>API y Contratos</span>
+            <Layers className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
+            <span>Class Diagram</span>
           </button>
 
           <button
@@ -128,19 +116,7 @@ export function DesignPhaseView({
             }`}
           >
             <FolderTree className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
-            <span>Estructura del Proyecto</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("uml")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-              activeTab === "uml"
-                ? "bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-xs border border-slate-200 dark:border-slate-700"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-            <span>Diagrama UML</span>
+            <span>Directory Tree</span>
           </button>
         </div>
 
@@ -158,57 +134,8 @@ export function DesignPhaseView({
 
       {/* Main Tab Content */}
       <div className="flex-1 min-h-0 min-w-0 relative">
-        {activeTab === "routes" && (
-          <div className="flex flex-1 h-full min-h-0 min-w-0 gap-5 overflow-hidden">
-            {outlineOpen && (
-              <DocOutline key={`${scopeKey}-routes`} editorScope={`${scopeKey}-routes`} />
-            )}
-            <div className="flex-1 min-w-0 min-h-0 h-full">
-              <PhaseEditor
-                projectId={projectId}
-                specId={specId}
-                scopeKey={`${scopeKey}-routes`}
-                doc="design_routes"
-                fileName="design_routes.md"
-                specName={specName}
-                chatOpen={chatOpen}
-                onToggleChat={onToggleChat}
-                outlineOpen={outlineOpen}
-                onToggleOutline={onToggleOutline}
-                onRegenerate={() => {}}
-                isGenerated={isGenerated}
-              />
-            </div>
-          </div>
-        )}
-
-        {activeTab === "api" && (
-          <div className="flex flex-1 h-full min-h-0 min-w-0 gap-5 overflow-hidden">
-            {outlineOpen && <DocOutline key={`${scopeKey}-api`} editorScope={`${scopeKey}-api`} />}
-            <div className="flex-1 min-w-0 min-h-0 h-full">
-              <PhaseEditor
-                projectId={projectId}
-                specId={specId}
-                scopeKey={`${scopeKey}-api`}
-                doc="design_api"
-                fileName="design_api.md"
-                specName={specName}
-                chatOpen={chatOpen}
-                onToggleChat={onToggleChat}
-                outlineOpen={outlineOpen}
-                onToggleOutline={onToggleOutline}
-                onRegenerate={() => {}}
-                isGenerated={isGenerated}
-              />
-            </div>
-          </div>
-        )}
-
         {activeTab === "structure" && (
-          <DirectoryTreeTab
-            content={designFilesContent || designRoutesContent}
-            loading={loadingDoc}
-          />
+          <DirectoryTreeTab content={designFilesContent} loading={loadingDoc} />
         )}
 
         {activeTab === "uml" && (

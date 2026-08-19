@@ -139,21 +139,7 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        if doc_key in ["design", "tasks"]:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-                body.spec_id if body else None,
-            )
-        elif doc_key in ["overview", "requirements"]:
+        if doc_key in ["overview", "requirements", "design"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,
@@ -166,6 +152,20 @@ async def generate_discovery_stream(
                 slot_config.get("system_prompt"),
                 on_eval,
                 on_status,
+                body.spec_id if body else None,
+            )
+        elif doc_key == "tasks":
+            future = loop.run_in_executor(
+                executor,
+                run_agent,
+                project_id,
+                current_user.id,
+                current_user.access_token,
+                api_key,
+                provider,
+                model_name,
+                slot_config.get("system_prompt"),
+                on_eval,
                 body.spec_id if body else None,
             )
         elif doc_key in ["brief", "roadmap"]:
@@ -227,7 +227,7 @@ async def generate_discovery_stream(
             if doc_key == "specs":
                 yield f"event: complete\ndata: {json.dumps({'specs': result.get('specs', []), 'evaluations': evaluations})}\n\n"
             elif doc_key == "design":
-                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations, 'design_routes': result.get('design_routes', ''), 'design_api': result.get('design_api', ''), 'design_files': result.get('design_files', '')})}\n\n"
+                yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations, 'design_files': result.get('design_files', '')})}\n\n"
             else:
                 yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations})}\n\n"
         except Exception as exc:

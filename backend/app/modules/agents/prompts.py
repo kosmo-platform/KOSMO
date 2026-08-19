@@ -273,21 +273,15 @@ graph LR
 
 DESIGN_RUBRIC = """
 CHECKS MECANICOS (Obligatorios):
-- El agente llamo a save_design_routes, save_design_api, save_design_files y save_design (las 4 tools).
-- design_routes: todas las rutas web tienen 4 estados (loading, empty, error, success), la tabla de componentes está completa y contiene el plan de archivos.
-- design_api: todos los endpoints tienen metodo, ruta completa, request/response con tipos Python, y errores con HTTP status.
+- El agente llamo a save_design_files y save_design (ambas tools).
 - design_files: únicamente el árbol de directorios completo con marcadores [Existente]/[Nuevo], sin tablas Markdown.
-- design (UML): solo clases de dominio (entity/enum). NUNCA clases tecnicas (Controller, Service, Repository, etc.). Atributos usan sintaxis Python. Cada clase tiene owner e invariants.
+- design (Software Class Diagram): incluye clases de dominio y clases tecnicas (Services, Repositories, Routers, etc.). Atributos y métodos usan sintaxis Python. Cada clase tiene owner e invariants.
 
 EVALUACION SEMANTICA (Umbral >= 85/100):
-- Cobertura de endpoints (25 pts): todo requisito funcional tiene su endpoint API definido con contrato completo.
-- Diseno web y UX (25 pts): rutas, componentes y estados de pantalla cubren todos los flujos de usuario.
-- Modelo de dominio (25 pts): entidades con atributos tipados, relaciones correctas, invariantes claros. Sin clases tecnicas.
-- Ejecutabilidad (25 pts): plan de archivos y estructura de directorios permiten generacion de codigo directa.
-- Fidelidad al alcance: rechaza rutas, endpoints, entidades, invariantes o políticas
-  que no puedan trazarse a un requisito aprobado o a una dependencia upstream.
-  No aceptes controles de sesión/dispositivo, timeout, lockout, MFA, recuperación,
-  auditoría o correo agregados por inferencia.
+- Arquitectura de Software y Clases (40 pts): servicios, controladores y entidades modelan adecuadamente las responsabilidades del módulo con métodos y tipos Python claros.
+- Estructura de Directorios (30 pts): árbol de archivos limpio, coherente y modular que permite generación de código directa.
+- Cobertura de Requisitos (30 pts): todo requisito funcional tiene sus clases o servicios de soporte representados.
+- Fidelidad al alcance: rechaza entidades, servicios o políticas que no puedan trazarse a un requisito aprobado o a una dependencia upstream.
 """
 
 

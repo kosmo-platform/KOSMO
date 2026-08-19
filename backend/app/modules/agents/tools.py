@@ -581,32 +581,14 @@ def _save_design_doc_key(markdown: str, doc_key: str, label: str) -> str:
     return f"{label} saved successfully ({len(markdown)} chars)."
 
 
-@tool
-def save_design_routes(markdown: str) -> str:
-    """Save the Web Routes and UI Components design document.
-    Must include COMPLETE tables for: web routes (path, user/goal, components, data actions, states)
-    and components (ID, type, responsibility, inputs/outputs, dependencies), followed by the
-    COMPLETE file plan (path, create/modify, responsibility, component ID).
-    Every route MUST declare 4 states: loading, empty, error, success."""
-    return _save_design_doc_key(markdown, "design_routes", "Design Routes & Components")
 
-
-@tool
-def save_design_api(markdown: str) -> str:
-    """Save the API Endpoints and Contracts design document.
-    Must include COMPLETE table of ALL endpoints with: operation ID, HTTP method,
-    FULL route path (e.g. POST /api/mi_modulo/auth/login), authorization,
-    request schema with typed fields (Python syntax), response schema with typed fields,
-    and error codes with HTTP status. This is the BINDING contract for code generation."""
-    return _save_design_doc_key(markdown, "design_api", "Design API Contracts")
 
 
 @tool
 def save_design_files(markdown: str) -> str:
     """Save the Project Structure design document.
     Must include ONLY the complete directory tree using ├── └── │ syntax with
-    [Existente] and [Nuevo] markers. Do not include Markdown tables or a file plan:
-    the file plan belongs in save_design_routes.
+    [Existente] and [Nuevo] markers. Do not include Markdown tables or a file plan.
     This determines what files get created during code generation."""
     return _save_design_doc_key(markdown, "design_files", "Design Project Structure")
 
@@ -614,9 +596,7 @@ def save_design_files(markdown: str) -> str:
 def read_full_design() -> str:
     """Read the four required design artifacts for the current spec.
 
-    Code and task generation must consume routes/components, API contracts,
-    project structure, and domain UML together; no legacy monolithic document
-    is used as a substitute.
+    Code and task generation must consume project structure and domain UML together.
     """
     ctx = _get_context()
     client = _get_db_client(ctx)
@@ -631,19 +611,17 @@ def read_full_design() -> str:
             .select("doc_key, content")
             .eq("project_id", ctx["project_id"])
             .eq("spec_id", spec_id)
-            .in_("doc_key", ["design_routes", "design_api", "design_files", "design"])
+            .in_("doc_key", ["design_files", "design"])
             .execute()
         )
         if result and result.data:
             doc_map = {row["doc_key"]: row["content"] for row in result.data}
-            required = ["design_routes", "design_api", "design_files", "design"]
+            required = ["design_files", "design"]
             missing = [key for key in required if not doc_map.get(key, "").strip()]
             if missing:
                 return "Error: incomplete design artifacts: " + ", ".join(missing)
-            out = "=== WEB ROUTES AND COMPONENTS ===\n\n" + doc_map["design_routes"]
-            out += "\n\n=== API CONTRACTS ===\n\n" + doc_map["design_api"]
-            out += "\n\n=== PROJECT STRUCTURE ===\n\n" + doc_map["design_files"]
-            out += "\n\n=== DOMAIN MODEL UML ===\n\n" + doc_map["design"]
+            out = "=== PROJECT STRUCTURE ===\n\n" + doc_map["design_files"]
+            out += "\n\n=== SOFTWARE CLASS DIAGRAM ===\n\n" + doc_map["design"]
             return out
     except Exception as e:
         print(f"Error reading full design: {e}")
