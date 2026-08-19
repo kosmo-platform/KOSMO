@@ -456,6 +456,24 @@ export function Workspace({
         }
       }
 
+      if (slot.doc === "design") {
+        try {
+          const apollonKey = `kosmo.apollon.${projectId}.${slot.specId ? `${slot.specId}_design` : "design"}`;
+          let model = null;
+          try {
+            model = JSON.parse(primaryContent);
+          } catch {
+            const { parseApollonDesign } = await import("@/lib/apollon-parser");
+            model = parseApollonDesign(primaryContent);
+          }
+          if (model && Array.isArray(model.nodes) && model.nodes.length > 0) {
+            localStorage.setItem(apollonKey, JSON.stringify(model));
+          }
+        } catch (e) {
+          console.warn("Could not sync Apollon model in localStorage:", e);
+        }
+      }
+
       if (token) {
         const realDocKey = slot.doc === "discovery" ? "brief" : slot.doc;
         await apiClient.put(
@@ -549,6 +567,24 @@ export function Workspace({
             } catch (err) {
               console.error("Failed to sync specs with backend:", err);
             }
+          }
+        }
+
+        if (impact.doc_key === "design") {
+          try {
+            const apollonKey = `kosmo.apollon.${projectId}.${impact.spec_id ? `${impact.spec_id}_design` : "design"}`;
+            let model = null;
+            try {
+              model = JSON.parse(impact.proposed_content);
+            } catch {
+              const { parseApollonDesign } = await import("@/lib/apollon-parser");
+              model = parseApollonDesign(impact.proposed_content);
+            }
+            if (model && Array.isArray(model.nodes) && model.nodes.length > 0) {
+              localStorage.setItem(apollonKey, JSON.stringify(model));
+            }
+          } catch (e) {
+            console.warn("Could not sync downstream Apollon model in localStorage:", e);
           }
         }
 
@@ -1326,6 +1362,7 @@ export function Workspace({
             projectId={projectId}
             docKey={slot.doc}
             specId={slot.specId}
+            specName={slot.specName}
             currentContent={currentDocContent}
             onClose={onCloseChat}
             activeProposal={activeProposal}

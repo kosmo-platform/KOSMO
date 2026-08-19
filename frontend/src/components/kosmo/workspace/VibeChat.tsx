@@ -44,6 +44,7 @@ export function VibeChat({
   projectId,
   docKey = "brief",
   specId,
+  specName,
   currentContent,
   onClose,
   activeProposal,
@@ -56,6 +57,7 @@ export function VibeChat({
   projectId: string;
   docKey?: string;
   specId?: string | null;
+  specName?: string | null;
   currentContent: string;
   onClose: () => void;
   activeProposal: ProposalData | null;
@@ -212,6 +214,9 @@ export function VibeChat({
                     id: (propJson.id as string) || item.id,
                     messageId: item.id,
                     summary: (propJson.summary as string) || `Propuesta de Cambios`,
+                    doc_key: docKey || (propJson.doc_key as string) || "brief",
+                    spec_id: (propJson.spec_id as string) || specId || null,
+                    spec_name: (propJson.spec_name as string) || specName || undefined,
                     changes: (propJson.changes as ProposalData["changes"]) || [],
                     proposed_content: (propJson.proposed_content as string) || "",
                     status: (propJson.status as ProposalData["status"]) || "pending",
@@ -481,7 +486,9 @@ export function VibeChat({
             id: data.proposal.id || data.proposal.messageId || `prop_${Date.now()}`,
             messageId: data.proposal.messageId || data.proposal.id,
             summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
-            doc_key: data.proposal.doc_key || docKey || "brief",
+            doc_key: docKey || data.proposal.doc_key || "brief",
+            spec_id: specId || data.proposal.spec_id || null,
+            spec_name: specName || data.proposal.spec_name || undefined,
             changes: data.proposal.changes || [],
             proposed_content: data.proposal.proposed_content || currentContent,
             status: "pending",
