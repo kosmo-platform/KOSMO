@@ -1,0 +1,10 @@
+# `kosmo/settings` — preferencias y proveedores
+
+Esta área reúne los ajustes del workspace/proyecto, estándares y administración visual de claves de proveedores.
+
+## Reglas
+
+- El cliente nunca es autoridad sobre valores de claves: usa `useApiKeys` y las rutas enmascaradas del backend.
+- Conserva el modelo de configuración global más override por proyecto.
+- Valida antes de guardar, muestra errores recuperables y no almacenes la clave en localStorage ni en URLs.
+- Si cambias proveedores/slots, coordina `lib/constants`, `lib/types`, hooks y los contratos backend.

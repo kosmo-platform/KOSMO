@@ -1,0 +1,23 @@
+# `modules/agents` — orquestación SDD y LLM
+
+## Responsabilidad
+
+Este módulo implementa las fases asistidas por LLM y su conversación: discovery, roadmap, specs, overview, requirements, design y tasks. El router SSE `POST /agents/projects/{project_id}/generate/stream` selecciona la fase mediante `doc_key`, carga claves y preferencias del usuario y transmite progreso/evaluaciones de rúbrica.
+
+## Artefactos y configuración
+
+- El contenido de fase se persiste como documentos del proyecto/spec; conserva las claves de documento activas y valida cualquier cambio contra sus lectores.
+- `config_service.py` mezcla valores por defecto con preferencias globales y overrides `project_{project_id}.<slot>`.
+- `prompts.py`, `system_prompts.py` y las rúbricas forman parte del comportamiento del producto: modifícalos con la misma revisión que código y contratos.
+- `propagation/` analiza impactos hacia specs posteriores; consulta su guía local.
+
+## Reglas de ejecución
+
+- No llames un proveedor si el usuario no tiene una clave configurada para él; nunca incluyas la clave en SSE, chat, logs o excepciones.
+- Los callbacks de trabajo bloqueante se puentean al event loop de forma segura. Conserva el formato SSE ya consumido por la UI.
+- Un chat no es fuente de verdad de estado aplicado: la persistencia de documentos y propuestas lo es.
+- Distingue rutas/artefactos activos de compatibilidades o referencias históricas mediante evidencia de alcance.
+
+## Validación
+
+Ejecuta las pruebas de propagación pertinentes y prueba de forma manual una generación solo con credenciales autorizadas. No conviertas prompts o rúbricas en secretos.

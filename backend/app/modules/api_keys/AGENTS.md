@@ -1,0 +1,14 @@
+# `modules/api_keys` — credenciales de proveedores
+
+Este módulo almacena por usuario un conjunto cifrado de API keys, permite probar proveedores y mantiene la configuración de agentes compatible con las claves activas.
+
+## Seguridad obligatoria
+
+- Nunca loguees, devuelvas sin máscara, fijes en pruebas ni escribas una API key en documentación.
+- Cifra antes de persistir y enmascara las respuestas de listado; revelar una clave requiere la confirmación definida por el contrato.
+- Valida `provider` contra la lista permitida antes de invocar al proveedor.
+- Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.
+
+## Integración
+
+Los clientes usan `/auth/me/api-keys`; si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
