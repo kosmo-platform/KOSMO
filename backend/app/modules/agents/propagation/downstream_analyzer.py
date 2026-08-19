@@ -13,20 +13,26 @@ from langchain_core.messages import HumanMessage
 
 from app.modules.agents.propagation.schemas import DownstreamImpact
 
-_DISCOVERY_KIT_DIR = Path(__file__).resolve().parents[4] / "framework-discovery-assistant-kit"
-_ROADMAP_KIT_DIR = Path(__file__).resolve().parents[4] / "framework-roadmap-assistant-kit"
-
-_DISCOVERY_PROPAGATION_SYSTEM_PATH = _DISCOVERY_KIT_DIR / "prompts" / "discovery-propagation-system.md"
-_ROADMAP_PROPAGATION_SYSTEM_PATH = _ROADMAP_KIT_DIR / "prompts" / "roadmap-propagation-system.md"
+_BASE_DIR = Path(__file__).resolve().parents[4]
+_DISCOVERY_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-discovery-assistant-kit" / "prompts" / "discovery-propagation-system.md"
+_ROADMAP_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-roadmap-assistant-kit" / "prompts" / "roadmap-propagation-system.md"
+_SPECS_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-specs-assistant-kit" / "prompts" / "specs-propagation-system.md"
+_OVERVIEW_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-overview-assistant-kit" / "prompts" / "overview-propagation-system.md"
+_REQUIREMENTS_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-requirements-assistant-kit" / "prompts" / "requirements-propagation-system.md"
 
 
 def _load_propagation_system(source_doc_key: str = "discovery") -> str:
+    dk = source_doc_key.lower()
+    path_map = {
+        "brief": _DISCOVERY_PROPAGATION_SYSTEM_PATH,
+        "discovery": _DISCOVERY_PROPAGATION_SYSTEM_PATH,
+        "roadmap": _ROADMAP_PROPAGATION_SYSTEM_PATH,
+        "specs": _SPECS_PROPAGATION_SYSTEM_PATH,
+        "overview": _OVERVIEW_PROPAGATION_SYSTEM_PATH,
+        "requirements": _REQUIREMENTS_PROPAGATION_SYSTEM_PATH,
+    }
+    path = path_map.get(dk, _DISCOVERY_PROPAGATION_SYSTEM_PATH)
     try:
-        path = (
-            _ROADMAP_PROPAGATION_SYSTEM_PATH
-            if source_doc_key == "roadmap"
-            else _DISCOVERY_PROPAGATION_SYSTEM_PATH
-        )
         if path.exists():
             return path.read_text(encoding="utf-8")
     except Exception as e:
@@ -132,16 +138,43 @@ def analyze_downstream_impact(
     roadmap_context: str | None = None,
     source_doc_key: str = "discovery",
     upstream_brief_context: str | None = None,
+    upstream_overview_context: str | None = None,
+    upstream_requirements_context: str | None = None,
+    upstream_specs_context: str | None = None,
 ) -> DownstreamImpact:
-    """Analyze impact of source document (Discovery Brief or Roadmap) change on a downstream artifact (Roadmap or Specs)."""
+    """Analyze impact of a source document change on a downstream artifact across any phase."""
     orig_content = downstream_artifact.get("content", "")
     art_name = downstream_artifact.get("name", "Artefacto")
     art_doc_key = downstream_artifact.get("doc_key", "")
     art_spec_id = downstream_artifact.get("spec_id")
+    art_spec_name = downstream_artifact.get("spec_name")
 
     system_prompt = _load_propagation_system(source_doc_key=source_doc_key)
+    dk = source_doc_key.lower()
 
-    if source_doc_key == "roadmap":
+    if dk in ("brief", "discovery"):
+        roadmap_prompt_section = (
+            f"\n\nROADMAP MAESTRO ACTUALIZADO (Dicta la lista de módulos exactos que DEBEN coincidir 1 a 1 en las Specs):\n"
+            f"```markdown\n{roadmap_context}\n```\n"
+            if (roadmap_context and art_doc_key == "specs")
+            else ""
+        )
+        user_prompt = (
+            f"DISCOVERY BRIEF ANTERIOR (Fuente de Verdad Original):\n"
+            f"```markdown\n{source_original_content}\n```\n\n"
+            f"DISCOVERY BRIEF PROPUESTO (Nueva Fuente de Verdad):\n"
+            f"```markdown\n{source_proposed_content}\n```\n\n"
+            f"RESUMEN DEL CAMBIO PROPUESTO EN DISCOVERY BRIEF:\n"
+            f"{proposed_change_summary}"
+            f"{roadmap_prompt_section}\n\n"
+            f"DOCUMENTO DOWNSTREAM A ANALIZAR:\n"
+            f"- Nombre: {art_name}\n"
+            f"- Tipo (doc_key): {art_doc_key}\n"
+            f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+            "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
+            "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
+        )
+    elif dk == "roadmap":
         brief_section = (
             f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de solo lectura):\n"
             f"```markdown\n{upstream_brief_context}\n```\n\n"
@@ -163,26 +196,55 @@ def analyze_downstream_impact(
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
-    else:
-        roadmap_prompt_section = (
-            f"\n\nROADMAP MAESTRO ACTUALIZADO (Dicta la lista de módulos exactos que DEBEN coincidir 1 a 1 en las Specs):\n"
-            f"```markdown\n{roadmap_context}\n```\n"
-            if (roadmap_context and art_doc_key == "specs")
-            else ""
-        )
-
+    elif dk == "specs":
         user_prompt = (
-            f"DISCOVERY BRIEF ANTERIOR (Fuente de Verdad Original):\n"
+            f"ESPECIFICACIONES DE MÓDULOS ANTERIORES:\n"
             f"```markdown\n{source_original_content}\n```\n\n"
-            f"DISCOVERY BRIEF PROPUESTO (Nueva Fuente de Verdad):\n"
+            f"ESPECIFICACIONES DE MÓDULOS PROPUESTAS:\n"
             f"```markdown\n{source_proposed_content}\n```\n\n"
-            f"RESUMEN DEL CAMBIO PROPUESTO EN DISCOVERY BRIEF:\n"
-            f"{proposed_change_summary}"
-            f"{roadmap_prompt_section}\n\n"
-            f"DOCUMENTO DOWNSTREAM A ANALIZAR:\n"
-            f"- Nombre: {art_name}\n"
-            f"- Tipo (doc_key): {art_doc_key}\n"
+            f"RESUMEN DEL CAMBIO EN ESPECIFICACIONES:\n"
+            f"{proposed_change_summary}\n\n"
+            f"OVERVIEW ACTUAL DEL MÓDULO A EVALUAR:\n"
+            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
+            f"- ID del Módulo: {art_spec_id}\n"
+            f"- Contenido Actual de overview.md:\n```markdown\n{orig_content}\n```\n\n"
+            "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
+            "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
+        )
+    elif dk == "overview":
+        user_prompt = (
+            f"OVERVIEW ANTERIOR DEL MÓDULO:\n"
+            f"```markdown\n{source_original_content}\n```\n\n"
+            f"OVERVIEW PROPUESTO DEL MÓDULO:\n"
+            f"```markdown\n{source_proposed_content}\n```\n\n"
+            f"RESUMEN DEL CAMBIO EN EL OVERVIEW:\n"
+            f"{proposed_change_summary}\n\n"
+            f"REQUISITOS ACTUALES DEL MÓDULO (requirements.md):\n"
+            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
             f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+            "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
+            "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
+        )
+    elif dk == "requirements":
+        user_prompt = (
+            f"REQUISITOS ANTERIORES DEL MÓDULO:\n"
+            f"```markdown\n{source_original_content}\n```\n\n"
+            f"REQUISITOS PROPUESTOS DEL MÓDULO:\n"
+            f"```markdown\n{source_proposed_content}\n```\n\n"
+            f"RESUMEN DEL CAMBIO EN REQUISITOS:\n"
+            f"{proposed_change_summary}\n\n"
+            f"DISEÑO ACTUAL DE CLASES DEL MÓDULO (design.md):\n"
+            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
+            f"- Contenido Actual:\n```python\n{orig_content}\n```\n\n"
+            "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
+            "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
+        )
+    else:
+        user_prompt = (
+            f"DOCUMENTO FUENTE ANTERIOR:\n```markdown\n{source_original_content}\n```\n\n"
+            f"DOCUMENTO FUENTE PROPUESTO:\n```markdown\n{source_proposed_content}\n```\n\n"
+            f"RESUMEN DEL CAMBIO:\n{proposed_change_summary}\n\n"
+            f"DOCUMENTO DOWNSTREAM:\n```markdown\n{orig_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
@@ -196,7 +258,6 @@ def analyze_downstream_impact(
             content_text = "".join(
                 str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text
             )
-
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "impact_level" in parsed:
@@ -217,6 +278,7 @@ def analyze_downstream_impact(
             return DownstreamImpact(
                 doc_key=art_doc_key,
                 spec_id=art_spec_id,
+                spec_name=art_spec_name,
                 name=art_name,
                 impact_level=impact_level,  # type: ignore
                 reasoning=reasoning,
@@ -232,6 +294,7 @@ def analyze_downstream_impact(
     return DownstreamImpact(
         doc_key=art_doc_key,
         spec_id=art_spec_id,
+        spec_name=art_spec_name,
         name=art_name,
         impact_level="sin_cambio",
         reasoning="Sin modificación detectada (evaluación por defecto).",

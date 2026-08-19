@@ -10,7 +10,8 @@ class DownstreamImpact(BaseModel):
 
     doc_key: str
     spec_id: str | None = None
-    name: str                              # "Roadmap Maestro" | "Especificaciones de Módulos"
+    spec_name: str | None = None
+    name: str                              # "Roadmap Maestro" | "Especificaciones de Módulos" | "Overview: Módulo X"
     impact_level: Literal["sin_cambio", "cambio_menor", "cambio_mayor"]
     reasoning: str                         # Explicación breve del impacto
     proposed_summary: str                  # Resumen del cambio propuesto (o "Sin cambios necesarios")

@@ -1,6 +1,6 @@
 """Downstream fetcher module for KOSMO propagation system.
 
-Fetches existing generated downstream artifacts (Roadmap, Specs) for a project.
+Fetches existing generated downstream artifacts (Roadmap, Specs, Overview, Requirements, Design) for a project.
 """
 
 from typing import Any
@@ -35,18 +35,27 @@ def fetch_downstream_generated_artifacts(
     access_token: str,
     project_id: str,
     source_doc_key: str,
+    source_spec_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch generated downstream documents (Roadmap, Specs) for the given project.
+    """Fetch generated downstream documents for the given project and source phase.
 
     Only returns artifacts that exist in DB with real content.
-    For source_doc_key in ("brief", "discovery"):
-      - Roadmap Maestro (doc_key="roadmap", spec_id=None)
-      - Especificaciones de Módulos (doc_key="specs", spec_id=None)
-    For source_doc_key == "roadmap":
-      - Especificaciones de Módulos (doc_key="specs", spec_id=None)
+    Supported cascades:
+    - For source_doc_key in ("brief", "discovery"):
+        * Roadmap Maestro (doc_key="roadmap", spec_id=None)
+        * Especificaciones de Módulos (doc_key="specs", spec_id=None)
+    - For source_doc_key == "roadmap":
+        * Especificaciones de Módulos (doc_key="specs", spec_id=None)
+    - For source_doc_key == "specs":
+        * Overview of all generated specs (doc_key="overview", spec_id=spec_id)
+    - For source_doc_key == "overview":
+        * Requirements of the module (doc_key="requirements", spec_id=source_spec_id)
+    - For source_doc_key == "requirements":
+        * Design (Class Diagram) of the module (doc_key="design", spec_id=source_spec_id)
     """
     dk = source_doc_key.lower()
-    if dk not in ("brief", "discovery", "roadmap"):
+    valid_sources = ("brief", "discovery", "roadmap", "specs", "overview", "requirements")
+    if dk not in valid_sources:
         return []
 
     db = _get_db(access_token)
@@ -64,12 +73,10 @@ def fetch_downstream_generated_artifacts(
     # 1. Fetch documents from DB
     docs_by_key_and_spec: dict[tuple[str, str | None], str] = {}
     try:
-        d_res = (
-            db.table("documents")
-            .select("doc_key, spec_id, content")
-            .eq("project_id", project_id)
-            .execute()
-        )
+        query = db.table("documents").select("doc_key, spec_id, content").eq("project_id", project_id)
+        if source_spec_id and dk in ("overview", "requirements"):
+            query = query.or_(f"spec_id.eq.{source_spec_id},spec_id.is.null")
+        d_res = query.execute()
         if d_res and d_res.data:
             for row in d_res.data:
                 k = row.get("doc_key")
@@ -83,7 +90,13 @@ def fetch_downstream_generated_artifacts(
     # 2. Fetch specs list from DB
     specs_from_db: list[dict[str, Any]] = []
     try:
-        s_res = db.table("specs").select("id, name, description, dependencies").eq("project_id", project_id).order("position").execute()
+        s_res = (
+            db.table("specs")
+            .select("id, name, description, dependencies")
+            .eq("project_id", project_id)
+            .order("position")
+            .execute()
+        )
         if s_res and s_res.data:
             specs_from_db = s_res.data
     except Exception as e:
@@ -91,7 +104,7 @@ def fetch_downstream_generated_artifacts(
 
     id_name_map = {str(s["id"]): str(s["name"]) for s in specs_from_db if s.get("id") and s.get("name")}
 
-    # 3. Add Roadmap Maestro ONLY if source is Discovery Brief
+    # Case A: Source is Discovery Brief
     if dk in ("brief", "discovery"):
         roadmap_content = docs_by_key_and_spec.get(("roadmap", None))
         if roadmap_content and roadmap_content.strip():
@@ -99,49 +112,112 @@ def fetch_downstream_generated_artifacts(
                 {
                     "doc_key": "roadmap",
                     "spec_id": None,
+                    "spec_name": None,
                     "name": "Roadmap Maestro",
                     "content": roadmap_content.strip(),
                 }
             )
 
-    # 4. Add Specs if present (from documents table or generated from specs table)
-    specs_content = docs_by_key_and_spec.get(("specs", None))
+    # Case B: Source is Discovery Brief or Roadmap -> include Specs
+    if dk in ("brief", "discovery", "roadmap"):
+        specs_content = docs_by_key_and_spec.get(("specs", None))
 
-    if specs_content and specs_content.strip():
-        # Clean any raw UUIDs present in documents table markdown
-        specs_content = resolve_specs_dependencies_in_content(specs_content.strip(), specs_from_db)
-    elif specs_from_db:
-        h1_title = f"# Especificaciones del Producto: {proj_name}" if proj_name else "# Especificaciones del Producto"
-        lines = [f"{h1_title}\n\n## Módulos Identificados\n"]
-        for idx, s in enumerate(specs_from_db, start=1):
-            deps_raw = s.get("dependencies", "Ninguna")
-            if isinstance(deps_raw, list):
-                resolved_deps = [id_name_map.get(str(d), str(d)) for d in deps_raw]
-                deps_str = ", ".join(resolved_deps) if resolved_deps else "Ninguna."
-            elif isinstance(deps_raw, str) and deps_raw:
-                parts = [p.strip() for p in deps_raw.split(",")]
-                deps_str = ", ".join(id_name_map.get(p, p) for p in parts)
-            else:
-                deps_str = "Ninguna."
+        if specs_content and specs_content.strip():
+            specs_content = resolve_specs_dependencies_in_content(specs_content.strip(), specs_from_db)
+        elif specs_from_db:
+            h1_title = f"# Especificaciones del Producto: {proj_name}" if proj_name else "# Especificaciones del Producto"
+            lines = [f"{h1_title}\n\n## Módulos Identificados\n"]
+            for idx, s in enumerate(specs_from_db, start=1):
+                deps_raw = s.get("dependencies", "Ninguna")
+                if isinstance(deps_raw, list):
+                    resolved_deps = [id_name_map.get(str(d), str(d)) for d in deps_raw]
+                    deps_str = ", ".join(resolved_deps) if resolved_deps else "Ninguna."
+                elif isinstance(deps_raw, str) and deps_raw:
+                    parts = [p.strip() for p in deps_raw.split(",")]
+                    deps_str = ", ".join(id_name_map.get(p, p) for p in parts)
+                else:
+                    deps_str = "Ninguna."
 
-            if not deps_str.endswith("."):
-                deps_str += "."
+                if not deps_str.endswith("."):
+                    deps_str += "."
 
-            lines.append(
-                f"### {idx}. {s.get('name', '')}\n"
-                f"- **Descripción:** {s.get('description', '')}\n"
-                f"- **Dependencias:** {deps_str}\n"
+                lines.append(
+                    f"### {idx}. {s.get('name', '')}\n"
+                    f"- **Descripción:** {s.get('description', '')}\n"
+                    f"- **Dependencias:** {deps_str}\n"
+                )
+            specs_content = "\n".join(lines)
+
+        if specs_content and specs_content.strip():
+            downstream_list.append(
+                {
+                    "doc_key": "specs",
+                    "spec_id": None,
+                    "spec_name": None,
+                    "name": "Especificaciones de Módulos",
+                    "content": specs_content.strip(),
+                }
             )
-        specs_content = "\n".join(lines)
 
-    if specs_content and specs_content.strip():
-        downstream_list.append(
-            {
-                "doc_key": "specs",
-                "spec_id": None,
-                "name": "Especificaciones de Módulos",
-                "content": specs_content.strip(),
-            }
+    # Case C: Source is Specs -> Fetch Overview for all specs that have it
+    if dk == "specs":
+        for s in specs_from_db:
+            s_id = str(s["id"])
+            s_name = str(s.get("name", f"Módulo {s_id[:6]}"))
+            overview_content = docs_by_key_and_spec.get(("overview", s_id))
+            if overview_content and overview_content.strip():
+                downstream_list.append(
+                    {
+                        "doc_key": "overview",
+                        "spec_id": s_id,
+                        "spec_name": s_name,
+                        "name": f"Overview: {s_name}",
+                        "content": overview_content.strip(),
+                    }
+                )
+
+    # Case D: Source is Overview -> Fetch Requirements for the spec
+    if dk == "overview":
+        target_specs = (
+            [s for s in specs_from_db if str(s["id"]) == str(source_spec_id)]
+            if source_spec_id
+            else specs_from_db
         )
+        for s in target_specs:
+            s_id = str(s["id"])
+            s_name = str(s.get("name", f"Módulo {s_id[:6]}"))
+            reqs_content = docs_by_key_and_spec.get(("requirements", s_id))
+            if reqs_content and reqs_content.strip():
+                downstream_list.append(
+                    {
+                        "doc_key": "requirements",
+                        "spec_id": s_id,
+                        "spec_name": s_name,
+                        "name": f"Requerimientos: {s_name}",
+                        "content": reqs_content.strip(),
+                    }
+                )
+
+    # Case E: Source is Requirements -> Fetch Design for the spec
+    if dk == "requirements":
+        target_specs = (
+            [s for s in specs_from_db if str(s["id"]) == str(source_spec_id)]
+            if source_spec_id
+            else specs_from_db
+        )
+        for s in target_specs:
+            s_id = str(s["id"])
+            s_name = str(s.get("name", f"Módulo {s_id[:6]}"))
+            design_content = docs_by_key_and_spec.get(("design", s_id))
+            if design_content and design_content.strip():
+                downstream_list.append(
+                    {
+                        "doc_key": "design",
+                        "spec_id": s_id,
+                        "spec_name": s_name,
+                        "name": f"Diseño: {s_name}",
+                        "content": design_content.strip(),
+                    }
+                )
 
     return downstream_list

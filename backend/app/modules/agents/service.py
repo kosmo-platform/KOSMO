@@ -4,6 +4,7 @@ Runs the discovery agent with RubricMiddleware for self-evaluated iteration.
 Executed synchronously in a background thread for SSE streaming support.
 """
 
+import asyncio
 import contextlib
 import json
 import re
@@ -2220,56 +2221,20 @@ def run_discovery_chat_agent(
                 if p_content:
                     parsed["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
 
-                # Execute downstream propagation analysis (Discovery -> Roadmap & Specs)
+                # Execute downstream cascade propagation analysis (Discovery -> Roadmap -> Specs -> Subphases)
                 try:
-                    from app.modules.agents.propagation import (
-                        analyze_downstream_impact,
-                        fetch_downstream_generated_artifacts,
-                    )
-                    downstream_artifacts = fetch_downstream_generated_artifacts(
+                    from app.modules.agents.propagation import propagate_cascade_sync
+                    impacts = propagate_cascade_sync(
+                        model=resolved_model,
                         access_token=access_token,
                         project_id=project_id,
                         source_doc_key="brief",
+                        source_spec_id=None,
+                        source_original_content=current_brief,
+                        source_proposed_content=parsed["proposal"].get("proposed_content", ""),
+                        change_summary=parsed["proposal"].get("summary", "Cambio en Discovery Brief"),
                     )
-                    if downstream_artifacts:
-                        original_brief = current_brief
-                        proposed_brief = parsed["proposal"].get("proposed_content", "")
-                        change_summary = parsed["proposal"].get("summary", "Cambio en Discovery Brief")
-
-                        roadmap_arts = [a for a in downstream_artifacts if a.get("doc_key") == "roadmap"]
-                        other_arts = [a for a in downstream_artifacts if a.get("doc_key") != "roadmap"]
-
-                        impacts = []
-                        updated_roadmap_content = None
-
-                        # 1. Process Roadmap first to establish the master architectural module list
-                        for r_art in roadmap_arts:
-                            imp = analyze_downstream_impact(
-                                model=resolved_model,
-                                source_original_content=original_brief,
-                                source_proposed_content=proposed_brief,
-                                proposed_change_summary=change_summary,
-                                downstream_artifact=r_art,
-                            )
-                            impacts.append(imp.model_dump())
-                            if imp.proposed_content and imp.proposed_content.strip():
-                                updated_roadmap_content = imp.proposed_content
-
-                        # 2. Process Specs and remaining artifacts, passing the updated Roadmap as architectural context
-                        for o_art in other_arts:
-                            imp = analyze_downstream_impact(
-                                model=resolved_model,
-                                source_original_content=original_brief,
-                                source_proposed_content=proposed_brief,
-                                proposed_change_summary=change_summary,
-                                downstream_artifact=o_art,
-                                roadmap_context=updated_roadmap_content,
-                            )
-                            impacts.append(imp.model_dump())
-
-                        parsed["downstream_impacts"] = impacts
-                    else:
-                        parsed["downstream_impacts"] = []
+                    parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
                     print(f"[run_discovery_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
                     parsed["downstream_impacts"] = []
@@ -2356,37 +2321,18 @@ def run_roadmap_chat_agent(
                 if isinstance(raw_changes, list):
                     parsed["proposal"]["changes"] = _consolidate_changes(raw_changes)
                 try:
-                    from app.modules.agents.propagation import (
-                        analyze_downstream_impact,
-                        fetch_downstream_generated_artifacts,
-                    )
-                    downstream_artifacts = fetch_downstream_generated_artifacts(
+                    from app.modules.agents.propagation import propagate_cascade_sync
+                    impacts = propagate_cascade_sync(
+                        model=resolved_model,
                         access_token=access_token,
                         project_id=project_id,
                         source_doc_key="roadmap",
+                        source_spec_id=None,
+                        source_original_content=current_roadmap,
+                        source_proposed_content=parsed["proposal"].get("proposed_content", ""),
+                        change_summary=parsed["proposal"].get("summary", "Modificación del Roadmap Maestro"),
                     )
-
-                    if downstream_artifacts:
-                        original_roadmap = current_roadmap
-                        proposed_roadmap = parsed["proposal"].get("proposed_content", "")
-                        change_summary = parsed["proposal"].get("summary", "Modificación del Roadmap Maestro")
-
-                        impacts = []
-                        for art in downstream_artifacts:
-                            imp = analyze_downstream_impact(
-                                model=resolved_model,
-                                source_original_content=original_roadmap,
-                                source_proposed_content=proposed_roadmap,
-                                proposed_change_summary=change_summary,
-                                downstream_artifact=art,
-                                source_doc_key="roadmap",
-                                upstream_brief_context=brief_content,
-                            )
-                            impacts.append(imp.model_dump())
-
-                        parsed["downstream_impacts"] = impacts
-                    else:
-                        parsed["downstream_impacts"] = []
+                    parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
                     print(f"[run_roadmap_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
                     parsed["downstream_impacts"] = []
@@ -2502,6 +2448,22 @@ def run_specs_chat_agent(
                 raw_changes = parsed["proposal"].get("changes", [])
                 if isinstance(raw_changes, list):
                     parsed["proposal"]["changes"] = _consolidate_changes(raw_changes)
+                try:
+                    from app.modules.agents.propagation import propagate_cascade_sync
+                    impacts = propagate_cascade_sync(
+                        model=resolved_model,
+                        access_token=access_token,
+                        project_id=project_id,
+                        source_doc_key="specs",
+                        source_spec_id=None,
+                        source_original_content=current_specs,
+                        source_proposed_content=parsed["proposal"].get("proposed_content", ""),
+                        change_summary=parsed["proposal"].get("summary", "Modificación en Especificaciones de Módulos"),
+                    )
+                    parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
+                except Exception as prop_err:
+                    print(f"[run_specs_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
         print(f"[run_specs_chat_agent] Error: {e}", flush=True)
@@ -2577,6 +2539,29 @@ def run_overview_chat_agent(
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
+                parsed["proposal"]["doc_key"] = "overview"
+                parsed["proposal"]["spec_id"] = spec_id
+                from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
+                raw_changes = parsed["proposal"].get("changes", [])
+                if isinstance(raw_changes, list):
+                    parsed["proposal"]["changes"] = _consolidate_changes(raw_changes)
+                try:
+                    from app.modules.agents.propagation import propagate_cascade_sync
+                    impacts = propagate_cascade_sync(
+                        model=resolved_model,
+                        access_token=access_token,
+                        project_id=project_id,
+                        source_doc_key="overview",
+                        source_spec_id=spec_id,
+                        source_original_content=current_doc,
+                        source_proposed_content=parsed["proposal"].get("proposed_content", ""),
+                        change_summary=parsed["proposal"].get("summary", "Modificación del Overview"),
+                    )
+                    parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
+                except Exception as prop_err:
+                    print(f"[run_overview_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
         print(f"[run_overview_chat_agent] Error: {e}", flush=True)
@@ -2655,6 +2640,29 @@ def run_requirements_chat_agent(
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
+                parsed["proposal"]["doc_key"] = "requirements"
+                parsed["proposal"]["spec_id"] = spec_id
+                from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
+                raw_changes = parsed["proposal"].get("changes", [])
+                if isinstance(raw_changes, list):
+                    parsed["proposal"]["changes"] = _consolidate_changes(raw_changes)
+                try:
+                    from app.modules.agents.propagation import propagate_cascade_sync
+                    impacts = propagate_cascade_sync(
+                        model=resolved_model,
+                        access_token=access_token,
+                        project_id=project_id,
+                        source_doc_key="requirements",
+                        source_spec_id=spec_id,
+                        source_original_content=current_doc,
+                        source_proposed_content=parsed["proposal"].get("proposed_content", ""),
+                        change_summary=parsed["proposal"].get("summary", "Modificación de Requisitos"),
+                    )
+                    parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
+                except Exception as prop_err:
+                    print(f"[run_requirements_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
         print(f"[run_requirements_chat_agent] Error: {e}", flush=True)
@@ -2814,45 +2822,42 @@ async def stream_chat_agent(
                 if p_content:
                     parsed_result["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
 
-            # Downstream propagation for discovery / roadmap
-            if raw_doc_key in ("brief", "discovery", "roadmap"):
+            # Downstream cascade propagation across all phases & subphases
+            if raw_doc_key in ("brief", "discovery", "roadmap", "specs", "overview", "requirements"):
                 try:
-                    from app.modules.agents.propagation import (
-                        analyze_downstream_impact,
-                        fetch_downstream_generated_artifacts,
+                    from app.modules.agents.propagation import propagate_cascade
+                    log_queue = asyncio.Queue()
+
+                    def on_progress_sync(text: str):
+                        log_queue.put_nowait(text)
+
+                    cascade_task = asyncio.create_task(
+                        propagate_cascade(
+                            model=resolved_model,
+                            access_token=access_token,
+                            project_id=project_id,
+                            source_doc_key=raw_doc_key,
+                            source_spec_id=spec_id,
+                            source_original_content=current_doc,
+                            source_proposed_content=parsed_result["proposal"].get("proposed_content", ""),
+                            change_summary=parsed_result["proposal"].get("summary", "Modificación del documento"),
+                            on_progress=on_progress_sync,
+                        )
                     )
-                    source_key = "discovery" if raw_doc_key in ("brief", "discovery") else "roadmap"
-                    downstream_artifacts = fetch_downstream_generated_artifacts(
-                        access_token=access_token,
-                        project_id=project_id,
-                        source_doc_key="brief" if raw_doc_key in ("brief", "discovery") else "roadmap",
-                    )
-                    if downstream_artifacts:
-                        orig = current_doc
-                        prop = parsed_result["proposal"].get("proposed_content", "")
-                        summ = parsed_result["proposal"].get("summary", "Modificación del documento")
-                        impacts = []
-                        if source_key == "discovery":
-                            r_arts = [a for a in downstream_artifacts if a.get("doc_key") == "roadmap"]
-                            other_arts = [a for a in downstream_artifacts if a.get("doc_key") != "roadmap"]
-                            up_r = None
-                            for r_art in r_arts:
-                                yield {"event": "log", "data": {"text": "Analizando impacto aguas abajo en Roadmap Maestro..."}}
-                                imp = analyze_downstream_impact(resolved_model, orig, prop, summ, r_art)
-                                impacts.append(imp.model_dump())
-                                if imp.proposed_content:
-                                    up_r = imp.proposed_content
-                            for o_art in other_arts:
-                                yield {"event": "log", "data": {"text": f"Analizando impacto aguas abajo en {o_art.get('name', 'Especificaciones')}..."}}
-                                imp = analyze_downstream_impact(resolved_model, orig, prop, summ, o_art, roadmap_context=up_r)
-                                impacts.append(imp.model_dump())
-                        else:
-                            brief_c = _read_brief_from_db(access_token, project_id) or ""
-                            for art in downstream_artifacts:
-                                yield {"event": "log", "data": {"text": f"Analizando propagación en {art.get('name', 'Especificaciones')}..."}}
-                                imp = analyze_downstream_impact(resolved_model, orig, prop, summ, art, source_doc_key="roadmap", upstream_brief_context=brief_c)
-                                impacts.append(imp.model_dump())
-                        parsed_result["downstream_impacts"] = impacts
+
+                    while not cascade_task.done():
+                        try:
+                            log_msg = await asyncio.wait_for(log_queue.get(), timeout=0.15)
+                            yield {"event": "log", "data": {"text": log_msg}}
+                        except asyncio.TimeoutError:
+                            pass
+
+                    while not log_queue.empty():
+                        log_msg = log_queue.get_nowait()
+                        yield {"event": "log", "data": {"text": log_msg}}
+
+                    impacts = await cascade_task
+                    parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
                 except Exception as p_err:
                     print(f"[stream_chat_agent] Propagation error: {p_err}", flush=True)
                     yield {"event": "log", "data": {"text": f"Nota: Propagación completada con observaciones ({p_err})"}}
