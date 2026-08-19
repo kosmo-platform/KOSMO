@@ -824,8 +824,9 @@ export function DiffViewerModal({
     const primaryKey = `${primaryDocKey}_${primarySpecId || "global"}`;
     const primaryDecisionsMap = decisions[primaryKey] || {};
     const primaryChanges = proposal.changes || [];
+    // Changes that are NOT explicitly rejected are accepted
     const primaryAccepted = primaryChanges.filter(
-      (_, idx) => (primaryDecisionsMap[idx] || "pending") === "accepted",
+      (_, idx) => primaryDecisionsMap[idx] !== "rejected",
     );
     const primaryAllRejected = primaryChanges.length > 0 && primaryAccepted.length === 0;
 
@@ -839,8 +840,9 @@ export function DiffViewerModal({
         const phaseKey = `${imp.doc_key}_${imp.spec_id || "global"}`;
         const impDecisionsMap = decisions[phaseKey] || {};
         const impChanges = imp.changes || [];
+        // Changes that are NOT explicitly rejected are accepted
         const impAccepted = impChanges.filter(
-          (_, idx) => (impDecisionsMap[idx] || "pending") === "accepted",
+          (_, idx) => impDecisionsMap[idx] !== "rejected",
         );
         const impAllRejected = impChanges.length > 0 && impAccepted.length === 0;
 
@@ -866,9 +868,12 @@ export function DiffViewerModal({
 
   // Calculate specs impacted counts
   const totalSpecsCount = specs?.length || 0;
-  const impactedSpecsCount = (proposal?.downstream_impacts || []).filter(
-    (imp) => imp.spec_id,
-  ).length;
+  const impactedSpecIds = new Set(
+    (proposal?.downstream_impacts || [])
+      .filter((imp) => imp.spec_id && imp.impact_level !== "sin_cambio")
+      .map((imp) => imp.spec_id),
+  );
+  const impactedSpecsCount = impactedSpecIds.size;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-2 sm:p-4 animate-in fade-in duration-200">

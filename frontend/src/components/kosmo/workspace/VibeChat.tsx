@@ -61,7 +61,7 @@ export function VibeChat({
   activeProposal: ProposalData | null;
   setActiveProposal: (prop: ProposalData | null) => void;
   onOpenDiffModal: (prop: ProposalData) => void;
-  onApplyProposal: (proposedContent: string) => void;
+  onApplyProposal: (prop: ProposalData | string) => void;
   onOpenAuditModal?: (alert: ArchitectureAlertData) => void;
   proposalStatusUpdate?: { id: string; status: "applied" | "discarded" } | null;
 }) {
@@ -108,19 +108,31 @@ export function VibeChat({
   const streamAbortRef = useRef<AbortController | null>(null);
   const logBoxRef = useRef<HTMLDivElement>(null);
 
+  const isAtBottomRef = useRef(true);
+  const prevMessagesLengthRef = useRef(messages.length);
+
   const handleScroll = () => {
     const el = feedRef.current;
     if (!el) return;
-    const isBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    const isBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 35;
     setIsAtBottom(isBottom);
+    isAtBottomRef.current = isBottom;
     if (isBottom) {
       setUnreadCount(0);
     }
   };
 
   const scrollToBottom = (smooth = true) => {
-    messagesEndRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+    if (feedRef.current) {
+      feedRef.current.scrollTo({
+        top: feedRef.current.scrollHeight,
+        behavior: smooth ? "smooth" : "auto",
+      });
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+    }
     setIsAtBottom(true);
+    isAtBottomRef.current = true;
     setUnreadCount(0);
   };
 
@@ -295,20 +307,23 @@ export function VibeChat({
     });
   }, [proposalStatusUpdate]);
 
-  // Auto-scroll on new message or busy state if already near bottom
+  // Auto-scroll ONLY when new messages are added, preserving scroll position when reading history or updating proposal status
   useEffect(() => {
-    const el = feedRef.current;
-    if (!el) return;
-    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (isNearBottom || isAtBottom) {
-      setTimeout(() => scrollToBottom(true), 50);
-    } else {
-      setUnreadCount((c) => c + 1);
+    const prevLen = prevMessagesLengthRef.current;
+    prevMessagesLengthRef.current = messages.length;
+
+    if (messages.length > prevLen) {
+      const latestMsg = messages[messages.length - 1];
+      if (latestMsg?.from === "user" || isAtBottomRef.current) {
+        setTimeout(() => scrollToBottom(true), 50);
+      } else {
+        setUnreadCount((c) => c + 1);
+      }
     }
-  }, [messages, busy, isAtBottom]);
+  }, [messages.length]);
 
   const handleApplyMessageProposal = async (msgIndex: number, prop: ProposalData) => {
-    onApplyProposal(prop.proposed_content);
+    onApplyProposal(prop);
     setActiveProposal(null);
     try {
       localStorage.removeItem(proposalStorageKey);
@@ -433,14 +448,13 @@ export function VibeChat({
       specId,
       // onChunk
       (chunk: string) => {
-        setStreamingText((prev) => {
-          const next = prev + chunk;
-          return next;
-        });
-        feedRef.current?.scrollTo({
-          top: feedRef.current.scrollHeight,
-          behavior: "smooth",
-        });
+        setStreamingText((prev) => prev + chunk);
+        if (feedRef.current && isAtBottomRef.current) {
+          feedRef.current.scrollTo({
+            top: feedRef.current.scrollHeight,
+            behavior: "auto",
+          });
+        }
       },
       // onComplete
       (data: {

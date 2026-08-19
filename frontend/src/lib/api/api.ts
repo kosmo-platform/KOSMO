@@ -215,6 +215,7 @@ export function streamDiscovery(
 
       const decoder = new TextDecoder();
       let buffer = "";
+      let eventType = "";
 
       while (true) {
         const { done, value } = await reader.read();
@@ -224,8 +225,12 @@ export function streamDiscovery(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
 
-        let eventType = "";
         for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            eventType = "";
+            continue;
+          }
           if (line.startsWith("event: ")) {
             eventType = line.slice(7).trim();
           } else if (line.startsWith("data: ")) {
@@ -267,7 +272,6 @@ export function streamDiscovery(
   }
 
   startStream(token);
-
   return controller;
 }
 
@@ -337,6 +341,7 @@ export function streamChatMessage(
 
       const decoder = new TextDecoder();
       let buffer = "";
+      let eventType = "";
 
       while (true) {
         const { done, value } = await reader.read();
@@ -346,8 +351,12 @@ export function streamChatMessage(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
 
-        let eventType = "";
         for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            eventType = "";
+            continue;
+          }
           if (line.startsWith("event: ")) {
             eventType = line.slice(7).trim();
           } else if (line.startsWith("data: ")) {
@@ -386,7 +395,9 @@ export function streamChatMessage(
               try {
                 const parsed = JSON.parse(data);
                 onComplete(parsed);
-              } catch {}
+              } catch (parseErr) {
+                console.error("[streamChatMessage] Error parsing complete payload:", parseErr);
+              }
               return;
             } else if (eventType === "error") {
               try {

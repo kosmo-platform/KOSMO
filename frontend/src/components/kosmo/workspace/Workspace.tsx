@@ -173,6 +173,10 @@ import { SpecsOverview } from "@/components/kosmo/workspace/SpecsOverview";
 import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
 import { DiffViewerModal, type ProposalData } from "@/components/kosmo/workspace/DiffViewerModal";
 import {
+  ApplyingProposalModal,
+  type ApplyStepItem,
+} from "@/components/kosmo/workspace/ApplyingProposalModal";
+import {
   ArchitecturalAuditModal,
   type ArchitectureAlertData,
 } from "@/components/kosmo/workspace/ArchitecturalAuditModal";
@@ -352,97 +356,236 @@ export function Workspace({
     status: "applied" | "discarded";
   } | null>(null);
 
-  const handleApplyProposal = async (prop: ProposalData) => {
-    await handleApplyProposalContent(prop.proposed_content);
-    const primaryHtml = prop.proposed_content.trim().startsWith("<")
-      ? prop.proposed_content
-      : mdToHtml(prop.proposed_content);
-    setGenerated({ [currentKey]: true });
+  const [applyingModalState, setApplyingModalState] = useState<{
+    isOpen: boolean;
+    steps: ApplyStepItem[];
+    progress: number;
+    isFinished: boolean;
+  }>({
+    isOpen: false,
+    steps: [],
+    progress: 0,
+    isFinished: false,
+  });
 
-    // Apply downstream impacts if present
-    if (prop.downstream_impacts && prop.downstream_impacts.length > 0) {
-      for (const impact of prop.downstream_impacts) {
-        if (impact.impact_level === "sin_cambio") continue;
-        try {
-          const htmlContent = impact.proposed_content.trim().startsWith("<")
-            ? impact.proposed_content
-            : mdToHtml(impact.proposed_content);
-
-          const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
-          const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
-          localStorage.setItem(storageKey, htmlContent);
-
-          if (token && impact.doc_key !== "specs") {
-            try {
-              const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
-              await apiClient.put(
-                `/projects/${projectId}/documents/${realImpactDocKey}`,
-                { content: impact.proposed_content, spec_id: impact.spec_id },
-                token,
-              );
-            } catch (putErr) {
-              console.warn(
-                `[handleApplyProposal] Warning saving downstream document ${impact.doc_key}:`,
-                putErr,
-              );
-            }
+  const handleApplyProposal = async (prop: ProposalData | string) => {
+    const proposalObj: ProposalData =
+      typeof prop === "string"
+        ? {
+            id: "temp",
+            doc_key: slot.doc,
+            summary: "Actualización de contenido",
+            proposed_content: prop,
+            original_content: currentDocContent,
+            changes: [],
+            downstream_impacts: [],
           }
+        : prop;
 
-          if (impact.doc_key === "specs") {
-            const parsedSpecs = parseSpecsMarkdown(impact.proposed_content);
+    const downstreamValid = (proposalObj.downstream_impacts || []).filter(
+      (imp) => imp.impact_level !== "sin_cambio" && imp.proposed_content,
+    );
 
-            if (parsedSpecs.length > 0 && token) {
-              const backendUrl =
-                (import.meta as unknown as { env?: Record<string, string> }).env
-                  ?.VITE_BACKEND_URL ?? "http://localhost:8000";
+    const totalStepsCount = 1 + downstreamValid.length;
+
+    const initialSteps: ApplyStepItem[] = [
+      {
+        id: "primary",
+        label: `Guardando ${DOCS[slot.doc]?.sub || slot.doc}${slot.specName ? ` · ${slot.specName}` : ""}`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "running",
+      },
+      ...downstreamValid.map((imp, idx) => ({
+        id: `downstream_${idx}_${imp.doc_key}_${imp.spec_id || "global"}`,
+        label: imp.name || `Actualizando ${imp.doc_key}`,
+        doc_key: imp.doc_key,
+        spec_name: imp.spec_name,
+        status: "pending" as const,
+      })),
+    ];
+
+    setApplyingModalState({
+      isOpen: true,
+      steps: initialSteps,
+      progress: 10,
+      isFinished: false,
+    });
+
+    // 1. Apply primary document
+    try {
+      const primaryContent = proposalObj.proposed_content;
+      const htmlContent = primaryContent.trim().startsWith("<")
+        ? primaryContent
+        : mdToHtml(primaryContent);
+
+      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+      localStorage.setItem(storageKey, htmlContent);
+      setCurrentDocContent(htmlContent);
+
+      if (slot.doc === "specs") {
+        const parsedSpecs = parseSpecsMarkdown(primaryContent);
+        if (parsedSpecs.length > 0 && token) {
+          const backendUrl =
+            (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+            "http://localhost:8000";
+          try {
+            const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ specs: parsedSpecs }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
               try {
-                const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
-                  },
-                  body: JSON.stringify({ specs: parsedSpecs }),
-                });
-                if (res.ok) {
-                  const data = await res.json();
-                  const updatedSpecs =
-                    data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-                  try {
-                    localStorage.setItem(
-                      `kosmo.mock.specs.${projectId}`,
-                      JSON.stringify(updatedSpecs),
-                    );
-                  } catch {}
-                  window.dispatchEvent(
-                    new CustomEvent("kosmo:specs_updated", {
-                      detail: { projectId, specs: updatedSpecs },
-                    }),
-                  );
-                }
-              } catch (err) {
-                console.error("Failed to sync specs with backend:", err);
-              }
+                localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
+              } catch {}
+              window.dispatchEvent(
+                new CustomEvent("kosmo:specs_updated", {
+                  detail: { projectId, specs: updatedSpecs },
+                }),
+              );
             }
+          } catch (err) {
+            console.error("Failed to sync specs with backend:", err);
           }
+        }
+      }
 
-          setGenerated({ [impactKey]: true });
-        } catch (e) {
-          console.error(
-            `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
-            e,
+      if (token) {
+        const realDocKey = slot.doc === "discovery" ? "brief" : slot.doc;
+        await apiClient.put(
+          `/projects/${projectId}/documents/${realDocKey}`,
+          { content: primaryContent, spec_id: slot.specId || null },
+          token,
+        );
+      }
+
+      setGenerated((prev) => ({ ...prev, [currentKey]: true }));
+
+      // Update primary step to completed
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: Math.round((1 / totalStepsCount) * 85),
+        steps: prev.steps.map((s, i) =>
+          i === 0
+            ? { ...s, status: "completed" }
+            : i === 1
+              ? { ...s, status: "running" }
+              : s,
+        ),
+      }));
+    } catch (err) {
+      console.error("[handleApplyProposal] Error applying primary doc:", err);
+      setApplyingModalState((prev) => ({
+        ...prev,
+        steps: prev.steps.map((s, i) => (i === 0 ? { ...s, status: "error" } : s)),
+      }));
+    }
+
+    // 2. Apply downstream impacts sequentially
+    for (let i = 0; i < downstreamValid.length; i++) {
+      const impact = downstreamValid[i];
+      const stepIndex = i + 1;
+
+      setApplyingModalState((prev) => ({
+        ...prev,
+        steps: prev.steps.map((s, idx) => (idx === stepIndex ? { ...s, status: "running" } : s)),
+      }));
+
+      try {
+        const htmlContent = impact.proposed_content.trim().startsWith("<")
+          ? impact.proposed_content
+          : mdToHtml(impact.proposed_content);
+
+        const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
+        const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
+        localStorage.setItem(storageKey, htmlContent);
+
+        if (token && impact.doc_key !== "specs") {
+          const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
+          await apiClient.put(
+            `/projects/${projectId}/documents/${realImpactDocKey}`,
+            { content: impact.proposed_content, spec_id: impact.spec_id },
+            token,
           );
         }
+
+        if (impact.doc_key === "specs") {
+          const parsedSpecs = parseSpecsMarkdown(impact.proposed_content);
+          if (parsedSpecs.length > 0 && token) {
+            const backendUrl =
+              (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+              "http://localhost:8000";
+            try {
+              const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ specs: parsedSpecs }),
+              });
+              if (res.ok) {
+                const data = await res.json();
+                const updatedSpecs =
+                  data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
+                try {
+                  localStorage.setItem(
+                    `kosmo.mock.specs.${projectId}`,
+                    JSON.stringify(updatedSpecs),
+                  );
+                } catch {}
+                window.dispatchEvent(
+                  new CustomEvent("kosmo:specs_updated", {
+                    detail: { projectId, specs: updatedSpecs },
+                  }),
+                );
+              }
+            } catch (err) {
+              console.error("Failed to sync specs with backend:", err);
+            }
+          }
+        }
+
+        setGenerated((prev) => ({ ...prev, [impactKey]: true }));
+
+        const nextRunningIdx = stepIndex + 1;
+        setApplyingModalState((prev) => ({
+          ...prev,
+          progress: Math.round(((stepIndex + 1) / totalStepsCount) * 85),
+          steps: prev.steps.map((s, idx) =>
+            idx === stepIndex
+              ? { ...s, status: "completed" }
+              : idx === nextRunningIdx
+                ? { ...s, status: "running" }
+                : s,
+          ),
+        }));
+      } catch (impErr) {
+        console.error(
+          `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
+          impErr,
+        );
+        setApplyingModalState((prev) => ({
+          ...prev,
+          steps: prev.steps.map((s, idx) => (idx === stepIndex ? { ...s, status: "error" } : s)),
+        }));
       }
     }
 
+    // 3. Mark proposal as applied and cleanup local storage proposal draft
     setActiveProposal(null);
     const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try {
       localStorage.removeItem(key);
     } catch {}
 
-    const msgId = prop.messageId || prop.id;
+    const msgId = proposalObj.messageId || proposalObj.id;
     if (msgId) {
       setProposalStatusUpdate({ id: msgId, status: "applied" });
       if (token && !msgId.startsWith("prop_")) {
@@ -459,6 +602,17 @@ export function Workspace({
         }).catch(() => {});
       }
     }
+
+    // 4. Force editor remount to show updated content immediately
+    setEditorKey((k) => k + 1);
+
+    // 5. Complete modal state (will wait for user to click Continue)
+    setApplyingModalState((prev) => ({
+      ...prev,
+      progress: 100,
+      isFinished: true,
+      steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "completed" } : s)),
+    }));
   };
 
   const handleDiscardProposal = async (prop: ProposalData) => {
@@ -1177,7 +1331,7 @@ export function Workspace({
             activeProposal={activeProposal}
             setActiveProposal={setActiveProposal}
             onOpenDiffModal={(prop) => setDiffModalProposal(prop)}
-            onApplyProposal={handleApplyProposalContent}
+            onApplyProposal={handleApplyProposal}
             onOpenAuditModal={(alert) => setAuditModalAlert(alert)}
             proposalStatusUpdate={proposalStatusUpdate}
           />
@@ -1196,6 +1350,15 @@ export function Workspace({
           specs={specs}
         />
       )}
+
+      {/* Applying Changes Progress Modal */}
+      <ApplyingProposalModal
+        isOpen={applyingModalState.isOpen}
+        steps={applyingModalState.steps}
+        progress={applyingModalState.progress}
+        isFinished={applyingModalState.isFinished}
+        onClose={() => setApplyingModalState((prev) => ({ ...prev, isOpen: false }))}
+      />
 
       {/* Architectural Audit Modal */}
       {auditModalAlert && (
