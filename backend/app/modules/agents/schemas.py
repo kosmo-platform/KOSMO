@@ -46,7 +46,7 @@ class AgentConfigsResponse(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=5000)
+    message: str = Field(min_length=1, max_length=50000)
     doc_key: str = Field(default="brief")
     spec_id: str | None = Field(default=None)
     provider: str | None = Field(default=None)

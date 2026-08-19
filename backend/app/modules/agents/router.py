@@ -24,6 +24,7 @@ from app.modules.agents.schemas import (
 from app.modules.agents.service import (
     get_chat_history_from_db,
     run_design_agent,
+    run_design_chat_agent,
     run_discovery_agent,
     run_discovery_chat_agent,
     run_overview_agent,
@@ -419,6 +420,18 @@ async def project_phase_chat(
                 model_name=model_name,
                 message=body.message,
                 current_content=body.current_content,
+            )
+        elif raw_doc_key == "design":
+            res = run_design_chat_agent(
+                project_id=project_id,
+                user_id=current_user.id,
+                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+                spec_id=body.spec_id,
             )
         else:
             res = run_discovery_chat_agent(

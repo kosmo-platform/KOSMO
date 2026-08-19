@@ -728,6 +728,26 @@ def _read_requirements_from_db(access_token: str, project_id: str, spec_id: str 
     return None
 
 
+def _read_design_from_db(access_token: str, project_id: str, spec_id: str | None) -> str | None:
+    if not spec_id:
+        return None
+    try:
+        client = get_supabase_user_client(access_token)
+        r = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("spec_id", spec_id)
+            .eq("doc_key", "design")
+            .execute()
+        )
+        if r and r.data and len(r.data) > 0:
+            return r.data[0].get("content")
+    except Exception:
+        pass
+    return None
+
+
 def _eval_requirements_mechanically(content: str) -> dict | None:
     """Deterministic fast-path evaluation for Requirements documents.
     If the document satisfies all mechanical structural criteria and EARS syntax, returns a passing evaluation dict directly
@@ -2474,6 +2494,17 @@ def run_specs_chat_agent(
     }
 
 
+def _format_specs_summary(specs_list: list[dict]) -> str:
+    if not specs_list:
+        return ""
+    lines = ["# ESPECIFICACIONES GLOBALES DEL PROYECTO (Lista de Módulos):\n"]
+    for idx, s in enumerate(specs_list, start=1):
+        deps_raw = s.get("dependencies", "Ninguna")
+        deps_str = ", ".join(deps_raw) if isinstance(deps_raw, list) else str(deps_raw or "Ninguna")
+        lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n- **Dependencias:** {deps_str}\n")
+    return "\n".join(lines)
+
+
 _OVERVIEW_CHAT_KIT_DIR = Path(__file__).resolve().parent.parent.parent.parent / "framework-overview-assistant-kit"
 _OVERVIEW_CHAT_SYSTEM_PATH = _OVERVIEW_CHAT_KIT_DIR / "prompts" / "overview-chat-system.md"
 
@@ -2506,21 +2537,29 @@ def run_overview_chat_agent(
     current_doc = (current_content and current_content.strip()) or _read_overview_from_db(access_token, project_id, spec_id) or ""
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+    specs_list = _read_specs_from_db(access_token, project_id) or []
+    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    spec_name = spec_info.get("name", "Módulo Actual")
 
     system_prompt = _load_overview_chat_system()
 
-    brief_section = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
-    roadmap_section = f"ROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    brief_section = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_section = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    specs_section = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
+    spec_info_section = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
 
     user_prompt = (
-        f"PROYECTO: {proj_name}\n\n"
+        f"PROYECTO: {proj_name}\n"
+        f"MÓDULO: {spec_name}\n\n"
         f"{brief_section}"
         f"{roadmap_section}"
+        f"{specs_section}"
+        f"{spec_info_section}"
         f"DOCUMENTO OVERVIEW ACTUAL DEL MÓDULO:\n```markdown\n{current_doc}\n```\n\n"
         f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
-        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
     history_msgs = _get_conversation_history_messages(access_token, project_id, "overview", spec_id, limit=8)
@@ -2604,24 +2643,32 @@ def run_requirements_chat_agent(
     current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+    specs_list = _read_specs_from_db(access_token, project_id) or []
+    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    spec_name = spec_info.get("name", "Módulo Actual")
 
     system_prompt = _load_requirements_chat_system()
 
-    brief_section = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
-    roadmap_section = f"ROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
-    overview_section = f"OVERVIEW DEL MÓDULO:\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
+    brief_section = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_section = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    specs_section = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
+    spec_info_section = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
+    overview_section = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out - Inmutable):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
 
     user_prompt = (
-        f"PROYECTO: {proj_name}\n\n"
+        f"PROYECTO: {proj_name}\n"
+        f"MÓDULO: {spec_name}\n\n"
         f"{brief_section}"
         f"{roadmap_section}"
+        f"{specs_section}"
+        f"{spec_info_section}"
         f"{overview_section}"
         f"DOCUMENTO REQUISITOS ACTUAL DEL MÓDULO:\n```markdown\n{current_doc}\n```\n\n"
         f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
-        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
     history_msgs = _get_conversation_history_messages(access_token, project_id, "requirements", spec_id, limit=8)
@@ -2669,6 +2716,122 @@ def run_requirements_chat_agent(
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas agregar o modificar algún requisito específico o criterio EARS?",
+        "has_proposal": False
+    }
+
+
+_DESIGN_CHAT_KIT_DIR = Path(__file__).resolve().parent.parent.parent.parent / "framework-design-kit"
+_DESIGN_CHAT_SYSTEM_PATH = _DESIGN_CHAT_KIT_DIR / "prompts" / "design-chat-system.md"
+
+
+def _load_design_chat_system() -> str:
+    try:
+        if _DESIGN_CHAT_SYSTEM_PATH.exists():
+            return _DESIGN_CHAT_SYSTEM_PATH.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return (
+        "Eres un arquitecto de software experto en diseño de clases y arquitectura técnica de un módulo específico. "
+        "Analiza la solicitud del usuario y responde en JSON respetando el esquema DesignProposal."
+    )
+
+
+def run_design_chat_agent(
+    project_id: str,
+    user_id: str,
+    access_token: str,
+    api_key: str,
+    provider: str,
+    model_name: str,
+    message: str,
+    current_content: str | None = None,
+    spec_id: str | None = None,
+) -> dict:
+    """Execute the design conversational chat assistant to analyze user requests and produce proposals."""
+    resolved_model = _resolve_model(provider, model_name, api_key)
+    current_doc = (current_content and current_content.strip()) or _read_design_from_db(access_token, project_id, spec_id) or ""
+    brief_content = _read_brief_from_db(access_token, project_id) or ""
+    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+    specs_list = _read_specs_from_db(access_token, project_id) or []
+    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
+    overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
+    requirements_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
+    steering_content = ""
+    try:
+        client = get_supabase_user_client(access_token)
+        st_res = (
+            client.table("documents")
+            .select("content")
+            .eq("project_id", project_id)
+            .is_("spec_id", "null")
+            .eq("doc_key", "steering")
+            .execute()
+        )
+        if st_res and st_res.data and st_res.data[0].get("content"):
+            steering_content = st_res.data[0].get("content")
+    except Exception:
+        pass
+    steering_content = steering_content or DEFAULT_STEERING
+
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name", "Proyecto")
+    spec_name = spec_info.get("name", "Módulo Actual")
+
+    system_prompt = _load_design_chat_system()
+
+    brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_sec = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
+    spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
+    overview_sec = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
+    reqs_sec = f"REQUISITOS EARS DEL MÓDULO (Criterios de Aceptación a Satisfacer):\n```markdown\n{requirements_content}\n```\n\n" if requirements_content else ""
+    steering_sec = f"TECNOLOGÍA Y CONVENCIONES (STEERING):\n```markdown\n{steering_content}\n```\n\n"
+
+    user_prompt = (
+        f"PROYECTO: {proj_name}\n"
+        f"MÓDULO: {spec_name}\n\n"
+        f"{brief_sec}"
+        f"{roadmap_sec}"
+        f"{specs_sec}"
+        f"{spec_info_sec}"
+        f"{overview_sec}"
+        f"{reqs_sec}"
+        f"{steering_sec}"
+        f"DOCUMENTO DE DISEÑO ACTUAL DEL MÓDULO:\n```json\n{current_doc}\n```\n\n"
+        f"SOLICITUD DEL USUARIO EN EL CHAT:\n{message}\n\n"
+        "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
+    )
+
+    history_msgs = _get_conversation_history_messages(access_token, project_id, "design", spec_id, limit=8)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *history_msgs,
+        HumanMessage(content=user_prompt),
+    ]
+
+    try:
+        res = resolved_model.invoke(messages)
+        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Design", user_prompt, res)
+        content_text = getattr(res, "content", "")
+        if isinstance(content_text, list):
+            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+
+        parsed = parse_llm_json(content_text)
+        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+            if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
+                parsed["proposal"]["doc_key"] = "design"
+                parsed["proposal"]["spec_id"] = spec_id
+                from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
+                raw_changes = parsed["proposal"].get("changes", [])
+                if isinstance(raw_changes, list):
+                    parsed["proposal"]["changes"] = _consolidate_changes(raw_changes)
+                parsed["downstream_impacts"] = []
+            return parsed
+    except Exception as e:
+        print(f"[run_design_chat_agent] Error: {e}", flush=True)
+
+    return {
+        "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en el diseño de clases o componentes de este módulo?",
         "has_proposal": False
     }
 
@@ -2725,16 +2888,71 @@ async def stream_chat_agent(
         system_prompt = _load_overview_chat_system()
         brief_content = _read_brief_from_db(access_token, project_id) or ""
         roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-        upstream_context = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\nROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if (brief_content or roadmap_content) else ""
-        doc_label = "Overview"
+        specs_list = _read_specs_from_db(access_token, project_id) or []
+        spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
+        spec_name = spec_info.get("name", "Módulo Actual")
+
+        brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+        roadmap_sec = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+        specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
+        spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
+        upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}"
+        doc_label = f"Overview ({spec_name})"
 
     elif raw_doc_key == "requirements":
         current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
         system_prompt = _load_requirements_chat_system()
         brief_content = _read_brief_from_db(access_token, project_id) or ""
         roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-        upstream_context = f"DISCOVERY BRIEF:\n```markdown\n{brief_content}\n```\n\nROADMAP MAESTRO:\n```markdown\n{roadmap_content}\n```\n\n" if (brief_content or roadmap_content) else ""
-        doc_label = "Requisitos"
+        specs_list = _read_specs_from_db(access_token, project_id) or []
+        spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
+        overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
+        spec_name = spec_info.get("name", "Módulo Actual")
+
+        brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+        roadmap_sec = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+        specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
+        spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
+        overview_sec = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out - Inmutable):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
+        upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}{overview_sec}"
+        doc_label = f"Requisitos ({spec_name})"
+
+    elif raw_doc_key == "design":
+        current_doc = (current_content and current_content.strip()) or _read_design_from_db(access_token, project_id, spec_id) or ""
+        system_prompt = _load_design_chat_system()
+        brief_content = _read_brief_from_db(access_token, project_id) or ""
+        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+        specs_list = _read_specs_from_db(access_token, project_id) or []
+        spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
+        overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
+        requirements_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
+        steering_content = ""
+        try:
+            client = get_supabase_user_client(access_token)
+            st_res = (
+                client.table("documents")
+                .select("content")
+                .eq("project_id", project_id)
+                .is_("spec_id", "null")
+                .eq("doc_key", "steering")
+                .execute()
+            )
+            if st_res and st_res.data and st_res.data[0].get("content"):
+                steering_content = st_res.data[0].get("content")
+        except Exception:
+            pass
+        steering_content = steering_content or DEFAULT_STEERING
+        spec_name = spec_info.get("name", "Módulo Actual")
+
+        brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+        roadmap_sec = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+        specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
+        spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
+        overview_sec = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
+        reqs_sec = f"REQUISITOS EARS DEL MÓDULO (Criterios de Aceptación):\n```markdown\n{requirements_content}\n```\n\n" if requirements_content else ""
+        steering_sec = f"TECNOLOGÍA Y CONVENCIONES (STEERING):\n```markdown\n{steering_content}\n```\n\n"
+        upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}{overview_sec}{reqs_sec}{steering_sec}"
+        doc_label = f"Diseño ({spec_name})"
 
     else:
         current_doc = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
@@ -2816,6 +3034,10 @@ async def stream_chat_agent(
             if isinstance(raw_changes, list):
                 parsed_result["proposal"]["changes"] = _consolidate_changes(raw_changes)
             parsed_result["proposal"]["doc_key"] = raw_doc_key
+            if spec_id:
+                parsed_result["proposal"]["spec_id"] = spec_id
+                if spec_info and spec_info.get("name"):
+                    parsed_result["proposal"]["spec_name"] = spec_info.get("name")
 
             if raw_doc_key == "brief":
                 p_content = parsed_result["proposal"].get("proposed_content", "")
