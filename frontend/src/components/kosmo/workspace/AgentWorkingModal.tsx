@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Eye, Sparkles, CheckCircle2, Loader2, X, Check, AlertTriangle, Terminal, Brain } from "lucide-react";
+import {
+  Bot,
+  Eye,
+  Sparkles,
+  CheckCircle2,
+  Loader2,
+  X,
+  Check,
+  AlertTriangle,
+  Terminal,
+  Brain,
+} from "lucide-react";
 import { Badge } from "@/components/kosmo/common";
 import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
@@ -231,12 +242,16 @@ export function AgentWorkingModal({
           setSseContent(data.specs ? JSON.stringify(data.specs) : "");
         } else if (sseDocKey === "design") {
           // New format: separate design documents + UML
-          const designContent = (data.design_routes as string) || (data.design_api as string) || (data.design_files as string) || (data.content as string) || "";
-          setSseContent(designContent);
-          // Store individual docs so onDone can save them
-          (window as any).__kosmo_design_routes = data.design_routes || "";
-          (window as any).__kosmo_design_api = data.design_api || "";
-          (window as any).__kosmo_design_files = data.design_files || "";
+          const designContent =
+            (data.design_routes as string) ||
+            (data.design_api as string) ||
+            (data.design_files as string) ||
+            (data.content as string) ||
+            "";
+          const win = window as unknown as Record<string, unknown>;
+          win.__kosmo_design_routes = data.design_routes || "";
+          win.__kosmo_design_api = data.design_api || "";
+          win.__kosmo_design_files = data.design_files || "";
         } else {
           setSseContent((data.content as string) || "");
         }
@@ -259,7 +274,17 @@ export function AgentWorkingModal({
     return () => {
       // Abort only on modal unmount
     };
-  }, [isDiscoverySSE, sseToken, sseProjectId, sseProvider, sseModel, sseDocKey, sseSpecId, mode]);
+  }, [
+    isDiscoverySSE,
+    sseToken,
+    sseProjectId,
+    sseProvider,
+    sseModel,
+    sseDocKey,
+    sseSpecId,
+    mode,
+    t,
+  ]);
 
   // Mock timer
   useEffect(() => {
@@ -341,7 +366,13 @@ export function AgentWorkingModal({
                       thinkingLogs.map((log, idx) => (
                         <div key={idx} className="flex items-start gap-1.5 whitespace-pre-wrap">
                           <span className="text-emerald-500 shrink-0 font-bold">&gt;</span>
-                          <span className={log.includes("HERRAMIENTA") ? "text-violet-400 font-semibold" : "text-slate-200"}>
+                          <span
+                            className={
+                              log.includes("HERRAMIENTA")
+                                ? "text-violet-400 font-semibold"
+                                : "text-slate-200"
+                            }
+                          >
                             {log}
                           </span>
                         </div>
@@ -458,8 +489,8 @@ export function AgentWorkingModal({
                   </div>
                   <p className="leading-relaxed font-mono text-[11px] bg-white/60 dark:bg-black/20 p-2 rounded border border-red-200/50">
                     {typeof sseError === "object"
-                      ? (sseError as any)?.message || JSON.stringify(sseError)
-                      : sseError}
+                      ? (sseError as Error)?.message || JSON.stringify(sseError)
+                      : String(sseError)}
                   </p>
                 </div>
               )}

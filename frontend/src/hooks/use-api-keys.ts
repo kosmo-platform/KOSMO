@@ -6,15 +6,15 @@ import { DEFAULT_KEYS } from "@/lib/constants";
 import type { ApiKeys, ProviderKey } from "@/lib/types";
 
 type TestResult = { ok: boolean; provider: string; error?: string | null };
+const QUERY_KEY = ["api_keys"] as const;
 
 export function useApiKeys() {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const qc = useQueryClient();
-  const queryKey = ["api_keys"];
 
   const { data, isLoading } = useQuery({
-    queryKey,
+    queryKey: QUERY_KEY,
     enabled: !!token,
     queryFn: async (): Promise<ApiKeys> => {
       const res = await apiClient.get<{ keys: ApiKeys }>("/auth/me/api-keys", token);
@@ -31,7 +31,7 @@ export function useApiKeys() {
         token,
       );
       const next = { ...DEFAULT_KEYS, ...res.keys };
-      qc.setQueryData(queryKey, next);
+      qc.setQueryData(QUERY_KEY, next);
       // Invalidate agent configs so UI reflects any auto-completed changes
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
       return next;
@@ -46,7 +46,7 @@ export function useApiKeys() {
         token,
       );
       const next = { ...DEFAULT_KEYS, ...res.keys };
-      qc.setQueryData(queryKey, next);
+      qc.setQueryData(QUERY_KEY, next);
       // Invalidate agent configs so UI reflects any deleted dependencies
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
       return next;

@@ -94,7 +94,7 @@ function diffHighlightHtml(
   referenceText: string,
   mode: "proposed" | "current",
   changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
-  decisionsMap: Record<number, ChangeDecision> = {}
+  decisionsMap: Record<number, ChangeDecision> = {},
 ): string {
   const html = formatToHtml(content);
   const refHtml = formatToHtml(referenceText);
@@ -111,7 +111,7 @@ function diffHighlightHtml(
     const refTexts = new Set(
       Array.from(refDoc.body.querySelectorAll("h1, h2, h3, h4, p, li, blockquote"))
         .map((el) => el.textContent?.trim())
-        .filter(Boolean)
+        .filter(Boolean),
     );
 
     if (mode === "current") {
@@ -143,16 +143,16 @@ function diffHighlightHtml(
 
     const getCoreSubject = (section: string, detail: string = "") => {
       const mMatch =
-        detail.match(/módul?o\s*\d+\s*[\:\-]?\s*([^,\.\n]+)/i) ||
-        section.match(/módul?o\s*\d+\s*[\:\-]?\s*([^,\.\n]+)/i) ||
-        section.match(/\d+[\.\)]\s*([^,\.\n]+)/i);
-      let subject = mMatch ? mMatch[1] : section;
+        detail.match(/módul?o\s*\d+\s*[:-]?\s*([^,.\n]+)/i) ||
+        section.match(/módul?o\s*\d+\s*[:-]?\s*([^,.\n]+)/i) ||
+        section.match(/\d+[.)]\s*([^,.\n]+)/i);
+      const subject = mMatch ? mMatch[1] : section;
       return subject
         .toLowerCase()
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/\bmódul?o\b\s*\d*/gi, "")
-        .replace(/^#?\s*\d+[\.\)]\s*/g, "")
+        .replace(/^#?\s*\d+[.)]\s*/g, "")
         .replace(/[^\w\s]/gi, " ")
         .replace(/\s+/g, " ")
         .trim();
@@ -163,7 +163,7 @@ function diffHighlightHtml(
       const resolvedSection = c.section || c.detail || "Módulo";
       const subject = getCoreSubject(resolvedSection, c.detail);
 
-      let group = changeGroups.find((g) => {
+      const group = changeGroups.find((g) => {
         if (num && g.num) return num === g.num;
         if (subject.length > 3 && g.section.length > 3) {
           const gSubject = getCoreSubject(g.section, g.detail);
@@ -194,7 +194,7 @@ function diffHighlightHtml(
 
       // Pass 1: Headings (H1-H6)
       const headingCandidates = Array.from(
-        doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6")
+        doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6"),
       ) as HTMLElement[];
       let targetEl =
         headingCandidates.find((el) => {
@@ -216,7 +216,7 @@ function diffHighlightHtml(
       // Pass 2: Tables & Table Cells
       if (!targetEl) {
         const tableCandidates = Array.from(
-          doc.body.querySelectorAll("tr, td, th")
+          doc.body.querySelectorAll("tr, td, th"),
         ) as HTMLElement[];
         targetEl =
           tableCandidates.find((el) => {
@@ -230,7 +230,7 @@ function diffHighlightHtml(
       // Pass 3: List Items & Paragraphs
       if (!targetEl) {
         const bodyCandidates = Array.from(
-          doc.body.querySelectorAll("li, p, blockquote")
+          doc.body.querySelectorAll("li, p, blockquote"),
         ) as HTMLElement[];
         targetEl =
           bodyCandidates.find((el) => {
@@ -265,22 +265,28 @@ function diffHighlightHtml(
           "not-prose my-3 flex items-center justify-between gap-2 rounded-xl bg-white px-3.5 py-2 border border-slate-200/90 shadow-sm text-xs font-sans not-italic font-normal text-slate-800";
 
         const rawTitle = g.section.trim();
-        let shortTitle = rawTitle.split(/\s+para\s+/i)[0].split(/\s+por\s+/i)[0].trim();
+        let shortTitle = rawTitle
+          .split(/\s+para\s+/i)[0]
+          .split(/\s+por\s+/i)[0]
+          .trim();
         if (shortTitle.length > 50) {
           shortTitle = shortTitle.slice(0, 47) + "...";
         }
 
-        const actionTag =
-          g.action === "add" ? "ADD" : g.action === "delete" ? "DEL" : "EDIT";
+        const actionTag = g.action === "add" ? "ADD" : g.action === "delete" ? "DEL" : "EDIT";
         const actionBadgeClass =
           g.action === "add"
             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
             : g.action === "delete"
-            ? "bg-rose-50 text-rose-700 border-rose-200"
-            : "bg-indigo-50 text-indigo-700 border-indigo-200";
+              ? "bg-rose-50 text-rose-700 border-rose-200"
+              : "bg-indigo-50 text-indigo-700 border-indigo-200";
 
-        let actionVerb =
-          g.action === "add" ? "Nuevo Módulo" : g.action === "delete" ? "Módulo Eliminado" : "Módulo Modificado";
+        const actionVerb =
+          g.action === "add"
+            ? "Nuevo Módulo"
+            : g.action === "delete"
+              ? "Módulo Eliminado"
+              : "Módulo Modificado";
 
         let statusBadgeHtml = "";
         if (isAccepted) {
@@ -348,7 +354,7 @@ function diffHighlightHtml(
           "py-2",
           "my-2",
           "rounded-r-xl",
-          "transition-all"
+          "transition-all",
         );
         if (isRejected) targetEl.classList.add("line-through", "opacity-75");
 
@@ -361,14 +367,18 @@ function diffHighlightHtml(
               curr.classList.add(
                 isAccepted ? "bg-emerald-50/70" : isRejected ? "bg-rose-50/70" : "bg-amber-50/70",
                 "border-l-3",
-                isAccepted ? "border-emerald-500" : isRejected ? "border-rose-400" : "border-amber-500",
+                isAccepted
+                  ? "border-emerald-500"
+                  : isRejected
+                    ? "border-rose-400"
+                    : "border-amber-500",
                 isAccepted ? "text-emerald-950" : isRejected ? "text-rose-950" : "text-slate-900",
                 "pl-4",
                 "pr-3",
                 "py-2",
                 "my-2",
                 "rounded-r-xl",
-                "transition-all"
+                "transition-all",
               );
               if (isRejected) curr.classList.add("line-through", "opacity-75");
             }
@@ -445,39 +455,42 @@ export function DiffViewerModal({
   const primarySpecId = proposal?.spec_id || null;
 
   // 1. Build list of phase tabs from proposal & downstream impacts
-  const phaseTabs: PhaseTab[] = [
-    {
-      key: `${primaryDocKey}_${primarySpecId || "global"}`,
-      label: getDocLabel(primaryDocKey),
-      doc_key: primaryDocKey,
-      spec_id: primarySpecId,
-      spec_name: proposal?.spec_name,
-      category: primarySpecId ? "spec" : "global",
-      impact_level: "source",
-      proposed_summary: proposal?.summary || "Propuesta de cambios",
-      changes: proposal?.changes || [],
-      original_content: isProposalApplied
-        ? proposal?.proposed_content || ""
-        : currentContent || "",
-      proposed_content: proposal?.proposed_content || "",
-    },
-    ...(proposal?.downstream_impacts || []).map((imp) => ({
-      key: `${imp.doc_key}_${imp.spec_id || "global"}`,
-      label: imp.name || getDocLabel(imp.doc_key),
-      doc_key: imp.doc_key,
-      spec_id: imp.spec_id,
-      spec_name: imp.spec_name,
-      category: (imp.spec_id ? "spec" : "global") as "global" | "spec",
-      impact_level: imp.impact_level,
-      reasoning: imp.reasoning,
-      proposed_summary: imp.proposed_summary,
-      changes: imp.changes || [],
-      original_content: isProposalApplied
-        ? imp.proposed_content || ""
-        : imp.original_content || "",
-      proposed_content: imp.proposed_content || "",
-    })),
-  ];
+  const phaseTabs = useMemo<PhaseTab[]>(
+    () => [
+      {
+        key: `${primaryDocKey}_${primarySpecId || "global"}`,
+        label: getDocLabel(primaryDocKey),
+        doc_key: primaryDocKey,
+        spec_id: primarySpecId,
+        spec_name: proposal?.spec_name,
+        category: primarySpecId ? "spec" : "global",
+        impact_level: "source",
+        proposed_summary: proposal?.summary || "Propuesta de cambios",
+        changes: proposal?.changes || [],
+        original_content: isProposalApplied
+          ? proposal?.proposed_content || ""
+          : currentContent || "",
+        proposed_content: proposal?.proposed_content || "",
+      },
+      ...(proposal?.downstream_impacts || []).map((imp) => ({
+        key: `${imp.doc_key}_${imp.spec_id || "global"}`,
+        label: imp.name || getDocLabel(imp.doc_key),
+        doc_key: imp.doc_key,
+        spec_id: imp.spec_id,
+        spec_name: imp.spec_name,
+        category: (imp.spec_id ? "spec" : "global") as "global" | "spec",
+        impact_level: imp.impact_level,
+        reasoning: imp.reasoning,
+        proposed_summary: imp.proposed_summary,
+        changes: imp.changes || [],
+        original_content: isProposalApplied
+          ? imp.proposed_content || ""
+          : imp.original_content || "",
+        proposed_content: imp.proposed_content || "",
+      })),
+    ],
+    [primaryDocKey, primarySpecId, proposal, isProposalApplied, currentContent],
+  );
 
   const specSubphaseKeys = ["overview", "requirements", "design", "tasks", "code"];
   const globalTabs = phaseTabs.filter((t) => t.category === "global");
@@ -493,16 +506,13 @@ export function DiffViewerModal({
   };
 
   const [activePhaseKey, setActivePhaseKey] = useState<string>(
-    `${primaryDocKey}_${primarySpecId || "global"}`
+    `${primaryDocKey}_${primarySpecId || "global"}`,
   );
 
-  const activePhase =
-    phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
+  const activePhase = phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
 
   // Granular Item Decisions State per Phase
-  const [decisions, setDecisions] = useState<
-    Record<string, Record<number, ChangeDecision>>
-  >(() => {
+  const [decisions, setDecisions] = useState<Record<string, Record<number, ChangeDecision>>>(() => {
     const initial: Record<string, Record<number, ChangeDecision>> = {};
     phaseTabs.forEach((tab) => {
       initial[tab.key] = {};
@@ -529,7 +539,7 @@ export function DiffViewerModal({
       });
       return next;
     });
-  }, [phaseTabs.length]);
+  }, [phaseTabs]);
 
   // Resizing mouse listeners
   const handleMouseMove = useCallback((e: MouseEvent) => {
@@ -618,11 +628,7 @@ export function DiffViewerModal({
   };
 
   // Helper to set decision with Module-Level Cascading Auto-Resolution
-  const setItemDecision = (
-    phaseKey: string,
-    changeIndex: number,
-    decision: ChangeDecision
-  ) => {
+  const setItemDecision = (phaseKey: string, changeIndex: number, decision: ChangeDecision) => {
     const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
     if (!targetPhase) return;
 
@@ -631,10 +637,7 @@ export function DiffViewerModal({
     if (!targetChange) return;
 
     const extractNum = (str: string, detail: string = "") => {
-      const m1 =
-        str.match(/^#?\s*(\d+)/) ||
-        str.match(/módul?o\s*(\d+)/i) ||
-        str.match(/#(\d+)/);
+      const m1 = str.match(/^#?\s*(\d+)/) || str.match(/módul?o\s*(\d+)/i) || str.match(/#(\d+)/);
       if (m1) return m1[1];
       const m2 = detail.match(/módul?o\s*(\d+)/i) || detail.match(/#(\d+)/);
       return m2 ? m2[1] : "";
@@ -642,7 +645,7 @@ export function DiffViewerModal({
     const cleanStr = (str: string) =>
       str
         .toLowerCase()
-        .replace(/^#?\s*\d+[\.\)]\s*/, "")
+        .replace(/^#?\s*\d+[.)]\s*/, "")
         .replace(/[^\w\s]/gi, "")
         .trim();
 
@@ -758,7 +761,7 @@ export function DiffViewerModal({
 
   const activePendingCount = Math.max(
     0,
-    activeChanges.length - activeAcceptedCount - activeRejectedCount
+    activeChanges.length - activeAcceptedCount - activeRejectedCount,
   );
 
   // Global metrics across all phases with changes
@@ -802,7 +805,7 @@ export function DiffViewerModal({
         activePhase.proposed_content,
         "current",
         activeChanges,
-        activeDecisionsMap
+        activeDecisionsMap,
       );
 
   const rightHtml = isNoChange
@@ -812,7 +815,7 @@ export function DiffViewerModal({
         activePhase.original_content,
         "proposed",
         activeChanges,
-        activeDecisionsMap
+        activeDecisionsMap,
       );
 
   // Final apply handler
@@ -822,37 +825,33 @@ export function DiffViewerModal({
     const primaryDecisionsMap = decisions[primaryKey] || {};
     const primaryChanges = proposal.changes || [];
     const primaryAccepted = primaryChanges.filter(
-      (_, idx) => (primaryDecisionsMap[idx] || "pending") === "accepted"
+      (_, idx) => (primaryDecisionsMap[idx] || "pending") === "accepted",
     );
-    const primaryAllRejected =
-      primaryChanges.length > 0 && primaryAccepted.length === 0;
+    const primaryAllRejected = primaryChanges.length > 0 && primaryAccepted.length === 0;
 
     const synthesizedPrimaryContent = primaryAllRejected
       ? currentContent
       : proposal.proposed_content;
 
     // 2. Downstream Impacts
-    const synthesizedImpacts: DownstreamImpact[] = (
-      proposal.downstream_impacts || []
-    ).map((imp) => {
-      const phaseKey = `${imp.doc_key}_${imp.spec_id || "global"}`;
-      const impDecisionsMap = decisions[phaseKey] || {};
-      const impChanges = imp.changes || [];
-      const impAccepted = impChanges.filter(
-        (_, idx) => (impDecisionsMap[idx] || "pending") === "accepted"
-      );
-      const impAllRejected =
-        impChanges.length > 0 && impAccepted.length === 0;
+    const synthesizedImpacts: DownstreamImpact[] = (proposal.downstream_impacts || []).map(
+      (imp) => {
+        const phaseKey = `${imp.doc_key}_${imp.spec_id || "global"}`;
+        const impDecisionsMap = decisions[phaseKey] || {};
+        const impChanges = imp.changes || [];
+        const impAccepted = impChanges.filter(
+          (_, idx) => (impDecisionsMap[idx] || "pending") === "accepted",
+        );
+        const impAllRejected = impChanges.length > 0 && impAccepted.length === 0;
 
-      return {
-        ...imp,
-        impact_level: impAllRejected ? "sin_cambio" : imp.impact_level,
-        changes: impAccepted,
-        proposed_content: impAllRejected
-          ? imp.original_content
-          : imp.proposed_content,
-      };
-    });
+        return {
+          ...imp,
+          impact_level: impAllRejected ? "sin_cambio" : imp.impact_level,
+          changes: impAccepted,
+          proposed_content: impAllRejected ? imp.original_content : imp.proposed_content,
+        };
+      },
+    );
 
     const finalSynthesizedProposal: ProposalData = {
       ...proposal,
@@ -868,7 +867,7 @@ export function DiffViewerModal({
   // Calculate specs impacted counts
   const totalSpecsCount = specs?.length || 0;
   const impactedSpecsCount = (proposal?.downstream_impacts || []).filter(
-    (imp) => imp.spec_id
+    (imp) => imp.spec_id,
   ).length;
 
   return (
@@ -1046,7 +1045,8 @@ export function DiffViewerModal({
                               </span>
                             ) : (
                               <span className="text-[10px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-200/60 flex items-center gap-1">
-                                <AlertCircle className="h-3 w-3 text-amber-800 shrink-0" /> {tPend} pend.
+                                <AlertCircle className="h-3 w-3 text-amber-800 shrink-0" /> {tPend}{" "}
+                                pend.
                               </span>
                             )}
                           </div>
@@ -1074,9 +1074,7 @@ export function DiffViewerModal({
                     <div className="space-y-1">
                       {specs.map((spec) => {
                         const isExpanded = !!expandedSpecs[spec.id];
-                        const specImpacts = phaseTabs.filter(
-                          (t) => t.spec_id === spec.id
-                        );
+                        const specImpacts = phaseTabs.filter((t) => t.spec_id === spec.id);
                         let specPendingTotal = 0;
                         let specChangesTotal = 0;
                         specImpacts.forEach((si) => {
@@ -1094,7 +1092,10 @@ export function DiffViewerModal({
                         });
 
                         return (
-                          <div key={spec.id} className="rounded-lg bg-slate-100/40 p-0.5 border border-slate-200/50">
+                          <div
+                            key={spec.id}
+                            className="rounded-lg bg-slate-100/40 p-0.5 border border-slate-200/50"
+                          >
                             {/* Spec Node Header */}
                             <button
                               onClick={() => toggleSpecExpand(spec.id)}
@@ -1115,7 +1116,8 @@ export function DiffViewerModal({
                                 {specChangesTotal > 0 ? (
                                   specPendingTotal > 0 ? (
                                     <span className="text-[9px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-200/60 flex items-center gap-1">
-                                      <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" /> {specPendingTotal} pend.
+                                      <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" />{" "}
+                                      {specPendingTotal} pend.
                                     </span>
                                   ) : (
                                     <span className="text-[9px] font-semibold text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-full border border-emerald-200/60 flex items-center gap-1">
@@ -1135,16 +1137,12 @@ export function DiffViewerModal({
                               <div className="pl-3.5 pr-1 py-0.5 space-y-0.5 border-l border-indigo-200 ml-2.5 mt-0.5">
                                 {specSubphaseKeys.map((subKey) => {
                                   const matchingTabKey = `${subKey}_${spec.id}`;
-                                  const subTab = phaseTabs.find(
-                                    (t) => t.key === matchingTabKey
-                                  );
+                                  const subTab = phaseTabs.find((t) => t.key === matchingTabKey);
                                   const isSubActive = activePhaseKey === matchingTabKey;
                                   const subLabel = SUBPHASE_LABELS[subKey] || subKey;
 
                                   const subChanges = subTab?.changes || [];
-                                  const subDecisionsMap = subTab
-                                    ? decisions[subTab.key] || {}
-                                    : {};
+                                  const subDecisionsMap = subTab ? decisions[subTab.key] || {} : {};
                                   let subAcc = 0;
                                   let subRej = 0;
                                   subChanges.forEach((_, idx) => {
@@ -1152,10 +1150,7 @@ export function DiffViewerModal({
                                     if (dec === "accepted") subAcc++;
                                     else if (dec === "rejected") subRej++;
                                   });
-                                  const subPend = Math.max(
-                                    0,
-                                    subChanges.length - subAcc - subRej
-                                  );
+                                  const subPend = Math.max(0, subChanges.length - subAcc - subRej);
 
                                   return (
                                     <button
@@ -1169,8 +1164,8 @@ export function DiffViewerModal({
                                         isSubActive
                                           ? "bg-white text-indigo-950 font-semibold shadow-2xs border border-indigo-200"
                                           : subTab
-                                          ? "hover:bg-slate-200/50 text-slate-700 font-normal cursor-pointer"
-                                          : "text-slate-400 cursor-default opacity-75 font-normal"
+                                            ? "hover:bg-slate-200/50 text-slate-700 font-normal cursor-pointer"
+                                            : "text-slate-400 cursor-default opacity-75 font-normal"
                                       }`}
                                     >
                                       <div className="flex items-center gap-1.5 min-w-0">
@@ -1189,7 +1184,8 @@ export function DiffViewerModal({
                                       {subTab && subChanges.length > 0 ? (
                                         subPend > 0 ? (
                                           <span className="text-[9px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.2 rounded-full border border-amber-200/60 flex items-center gap-0.5">
-                                            <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" /> {subPend} pend.
+                                            <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" />{" "}
+                                            {subPend} pend.
                                           </span>
                                         ) : (
                                           <span className="text-[9px] font-semibold text-emerald-800 bg-emerald-100 px-1.5 py-0.2 rounded-full border border-emerald-200/60 flex items-center gap-0.5">
@@ -1197,9 +1193,7 @@ export function DiffViewerModal({
                                           </span>
                                         )
                                       ) : (
-                                        <span className="text-[9px] text-slate-400">
-                                          —
-                                        </span>
+                                        <span className="text-[9px] text-slate-400">—</span>
                                       )}
                                     </button>
                                   );
@@ -1258,17 +1252,13 @@ export function DiffViewerModal({
                     const isRej = dec === "rejected";
 
                     const actionTag =
-                      c.action === "add"
-                        ? "ADD"
-                        : c.action === "delete"
-                        ? "DEL"
-                        : "EDIT";
+                      c.action === "add" ? "ADD" : c.action === "delete" ? "DEL" : "EDIT";
                     const actionBadgeClass =
                       c.action === "add"
                         ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                         : c.action === "delete"
-                        ? "bg-rose-50 text-rose-700 border-rose-200"
-                        : "bg-indigo-50 text-indigo-700 border-indigo-200";
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : "bg-indigo-50 text-indigo-700 border-indigo-200";
 
                     return (
                       <button
@@ -1278,8 +1268,8 @@ export function DiffViewerModal({
                           isAcc
                             ? "bg-emerald-50/50 border-emerald-200 text-emerald-950"
                             : isRej
-                            ? "bg-rose-50/50 border-rose-200 text-rose-950 opacity-75"
-                            : "bg-white hover:bg-slate-50 border-slate-200 text-slate-800"
+                              ? "bg-rose-50/50 border-rose-200 text-rose-950 opacity-75"
+                              : "bg-white hover:bg-slate-50 border-slate-200 text-slate-800"
                         }`}
                         title="Hacer clic para ir directamente al bloque en el editor"
                       >
@@ -1344,9 +1334,7 @@ export function DiffViewerModal({
                     ({activeAcceptedCount} Aceptados · {activeRejectedCount} Rechazados ·{" "}
                     <span
                       className={
-                        activePendingCount > 0
-                          ? "font-semibold text-amber-600"
-                          : "text-slate-500"
+                        activePendingCount > 0 ? "font-semibold text-amber-600" : "text-slate-500"
                       }
                     >
                       {activePendingCount} Pendientes
@@ -1381,9 +1369,7 @@ export function DiffViewerModal({
                   <div className="bg-slate-100/70 border-b border-slate-200 px-6 py-2.5 text-xs font-semibold text-slate-700 flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2 text-slate-700">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>
-                        Contenido Actual de {activePhase.label} — Sin Cambios Necesarios
-                      </span>
+                      <span>Contenido Actual de {activePhase.label} — Sin Cambios Necesarios</span>
                     </div>
                     <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.5 rounded">
                       Evaluado por IA como Compatible
@@ -1516,8 +1502,8 @@ export function DiffViewerModal({
                 className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
               >
                 <Check className="h-3.5 w-3.5" />
-                Aplicar Propuesta Final ({totalAcceptedGlobal} Aceptados /{" "}
-                {totalRejectedGlobal} Rechazados)
+                Aplicar Propuesta Final ({totalAcceptedGlobal} Aceptados / {totalRejectedGlobal}{" "}
+                Rechazados)
               </button>
             )}
           </div>

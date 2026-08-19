@@ -220,7 +220,10 @@ export function ProjectDangerZone({
             </h3>
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
               Se están eliminando los documentos, especificaciones y datos de{" "}
-              <span className="font-semibold text-slate-700 dark:text-slate-200">{project.name}</span>.
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {project.name}
+              </span>
+              .
             </p>
             <div className="mt-5 w-full bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
               <div className="bg-red-500 h-full w-full animate-pulse" />

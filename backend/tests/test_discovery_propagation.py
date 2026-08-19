@@ -2,11 +2,12 @@
 
 import unittest
 from unittest.mock import MagicMock, patch
+
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
 from app.modules.agents.propagation.downstream_fetcher import fetch_downstream_generated_artifacts
 from app.modules.agents.propagation.schemas import DownstreamImpact
-from app.modules.projects.schemas import DocumentUpdateRequest
 from app.modules.projects.router import update_document
+from app.modules.projects.schemas import DocumentUpdateRequest
 
 
 class TestDiscoveryPropagation(unittest.TestCase):
@@ -146,7 +147,7 @@ class TestDiscoveryPropagation(unittest.TestCase):
 
         self.assertEqual(res, {"status": "success"})
         self.assertTrue(mock_client.table.return_value.update.called)
-        args, kwargs = mock_client.table.return_value.update.call_args
+        args, _kwargs = mock_client.table.return_value.update.call_args
         self.assertEqual(args[0]["content"], "# Updated Roadmap Content")
         self.assertTrue(args[0]["generated"])
 

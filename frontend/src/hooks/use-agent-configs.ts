@@ -14,15 +14,15 @@ type AgentConfigsResponse = {
 };
 
 const DISCOVERY_SLOTS = ["discovery.creator", "discovery.reviewer"] as const;
+const QUERY_KEY = ["agent_configs"] as const;
 
 export function useAgentConfigs() {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const qc = useQueryClient();
-  const queryKey = ["agent_configs"];
 
   const { data, isLoading } = useQuery({
-    queryKey,
+    queryKey: QUERY_KEY,
     enabled: !!token,
     staleTime: 60_000,
     queryFn: async (): Promise<AgentConfigsResponse> => {
@@ -34,7 +34,7 @@ export function useAgentConfigs() {
   const saveConfig = useCallback(
     async (slotKey: string, config: AgentConfig) => {
       await apiClient.put(`/agents/configs/${slotKey}`, config, token);
-      qc.invalidateQueries({ queryKey });
+      qc.invalidateQueries({ queryKey: QUERY_KEY });
     },
     [token, qc],
   );

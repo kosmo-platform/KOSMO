@@ -17,7 +17,7 @@ export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) 
   const { user, session } = useAuth();
   const token = session?.access_token ?? null;
   const isBackendSlot = BACKEND_SLOTS.has(slot);
-  const key = ["prompt", user?.id, scope, slot];
+  const key = useMemo(() => ["prompt", user?.id, scope, slot], [user?.id, scope, slot]);
 
   // For backend-managed slots: load from backend agent_configs
   const { data: backendData } = useQuery({
@@ -57,7 +57,7 @@ export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) 
         }
       }
     },
-    [qc, token, isBackendSlot, slot],
+    [qc, token, isBackendSlot, slot, key],
   );
 
   return [data ?? fallback, setContent] as const;

@@ -104,10 +104,13 @@ export function ApollonDesignEditor({
 
           try {
             if (res.content) {
-              let dbModel: any = null;
+              let dbModel: Record<string, unknown> | null = null;
               try {
-                dbModel = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
-              } catch (e) {
+                dbModel =
+                  typeof res.content === "string"
+                    ? JSON.parse(res.content)
+                    : (res.content as Record<string, unknown>);
+              } catch {
                 // Ignore parse error, it might be raw Markdown from the AI
               }
 
@@ -256,10 +259,13 @@ export function ApollonDesignEditor({
           if (destroyed) return;
 
           if (res?.content) {
-            let dbModel: any = null;
+            let dbModel: Record<string, unknown> | null = null;
             try {
-              dbModel = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
-            } catch (e) {
+              dbModel =
+                typeof res.content === "string"
+                  ? JSON.parse(res.content)
+                  : (res.content as Record<string, unknown>);
+            } catch {
               // Ignore parse error, it might be raw Markdown
             }
 
@@ -333,7 +339,8 @@ export function ApollonDesignEditor({
             Array.isArray(editorRef.current.model.nodes)
           ) {
             hasZeroBoxes = editorRef.current.model.nodes.some(
-              (n: any) => n.width === 0 || n.measured?.width === 0,
+              (n: { width?: number; measured?: { width?: number } }) =>
+                n.width === 0 || n.measured?.width === 0,
             );
           }
 
@@ -384,7 +391,7 @@ export function ApollonDesignEditor({
     } finally {
       setIsSaving(false);
     }
-  }, [isSaving, projectId, specId, token, storageKey]);
+  }, [isSaving, projectId, specId, token, storageKey, t]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -424,7 +431,7 @@ export function ApollonDesignEditor({
     setToastMessage(t("common.copied", "Copiado exitosamente"));
     setShowToast(true);
     setTimeout(() => setShowToast(false), 2000);
-  }, []);
+  }, [t]);
 
   return (
     <>

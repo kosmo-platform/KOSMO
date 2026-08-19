@@ -1,5 +1,15 @@
 import { useState, useEffect, useRef } from "react";
-import { Sparkles, Bot, Send, X, FileDiff, Check, Trash2, ChevronDown, ShieldAlert } from "lucide-react";
+import {
+  Sparkles,
+  Bot,
+  Send,
+  X,
+  FileDiff,
+  Check,
+  Trash2,
+  ChevronDown,
+  ShieldAlert,
+} from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { streamChatMessage } from "@/lib/api/api";
@@ -160,7 +170,9 @@ export function VibeChat({
 
     // 3. Fetch remote DB chat history
     if (!token) return;
-    const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+    const backendUrl =
+      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+      "http://localhost:8000";
     let url = `${backendUrl}/api/v1/agents/projects/${projectId}/chat-history?doc_key=${docKey}`;
     if (specId) url += `&spec_id=${specId}`;
 
@@ -168,42 +180,53 @@ export function VibeChat({
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
-          const remoteMsgs: Msg[] = data.map((item: any) => {
-            const propJson = item.proposal_json || undefined;
-            let propObj: ProposalData | undefined = undefined;
-            let alertObj: ArchitectureAlertData | undefined = undefined;
+          const remoteMsgs: Msg[] = data.map(
+            (item: {
+              id: string;
+              role: string;
+              agent_name?: string;
+              message_text: string;
+              proposal_json?: Record<string, unknown>;
+            }) => {
+              const propJson = item.proposal_json || undefined;
+              let propObj: ProposalData | undefined = undefined;
+              let alertObj: ArchitectureAlertData | undefined = undefined;
 
-            if (propJson) {
-              if (propJson.architecture_alert) {
-                alertObj = propJson.architecture_alert;
-              } else if (propJson.proposed_content || propJson.summary || propJson.changes) {
-                propObj = {
-                  id: propJson.id || item.id,
-                  messageId: item.id,
-                  summary: propJson.summary || `Propuesta de Cambios`,
-                  changes: propJson.changes || [],
-                  proposed_content: propJson.proposed_content || "",
-                  status: propJson.status || "pending",
-                  downstream_impacts: propJson.downstream_impacts || [],
-                };
+              if (propJson) {
+                if (propJson.architecture_alert) {
+                  alertObj = propJson.architecture_alert as ArchitectureAlertData;
+                } else if (propJson.proposed_content || propJson.summary || propJson.changes) {
+                  propObj = {
+                    id: (propJson.id as string) || item.id,
+                    messageId: item.id,
+                    summary: (propJson.summary as string) || `Propuesta de Cambios`,
+                    changes: (propJson.changes as ProposalData["changes"]) || [],
+                    proposed_content: (propJson.proposed_content as string) || "",
+                    status: (propJson.status as ProposalData["status"]) || "pending",
+                    downstream_impacts:
+                      (propJson.downstream_impacts as ProposalData["downstream_impacts"]) || [],
+                  };
+                }
               }
-            }
 
-            return {
-              from: item.role === "user" ? "user" : "agent",
-              agent: item.agent_name || `Asistente de ${docMeta.label}`,
-              text: item.message_text,
-              proposal: propObj,
-              architecture_alert: alertObj,
-            };
-          });
+              return {
+                from: item.role === "user" ? "user" : "agent",
+                agent: item.agent_name || `Asistente de ${docMeta.label}`,
+                text: item.message_text,
+                proposal: propObj,
+                architecture_alert: alertObj,
+              };
+            },
+          );
           setMessages(remoteMsgs);
           try {
             localStorage.setItem(chatStorageKey, JSON.stringify(remoteMsgs));
           } catch {}
 
           // Only set active proposal if status is 'pending'
-          const lastPendingProp = remoteMsgs.filter((m) => m.proposal && m.proposal.status === "pending").pop()?.proposal;
+          const lastPendingProp = remoteMsgs
+            .filter((m) => m.proposal && m.proposal.status === "pending")
+            .pop()?.proposal;
           if (lastPendingProp) {
             setActiveProposal(lastPendingProp);
           } else {
@@ -215,7 +238,16 @@ export function VibeChat({
         }
       })
       .catch(() => {});
-  }, [projectId, docKey, specId, token, chatStorageKey, proposalStorageKey]);
+  }, [
+    projectId,
+    docKey,
+    specId,
+    token,
+    chatStorageKey,
+    proposalStorageKey,
+    docMeta.label,
+    setActiveProposal,
+  ]);
 
   // Persist messages to LocalStorage whenever they change
   useEffect(() => {
@@ -229,7 +261,8 @@ export function VibeChat({
     try {
       if (activeProposal) {
         const expectedDoc = docKey === "discovery" ? "brief" : docKey;
-        const propDoc = activeProposal.doc_key === "discovery" ? "brief" : (activeProposal.doc_key || expectedDoc);
+        const propDoc =
+          activeProposal.doc_key === "discovery" ? "brief" : activeProposal.doc_key || expectedDoc;
         if (propDoc === expectedDoc && (activeProposal.spec_id || null) === (specId || null)) {
           localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
         }
@@ -272,7 +305,7 @@ export function VibeChat({
     } else {
       setUnreadCount((c) => c + 1);
     }
-  }, [messages, busy]);
+  }, [messages, busy, isAtBottom]);
 
   const handleApplyMessageProposal = async (msgIndex: number, prop: ProposalData) => {
     onApplyProposal(prop.proposed_content);
@@ -298,7 +331,9 @@ export function VibeChat({
     const msgId = prop.messageId || prop.id;
     if (msgId && token && !msgId.startsWith("prop_")) {
       try {
-        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        const backendUrl =
+          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+          "http://localhost:8000";
         await fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
@@ -336,7 +371,9 @@ export function VibeChat({
     const msgId = prop.messageId || prop.id;
     if (msgId && token && !msgId.startsWith("prop_")) {
       try {
-        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        const backendUrl =
+          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+          "http://localhost:8000";
         await fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
@@ -406,7 +443,13 @@ export function VibeChat({
         });
       },
       // onComplete
-      (data: any) => {
+      (data: {
+        reply_text?: string;
+        has_proposal?: boolean;
+        proposal?: ProposalData;
+        architecture_alert?: ArchitectureAlertData;
+        downstream_impacts?: unknown[];
+      }) => {
         setStreamingText("");
         setRawStreamText("");
         setLiveLogs([]);
@@ -418,7 +461,8 @@ export function VibeChat({
 
         let propObj: ProposalData | undefined = undefined;
         if (hasProposal && data.proposal) {
-          const downstreamImpacts = data.proposal.downstream_impacts || data.downstream_impacts || [];
+          const downstreamImpacts =
+            data.proposal.downstream_impacts || data.downstream_impacts || [];
           propObj = {
             id: data.proposal.id || data.proposal.message_id || `prop_${Date.now()}`,
             messageId: data.proposal.message_id || data.proposal.id,
@@ -445,12 +489,15 @@ export function VibeChat({
         setTimeout(() => scrollToBottom(true), 50);
       },
       // onError
-      (err: any) => {
+      (err: unknown) => {
         setStreamingText("");
         setRawStreamText("");
         setLiveLogs([]);
         setBusy(false);
-        const errMsg = typeof err === "string" ? err : (err?.message || "Ocurrió un inconveniente al procesar tu solicitud.");
+        const errMsg =
+          typeof err === "string"
+            ? err
+            : (err as Error)?.message || "Ocurrió un inconveniente al procesar tu solicitud.";
         setMessages((prev) => [
           ...prev,
           {
@@ -483,7 +530,7 @@ export function VibeChat({
             behavior: "auto",
           });
         }, 10);
-      }
+      },
     );
 
     streamAbortRef.current = controller;
@@ -493,7 +540,9 @@ export function VibeChat({
     <aside className="relative flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors">
       {/* Header */}
       <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}>
+        <div
+          className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}
+        >
           <Sparkles className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
@@ -539,7 +588,9 @@ export function VibeChat({
               }`}
             >
               {m.from === "agent" && (
-                <div className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}>
+                <div
+                  className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}
+                >
                   <Bot className="h-3 w-3" />
                   <span>{m.agent || `Asistente de ${docMeta.label}`}</span>
                 </div>
@@ -582,8 +633,8 @@ export function VibeChat({
                   m.proposal.status === "applied"
                     ? "bg-emerald-50/90 border-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-700/60"
                     : m.proposal.status === "discarded"
-                    ? "bg-slate-100/90 border-slate-300 dark:bg-slate-800/80 dark:border-slate-700 opacity-80"
-                    : `${stageTheme.bg} ${stageTheme.border} dark:bg-slate-800/90 dark:border-slate-700`
+                      ? "bg-slate-100/90 border-slate-300 dark:bg-slate-800/80 dark:border-slate-700 opacity-80"
+                      : `${stageTheme.bg} ${stageTheme.border} dark:bg-slate-800/90 dark:border-slate-700`
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -593,16 +644,16 @@ export function VibeChat({
                         m.proposal.status === "applied"
                           ? "text-emerald-600 dark:text-emerald-400"
                           : m.proposal.status === "discarded"
-                          ? "text-slate-400"
-                          : `${stageTheme.text} dark:text-indigo-400`
+                            ? "text-slate-400"
+                            : `${stageTheme.text} dark:text-indigo-400`
                       }`}
                     />
                     <span>
                       {m.proposal.status === "applied"
                         ? "Propuesta Aplicada"
                         : m.proposal.status === "discarded"
-                        ? "Propuesta Descartada"
-                        : "Propuesta de Cambios Lista"}
+                          ? "Propuesta Descartada"
+                          : "Propuesta de Cambios Lista"}
                     </span>
                   </div>
 
@@ -621,7 +672,9 @@ export function VibeChat({
                   )}
                 </div>
 
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">{m.proposal.summary}</p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  {m.proposal.summary}
+                </p>
 
                 <div className="flex flex-col gap-1.5 pt-1">
                   <button
@@ -630,16 +683,16 @@ export function VibeChat({
                       m.proposal.status === "applied"
                         ? "bg-emerald-700 hover:bg-emerald-800 text-white"
                         : m.proposal.status === "discarded"
-                        ? "bg-slate-600 hover:bg-slate-700 text-white"
-                        : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                          ? "bg-slate-600 hover:bg-slate-700 text-white"
+                          : "bg-indigo-600 hover:bg-indigo-700 text-white"
                     }`}
                   >
                     <FileDiff className="h-3.5 w-3.5" />{" "}
                     {m.proposal.status === "applied"
                       ? "Ver Cambios Realizados (Split-View Diff)"
                       : m.proposal.status === "discarded"
-                      ? "Revisar Propuesta Descartada"
-                      : "Ver Cambios (Split-View Diff)"}
+                        ? "Revisar Propuesta Descartada"
+                        : "Ver Cambios (Split-View Diff)"}
                   </button>
 
                   {(!m.proposal.status || m.proposal.status === "pending") && (
@@ -667,11 +720,14 @@ export function VibeChat({
         {busy && (
           <div className="space-y-2">
             <div className="max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
-              <div className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}>
+              <div
+                className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}
+              >
                 <Bot className="h-3 w-3" />
                 <span>{`Asistente de ${docMeta.label}`}</span>
                 <span className="inline-flex items-center gap-1 ml-1.5 text-[10px] text-indigo-500 font-mono font-normal">
-                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-ping" /> escribiendo...
+                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-ping" />{" "}
+                  escribiendo...
                 </span>
               </div>
               {streamingText ? (
@@ -714,7 +770,10 @@ export function VibeChat({
                   {liveLogs.length > 0 && (
                     <div className="pt-1 mt-1 border-t border-slate-800/80 space-y-0.5">
                       {liveLogs.map((log, idx) => (
-                        <div key={idx} className="flex items-start gap-1 text-amber-300/90 text-[9.5px] leading-tight animate-in fade-in">
+                        <div
+                          key={idx}
+                          className="flex items-start gap-1 text-amber-300/90 text-[9.5px] leading-tight animate-in fade-in"
+                        >
                           <span className="text-slate-500 shrink-0 select-none">&gt;</span>
                           <span className="break-all">{log}</span>
                         </div>

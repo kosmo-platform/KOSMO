@@ -364,14 +364,10 @@ export function GitPanelModal({
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("kosmo:local", onStorage as EventListener);
     };
-  }, [rescan]);
+  }, [projectId, rescan]);
 
   /* ─── Init GitHub status ─── */
-  useEffect(() => {
-    checkGithubStatus();
-  }, [session]);
-
-  const checkGithubStatus = async () => {
+  const checkGithubStatus = useCallback(async () => {
     if (!session) return;
     try {
       const res = await apiClient.get<{
@@ -385,11 +381,15 @@ export function GitPanelModal({
       } else {
         setView("connect_github");
       }
-    } catch (e: any) {
-      setError(e?.message ?? "Error desconocido");
+    } catch (e: unknown) {
+      setError((e as Error)?.message ?? "Error desconocido");
       setView("connect_github");
     }
-  };
+  }, [session, linkedRepo]);
+
+  useEffect(() => {
+    checkGithubStatus();
+  }, [checkGithubStatus]);
 
   /* ─── Fetch repos ─── */
   const fetchRepos = async () => {
@@ -421,8 +421,8 @@ export function GitPanelModal({
       );
       setLinkedRepo(res);
       setView("dashboard");
-    } catch (e: any) {
-      setError(e.message || "Error creando repositorio");
+    } catch (e: unknown) {
+      setError((e as Error)?.message || "Error creando repositorio");
     } finally {
       setLoading(false);
     }
@@ -464,8 +464,8 @@ export function GitPanelModal({
       localStorage.setItem(`kosmo.project.${projectId}.git.last_commit`, res.commit_sha);
 
       setTimeout(() => fetchCommits(), 1500);
-    } catch (e: any) {
-      setLogs((l) => [...l, { text: `✗ ${e.message}`, kind: "error" as const }]);
+    } catch (e: unknown) {
+      setLogs((l) => [...l, { text: `✗ ${(e as Error)?.message}`, kind: "error" as const }]);
     } finally {
       setIsPushing(false);
     }
@@ -544,7 +544,8 @@ export function GitPanelModal({
             const specSlug = match[1];
             const fileName = match[2];
             const spec = allSpecs.find(
-              (s: any) => s.name.toLowerCase().replace(/[^a-z0-9]/g, "-") === specSlug,
+              (s: { name: string; id: string }) =>
+                s.name.toLowerCase().replace(/[^a-z0-9]/g, "-") === specSlug,
             );
             if (spec) {
               if (fileName === "design.json") {
@@ -587,8 +588,8 @@ export function GitPanelModal({
         },
       ]);
       rescan();
-    } catch (e: any) {
-      setLogs((l) => [...l, { text: `✗ ${e.message}`, kind: "error" as const }]);
+    } catch (e: unknown) {
+      setLogs((l) => [...l, { text: `✗ ${(e as Error)?.message}`, kind: "error" as const }]);
     } finally {
       setIsPulling(false);
     }
@@ -614,7 +615,11 @@ export function GitPanelModal({
   const toggleFile = (path: string) => {
     setSelectedFiles((prev) => {
       const n = new Set(prev);
-      n.has(path) ? n.delete(path) : n.add(path);
+      if (n.has(path)) {
+        n.delete(path);
+      } else {
+        n.add(path);
+      }
       return n;
     });
   };

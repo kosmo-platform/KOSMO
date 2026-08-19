@@ -60,10 +60,10 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       await onSave(draft);
       setMode("view");
       setTestResult(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTestResult({
         ok: false,
-        error: err?.message ?? t("globalSettings.errorSave", "Error al guardar"),
+        error: (err as Error)?.message ?? t("globalSettings.errorSave", "Error al guardar"),
       });
     } finally {
       setSaving(false);
@@ -81,10 +81,10 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       const key = mode === "edit" ? draft : undefined;
       const result = await onTest(key);
       setTestResult(result);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTestResult({
         ok: false,
-        error: err?.message ?? t("globalSettings.errorTest", "Error al probar conexión"),
+        error: (err as Error)?.message ?? t("globalSettings.errorTest", "Error al probar conexión"),
       });
     } finally {
       setTesting(false);
@@ -98,10 +98,10 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       setShowDeleteConfirm(false);
       setMode("view");
       setTestResult(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTestResult({
         ok: false,
-        error: err?.message ?? t("globalSettings.errorDelete", "Error al eliminar"),
+        error: (err as Error)?.message ?? t("globalSettings.errorDelete", "Error al eliminar"),
       });
     } finally {
       setDeleting(false);

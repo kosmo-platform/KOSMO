@@ -68,9 +68,18 @@ export function DesignPhaseView({
 
     // Fetch all 3 design documents
     Promise.all([
-      apiClient.get<{ content: string | null }>(`/projects/${projectId}/documents/design_routes${specQuery}`, token),
-      apiClient.get<{ content: string | null }>(`/projects/${projectId}/documents/design_api${specQuery}`, token),
-      apiClient.get<{ content: string | null }>(`/projects/${projectId}/documents/design_files${specQuery}`, token),
+      apiClient.get<{ content: string | null }>(
+        `/projects/${projectId}/documents/design_routes${specQuery}`,
+        token,
+      ),
+      apiClient.get<{ content: string | null }>(
+        `/projects/${projectId}/documents/design_api${specQuery}`,
+        token,
+      ),
+      apiClient.get<{ content: string | null }>(
+        `/projects/${projectId}/documents/design_files${specQuery}`,
+        token,
+      ),
     ])
       .then(([routesRes, apiRes, filesRes]) => {
         if (routesRes?.content) setDesignRoutesContent(routesRes.content);
@@ -151,7 +160,9 @@ export function DesignPhaseView({
       <div className="flex-1 min-h-0 min-w-0 relative">
         {activeTab === "routes" && (
           <div className="flex flex-1 h-full min-h-0 min-w-0 gap-5 overflow-hidden">
-            {outlineOpen && <DocOutline key={`${scopeKey}-routes`} editorScope={`${scopeKey}-routes`} />}
+            {outlineOpen && (
+              <DocOutline key={`${scopeKey}-routes`} editorScope={`${scopeKey}-routes`} />
+            )}
             <div className="flex-1 min-w-0 min-h-0 h-full">
               <PhaseEditor
                 projectId={projectId}
@@ -164,7 +175,7 @@ export function DesignPhaseView({
                 onToggleChat={onToggleChat}
                 outlineOpen={outlineOpen}
                 onToggleOutline={onToggleOutline}
-                onRegenerate={undefined as any}
+                onRegenerate={() => {}}
                 isGenerated={isGenerated}
               />
             </div>
@@ -186,7 +197,7 @@ export function DesignPhaseView({
                 onToggleChat={onToggleChat}
                 outlineOpen={outlineOpen}
                 onToggleOutline={onToggleOutline}
-                onRegenerate={undefined as any}
+                onRegenerate={() => {}}
                 isGenerated={isGenerated}
               />
             </div>
@@ -194,7 +205,10 @@ export function DesignPhaseView({
         )}
 
         {activeTab === "structure" && (
-          <DirectoryTreeTab content={designFilesContent || designRoutesContent} loading={loadingDoc} />
+          <DirectoryTreeTab
+            content={designFilesContent || designRoutesContent}
+            loading={loadingDoc}
+          />
         )}
 
         {activeTab === "uml" && (
@@ -281,7 +295,12 @@ function parseDirectoryTree(treeText: string): {
     // Status markers describe the node; they are not part of its filesystem
     // name. Keeping "[Nuevo]" here turns `database.py [Nuevo]` into an
     // unknown extension and prevents the intended Python icon from rendering.
-    cleanName = cleanName.replace(/\s*\[(?:existente|pre-existente|original|nuevo|modificado|adicionado|creado)\]/gi, "").trim();
+    cleanName = cleanName
+      .replace(
+        /\s*\[(?:existente|pre-existente|original|nuevo|modificado|adicionado|creado)\]/gi,
+        "",
+      )
+      .trim();
     if (!cleanName) return;
 
     const isFolder = cleanName.endsWith("/") || !cleanName.includes(".");
@@ -340,7 +359,9 @@ function DirectoryTreeTab({ content, loading }: { content: string; loading: bool
   // Markdown file-plan table in this document; parsing that table as a tree
   // produced fake folders named "Ruta | Acción | ...". Prefer a fenced block
   // that actually contains tree branches, independently of the heading text.
-  const fencedBlocks = [...content.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((match) => match[1].trim());
+  const fencedBlocks = [...content.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((match) =>
+    match[1].trim(),
+  );
   const treeText =
     fencedBlocks.find((block) => /(?:├──|└──|│\s{2,}|^\s{2,}\S)/m.test(block)) ||
     content.match(/##\s*(?:Estructura|Árbol|Arbol)[^\n]*\n([\s\S]*)/i)?.[1]?.trim() ||

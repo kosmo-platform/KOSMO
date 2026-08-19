@@ -144,8 +144,8 @@ export function useProjectSpecs(_projectId: string) {
   }, [_projectId, session?.access_token, setSpecs]);
 
   useEffect(() => {
-    const handleUpdate = (e: any) => {
-      const detail = e?.detail;
+    const handleUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ projectId: string; specs: SpecItem[] }>).detail;
       if (detail && detail.projectId === _projectId && detail.specs) {
         setSpecs(detail.specs);
       }

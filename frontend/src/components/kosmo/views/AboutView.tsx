@@ -118,7 +118,9 @@ export function AboutView() {
               <div className={`grid h-9 w-9 place-items-center rounded-lg ${f.color}`}>
                 <f.icon className="h-4.5 w-4.5" />
               </div>
-              <div className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">{f.k}</div>
+              <div className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                {f.k}
+              </div>
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{f.d}</div>
             </div>
           ))}
@@ -217,7 +219,9 @@ restriction…`}
                 <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
                   {s.k}
                 </div>
-                <div className="mt-1 text-xs font-medium text-slate-700 dark:text-slate-300">{s.v}</div>
+                <div className="mt-1 text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {s.v}
+                </div>
               </div>
             ))}
           </div>
@@ -240,7 +244,8 @@ restriction…`}
             )}{" "}
             <strong className="text-slate-800 dark:text-slate-200">
               {t("about.creditsEpn", "Escuela Politécnica Nacional")}
-            </strong>.{" "}
+            </strong>
+            .{" "}
             {t(
               "about.creditsThanks",
               "Gracias al cuerpo docente que acompañó el proceso de exploración del paradigma SDD y la práctica de Vibe Modeling.",

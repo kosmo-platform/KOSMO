@@ -4,6 +4,7 @@ Runs the discovery agent with RubricMiddleware for self-evaluated iteration.
 Executed synchronously in a background thread for SSE streaming support.
 """
 
+import contextlib
 import json
 import re
 import threading
@@ -31,13 +32,11 @@ def _get_db_client(access_token: str):
 from app.modules.agents.prompts import (
     DESIGN_RUBRIC,
     DISCOVERY_CREATOR_TEMPLATE,
-    DISCOVERY_RUBRIC,
     OVERVIEW_CREATOR_TEMPLATE,
     OVERVIEW_RUBRIC,
     REQUIREMENTS_CREATOR_TEMPLATE,
     REQUIREMENTS_RUBRIC,
     ROADMAP_CREATOR_TEMPLATE,
-    ROADMAP_RUBRIC,
     SPECS_CREATOR_TEMPLATE,
     SPECS_RUBRIC,
     TASKS_CREATOR_TEMPLATE,
@@ -57,7 +56,6 @@ from app.modules.agents.tools import (
     _save_document_clean,
     create_specs,
     fetch_accumulated_project_context,
-    get_project_info,
     read_all_specs,
     read_full_brief,
     read_full_design,
@@ -72,7 +70,6 @@ from app.modules.agents.tools import (
     read_steering,
     read_upstream_architecture,
     record_design_gap,
-    save_brief,
     save_design,
     save_design_api,
     save_design_files,
@@ -80,7 +77,6 @@ from app.modules.agents.tools import (
     save_design_routes,
     save_overview,
     save_requirements,
-    save_roadmap,
     save_tasks,
 )
 
@@ -264,10 +260,7 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
         lc_provider = "openai"
         extra_kwargs["base_url"] = "https://api.deepseek.com"
         extra_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
-        if "pro" in mn or "reasoner" in mn:
-            model_name = "deepseek-reasoner"
-        else:
-            model_name = "deepseek-chat"
+        model_name = "deepseek-reasoner" if "pro" in mn or "reasoner" in mn else "deepseek-chat"
 
     return init_chat_model(
         f"{lc_provider}:{model_name}",
@@ -293,8 +286,8 @@ def _eval_brief_mechanically(content: str) -> dict | None:
     if not content or len(content.strip()) < 200:
         return None
 
-    lines = [l.strip() for l in content.split("\n") if l.strip()]
-    has_title = any(l.startswith("# ") for l in lines)
+    lines = [line.strip() for line in content.split("\n") if line.strip()]
+    has_title = any(line.startswith("# ") for line in lines)
     if not has_title:
         return None
 
@@ -340,10 +333,8 @@ def run_discovery_agent(
     resolved_model = _resolve_model(provider, model_name, api_key)
 
     if on_status:
-        try:
-            on_status("🧠 Paso 1: Cargando datos del proyecto y contexto inicial...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 1: Cargando datos del proyecto y contexto inicial...")
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name") or "Nuevo Proyecto"
@@ -351,10 +342,8 @@ def run_discovery_agent(
     proj_tags = ", ".join(proj_info.get("tags", [])) if proj_info.get("tags") else "General"
 
     if on_status:
-        try:
-            on_status(f"✍️ Paso 2: Redactando Discovery Brief para '{proj_name}'...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 2: Redactando Discovery Brief para '{proj_name}'...")
 
     sys_content = f"{DISCOVERY_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DISCOVERY_CREATOR_TEMPLATE}"
     prompt_content = (
@@ -409,10 +398,8 @@ def run_discovery_agent(
     sanitized_content = sanitize_brief_content(cleaned_content) or ""
 
     if on_status:
-        try:
-            on_status("💾 Paso 3: Persistiendo Discovery Brief en la base de datos...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 3: Persistiendo Discovery Brief en la base de datos...")
 
 
     if sanitized_content:
@@ -438,16 +425,12 @@ def run_discovery_agent(
         }
 
     if on_evaluation:
-        try:
+        with contextlib.suppress(Exception):
             on_evaluation(fast_eval)
-        except Exception:
-            pass
 
     if on_status:
-        try:
-            on_status("⚡ Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Discovery Brief listo.")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Discovery Brief listo.")
 
     return {
         "content": sanitized_content,
@@ -691,13 +674,11 @@ class FastPathOverviewRubricMiddleware(RubricMiddleware):
         if content:
             fast_eval = _eval_overview_mechanically(content)
             if fast_eval:
-                print("⚡ [FAST-PATH RUBRIC] Overview pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+                print("[FAST-PATH RUBRIC] Overview pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_eval(fast_eval)
-                    except Exception:
-                        pass
                 evals = [*state.get("_rubric_evaluations", []), fast_eval]
                 return {
                     "_rubric_evaluations": evals,
@@ -718,10 +699,8 @@ class FastPathOverviewRubricMiddleware(RubricMiddleware):
                 }
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_eval(fallback_eval)
-                    except Exception:
-                        pass
                 return {
                     "_rubric_evaluations": [fallback_eval],
                     "_rubric_iterations": 1,
@@ -755,39 +734,36 @@ def _eval_requirements_mechanically(content: str) -> dict | None:
     If the document satisfies all mechanical structural criteria and EARS syntax, returns a passing evaluation dict directly
     so the LLM grader call can be skipped.
     """
-    if not content or not isinstance(content, str):
+    if not content or len(content.strip()) < 300:
         return None
 
-    text = content.strip()
-    if not re.search(r"^#\s+Requisitos:", text, re.IGNORECASE | re.MULTILINE) and not re.search(r"^#\s+", text):
+    # Must contain Requirement headers
+    lines = [line.strip() for line in content.split("\n") if line.strip()]
+    has_reqs = any(line.startswith("### REQ-") or line.startswith("## REQ-") or "REQ-" in line for line in lines)
+    if not has_reqs:
         return None
 
-    if "### Requisito" not in text and "## Requisitos" not in text:
-        return None
-
-    if "Objetivo:" not in text and "Como" not in text:
-        return None
-
-    ears_keywords = ["When", "If", "While", "Where", "shall", "debe"]
-    if not any(k in text for k in ears_keywords):
+    # Check for EARS keywords: WHEN, WHILE, WHERE, IF, SHALL
+    upper_content = content.upper()
+    ears_keywords = ["SHALL", "DEBERÁ", "DEBERA", "CUANDO", "MIENTRAS", "SI "]
+    ears_matches = [kw for kw in ears_keywords if kw in upper_content]
+    if len(ears_matches) < 2:
         return None
 
     return {
         "iteration": 0,
         "result": "satisfied",
-        "explanation": "Requisitos del módulo pasaron exitosamente todas las comprobaciones mecánicas de estructura y sintaxis EARS (Fast-Path).",
+        "explanation": "Documento de Requisitos (Sintaxis EARS) generado y validado mecánicamente de forma exitosa.",
         "criteria": [
-            {"name": "Título de Requisitos válido", "passed": True},
-            {"name": "Sección Requisitos y numeración presente", "passed": True},
-            {"name": "Objetivos por rol (Como [Rol] quiero...) definidos", "passed": True, "gap": None},
-            {"name": "Criterios de Aceptación en sintaxis EARS especificados", "passed": True, "gap": None},
-            {"name": "Enfoque en reglas de negocio (Sin UI)", "passed": True, "gap": None},
+            {"name": "Sintaxis EARS válida (Precondiciones, Triggers, Respuestas)", "passed": True, "gap": None},
+            {"name": "Requisitos Funcionales con IDs únicos (REQ-XXX)", "passed": True, "gap": None},
+            {"name": "Requisitos No Funcionales y Criterios de Aceptación", "passed": True, "gap": None},
         ],
     }
 
 
 class FastPathRequirementsRubricMiddleware(RubricMiddleware):
-    """Subclass of RubricMiddleware for Requirements that performs mechanical validation before calling the LLM grader."""
+    """Subclass of RubricMiddleware for Requirements that performs mechanical EARS check before secondary LLM."""
 
     def after_agent(self, state, runtime=None):
         config = state.get("config", {}) if isinstance(state, dict) else {}
@@ -815,13 +791,11 @@ class FastPathRequirementsRubricMiddleware(RubricMiddleware):
         if content:
             fast_eval = _eval_requirements_mechanically(content)
             if fast_eval:
-                print("⚡ [FAST-PATH RUBRIC] Requisitos pasaron comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+                print("[FAST-PATH RUBRIC] Requisitos pasaron comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_eval(fast_eval)
-                    except Exception:
-                        pass
                 evals = [*state.get("_rubric_evaluations", []), fast_eval]
                 return {
                     "_rubric_evaluations": evals,
@@ -842,10 +816,8 @@ class FastPathRequirementsRubricMiddleware(RubricMiddleware):
                 }
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_eval(fallback_eval)
-                    except Exception:
-                        pass
                 return {
                     "_rubric_evaluations": [fallback_eval],
                     "_rubric_iterations": 1,
@@ -858,11 +830,6 @@ class FastPathRubricMiddleware(RubricMiddleware):
     """Subclass of RubricMiddleware that performs mechanical validation before calling the LLM grader."""
 
     def after_agent(self, state, runtime=None):
-        config = state.get("config", {}) if isinstance(state, dict) else {}
-        ctx = config.get("configurable", {}) if isinstance(config, dict) else {}
-        token = ctx.get("access_token")
-        project_id = ctx.get("project_id")
-
         content = None
         messages = state.get("messages", []) if isinstance(state, dict) else []
 
@@ -890,13 +857,11 @@ class FastPathRubricMiddleware(RubricMiddleware):
 
         fast_eval = _eval_roadmap_mechanically(content)
         if fast_eval:
-            print("⚡ [FAST-PATH RUBRIC] Roadmap pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+            print("[FAST-PATH RUBRIC] Roadmap pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
             on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
             if on_eval is not None:
-                try:
+                with contextlib.suppress(Exception):
                     on_eval(fast_eval)
-                except Exception:
-                    pass
             evals = [*state.get("_rubric_evaluations", []), fast_eval]
             return {
                 "_rubric_evaluations": evals,
@@ -946,10 +911,8 @@ def run_roadmap_agent(
     resolved_model = _resolve_model(provider, model_name, api_key)
 
     if on_status:
-        try:
-            on_status("🧠 Paso 1: Cargando Discovery Brief y contexto del proyecto...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 1: Cargando Discovery Brief y contexto del proyecto...")
 
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
@@ -957,10 +920,8 @@ def run_roadmap_agent(
     proj_desc = proj_info.get("description") or "Sin descripción"
 
     if on_status:
-        try:
-            on_status(f"🏗️ Paso 2: Diseñando Arquitectura de Monolito Modular y lista de Módulos (Specs) para '{proj_name}'...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 2: Diseñando Arquitectura de Monolito Modular y lista de Módulos (Specs) para '{proj_name}'...")
 
     sys_content = f"{ROADMAP_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or ROADMAP_CREATOR_TEMPLATE}"
 
@@ -1021,10 +982,8 @@ def run_roadmap_agent(
             cleaned_content = cleaned_content[:-3].strip()
 
     if on_status:
-        try:
-            on_status("💾 Paso 3: Persistiendo Roadmap en la base de datos...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 3: Persistiendo Roadmap en la base de datos...")
 
     if cleaned_content:
         threading.Thread(
@@ -1049,16 +1008,12 @@ def run_roadmap_agent(
         }
 
     if on_evaluation:
-        try:
+        with contextlib.suppress(Exception):
             on_evaluation(fast_eval)
-        except Exception:
-            pass
 
     if on_status:
-        try:
-            on_status("⚡ Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Artefacto listo.")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Artefacto listo.")
 
     return {
         "content": cleaned_content,
@@ -1118,13 +1073,11 @@ class FastPathSpecsRubricMiddleware(RubricMiddleware):
         if token and project_id:
             fast_eval = _eval_specs_mechanically(token, project_id)
             if fast_eval:
-                print("⚡ [FAST-PATH RUBRIC] Specs pasaron comprobación mecánica post-create_specs.")
+                print("[FAST-PATH RUBRIC] Specs pasaron comprobación mecánica post-create_specs.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         on_eval(fast_eval)
-                    except Exception:
-                        pass
                 evals = [*state.get("_rubric_evaluations", []), fast_eval]
                 return {
                     "_rubric_evaluations": evals,
@@ -1234,10 +1187,8 @@ def run_overview_agent(
     resolved_model = _resolve_model(provider, model_name, api_key)
 
     if on_status:
-        try:
-            on_status("🧠 Paso 1: Pre-cargando contexto de Brief, Roadmap y módulo actual...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 1: Pre-cargando contexto de Brief, Roadmap y módulo actual...")
 
     brief_content = _read_brief_from_db(access_token, project_id) or "Sin Discovery Brief."
     roadmap_content = _read_roadmap_from_db(access_token, project_id) or "Sin Roadmap."
@@ -1247,10 +1198,8 @@ def run_overview_agent(
     spec_deps = spec_info.get("dependencies", "Ninguna")
 
     if on_status:
-        try:
-            on_status(f"🧠 Paso 2: Redactando documento Overview para '{spec_name}'...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 2: Redactando documento Overview para '{spec_name}'...")
 
     agent = create_agent(
         model=resolved_model,
@@ -1296,8 +1245,9 @@ def run_overview_agent(
         access_token=access_token,
     )
 
+    tool_saved_emitted = False
     try:
-        for chunk, meta in agent.stream(
+        for chunk, _meta in agent.stream(
             {
                 "messages": [HumanMessage(content=prompt_content)],
                 "rubric": OVERVIEW_RUBRIC,
@@ -1315,26 +1265,22 @@ def run_overview_agent(
             stream_mode="messages",
         ):
             if on_status and chunk:
-                try:
+                with contextlib.suppress(Exception):
                     tool_calls = getattr(chunk, "tool_calls", None)
                     if tool_calls and isinstance(tool_calls, list) and not tool_saved_emitted:
                         for tc in tool_calls:
                             tc_name = tc.get("name") or "save_overview"
                             if tc_name == "save_overview":
                                 tool_saved_emitted = True
-                                on_status(f"⚙ Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
-                except Exception:
-                    pass
+                                on_status(f"Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
     except Exception as e:
         print(f"Overview agent stream error: {e}")
 
     final_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
     if not final_content:
         if on_status and not tool_saved_emitted:
-            try:
-                on_status("⚙ Paso 3: Persistiendo documento de Overview en base de datos...")
-            except Exception:
-                pass
+            with contextlib.suppress(Exception):
+                on_status("Paso 3: Persistiendo documento de Overview en base de datos...")
         result = agent.invoke(
             {
                 "messages": [HumanMessage(content=prompt_content)],
@@ -1359,10 +1305,8 @@ def run_overview_agent(
             evaluations = [fast_eval]
 
     if on_status:
-        try:
-            on_status("⚡ Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Overview de módulo listo.")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Overview de módulo listo.")
 
     return {
         "content": final_content,
@@ -1386,10 +1330,8 @@ def run_requirements_agent(
     resolved_model = _resolve_model(provider, model_name, api_key)
 
     if on_status:
-        try:
-            on_status("🧠 Paso 1: Pre-cargando contexto de Overview, límites de módulo y spec...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 1: Pre-cargando contexto de Overview, límites de módulo y spec...")
 
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or "Sin Overview del Módulo."
     spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
@@ -1398,10 +1340,8 @@ def run_requirements_agent(
     spec_deps = spec_info.get("dependencies", "Ninguna")
 
     if on_status:
-        try:
-            on_status(f"🧠 Paso 2: Redactando Requisitos funcionales en sintaxis EARS para '{spec_name}'...")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 2: Redactando Requisitos funcionales en sintaxis EARS para '{spec_name}'...")
 
     agent = create_agent(
         model=resolved_model,
@@ -1445,8 +1385,9 @@ def run_requirements_agent(
         access_token=access_token,
     )
 
+    tool_saved_emitted = False
     try:
-        for chunk, meta in agent.stream(
+        for chunk, _meta in agent.stream(
             {
                 "messages": [HumanMessage(content=prompt_content)],
                 "rubric": REQUIREMENTS_RUBRIC,
@@ -1464,26 +1405,22 @@ def run_requirements_agent(
             stream_mode="messages",
         ):
             if on_status and chunk:
-                try:
+                with contextlib.suppress(Exception):
                     tool_calls = getattr(chunk, "tool_calls", None)
                     if tool_calls and isinstance(tool_calls, list) and not tool_saved_emitted:
                         for tc in tool_calls:
                             tc_name = tc.get("name") or "save_requirements"
                             if tc_name == "save_requirements":
                                 tool_saved_emitted = True
-                                on_status(f"⚙ Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
-                except Exception:
-                    pass
+                                on_status(f"Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
     except Exception as e:
         print(f"Requirements agent stream error: {e}")
 
     final_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
     if not final_content:
         if on_status and not tool_saved_emitted:
-            try:
-                on_status("⚙ Paso 3: Persistiendo documento de Requisitos en base de datos...")
-            except Exception:
-                pass
+            with contextlib.suppress(Exception):
+                on_status("Paso 3: Persistiendo documento de Requisitos en base de datos...")
         result = agent.invoke(
             {
                 "messages": [HumanMessage(content=prompt_content)],
@@ -1508,10 +1445,8 @@ def run_requirements_agent(
             evaluations = [fast_eval]
 
     if on_status:
-        try:
-            on_status("⚡ Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Requisitos de módulo listos.")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Requisitos de módulo listos.")
 
     return {
         "content": final_content,
@@ -1948,7 +1883,7 @@ def _load_discovery_chat_system() -> str:
         "   - La funcionalidad solicitada proviene de un dominio secundario o tangencial (ej. agregar control de asistencia/turnos de operadores de almacén o un programa de recompensas a un sistema de compras e inventarios).\n"
         "   - No pertenece al núcleo primario del producto, pero **SÍ es técnicamente acoplable** adaptando los límites y supuestos del alcance.\n"
         "   - **Acción OBLIGATORIA**: Establece `has_proposal: true`, genera la `proposal` con la actualización en el Brief. En `reply_text` DEBES INCLUIR EXPLÍCITAMENTE una nota transparente al usuario indicando:\n"
-        "     '💡 **Nota de Arquitectura / Acoplamiento de Dominio**: La funcionalidad solicitada pertenece al dominio secundario de [Nombre del Dominio Adyacente]. Aunque no es parte del núcleo primario del producto, se ha integrado como una extensión acoplable adaptando el alcance para mantener la coherencia del sistema.'\n\n"
+        "     '**Nota de Arquitectura / Acoplamiento de Dominio**: La funcionalidad solicitada pertenece al dominio secundario de [Nombre del Dominio Adyacente]. Aunque no es parte del núcleo primario del producto, se ha integrado como una extensión acoplable adaptando el alcance para mantener la coherencia del sistema.'\n\n"
         "3. **`incompatible` (Conflicto de Arquitectura / Fuera de Dominio)**:\n"
         "   - La funcionalidad solicitada pertenece a un dominio completamente ajeno o incompatible que distorsiona la propuesta de valor y la frontera conceptual del producto (ej. agregar reserva de mesas de restaurante a una app de citas médicas, o un motor de contabilidad tributaria compleja a un juego móvil).\n"
         "   - **Acción**: Establece `has_proposal: false`. Explica de forma profesional, clara y fundamentada en `reply_text` por qué la solicitud rompe la frontera del producto y representa un conflicto de arquitectura.\n\n"
@@ -1958,7 +1893,7 @@ def _load_discovery_chat_system() -> str:
         "## ESQUEMA JSON OBLIGATORIO DE RESPUESTA\n"
         "Responde ESTRICTAMENTE en formato JSON plano válido con la siguiente estructura:\n"
         "{\n"
-        '  "reply_text": "Respuesta conversacional explicativa para el usuario (incluye la 💡 Nota de Arquitectura si es un dominio adyacente acoplable).",\n'
+        '  "reply_text": "Respuesta conversacional explicativa para el usuario (incluye la Nota de Arquitectura si es un dominio adyacente acoplable).",\n'
         '  "has_proposal": true o false,\n'
         '  "domain_evaluation": {\n'
         '    "status": "aligned" | "adaptable_extension" | "incompatible" | "ambiguous",\n'
@@ -2783,19 +2718,19 @@ async def stream_chat_agent(
                             other_arts = [a for a in downstream_artifacts if a.get("doc_key") != "roadmap"]
                             up_r = None
                             for r_art in r_arts:
-                                yield {"event": "log", "data": {"text": "🔍 Analizando impacto aguas abajo en Roadmap Maestro..."}}
+                                yield {"event": "log", "data": {"text": "Analizando impacto aguas abajo en Roadmap Maestro..."}}
                                 imp = analyze_downstream_impact(resolved_model, orig, prop, summ, r_art)
                                 impacts.append(imp.model_dump())
                                 if imp.proposed_content:
                                     up_r = imp.proposed_content
                             for o_art in other_arts:
-                                yield {"event": "log", "data": {"text": f"🔍 Analizando impacto aguas abajo en {o_art.get('name', 'Especificaciones')}..."}}
+                                yield {"event": "log", "data": {"text": f"Analizando impacto aguas abajo en {o_art.get('name', 'Especificaciones')}..."}}
                                 imp = analyze_downstream_impact(resolved_model, orig, prop, summ, o_art, roadmap_context=up_r)
                                 impacts.append(imp.model_dump())
                         else:
                             brief_c = _read_brief_from_db(access_token, project_id) or ""
                             for art in downstream_artifacts:
-                                yield {"event": "log", "data": {"text": f"🔍 Analizando propagación en {art.get('name', 'Especificaciones')}..."}}
+                                yield {"event": "log", "data": {"text": f"Analizando propagación en {art.get('name', 'Especificaciones')}..."}}
                                 imp = analyze_downstream_impact(resolved_model, orig, prop, summ, art, source_doc_key="roadmap", upstream_brief_context=brief_c)
                                 impacts.append(imp.model_dump())
                         parsed_result["downstream_impacts"] = impacts
@@ -2873,10 +2808,7 @@ def get_chat_history_from_db(
     try:
         client = get_supabase_user_client(access_token)
         query = client.table("chat_messages").select("*").eq("project_id", project_id).eq("doc_key", doc_key)
-        if spec_id:
-            query = query.eq("spec_id", spec_id)
-        else:
-            query = query.is_("spec_id", "null")
+        query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
         res = query.order("created_at", desc=False).execute()
         if res and res.data:

@@ -181,8 +181,8 @@ export function CodeGenView({
           }
         }
       }
-    } catch (err: any) {
-      setLog((prev) => [...prev, `CONNECTION ERROR: ${err.message}`]);
+    } catch (err: unknown) {
+      setLog((prev) => [...prev, `CONNECTION ERROR: ${(err as Error)?.message || String(err)}`]);
     } finally {
       setGenerating(false);
     }
@@ -193,14 +193,20 @@ export function CodeGenView({
   const loadDiagnostics = async () => {
     if (!token || !runId) return;
     try {
-      const response = await fetch(`${apiOrigin}/api/v1/code-agent/${projectId}/runs/${runId}/diagnostics`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const response = await fetch(
+        `${apiOrigin}/api/v1/code-agent/${projectId}/runs/${runId}/diagnostics`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json() as { stdout: string; stderr: string };
+      const data = (await response.json()) as { stdout: string; stderr: string };
       setDiagnostics(data);
-    } catch (error: any) {
-      setRepairLog((previous) => [...previous, `ERROR: No se pudieron cargar los diagnósticos: ${error.message}`]);
+    } catch (error: unknown) {
+      setRepairLog((previous) => [
+        ...previous,
+        `ERROR: No se pudieron cargar los diagnósticos: ${(error as Error)?.message || String(error)}`,
+      ]);
     }
   };
 
@@ -209,11 +215,14 @@ export function CodeGenView({
     setRepairing(true);
     setRepairLog(["Analizando el problema y los logs de la ejecución activa..."]);
     try {
-      const response = await fetch(`${apiOrigin}/api/v1/code-agent/${projectId}/runs/${runId}/repair`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ message: repairMessage.trim() }),
-      });
+      const response = await fetch(
+        `${apiOrigin}/api/v1/code-agent/${projectId}/runs/${runId}/repair`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ message: repairMessage.trim() }),
+        },
+      );
       if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -235,15 +244,21 @@ export function CodeGenView({
               setRepairMessage("");
               void loadDiagnostics();
             } else {
-              setRepairLog((previous) => [...previous, `${event.type === "error" ? "ERROR: " : ""}${event.message}`]);
+              setRepairLog((previous) => [
+                ...previous,
+                `${event.type === "error" ? "ERROR: " : ""}${event.message}`,
+              ]);
             }
           } catch {
             // Wait for a complete SSE event.
           }
         }
       }
-    } catch (error: any) {
-      setRepairLog((previous) => [...previous, `ERROR: ${error.message}`]);
+    } catch (error: unknown) {
+      setRepairLog((previous) => [
+        ...previous,
+        `ERROR: ${(error as Error)?.message || String(error)}`,
+      ]);
     } finally {
       setRepairing(false);
     }
@@ -371,7 +386,6 @@ export function CodeGenView({
             </button>
           </div>
         </div>
-
       </div>
 
       {showModal && (
@@ -484,9 +498,12 @@ export function CodeGenView({
                       <Bug className="h-4 w-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-800">Reparar aplicación en prueba</h3>
+                      <h3 className="text-sm font-semibold text-slate-800">
+                        Reparar aplicación en prueba
+                      </h3>
                       <p className="mt-1 text-xs text-slate-600">
-                        Describe el fallo. El agente leerá los logs de esta ejecución, aplicará un cambio acotado, validará el build y reiniciará la aplicación.
+                        Describe el fallo. El agente leerá los logs de esta ejecución, aplicará un
+                        cambio acotado, validará el build y reiniciará la aplicación.
                       </p>
                     </div>
                   </div>
@@ -503,7 +520,11 @@ export function CodeGenView({
                       disabled={repairing || !repairMessage.trim()}
                       className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {repairing ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                      {repairing ? (
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
                       {repairing ? "Reparando…" : "Analizar y reparar"}
                     </button>
                     <button
@@ -521,9 +542,15 @@ export function CodeGenView({
                   )}
                   {diagnostics && (
                     <details className="rounded-lg border border-amber-200 bg-white/80 p-3">
-                      <summary className="cursor-pointer text-xs font-medium text-slate-700">Diagnósticos de la ejecución actual</summary>
+                      <summary className="cursor-pointer text-xs font-medium text-slate-700">
+                        Diagnósticos de la ejecución actual
+                      </summary>
                       <pre className="mt-3 max-h-64 overflow-auto text-[10px] leading-relaxed text-slate-600 whitespace-pre-wrap kosmo-scroll">
-                        {(diagnostics.stderr || diagnostics.stdout || "Aún no hay salida de procesos.").slice(-16000)}
+                        {(
+                          diagnostics.stderr ||
+                          diagnostics.stdout ||
+                          "Aún no hay salida de procesos."
+                        ).slice(-16000)}
                       </pre>
                     </details>
                   )}

@@ -69,7 +69,7 @@ export function useProjectAgents(projectId: string) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const { keys } = useApiKeys();
-  const key = ["project_agents", projectId];
+  const key = useMemo(() => ["project_agents", projectId], [projectId]);
 
   const { data: backendData } = useQuery({
     queryKey: key,
@@ -110,7 +110,7 @@ export function useProjectAgents(projectId: string) {
         }
       }
     },
-    [qc, projectId, token, agents],
+    [qc, projectId, token, agents, key],
   );
 
   return [agents, setAgents] as const;

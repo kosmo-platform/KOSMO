@@ -34,8 +34,9 @@ function getDependencies(spec: SpecRef, allSpecs: SpecRef[] = []): string | null
   if (spec.dependencies) {
     if (Array.isArray(spec.dependencies) && spec.dependencies.length > 0) {
       const names = spec.dependencies
-        .map((d: any) => {
-          const raw = typeof d === "string" ? d : d?.name || JSON.stringify(d);
+        .map((d: unknown) => {
+          const raw =
+            typeof d === "string" ? d : (d as { name?: string })?.name || JSON.stringify(d);
           return resolveName(raw);
         })
         .filter(Boolean);

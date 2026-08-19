@@ -157,7 +157,11 @@ import {
   ProjectTree,
 } from "@/components/kosmo/common";
 
-function buildProviderOptions(keys: ApiKeys, currentProvider: ProviderKey | "", t: any) {
+function buildProviderOptions(
+  keys: ApiKeys,
+  currentProvider: ProviderKey | "",
+  t: (key: string, fallback?: string) => string,
+) {
   const all = Object.keys(PROVIDERS) as ProviderKey[];
   const withKeys = all.filter((k) => !!keys[k]?.trim());
   const currentHasKey = currentProvider ? !!keys[currentProvider]?.trim() : false;

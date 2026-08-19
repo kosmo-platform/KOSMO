@@ -1,4 +1,16 @@
-import { ClipboardList, Compass, Layers, ListChecks, Terminal, Map, Search, Route, Code2, FolderTree } from "lucide-react";
+import {
+  ClipboardList,
+  Compass,
+  Layers,
+  ListChecks,
+  Terminal,
+  Map,
+  Search,
+  Route,
+  Code2,
+  FolderTree,
+  type LucideIcon,
+} from "lucide-react";
 import type {
   AgentSlotKey,
   AgentSpec,
@@ -49,7 +61,7 @@ export const PROVIDERS: Record<
   },
 };
 
-export const STAGES: { key: StageKey; label: string; sub: string; icon: any }[] = [
+export const STAGES: { key: StageKey; label: string; sub: string; icon: LucideIcon }[] = [
   { key: "discovery", label: "Descubrimiento", sub: "Brief inicial y contexto.", icon: Compass },
   { key: "roadmap", label: "Roadmap", sub: "Arquitectura y dependencias.", icon: Map },
   {
@@ -66,7 +78,15 @@ export const STAGES: { key: StageKey; label: string; sub: string; icon: any }[] 
 
 export const STAGE_COLORS: Record<
   StageKey,
-  { bg: string; text: string; border: string; ring: string; iconBg: string; btnBg: string; dot: string }
+  {
+    bg: string;
+    text: string;
+    border: string;
+    ring: string;
+    iconBg: string;
+    btnBg: string;
+    dot: string;
+  }
 > = {
   discovery: {
     bg: "bg-indigo-50",
@@ -379,73 +399,74 @@ export function pickSeedSpecs(_projectId?: string, usedNames: string[] = []): { 
 export const DEFAULT_SPECS: Record<string, SpecRef[]> = {};
 export const PROJECTS: ProjectMeta[] = [];
 
-export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: any }> = {
-  brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },
-  roadmap: { label: "Roadmap", sub: "Master Plan", file: "roadmap.md", icon: Map },
-  specs: {
-    label: "Especificaciones",
-    sub: "Especificaciones del producto",
-    file: "specs.md",
-    icon: Layers,
-  },
-  overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Search },
-  requirements: {
-    label: "Requirements",
-    sub: "Requerimientos",
-    file: "requirements.md",
-    icon: ClipboardList,
-  },
-  design: { label: "Design", sub: "Diseño (Diagrama UML)", file: "design.md", icon: Layers },
-  design_routes: {
-    label: "Rutas y Componentes",
-    sub: "Rutas Web y Componentes UI",
-    file: "design_routes.md",
-    icon: Route,
-  },
-  design_api: {
-    label: "API y Contratos",
-    sub: "Endpoints y Contratos API",
-    file: "design_api.md",
-    icon: Code2,
-  },
-  design_files: {
-    label: "Estructura del Proyecto",
-    sub: "Plan de Archivos y Directorios",
-    file: "design_files.md",
-    icon: FolderTree,
-  },
-  design_doc: {
-    label: "Diseño Full-Stack",
-    sub: "Documento de Arquitectura",
-    file: "design.md",
-    icon: Compass,
-  },
-  design_json: {
-    label: "Arquitectura JSON",
-    sub: "Especificación Semántica",
-    file: "design.json",
-    icon: Layers,
-  },
-  design_research: {
-    label: "Investigación",
-    sub: "ADRs y Decisiones",
-    file: "research.md",
-    icon: Compass,
-  },
-  design_review: {
-    label: "Revisión de Rúbrica",
-    sub: "Evaluación de Diseño",
-    file: "review.json",
-    icon: ClipboardList,
-  },
-  steering: {
-    label: "Convenciones",
-    sub: "Convenciones Tecnológicas",
-    file: "steering.md",
-    icon: Map,
-  },
-  tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
-  code: { label: "Code", sub: "Generación de código", file: "src/", icon: Terminal },
-};
+export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: LucideIcon }> =
+  {
+    brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },
+    roadmap: { label: "Roadmap", sub: "Master Plan", file: "roadmap.md", icon: Map },
+    specs: {
+      label: "Especificaciones",
+      sub: "Especificaciones del producto",
+      file: "specs.md",
+      icon: Layers,
+    },
+    overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Search },
+    requirements: {
+      label: "Requirements",
+      sub: "Requerimientos",
+      file: "requirements.md",
+      icon: ClipboardList,
+    },
+    design: { label: "Design", sub: "Diseño (Diagrama UML)", file: "design.md", icon: Layers },
+    design_routes: {
+      label: "Rutas y Componentes",
+      sub: "Rutas Web y Componentes UI",
+      file: "design_routes.md",
+      icon: Route,
+    },
+    design_api: {
+      label: "API y Contratos",
+      sub: "Endpoints y Contratos API",
+      file: "design_api.md",
+      icon: Code2,
+    },
+    design_files: {
+      label: "Estructura del Proyecto",
+      sub: "Plan de Archivos y Directorios",
+      file: "design_files.md",
+      icon: FolderTree,
+    },
+    design_doc: {
+      label: "Diseño Full-Stack",
+      sub: "Documento de Arquitectura",
+      file: "design.md",
+      icon: Compass,
+    },
+    design_json: {
+      label: "Arquitectura JSON",
+      sub: "Especificación Semántica",
+      file: "design.json",
+      icon: Layers,
+    },
+    design_research: {
+      label: "Investigación",
+      sub: "ADRs y Decisiones",
+      file: "research.md",
+      icon: Compass,
+    },
+    design_review: {
+      label: "Revisión de Rúbrica",
+      sub: "Evaluación de Diseño",
+      file: "review.json",
+      icon: ClipboardList,
+    },
+    steering: {
+      label: "Convenciones",
+      sub: "Convenciones Tecnológicas",
+      file: "steering.md",
+      icon: Map,
+    },
+    tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
+    code: { label: "Code", sub: "Generación de código", file: "src/", icon: Terminal },
+  };
 
 export const SPEC_DOCS: DocKey[] = ["overview", "requirements", "design", "tasks", "code"];

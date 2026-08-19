@@ -232,45 +232,118 @@ const STAGE_RANK: Record<string, number> = {
 };
 
 const STAGE_COLOR_MAP_FRONTEND: Record<string, string> = {
-  Discovery: "#4f46e5",        // Deep Indigo
+  Discovery: "#4f46e5", // Deep Indigo
   Brief: "#4f46e5",
   Descubrimiento: "#4f46e5",
-  Roadmap: "#0284c7",          // Bright Electric Blue
-  Specs: "#9333ea",            // Vivid Purple
+  Roadmap: "#0284c7", // Bright Electric Blue
+  Specs: "#9333ea", // Vivid Purple
   Especificaciones: "#9333ea",
-  Overview: "#f97316",         // Warm Orange
-  Requirements: "#06b6d4",     // Turquoise Cyan
+  Overview: "#f97316", // Warm Orange
+  Requirements: "#06b6d4", // Turquoise Cyan
   Requerimientos: "#06b6d4",
-  Design: "#10b981",           // Emerald Green
+  Design: "#10b981", // Emerald Green
   Diseño: "#10b981",
-  Tasks: "#f59e0b",            // Amber Gold
+  Tasks: "#f59e0b", // Amber Gold
   Tareas: "#f59e0b",
-  Code: "#ec4899",             // Hot Pink
+  Code: "#ec4899", // Hot Pink
   Código: "#ec4899",
-  Transversal: "#8b5cf6",      // Soft Violet
+  Transversal: "#8b5cf6", // Soft Violet
 };
 
-const STAGE_BADGE_STYLE: Record<
-  string,
-  { bg: string; text: string; border: string; bar: string }
-> = {
-  Discovery: { bg: "bg-indigo-50", text: "text-indigo-600", border: "border-indigo-200", bar: "bg-indigo-600" },
-  Brief: { bg: "bg-indigo-50", text: "text-indigo-600", border: "border-indigo-200", bar: "bg-indigo-600" },
-  Descubrimiento: { bg: "bg-indigo-50", text: "text-indigo-600", border: "border-indigo-200", bar: "bg-indigo-600" },
-  Roadmap: { bg: "bg-sky-50", text: "text-sky-600", border: "border-sky-200", bar: "bg-sky-500" },
-  Specs: { bg: "bg-purple-50", text: "text-purple-600", border: "border-purple-200", bar: "bg-purple-600" },
-  Especificaciones: { bg: "bg-purple-50", text: "text-purple-600", border: "border-purple-200", bar: "bg-purple-600" },
-  Overview: { bg: "bg-orange-50", text: "text-orange-600", border: "border-orange-200", bar: "bg-orange-500" },
-  Requirements: { bg: "bg-cyan-50", text: "text-cyan-600", border: "border-cyan-200", bar: "bg-cyan-500" },
-  Requerimientos: { bg: "bg-cyan-50", text: "text-cyan-600", border: "border-cyan-200", bar: "bg-cyan-500" },
-  Design: { bg: "bg-emerald-50", text: "text-emerald-600", border: "border-emerald-200", bar: "bg-emerald-500" },
-  Diseño: { bg: "bg-emerald-50", text: "text-emerald-600", border: "border-emerald-200", bar: "bg-emerald-500" },
-  Tasks: { bg: "bg-amber-50", text: "text-amber-600", border: "border-amber-200", bar: "bg-amber-500" },
-  Tareas: { bg: "bg-amber-50", text: "text-amber-600", border: "border-amber-200", bar: "bg-amber-500" },
-  Code: { bg: "bg-pink-50", text: "text-pink-600", border: "border-pink-200", bar: "bg-pink-500" },
-  Código: { bg: "bg-pink-50", text: "text-pink-600", border: "border-pink-200", bar: "bg-pink-500" },
-  Transversal: { bg: "bg-violet-50", text: "text-violet-600", border: "border-violet-200", bar: "bg-violet-500" },
-};
+const STAGE_BADGE_STYLE: Record<string, { bg: string; text: string; border: string; bar: string }> =
+  {
+    Discovery: {
+      bg: "bg-indigo-50",
+      text: "text-indigo-600",
+      border: "border-indigo-200",
+      bar: "bg-indigo-600",
+    },
+    Brief: {
+      bg: "bg-indigo-50",
+      text: "text-indigo-600",
+      border: "border-indigo-200",
+      bar: "bg-indigo-600",
+    },
+    Descubrimiento: {
+      bg: "bg-indigo-50",
+      text: "text-indigo-600",
+      border: "border-indigo-200",
+      bar: "bg-indigo-600",
+    },
+    Roadmap: { bg: "bg-sky-50", text: "text-sky-600", border: "border-sky-200", bar: "bg-sky-500" },
+    Specs: {
+      bg: "bg-purple-50",
+      text: "text-purple-600",
+      border: "border-purple-200",
+      bar: "bg-purple-600",
+    },
+    Especificaciones: {
+      bg: "bg-purple-50",
+      text: "text-purple-600",
+      border: "border-purple-200",
+      bar: "bg-purple-600",
+    },
+    Overview: {
+      bg: "bg-orange-50",
+      text: "text-orange-600",
+      border: "border-orange-200",
+      bar: "bg-orange-500",
+    },
+    Requirements: {
+      bg: "bg-cyan-50",
+      text: "text-cyan-600",
+      border: "border-cyan-200",
+      bar: "bg-cyan-500",
+    },
+    Requerimientos: {
+      bg: "bg-cyan-50",
+      text: "text-cyan-600",
+      border: "border-cyan-200",
+      bar: "bg-cyan-500",
+    },
+    Design: {
+      bg: "bg-emerald-50",
+      text: "text-emerald-600",
+      border: "border-emerald-200",
+      bar: "bg-emerald-500",
+    },
+    Diseño: {
+      bg: "bg-emerald-50",
+      text: "text-emerald-600",
+      border: "border-emerald-200",
+      bar: "bg-emerald-500",
+    },
+    Tasks: {
+      bg: "bg-amber-50",
+      text: "text-amber-600",
+      border: "border-amber-200",
+      bar: "bg-amber-500",
+    },
+    Tareas: {
+      bg: "bg-amber-50",
+      text: "text-amber-600",
+      border: "border-amber-200",
+      bar: "bg-amber-500",
+    },
+    Code: {
+      bg: "bg-pink-50",
+      text: "text-pink-600",
+      border: "border-pink-200",
+      bar: "bg-pink-500",
+    },
+    Código: {
+      bg: "bg-pink-50",
+      text: "text-pink-600",
+      border: "border-pink-200",
+      bar: "bg-pink-500",
+    },
+    Transversal: {
+      bg: "bg-violet-50",
+      text: "text-violet-600",
+      border: "border-violet-200",
+      bar: "bg-violet-500",
+    },
+  };
 
 export function ProjectMonitoring({
   projectId,
@@ -308,18 +381,19 @@ export function ProjectMonitoring({
   const activeAgentsCount = hasRealData ? realMonitoring!.activeAgentsCount : 0;
   const modelsInUseCount = hasRealData ? realMonitoring!.modelsInUseCount : 0;
 
-  const maxRowCost = usage.length > 0 ? Math.max(...usage.map((r) => r.inputCost + r.outputCost), 0.0001) : 1;
+  const maxRowCost =
+    usage.length > 0 ? Math.max(...usage.map((r) => r.inputCost + r.outputCost), 0.0001) : 1;
 
   // Trend chart data (14 days)
-  const trend = hasRealData && realMonitoring!.trend14d.length > 0
-    ? realMonitoring!.trend14d.map((t) => t.cost)
-    : Array.from({ length: 14 }, () => 0);
+  const trend =
+    hasRealData && realMonitoring!.trend14d.length > 0
+      ? realMonitoring!.trend14d.map((t) => t.cost)
+      : Array.from({ length: 14 }, () => 0);
   const maxTrend = Math.max(...trend, 0.0001);
 
   // Donut: cost share by stage with official framework colors
-  const stageItems = hasRealData && realMonitoring!.stageCosts.length > 0
-    ? realMonitoring!.stageCosts
-    : [];
+  const stageItems =
+    hasRealData && realMonitoring!.stageCosts.length > 0 ? realMonitoring!.stageCosts : [];
 
   const donutTotal = stageItems.reduce((a, b) => a + b.cost, 0);
   let cumulative = 0;
@@ -353,8 +427,8 @@ export function ProjectMonitoring({
       return sortDir === "asc" ? rankA - rankB : rankB - rankA;
     }
 
-    let valA: any;
-    let valB: any;
+    let valA: string | number | undefined;
+    let valB: string | number | undefined;
 
     if (sortField === "totalCost") {
       valA = a.inputCost + a.outputCost;
@@ -367,7 +441,9 @@ export function ProjectMonitoring({
     if (typeof valA === "string") {
       return sortDir === "asc" ? valA.localeCompare(valB) : valB.localeCompare(valA);
     }
-    return sortDir === "asc" ? (valA as number) - (valB as number) : (valB as number) - (valA as number);
+    return sortDir === "asc"
+      ? (valA as number) - (valB as number)
+      : (valB as number) - (valA as number);
   });
 
   const toggleSort = (field: SortField) => {
@@ -432,7 +508,10 @@ export function ProjectMonitoring({
               const isPositive = v > 0;
               const heightPct = isPositive ? Math.max(14, Math.min(100, (v / maxTrend) * 100)) : 4;
               return (
-                <div key={i} className="group relative flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                <div
+                  key={i}
+                  className="group relative flex-1 flex flex-col items-center gap-1 h-full justify-end"
+                >
                   {/* Tooltip on hover */}
                   <div className="absolute -top-7 hidden group-hover:flex items-center gap-1 rounded bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white shadow-lg whitespace-nowrap z-30 pointer-events-none">
                     <span>{dayItem?.label}:</span>
@@ -548,9 +627,7 @@ export function ProjectMonitoring({
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-border select-none">
-                <th className="py-2 pr-3 font-medium text-slate-400">
-                  Agente
-                </th>
+                <th className="py-2 pr-3 font-medium text-slate-400">Agente</th>
                 <th
                   onClick={() => toggleSort("stage")}
                   className="py-2 pr-3 font-medium cursor-pointer hover:text-slate-700"
@@ -612,14 +689,18 @@ export function ProjectMonitoring({
                     <tr key={i} className="border-b border-slate-100 hover:bg-slate-50/60">
                       <td className="py-2 pr-3">
                         <div className="flex items-center gap-2">
-                          <div className={`grid h-7 w-7 place-items-center rounded-md ${stgStyle.bg} ${stgStyle.text}`}>
+                          <div
+                            className={`grid h-7 w-7 place-items-center rounded-md ${stgStyle.bg} ${stgStyle.text}`}
+                          >
                             <Bot className="h-3.5 w-3.5" />
                           </div>
                           <span className="font-medium">{r.role}</span>
                         </div>
                       </td>
                       <td className="py-2 pr-3">
-                        <span className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2 py-0.5 text-xs font-medium`}>
+                        <span
+                          className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2 py-0.5 text-xs font-medium`}
+                        >
                           {r.stage}
                         </span>
                       </td>

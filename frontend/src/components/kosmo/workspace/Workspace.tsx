@@ -172,7 +172,10 @@ import { CodeGenView } from "@/components/kosmo/workspace/CodeGenView";
 import { SpecsOverview } from "@/components/kosmo/workspace/SpecsOverview";
 import { GitPanelModal } from "@/components/kosmo/modals/GitPanelModal";
 import { DiffViewerModal, type ProposalData } from "@/components/kosmo/workspace/DiffViewerModal";
-import { ArchitecturalAuditModal, type ArchitectureAlertData } from "@/components/kosmo/workspace/ArchitecturalAuditModal";
+import {
+  ArchitecturalAuditModal,
+  type ArchitectureAlertData,
+} from "@/components/kosmo/workspace/ArchitecturalAuditModal";
 import { supabase } from "@/integrations/supabase/client";
 import { apiClient } from "@/lib/api/client";
 
@@ -198,7 +201,7 @@ function getSavedProposal(pId: string, dKey: string, sId?: string | null): Propo
       const parsed = JSON.parse(saved);
       if (parsed && parsed.id && (parsed.status === "pending" || !parsed.status)) {
         const expectedDoc = dKey === "discovery" ? "brief" : dKey;
-        const propDoc = parsed.doc_key === "discovery" ? "brief" : (parsed.doc_key || expectedDoc);
+        const propDoc = parsed.doc_key === "discovery" ? "brief" : parsed.doc_key || expectedDoc;
         if (propDoc === expectedDoc && (parsed.spec_id || null) === (sId || null)) {
           return parsed;
         } else {
@@ -211,7 +214,9 @@ function getSavedProposal(pId: string, dKey: string, sId?: string | null): Propo
   return null;
 }
 
-function parseSpecsMarkdown(markdown: string): { name: string; description: string; dependencies?: string }[] {
+function parseSpecsMarkdown(
+  markdown: string,
+): { name: string; description: string; dependencies?: string }[] {
   const parsedSpecs: { name: string; description: string; dependencies?: string }[] = [];
   if (!markdown || !markdown.trim()) return parsedSpecs;
 
@@ -222,7 +227,7 @@ function parseSpecsMarkdown(markdown: string): { name: string; description: stri
   let mode: "desc" | "deps" | "none" = "none";
 
   for (const line of lines) {
-    const headerMatch = line.match(/^#{2,3}\s+(?:\d+[\.\-]\s*)?(.+)/);
+    const headerMatch = line.match(/^#{2,3}\s+(?:\d+[.-]\s*)?(.+)/);
     if (headerMatch) {
       const title = headerMatch[1].trim();
       if (
@@ -252,14 +257,20 @@ function parseSpecsMarkdown(markdown: string): { name: string; description: stri
 
     if (line.match(/^\s*-\s*\*\*Dependencias:\*\*/i) || line.match(/^\s*\*\*Dependencias:\*\*/i)) {
       mode = "deps";
-      const depVal = line.replace(/^\s*-\s*\*\*Dependencias:\*\*/i, "").replace(/^\s*\*\*Dependencias:\*\*/i, "").trim();
+      const depVal = line
+        .replace(/^\s*-\s*\*\*Dependencias:\*\*/i, "")
+        .replace(/^\s*\*\*Dependencias:\*\*/i, "")
+        .trim();
       if (depVal) currentDepsLines.push(depVal);
       continue;
     }
 
     if (line.match(/^\s*-\s*\*\*Descripción:\*\*/i) || line.match(/^\s*\*\*Descripción:\*\*/i)) {
       mode = "desc";
-      const descVal = line.replace(/^\s*-\s*\*\*Descripción:\*\*/i, "").replace(/^\s*\*\*Descripción:\*\*/i, "").trim();
+      const descVal = line
+        .replace(/^\s*-\s*\*\*Descripción:\*\*/i, "")
+        .replace(/^\s*\*\*Descripción:\*\*/i, "")
+        .trim();
       if (descVal) currentDescLines.push(descVal);
       continue;
     }
@@ -336,7 +347,10 @@ export function Workspace({
   }, [projectId, doc, specId]);
   const [diffModalProposal, setDiffModalProposal] = useState<ProposalData | null>(null);
   const [auditModalAlert, setAuditModalAlert] = useState<ArchitectureAlertData | null>(null);
-  const [proposalStatusUpdate, setProposalStatusUpdate] = useState<{ id: string; status: "applied" | "discarded" } | null>(null);
+  const [proposalStatusUpdate, setProposalStatusUpdate] = useState<{
+    id: string;
+    status: "applied" | "discarded";
+  } | null>(null);
 
   const handleApplyProposal = async (prop: ProposalData) => {
     await handleApplyProposalContent(prop.proposed_content);
@@ -364,10 +378,13 @@ export function Workspace({
               await apiClient.put(
                 `/projects/${projectId}/documents/${realImpactDocKey}`,
                 { content: impact.proposed_content, spec_id: impact.spec_id },
-                token
+                token,
               );
             } catch (putErr) {
-              console.warn(`[handleApplyProposal] Warning saving downstream document ${impact.doc_key}:`, putErr);
+              console.warn(
+                `[handleApplyProposal] Warning saving downstream document ${impact.doc_key}:`,
+                putErr,
+              );
             }
           }
 
@@ -375,7 +392,9 @@ export function Workspace({
             const parsedSpecs = parseSpecsMarkdown(impact.proposed_content);
 
             if (parsedSpecs.length > 0 && token) {
-              const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+              const backendUrl =
+                (import.meta as unknown as { env?: Record<string, string> }).env
+                  ?.VITE_BACKEND_URL ?? "http://localhost:8000";
               try {
                 const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
                   method: "POST",
@@ -387,12 +406,18 @@ export function Workspace({
                 });
                 if (res.ok) {
                   const data = await res.json();
-                  const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
+                  const updatedSpecs =
+                    data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
                   try {
-                    localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
+                    localStorage.setItem(
+                      `kosmo.mock.specs.${projectId}`,
+                      JSON.stringify(updatedSpecs),
+                    );
                   } catch {}
                   window.dispatchEvent(
-                    new CustomEvent("kosmo:specs_updated", { detail: { projectId, specs: updatedSpecs } }),
+                    new CustomEvent("kosmo:specs_updated", {
+                      detail: { projectId, specs: updatedSpecs },
+                    }),
                   );
                 }
               } catch (err) {
@@ -403,20 +428,27 @@ export function Workspace({
 
           setGenerated((g) => ({ ...g, [impactKey]: htmlContent }));
         } catch (e) {
-          console.error(`[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`, e);
+          console.error(
+            `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
+            e,
+          );
         }
       }
     }
 
     setActiveProposal(null);
     const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
-    try { localStorage.removeItem(key); } catch {}
+    try {
+      localStorage.removeItem(key);
+    } catch {}
 
     const msgId = prop.messageId || prop.id;
     if (msgId) {
       setProposalStatusUpdate({ id: msgId, status: "applied" });
       if (token && !msgId.startsWith("prop_")) {
-        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        const backendUrl =
+          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+          "http://localhost:8000";
         fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
@@ -432,13 +464,17 @@ export function Workspace({
   const handleDiscardProposal = async (prop: ProposalData) => {
     setActiveProposal(null);
     const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
-    try { localStorage.removeItem(key); } catch {}
+    try {
+      localStorage.removeItem(key);
+    } catch {}
 
     const msgId = prop.messageId || prop.id;
     if (msgId) {
       setProposalStatusUpdate({ id: msgId, status: "discarded" });
       if (token && !msgId.startsWith("prop_")) {
-        const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+        const backendUrl =
+          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+          "http://localhost:8000";
         fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
@@ -499,7 +535,9 @@ export function Workspace({
         const parsedSpecs = parseSpecsMarkdown(proposedContent);
 
         if (parsedSpecs.length > 0 && token) {
-          const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+          const backendUrl =
+            (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+            "http://localhost:8000";
           try {
             const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
               method: "POST",
@@ -516,7 +554,9 @@ export function Workspace({
                 localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
               } catch {}
               window.dispatchEvent(
-                new CustomEvent("kosmo:specs_updated", { detail: { projectId, specs: updatedSpecs } }),
+                new CustomEvent("kosmo:specs_updated", {
+                  detail: { projectId, specs: updatedSpecs },
+                }),
               );
             }
           } catch (err) {
@@ -530,7 +570,7 @@ export function Workspace({
         await apiClient.put(
           `/projects/${projectId}/documents/${realDocKey}`,
           { content: proposedContent, spec_id: slot.specId || null },
-          token
+          token,
         );
       }
       setEditorKey((k) => k + 1);
@@ -599,7 +639,9 @@ export function Workspace({
     }
 
     if (token) {
-      const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+      const backendUrl =
+        (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+        "http://localhost:8000";
       let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${slot.doc}`;
       if (slot.specId) url += `?spec_id=${slot.specId}`;
 
@@ -641,7 +683,8 @@ export function Workspace({
     try {
       if (activeProposal) {
         const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
-        const propDoc = activeProposal.doc_key === "discovery" ? "brief" : (activeProposal.doc_key || expectedDoc);
+        const propDoc =
+          activeProposal.doc_key === "discovery" ? "brief" : activeProposal.doc_key || expectedDoc;
         if (propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null)) {
           localStorage.setItem(proposalStorageKey, JSON.stringify(activeProposal));
         }
@@ -654,27 +697,34 @@ export function Workspace({
   const stageKey: StageKey = isDiscovery
     ? "discovery"
     : isRoadmap
-    ? "roadmap"
-    : isSpecsView
-    ? "specs"
-    : ((slot.doc === "brief" ? "discovery" : slot.doc) as StageKey);
+      ? "roadmap"
+      : isSpecsView
+        ? "specs"
+        : ((slot.doc === "brief" ? "discovery" : slot.doc) as StageKey);
 
   const stageTheme = STAGE_COLORS[stageKey] || STAGE_COLORS.discovery;
 
   // Verify active proposal belongs strictly to current slot
-  const isMatchingProposal = activeProposal && (() => {
-    const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
-    const propDoc = activeProposal.doc_key === "discovery" ? "brief" : (activeProposal.doc_key || expectedDoc);
-    return propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null);
-  })();
+  const isMatchingProposal =
+    activeProposal &&
+    (() => {
+      const expectedDoc = slot.doc === "discovery" ? "brief" : slot.doc;
+      const propDoc =
+        activeProposal.doc_key === "discovery" ? "brief" : activeProposal.doc_key || expectedDoc;
+      return propDoc === expectedDoc && (activeProposal.spec_id || null) === (slot.specId || null);
+    })();
 
   return (
     <div className="flex h-full flex-col">
       {/* Active Proposal Floating Banner */}
       {isMatchingProposal && (
-        <div className={`px-6 py-2.5 flex items-center justify-between shadow-2xs border-b z-30 animate-in slide-in-from-top-2 duration-300 transition-colors ${stageTheme.bg} ${stageTheme.border} dark:bg-slate-900 dark:border-slate-800`}>
+        <div
+          className={`px-6 py-2.5 flex items-center justify-between shadow-2xs border-b z-30 animate-in slide-in-from-top-2 duration-300 transition-colors ${stageTheme.bg} ${stageTheme.border} dark:bg-slate-900 dark:border-slate-800`}
+        >
           <div className="flex items-center gap-3">
-            <div className={`grid h-7 w-7 place-items-center rounded-lg ${stageTheme.iconBg} shadow-2xs`}>
+            <div
+              className={`grid h-7 w-7 place-items-center rounded-lg ${stageTheme.iconBg} shadow-2xs`}
+            >
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
@@ -682,7 +732,9 @@ export function Workspace({
                 <span className={`${stageTheme.text} dark:text-slate-100`}>
                   ⚡ Propuesta de Cambios Pendiente en {DOCS[slot.doc]?.label || "Discovery Brief"}
                 </span>
-                <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold tracking-wider ${stageTheme.iconBg}`}>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold tracking-wider ${stageTheme.iconBg}`}
+                >
                   {activeProposal.changes.length} cambios
                 </span>
               </div>
@@ -713,7 +765,6 @@ export function Workspace({
           </div>
         </div>
       )}
-
 
       {/* Breadcrumb Original Content Structure */}
       <div className="border-b border-border px-6 pt-4 pb-3">
@@ -927,7 +978,9 @@ export function Workspace({
       {/* Split: outline | editor | chat */}
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col border-r border-border">
-          <div className={`flex-1 min-h-0 flex gap-5 overflow-hidden ${slot.doc === "specs" ? "p-0" : "px-4 py-6"}`}>
+          <div
+            className={`flex-1 min-h-0 flex gap-5 overflow-hidden ${slot.doc === "specs" ? "p-0" : "px-4 py-6"}`}
+          >
             {outlineOpen &&
               slot.doc !== "code" &&
               slot.doc !== "design" &&
@@ -1146,10 +1199,7 @@ export function Workspace({
 
       {/* Architectural Audit Modal */}
       {auditModalAlert && (
-        <ArchitecturalAuditModal
-          alert={auditModalAlert}
-          onClose={() => setAuditModalAlert(null)}
-        />
+        <ArchitecturalAuditModal alert={auditModalAlert} onClose={() => setAuditModalAlert(null)} />
       )}
       {working &&
         (() => {
@@ -1278,10 +1328,17 @@ export function Workspace({
                     setEditorKey((k) => k + 1);
                   } else if (working.doc === "design") {
                     // Save each design document to localStorage
+                    const win = window as unknown as Record<string, unknown>;
                     const designDocs = [
-                      { key: "design_routes", content: (window as any).__kosmo_design_routes },
-                      { key: "design_api", content: (window as any).__kosmo_design_api },
-                      { key: "design_files", content: (window as any).__kosmo_design_files },
+                      {
+                        key: "design_routes",
+                        content: win.__kosmo_design_routes as string | undefined,
+                      },
+                      { key: "design_api", content: win.__kosmo_design_api as string | undefined },
+                      {
+                        key: "design_files",
+                        content: win.__kosmo_design_files as string | undefined,
+                      },
                     ];
                     for (const doc of designDocs) {
                       if (doc.content) {
@@ -1299,9 +1356,9 @@ export function Workspace({
                       const legacyKey = `kosmo.phase.${projectId}.${docKey(working.specId, "design_doc")}`;
                       localStorage.setItem(legacyKey, mdToHtml(content));
                     }
-                    delete (window as any).__kosmo_design_routes;
-                    delete (window as any).__kosmo_design_api;
-                    delete (window as any).__kosmo_design_files;
+                    delete win.__kosmo_design_routes;
+                    delete win.__kosmo_design_api;
+                    delete win.__kosmo_design_files;
                     const storageKey = `kosmo.apollon.${projectId}.${generatedKey}`;
                     if (content) {
                       try {

@@ -71,8 +71,8 @@ function AuthPage() {
       }
 
       navigate({ to: "/" });
-    } catch (e: any) {
-      let msg = e?.message || e || t("auth.errorGeneric", "Error desconocido");
+    } catch (e: unknown) {
+      let msg = (e as Error)?.message || String(e) || t("auth.errorGeneric", "Error desconocido");
       if (typeof msg === "string" && msg.toLowerCase().includes("failed to fetch")) {
         msg = t(
           "auth.networkError",

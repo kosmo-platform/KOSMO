@@ -5,9 +5,10 @@ Provides endpoints to query real token consumption, cost metrics,
 14-day daily trend analysis, cost share per stage, and detailed agent breakdown.
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.db.supabase import get_supabase_user_client
@@ -15,7 +16,7 @@ from app.modules.auth.dependencies import CurrentUser, get_current_user
 
 router = APIRouter(tags=["monitoring"])
 
-STAGE_COLOR_MAP: Dict[str, str] = {
+STAGE_COLOR_MAP: dict[str, str] = {
     "Discovery": "#4f46e5",        # Deep Indigo
     "Brief": "#4f46e5",
     "Descubrimiento": "#4f46e5",
@@ -67,9 +68,9 @@ class ProjectMonitoringResponse(BaseModel):
     totalCostOut: float
     activeAgentsCount: int
     modelsInUseCount: int
-    trend14d: List[TrendDay]
-    stageCosts: List[StageCostItem]
-    agentUsage: List[AgentUsageItem]
+    trend14d: list[TrendDay]
+    stageCosts: list[StageCostItem]
+    agentUsage: list[AgentUsageItem]
     hasRealData: bool
 
 
@@ -93,11 +94,11 @@ def get_project_monitoring_metrics(
         .execute()
     )
 
-    logs: List[Dict[str, Any]] = result.data if (result and result.data) else []
+    logs: list[dict[str, Any]] = result.data if (result and result.data) else []
 
     if not logs:
         # Return structured zero state if project has no LLM usage logs yet
-        today = datetime.now(timezone.utc)
+        today = datetime.now(UTC)
         trend_empty = []
         for i in range(13, -1, -1):
             dt = today - timedelta(days=i)
@@ -124,32 +125,32 @@ def get_project_monitoring_metrics(
         )
 
     # 2. Compute KPI Totals
-    total_in = sum(int(l.get("input_tokens", 0)) for l in logs)
-    total_out = sum(int(l.get("output_tokens", 0)) for l in logs)
-    cost_in = sum(float(l.get("input_cost", 0.0)) for l in logs)
-    cost_out = sum(float(l.get("output_cost", 0.0)) for l in logs)
+    total_in = sum(int(log.get("input_tokens", 0)) for log in logs)
+    total_out = sum(int(log.get("output_tokens", 0)) for log in logs)
+    cost_in = sum(float(log.get("input_cost", 0.0)) for log in logs)
+    cost_out = sum(float(log.get("output_cost", 0.0)) for log in logs)
     total_cost = cost_in + cost_out
 
-    active_agents = len({(l.get("agent_role", "Agente"), l.get("stage", "Transversal")) for l in logs if l.get("agent_role")})
-    models_in_use = len({l.get("model") for l in logs if l.get("model")})
+    active_agents = len({(log.get("agent_role", "Agente"), log.get("stage", "Transversal")) for log in logs if log.get("agent_role")})
+    models_in_use = len({log.get("model") for log in logs if log.get("model")})
 
     # 3. Compute 14-day Trend
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     fourteen_days_ago = now - timedelta(days=13)
     today_str = now.strftime("%Y-%m-%d")
-    daily_buckets: Dict[str, float] = {}
+    daily_buckets: dict[str, float] = {}
 
     # Initialize last 14 calendar days
     for i in range(14):
         day_date = (fourteen_days_ago + timedelta(days=i)).strftime("%Y-%m-%d")
         daily_buckets[day_date] = 0.0
 
-    for l in logs:
-        c_item = float(l.get("total_cost") or 0.0)
+    for log in logs:
+        c_item = float(log.get("total_cost") or 0.0)
         if c_item == 0.0:
-            c_item = float(l.get("input_cost", 0.0)) + float(l.get("output_cost", 0.0))
+            c_item = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
 
-        created_raw = l.get("created_at")
+        created_raw = log.get("created_at")
         dt_str = str(created_raw)[:10] if created_raw else today_str
 
         if dt_str in daily_buckets:
@@ -168,13 +169,13 @@ def get_project_monitoring_metrics(
     ]
 
     # 4. Compute Stage Costs (Donut Chart Data)
-    stage_totals: Dict[str, float] = {}
-    for l in logs:
-        stg_raw = l.get("stage", "Transversal")
+    stage_totals: dict[str, float] = {}
+    for log in logs:
+        stg_raw = log.get("stage", "Transversal")
         stg = "Discovery" if stg_raw in ("Brief", "Descubrimiento") else stg_raw
-        c_val = float(l.get("total_cost") or 0.0)
+        c_val = float(log.get("total_cost") or 0.0)
         if c_val == 0.0:
-            c_val = float(l.get("input_cost", 0.0)) + float(l.get("output_cost", 0.0))
+            c_val = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
         stage_totals[stg] = stage_totals.get(stg, 0.0) + c_val
 
     stage_costs = [
@@ -188,15 +189,15 @@ def get_project_monitoring_metrics(
 
     # 5. Compute Detailed Agent Breakdown (Table Data)
     # Group logs by (agent_role, stage, provider, model)
-    agent_grouping: Dict[tuple, Dict[str, Any]] = {}
-    for l in logs:
-        stg_raw = l.get("stage", "Transversal")
+    agent_grouping: dict[tuple, dict[str, Any]] = {}
+    for log in logs:
+        stg_raw = log.get("stage", "Transversal")
         stg = "Discovery" if stg_raw in ("Brief", "Descubrimiento") else stg_raw
         key = (
-            l.get("agent_role", "Agente"),
+            log.get("agent_role", "Agente"),
             stg,
-            l.get("provider", "openai"),
-            l.get("model", "gpt-4o"),
+            log.get("provider", "openai"),
+            log.get("model", "gpt-4o"),
         )
         if key not in agent_grouping:
             agent_grouping[key] = {
@@ -212,11 +213,11 @@ def get_project_monitoring_metrics(
             }
 
         grp = agent_grouping[key]
-        grp["inputTokens"] += int(l.get("input_tokens", 0))
-        grp["outputTokens"] += int(l.get("output_tokens", 0))
-        grp["inputCost"] += float(l.get("input_cost", 0.0))
-        grp["outputCost"] += float(l.get("output_cost", 0.0))
-        grp["totalCost"] += float(l.get("total_cost", 0.0))
+        grp["inputTokens"] += int(log.get("input_tokens", 0))
+        grp["outputTokens"] += int(log.get("output_tokens", 0))
+        grp["inputCost"] += float(log.get("input_cost", 0.0))
+        grp["outputCost"] += float(log.get("output_cost", 0.0))
+        grp["totalCost"] += float(log.get("total_cost", 0.0))
 
     agent_usage = [
         AgentUsageItem(

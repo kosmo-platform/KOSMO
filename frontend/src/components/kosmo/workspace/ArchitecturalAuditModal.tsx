@@ -1,4 +1,12 @@
-import { ShieldAlert, AlertTriangle, Layers, Lightbulb, X, MessageSquare, ArrowRight } from "lucide-react";
+import {
+  ShieldAlert,
+  AlertTriangle,
+  Layers,
+  Lightbulb,
+  X,
+  MessageSquare,
+  ArrowRight,
+} from "lucide-react";
 import { mdToHtml } from "@/lib/markdown";
 
 export type ArchitectureAlertData = {
@@ -33,7 +41,6 @@ export function ArchitecturalAuditModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
       <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors">
-        
         {/* Header */}
         <div className="flex items-center justify-between border-b border-amber-100 dark:border-amber-950/40 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50/50 dark:from-amber-950/30 dark:via-orange-950/20 dark:to-slate-900 px-6 py-4">
           <div className="flex items-center gap-3">
@@ -63,7 +70,6 @@ export function ArchitecturalAuditModal({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-sm">
-          
           {/* Section 1: Conflicto Detectado */}
           <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/40 bg-amber-50/40 dark:bg-amber-950/20 p-4 transition-colors">
             <div className="flex items-center gap-2 mb-2 text-amber-900 dark:text-amber-300 font-semibold text-xs uppercase tracking-wider">
@@ -99,7 +105,6 @@ export function ArchitecturalAuditModal({
               dangerouslySetInnerHTML={{ __html: formatContent(alert.recommendation) }}
             />
           </div>
-
         </div>
 
         {/* Footer Actions */}
@@ -115,7 +120,9 @@ export function ArchitecturalAuditModal({
             <button
               onClick={() => {
                 onClose();
-                onAskAlternative(`Explícame más detalles sobre la alternativa recomendada: "${alert.recommendation.slice(0, 100)}..."`);
+                onAskAlternative(
+                  `Explícame más detalles sobre la alternativa recomendada: "${alert.recommendation.slice(0, 100)}..."`,
+                );
               }}
               className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 dark:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-600 shadow-sm transition-all"
             >
@@ -125,7 +132,6 @@ export function ArchitecturalAuditModal({
             </button>
           )}
         </div>
-
       </div>
     </div>
   );

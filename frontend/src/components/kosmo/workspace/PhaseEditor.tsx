@@ -322,7 +322,9 @@ export function PhaseEditor({
 
     // 3. Try fetching from backend
     if (token) {
-      const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL ?? "http://localhost:8000";
+      const backendUrl =
+        (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
+        "http://localhost:8000";
       let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${doc}`;
       if (specId) url += `?spec_id=${specId}`;
 
@@ -402,7 +404,7 @@ export function PhaseEditor({
     } finally {
       setIsSaving(false);
     }
-  }, [isSaving, projectId, doc, specId, token, storageKey, editor]);
+  }, [isSaving, projectId, doc, specId, token, storageKey, editor, t]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

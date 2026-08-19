@@ -239,7 +239,7 @@ export function MyWorkspaceView({
         </div>
         <select
           value={tag}
-          onChange={(e) => setTag(e.target.value as any)}
+          onChange={(e) => setTag(e.target.value)}
           className="rounded-md border border-border bg-card px-2.5 py-2 text-sm"
         >
           <option value="all">{t("myWorkspace.allTags", "Todas las etiquetas")}</option>
@@ -251,7 +251,7 @@ export function MyWorkspaceView({
         </select>
         <select
           value={sort}
-          onChange={(e) => setSort(e.target.value as any)}
+          onChange={(e) => setSort(e.target.value as "recent" | "name" | "cost")}
           className="rounded-md border border-border bg-card px-2.5 py-2 text-sm"
         >
           <option value="recent">{t("myWorkspace.sortRecent", "Más recientes")}</option>

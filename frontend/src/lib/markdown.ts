@@ -29,7 +29,7 @@ export function mdToHtml(md: string): string {
   let inCode = false;
   let codeLang = "";
   const codeBuf: string[] = [];
-  let listStack: { indent: number; type: "ul" | "ol" }[] = [];
+  const listStack: { indent: number; type: "ul" | "ol" }[] = [];
 
   const closeAllLists = () => {
     while (listStack.length > 0) {

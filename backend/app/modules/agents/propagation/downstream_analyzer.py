@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import json_repair
 from langchain_core.messages import HumanMessage
 
 from app.modules.agents.propagation.schemas import DownstreamImpact
@@ -35,9 +36,6 @@ def _load_propagation_system(source_doc_key: str = "discovery") -> str:
         "Eres un Senior Product Architect & Change Impact Analyst. "
         "Evalúa si el cambio propuesto afecta al documento downstream y responde en JSON estricto."
     )
-
-
-import json_repair
 
 
 def parse_llm_json(content_text: str) -> dict | None:

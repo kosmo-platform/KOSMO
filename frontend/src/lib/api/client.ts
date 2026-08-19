@@ -59,16 +59,17 @@ async function request<T>(
   if (!response.ok) {
     let detail = response.statusText;
     if (response.status === 401) {
-      detail = "La sesión ha expirado o el token de acceso es inválido. Por favor, vuelve a iniciar sesión.";
+      detail =
+        "La sesión ha expirado o el token de acceso es inválido. Por favor, vuelve a iniciar sesión.";
     } else {
       try {
-        const json = (await response.json()) as { detail?: any };
+        const json = (await response.json()) as { detail?: unknown };
         if (json.detail) {
           if (typeof json.detail === "string") {
             detail = json.detail;
           } else if (Array.isArray(json.detail)) {
             detail = json.detail
-              .map((err: any) => {
+              .map((err: { type?: string; ctx?: Record<string, unknown>; msg?: string }) => {
                 const key = `apiErrors.${err.type}`;
                 const translated = i18n.t(key, err.ctx || {});
                 if (translated !== key) return translated;

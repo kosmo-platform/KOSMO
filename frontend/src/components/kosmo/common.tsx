@@ -164,7 +164,7 @@ export function SidebarItem({
   collapsed,
   onClick,
 }: {
-  icon: any;
+  icon: React.ComponentType<{ className?: string }>;
   label: string;
   active?: boolean;
   collapsed?: boolean;
@@ -204,7 +204,7 @@ export function MenuItem({
   label,
   onClick,
 }: {
-  icon: any;
+  icon: React.ComponentType<{ className?: string }>;
   label: string;
   onClick?: () => void;
 }) {
@@ -225,7 +225,7 @@ export function KpiCard({
   value,
   sub,
 }: {
-  icon: any;
+  icon: React.ComponentType<{ className?: string }>;
   label: string;
   value: string;
   sub?: string;
@@ -292,8 +292,16 @@ export function Donut({
   }
 
   return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90 overflow-visible">
+    <div
+      className="relative flex items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        className="-rotate-90 overflow-visible"
+      >
         <circle cx={c} cy={c} r={r} fill="none" stroke="#f1f5f9" strokeWidth={stroke} />
         {segments.map((s, i) => {
           const isHovered = hoveredIdx === i;
@@ -447,7 +455,7 @@ export function ProjectTree({
       setSpecsRootOpen(true);
       setOpenSpecs((prev) => ({ ...prev, [view.specId!]: true }));
     }
-  }, [view.kind, view.specId]);
+  }, [view.kind, view.specId, setOpenSpecs]);
 
   // Una fase solo es navegable si ya está generada. Brief (Discovery) es el punto de entrada.
   const unlocked = (specId: string | null, doc: DocKey) => {
@@ -467,8 +475,8 @@ export function ProjectTree({
           disabled
             ? disabledCls
             : isActive(null, "brief")
-            ? "bg-indigo-50 text-indigo-700 font-medium"
-            : "text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-700"
+              ? "bg-indigo-50 text-indigo-700 font-medium"
+              : "text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-700"
         }`}
       >
         <Compass className="h-3.5 w-3.5" />
@@ -483,8 +491,8 @@ export function ProjectTree({
           disabled
             ? disabledCls
             : isActive(null, "roadmap")
-            ? "bg-sky-50 text-sky-700 font-medium"
-            : "text-slate-600 hover:bg-sky-50/80 hover:text-sky-700"
+              ? "bg-sky-50 text-sky-700 font-medium"
+              : "text-slate-600 hover:bg-sky-50/80 hover:text-sky-700"
         }`}
       >
         <Map className="h-3.5 w-3.5" />
@@ -556,8 +564,8 @@ export function ProjectTree({
                               active
                                 ? "bg-indigo-50 text-indigo-700 font-medium"
                                 : isGen
-                                ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
-                                : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                                  ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
+                                  : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                             }`}
                           >
                             <Icon
@@ -750,7 +758,7 @@ export function InnerSidebar({
 }
 
 export function iconFor(t: string) {
-  const map: Record<string, any> = {
+  const map: Record<string, React.ComponentType<{ className?: string }>> = {
     General: Wrench,
     Standards: Box,
     Integrations: Github,
@@ -788,7 +796,7 @@ export function CardHeader({
 }: {
   title: string;
   hint?: string;
-  icon?: any;
+  icon?: React.ComponentType<{ className?: string }>;
 }) {
   return (
     <div className="flex items-center justify-between">
@@ -860,10 +868,12 @@ export function PlaceholderCard({ title }: { title: string }) {
 
 export function TerminalLog({ lines }: { lines: string[] }) {
   const [shown, setShown] = useState<string[]>([]);
+  const linesKey = lines.join("|");
   useEffect(() => {
     setShown([]);
-    lines.forEach((l, i) => setTimeout(() => setShown((s) => [...s, l]), i * 280));
-  }, [lines.join("|")]);
+    const timers = lines.map((l, i) => setTimeout(() => setShown((s) => [...s, l]), i * 280));
+    return () => timers.forEach(clearTimeout);
+  }, [linesKey, lines]);
   return (
     <div className="mt-4 rounded-lg bg-slate-900 text-slate-100 p-4 font-mono text-[12px] leading-6">
       <div className="flex items-center gap-1.5 mb-2 text-slate-400 text-[11px]">

@@ -176,11 +176,14 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
   const [tagsStr, setTagsStr] = useState(project.tags.join(", "));
   const [visibility, setVisibility] = useLocal(`kosmo.project.${projectId}.visibility`, "private");
   const [icon, setIcon] = useLocal(`kosmo.project.${projectId}.icon`, "folder");
+  const projectTagsStr = project.tags.join(",");
+
   useEffect(() => {
     setName(project.name);
     setDesc(project.description);
     setTagsStr(project.tags.join(", "));
-  }, [project.id, project.name, project.description, project.tags.join(",")]);
+  }, [project.id, project.name, project.description, projectTagsStr, project.tags]);
+
   useEffect(() => {
     if (!project.id || !project.name) return;
     const tags = tagsStr
@@ -196,7 +199,7 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
       update.mutate({ name, description: desc, tags });
     }, 600);
     return () => clearTimeout(t);
-  }, [name, desc, tagsStr]);
+  }, [name, desc, tagsStr, project.id, project.name, project.description, project.tags, update]);
   return (
     <div className="max-w-3xl space-y-6">
       <Card>

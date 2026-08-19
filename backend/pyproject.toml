@@ -34,7 +34,7 @@ fixable = ["ALL"]
 "**/migrations/**" = ["F401", "E402"]
 "app/core/crypto.py" = ["E402"]
 "app/modules/agents/service.py" = ["E402"]
-"app/modules/code_agents/service.py" = ["E402", "F821"]
+"app/modules/projects/monitoring_router.py" = ["N815"]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -178,7 +178,7 @@ export function ProfileView() {
   const [tab, setTab] = useState<"general" | "security">("general");
   useEffect(() => {
     setDraft(profile);
-  }, [profile.name, profile.email, profile.role, profile.bio]);
+  }, [profile]);
   const dirty =
     draft.name !== profile.name || draft.role !== profile.role || draft.bio !== profile.bio;
 

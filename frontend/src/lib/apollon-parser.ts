@@ -19,10 +19,10 @@ export interface SemanticDesign {
 }
 
 export function parseApollonDesign(jsonStr: string) {
-  let semantic: any;
+  let semantic: Record<string, unknown> | null = null;
   try {
     semantic = JSON.parse(jsonStr);
-  } catch (e) {
+  } catch {
     // Attempt to extract JSON if it's wrapped in markdown code blocks
     const match = jsonStr.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
     let extracted = match ? match[1] : null;

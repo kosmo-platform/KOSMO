@@ -462,7 +462,7 @@ async def project_phase_chat(
 
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.post("/projects/{project_id}/chat/stream")

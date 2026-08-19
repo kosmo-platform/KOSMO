@@ -25,8 +25,8 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
     try {
       const id = await createProject.mutateAsync({ name: name.trim(), idea: idea.trim() });
       onCreated(id);
-    } catch (e: any) {
-      alert(e?.message ?? t("newProject.errorCreating", "Error creando proyecto"));
+    } catch (e: unknown) {
+      alert((e as Error)?.message ?? t("newProject.errorCreating", "Error creando proyecto"));
     }
   };
 

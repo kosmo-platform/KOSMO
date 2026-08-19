@@ -95,13 +95,19 @@ export async function getProject(token: string, projectId: string): Promise<Proj
 }
 
 /** GET /projects/:id/specs – get specs for a project */
-export async function fetchSpecs(token: string, projectId: string): Promise<any[]> {
-  return apiClient.get<any[]>(`/projects/${projectId}/specs`, token);
+export async function fetchSpecs(
+  token: string,
+  projectId: string,
+): Promise<Record<string, unknown>[]> {
+  return apiClient.get<Record<string, unknown>[]>(`/projects/${projectId}/specs`, token);
 }
 
 /** GET /projects/:id/documents – get all documents for a project */
-export async function fetchDocuments(token: string, projectId: string): Promise<any[]> {
-  return apiClient.get<any[]>(`/projects/${projectId}/documents`, token);
+export async function fetchDocuments(
+  token: string,
+  projectId: string,
+): Promise<Record<string, unknown>[]> {
+  return apiClient.get<Record<string, unknown>[]>(`/projects/${projectId}/documents`, token);
 }
 
 /** PATCH /projects/:id – update a project */
@@ -155,7 +161,7 @@ export function streamDiscovery(
   docKey: string,
   onEvaluation: (data: Evaluation) => void,
   onComplete: (data: Record<string, unknown>) => void,
-  onError: (error: any) => void,
+  onError: (error: string | Error) => void,
   specId?: string | null,
   onStatus?: (status: string) => void,
 ): AbortController {
@@ -247,9 +253,9 @@ export function streamDiscovery(
           }
         }
       }
-    } catch (err: any) {
-      if (err.name !== "AbortError") {
-        onError(err.message || "Connection failed");
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== "AbortError") {
+        onError((err as Error)?.message || "Connection failed");
       }
     }
   }
@@ -268,7 +274,7 @@ export function streamChatMessage(
   specId: string | null | undefined,
   onChunk: (chunk: string) => void,
   onComplete: (data: Record<string, unknown>) => void,
-  onError: (error: any) => void,
+  onError: (error: string | Error) => void,
   onLog?: (log: string) => void,
   onRawChunk?: (rawText: string) => void,
   provider?: string,
@@ -353,7 +359,8 @@ export function streamChatMessage(
             } else if (eventType === "chunk" || eventType === "reply_chunk") {
               try {
                 const parsed = JSON.parse(data);
-                const textDelta = parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
+                const textDelta =
+                  parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
                 if (textDelta) onChunk(textDelta);
               } catch {
                 onChunk(data);
@@ -362,7 +369,8 @@ export function streamChatMessage(
               if (onLog) {
                 try {
                   const parsed = JSON.parse(data);
-                  const logText = parsed.text || parsed.message || (typeof parsed === "string" ? parsed : "");
+                  const logText =
+                    parsed.text || parsed.message || (typeof parsed === "string" ? parsed : "");
                   if (logText) onLog(logText);
                 } catch {
                   if (data) onLog(data);
@@ -386,9 +394,9 @@ export function streamChatMessage(
           }
         }
       }
-    } catch (err: any) {
-      if (err.name !== "AbortError") {
-        onError(err.message || "Error de conexión en el asistente");
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== "AbortError") {
+        onError((err as Error)?.message || "Error de conexión en el asistente");
       }
     }
   }

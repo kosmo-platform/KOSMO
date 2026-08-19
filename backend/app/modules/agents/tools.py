@@ -5,6 +5,7 @@ User identity (user_id, project_id, access_token) is injected via
 LangGraph's config.configurable, not passed by the agent itself.
 """
 
+import contextlib
 import difflib
 import json
 from pathlib import Path
@@ -30,10 +31,7 @@ def _get_db_client(ctx: dict):
 
 def _save_document_clean(client, project_id: str, doc_key: str, content: str, spec_id: str | None = None):
     query = client.table("documents").select("id").eq("project_id", project_id).eq("doc_key", doc_key)
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     existing = query.order("created_at", desc=True).execute()
 
@@ -48,10 +46,8 @@ def _save_document_clean(client, project_id: str, doc_key: str, content: str, sp
             for dup in existing.data[1:]:
                 dup_id = dup.get("id")
                 if dup_id:
-                    try:
+                    with contextlib.suppress(Exception):
                         client.table("documents").delete().eq("id", dup_id).execute()
-                    except Exception:
-                        pass
     else:
         data = {
             "project_id": project_id,
@@ -289,10 +285,8 @@ def create_specs(specs_json: str) -> str:
     for old_spec in existing_specs:
         old_id = old_spec.get("id")
         if old_id and old_id not in processed_ids:
-            try:
+            with contextlib.suppress(Exception):
                 client.table("specs").delete().eq("id", old_id).execute()
-            except Exception:
-                pass
 
     # Pass 2: Update dependencies
     for spec in specs:
@@ -528,7 +522,7 @@ class SemanticClass(BaseModel):
 def save_design(classes: list[SemanticClass], relationships: list[SemanticRelationship]) -> str:
     """Save the design document for the current spec. Pass the lists of classes and relationships."""
     print(
-        f"📐 [AGENT TOOL] save_design invoked with {len(classes)} classes, {len(relationships)} relationships"
+        f"[AGENT TOOL] save_design invoked with {len(classes)} classes, {len(relationships)} relationships"
     )
 
     content = json.dumps(
@@ -583,7 +577,7 @@ def _save_design_doc_key(markdown: str, doc_key: str, label: str) -> str:
         },
         on_conflict="project_id,spec_id,doc_key",
     ).execute()
-    print(f"  ✅ [SUCCESS] {label} saved ({len(markdown)} chars)")
+    print(f"  [SUCCESS] {label} saved ({len(markdown)} chars)")
     return f"{label} saved successfully ({len(markdown)} chars)."
 
 
@@ -734,7 +728,7 @@ def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
     It must include api.endpoints[], web.routes[], data.entities[], components[],
     file_plan[], directory_structure, traceability, and tests.
     This JSON is BINDING for code generation — do NOT pass '{}' or empty values."""
-    print(f"🎨 [AGENT TOOL] save_design_draft invoked (markdown: {len(markdown)} chars)")
+    print(f"[AGENT TOOL] save_design_draft invoked (markdown: {len(markdown)} chars)")
     ctx = _get_context()
     spec_id = ctx.get("spec_id") or ""
 
@@ -775,7 +769,7 @@ def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
                 path = " → ".join(str(p) for p in err.path) if err.path else "(root)"
                 validation_errors.append(f"  - {path}: {err.message}")
     except Exception as schema_err:
-        print(f"  ⚠️ Schema validation skipped: {schema_err}")
+        print(f"  [WARN] Schema validation skipped: {schema_err}")
 
     if validation_errors:
         return (
@@ -826,7 +820,7 @@ def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
     endpoints_count = len(data.get("api", {}).get("endpoints", []))
     routes_count = len(data.get("web", {}).get("routes", []))
     entities_count = len(data.get("data", {}).get("entities", []))
-    print(f"  ✅ [SUCCESS] Design draft saved: {endpoints_count} endpoints, {routes_count} routes, {entities_count} entities")
+    print(f"  [SUCCESS] Design draft saved: {endpoints_count} endpoints, {routes_count} routes, {entities_count} entities")
     return f"Design draft saved successfully. JSON validated. {endpoints_count} endpoints, {routes_count} web routes, {entities_count} entities."
 
 
@@ -1115,7 +1109,7 @@ def read_project_architecture() -> str:
 @tool
 def save_tasks(content: str) -> str:
     """Save the tasks document to the database. Use this after generating the implementation tasks."""
-    print(f"📋 [AGENT TOOL] save_tasks invoked ({len(content)} chars)")
+    print(f"[AGENT TOOL] save_tasks invoked ({len(content)} chars)")
     if len(content) > 200_000:
         return "Error: content too large (max 200,000 characters)."
 
@@ -1137,7 +1131,7 @@ def save_tasks(content: str) -> str:
         on_conflict="project_id,spec_id,doc_key",
     ).execute()
 
-    print("  ✅ [SUCCESS] Tasks document saved successfully to database!")
+    print("  [SUCCESS] Tasks document saved successfully to database!")
     return "Tasks saved successfully."
 
 

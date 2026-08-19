@@ -54,10 +54,7 @@ export function useProjectMonitoring(projectId: string) {
     enabled: !!user && !!token && !!projectId,
     staleTime: 10_000,
     queryFn: async (): Promise<ProjectMonitoringData> => {
-      return apiClient.get<ProjectMonitoringData>(
-        `/projects/${projectId}/monitoring`,
-        token!,
-      );
+      return apiClient.get<ProjectMonitoringData>(`/projects/${projectId}/monitoring`, token!);
     },
   });
 }

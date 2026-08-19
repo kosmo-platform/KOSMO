@@ -126,8 +126,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     setTimeout(() => setGlobalToast(null), 3500);
   };
 
-  const [hoveredProjectInfo, setHoveredProjectInfo] = useState<{ id: string; top: number } | null>(null);
-  const hoverTimeoutRef = useRef<any>(null);
+  const [hoveredProjectInfo, setHoveredProjectInfo] = useState<{ id: string; top: number } | null>(
+    null,
+  );
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleProjectMouseEnter = (id: string, e: React.MouseEvent) => {
     if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
@@ -219,7 +221,9 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
             onClick={() => setView({ kind: "my-workspace" })}
           />
 
-          {sidebarCollapsed && <div className="w-7 h-px bg-slate-200 dark:bg-slate-800 my-3 mx-auto" />}
+          {sidebarCollapsed && (
+            <div className="w-7 h-px bg-slate-200 dark:bg-slate-800 my-3 mx-auto" />
+          )}
 
           {!sidebarCollapsed && (
             <div className="mt-5 mb-1 px-2 flex items-center justify-between">
@@ -268,8 +272,8 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                         isCurrentProject
                           ? "bg-indigo-600 text-white shadow-indigo-200 ring-2 ring-indigo-300 ring-offset-1"
                           : isHovered
-                          ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
-                          : "bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
+                            ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
+                            : "bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
                       }`}
                       title={p.name}
                     >
@@ -296,7 +300,11 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                             </div>
                             <button
                               onClick={() => {
-                                setView({ kind: "project-settings", projectId: p.id, tab: "General" });
+                                setView({
+                                  kind: "project-settings",
+                                  projectId: p.id,
+                                  tab: "General",
+                                });
                                 setHoveredProjectInfo(null);
                               }}
                               className="p-1 text-slate-400 hover:text-slate-700 rounded-md hover:bg-slate-100"
@@ -316,7 +324,11 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                                 setHoveredProjectInfo(null);
                               }}
                               onSettings={() => {
-                                setView({ kind: "project-settings", projectId: p.id, tab: "General" });
+                                setView({
+                                  kind: "project-settings",
+                                  projectId: p.id,
+                                  tab: "General",
+                                });
                                 setHoveredProjectInfo(null);
                               }}
                             />

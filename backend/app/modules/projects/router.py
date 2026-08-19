@@ -1,3 +1,4 @@
+import contextlib
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -97,10 +98,7 @@ def update_document(
             .eq("project_id", project_id)
             .eq("doc_key", doc_key)
         )
-        if payload.spec_id:
-            q = q.eq("spec_id", payload.spec_id)
-        else:
-            q = q.is_("spec_id", "null")
+        q = q.eq("spec_id", payload.spec_id) if payload.spec_id else q.is_("spec_id", "null")
 
         existing = q.order("created_at", desc=True).execute()
 
@@ -116,10 +114,8 @@ def update_document(
                 for dup in existing.data[1:]:
                     dup_id = dup.get("id")
                     if dup_id:
-                        try:
+                        with contextlib.suppress(Exception):
                             db_client.table("documents").delete().eq("id", dup_id).execute()
-                        except Exception:
-                            pass
         else:
             data = {
                 "project_id": project_id,
@@ -136,15 +132,15 @@ def update_document(
         _execute_upsert(user_client)
         return {"status": "success"}
     except Exception as e:
-        print(f"⚠️ User client upsert failed for doc_key '{doc_key}', trying admin client fallback:", e)
+        print(f"[WARN] User client upsert failed for doc_key '{doc_key}', trying admin client fallback:", e)
         try:
             from app.db.supabase import get_supabase_admin_client
             admin_client = get_supabase_admin_client()
             _execute_upsert(admin_client)
             return {"status": "success", "fallback": True}
         except Exception as admin_err:
-            print(f"❌ Admin client fallback also failed for doc_key '{doc_key}':", admin_err)
-            raise HTTPException(status_code=500, detail=str(e))
+            print(f"[ERROR] Admin client fallback also failed for doc_key '{doc_key}':", admin_err)
+            raise HTTPException(status_code=500, detail=str(e)) from admin_err
 
 
 class SpecsSyncRequest(BaseModel):
@@ -372,13 +368,11 @@ def sync_project_specs(
             s_deps = s.get("dependencies", [])
             s_pos = s.get("position", 0)
             if s_id:
-                try:
+                with contextlib.suppress(Exception):
                     client.table("specs").update({
                         "dependencies": s_deps,
                         "position": s_pos,
                     }).eq("id", s_id).execute()
-                except Exception:
-                    pass
         created_list = sorted_list
     except Exception as trans_err:
         print(f"[sync_project_specs] Warning applying Transitive Reduction/Sorting: {trans_err}")
@@ -387,10 +381,8 @@ def sync_project_specs(
     for old_spec in existing_specs:
         old_id = old_spec.get("id")
         if old_id and old_id not in processed_ids:
-            try:
+            with contextlib.suppress(Exception):
                 client.table("specs").delete().eq("id", old_id).execute()
-            except Exception:
-                pass
 
     return {"status": "success", "specs": created_list}
 

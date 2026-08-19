@@ -184,8 +184,13 @@ export function HomeView({
   const top = [...PROJECTS].sort((a, b) => b.cost - a.cost);
   const maxCost = Math.max(...top.map((p) => p.cost), 1);
   const recent = [...PROJECTS].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
-  const activities: { kind: string; project: string; time: string; icon: any; color: string }[] =
-    [];
+  const activities: {
+    kind: string;
+    project: string;
+    time: string;
+    icon: React.ComponentType<{ className?: string }>;
+    color: string;
+  }[] = [];
 
   return (
     <div className="h-full overflow-y-auto px-10 py-8">
