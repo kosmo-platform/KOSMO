@@ -280,6 +280,7 @@
   },
   "projectSettings": {
     "tabGeneral": "General",
+    "tabConstitution": "Constitución / Estándares",
     "tabRepository": "Repositorio",
     "tabCodingAgents": "Coding Agents",
     "tabMonitoring": "Monitoreo",

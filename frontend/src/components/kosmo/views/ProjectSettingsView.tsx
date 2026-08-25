@@ -170,6 +170,7 @@ import {
   buildUsage,
 } from "@/components/kosmo/agents";
 import { ProjectGeneralTab } from "@/components/kosmo/settings/ProjectGeneralTab";
+import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";
 import { ProjectDangerZone } from "@/components/kosmo/modals/ProjectDangerZone";
 
 export function ProjectSettings({
@@ -186,9 +187,10 @@ export function ProjectSettings({
   onDeleted: (projectName: string) => void;
 }) {
   const { t } = useTranslation();
-  const tabKeys = ["General", "Repository", "Coding Agents", "Monitoring", "Danger Zone"];
+  const tabKeys = ["General", "Constitution", "Repository", "Coding Agents", "Monitoring", "Danger Zone"];
   const tabLabels: Record<string, string> = {
     General: t("projectSettings.tabGeneral", "General"),
+    Constitution: t("projectSettings.tabConstitution", "Constitución / Estándares"),
     Repository: t("projectSettings.tabRepository", "Repository"),
     "Coding Agents": t("projectSettings.tabCodingAgents", "Coding Agents"),
     Monitoring: t("projectSettings.tabMonitoring", "Monitoring"),
@@ -214,6 +216,7 @@ export function ProjectSettings({
         </p>
         <div className="mt-8">
           {tab === "General" && <ProjectGeneralTab projectId={projectId} />}
+          {tab === "Constitution" && <StandardsTab projectId={projectId} />}
           {tab === "Repository" && <RepositoryTab projectId={projectId} />}
           {tab === "Coding Agents" && (
             <CodingAgentsTab
