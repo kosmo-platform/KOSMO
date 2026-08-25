@@ -234,7 +234,7 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
     mn = (model_name or "").lower()
 
     extra_kwargs = {
-        "max_tokens": 8192,
+        "max_tokens": 16384,
     }
 
     if lc_provider == "openai":
