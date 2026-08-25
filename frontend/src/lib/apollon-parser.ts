@@ -139,7 +139,12 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
   // Helper to map relation string to Apollon UML relationship type
   const mapRelationType = (typeStr?: string): string => {
     const t = (typeStr || "").toLowerCase();
-    if (t.includes("herencia") || t.includes("inheritance") || t.includes("extends") || t.includes("generaliz")) {
+    if (
+      t.includes("herencia") ||
+      t.includes("inheritance") ||
+      t.includes("extends") ||
+      t.includes("generaliz")
+    ) {
       return "ClassInheritance";
     }
     if (t.includes("composi") || t.includes("composition")) {

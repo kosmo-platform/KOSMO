@@ -38,7 +38,10 @@ export function ApplyingProposalModal({
             {isFinished ? (
               <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <Sparkles className="h-6 w-6 text-indigo-600 dark:text-indigo-400 animate-spin" style={{ animationDuration: "4s" }} />
+              <Sparkles
+                className="h-6 w-6 text-indigo-600 dark:text-indigo-400 animate-spin"
+                style={{ animationDuration: "4s" }}
+              />
             )}
           </div>
 
@@ -58,7 +61,9 @@ export function ApplyingProposalModal({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-400">
             <span>Progreso de actualización</span>
-            <span className="font-mono text-indigo-600 dark:text-indigo-300 font-semibold">{Math.round(progress)}%</span>
+            <span className="font-mono text-indigo-600 dark:text-indigo-300 font-semibold">
+              {Math.round(progress)}%
+            </span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/50">
             <div
@@ -108,9 +113,15 @@ export function ApplyingProposalModal({
                 </div>
 
                 <div className="shrink-0 flex items-center">
-                  {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />}
-                  {isCompleted && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
-                  {isError && <AlertCircle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />}
+                  {isRunning && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+                  )}
+                  {isCompleted && (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  {isError && (
+                    <AlertCircle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                  )}
                   {!isRunning && !isCompleted && !isError && (
                     <span className="h-1.5 w-1.5 rounded-full bg-slate-300 dark:bg-slate-700" />
                   )}

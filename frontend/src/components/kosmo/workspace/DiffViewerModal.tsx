@@ -286,9 +286,7 @@ export function extractDesignClasses(
             .filter(Boolean)
         : [];
       const meths = Array.isArray(data.methods)
-        ? data.methods
-            .map((m: any) => (typeof m === "string" ? m : m?.name || ""))
-            .filter(Boolean)
+        ? data.methods.map((m: any) => (typeof m === "string" ? m : m?.name || "")).filter(Boolean)
         : [];
       const match = matchChangeStatus(name);
 
@@ -373,13 +371,20 @@ export function extractDesignClasses(
     const lowerName = name.toLowerCase();
     const stereotype =
       headerMatch[3] ||
-      (name.endsWith("Create") || name.endsWith("Out") || name.endsWith("DTO") || name.endsWith("Schema") || lowerName.includes("schema")
+      (name.endsWith("Create") ||
+      name.endsWith("Out") ||
+      name.endsWith("DTO") ||
+      name.endsWith("Schema") ||
+      lowerName.includes("schema")
         ? "schema"
         : name.endsWith("Service") || lowerName.includes("service")
           ? "service"
           : name.endsWith("Repository") || name.endsWith("Repo") || lowerName.includes("repository")
             ? "repository"
-            : name.endsWith("Controller") || name.endsWith("Router") || lowerName.includes("controller") || lowerName.includes("router")
+            : name.endsWith("Controller") ||
+                name.endsWith("Router") ||
+                lowerName.includes("controller") ||
+                lowerName.includes("router")
               ? "controller"
               : "entity");
     const lines = block.split("\n");
@@ -436,7 +441,9 @@ export function extractDesignClasses(
   });
 
   // Also parse explicit relation comments from full text
-  const relCommentMatches = trimmed.matchAll(/#\s*([A-Za-z0-9_]+)\s*(?:──\[([^\]]+)\]──>|->|──>)\s*([A-Za-z0-9_]+)/g);
+  const relCommentMatches = trimmed.matchAll(
+    /#\s*([A-Za-z0-9_]+)\s*(?:──\[([^\]]+)\]──>|->|──>)\s*([A-Za-z0-9_]+)/g,
+  );
   for (const m of relCommentMatches) {
     const src = m[1];
     const relType = m[2] || "ClassUnidirectional";
@@ -504,7 +511,9 @@ export function ensureApollonModel(
   // 2. Guarantee that EVERY class in `changes` (especially new ones) exists in model.nodes
   const nameToNodeMap = new Map<string, ApollonNode>();
   model.nodes.forEach((n) => {
-    const nName = (n.data?.name || (n as any).name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+    const nName = (n.data?.name || (n as any).name || "")
+      .replace(/[^a-zA-Z0-9_]/g, "")
+      .toLowerCase();
     if (nName) nameToNodeMap.set(nName, n);
   });
 
@@ -540,9 +549,18 @@ export function ensureApollonModel(
         stereotype = "schema";
       } else if (cleanName.endsWith("Service") || secLower.includes("service")) {
         stereotype = "service";
-      } else if (cleanName.endsWith("Repository") || cleanName.endsWith("Repo") || secLower.includes("repository")) {
+      } else if (
+        cleanName.endsWith("Repository") ||
+        cleanName.endsWith("Repo") ||
+        secLower.includes("repository")
+      ) {
         stereotype = "repository";
-      } else if (cleanName.endsWith("Controller") || cleanName.endsWith("Router") || secLower.includes("controller") || secLower.includes("router")) {
+      } else if (
+        cleanName.endsWith("Controller") ||
+        cleanName.endsWith("Router") ||
+        secLower.includes("controller") ||
+        secLower.includes("router")
+      ) {
         stereotype = "controller";
       } else {
         stereotype = "entity";
@@ -771,7 +789,9 @@ export function ApollonDiffCanvas({
     if (!targetNode) {
       targetNode = nodes.find((n: any) => {
         const nodeName = (n.data?.name || n.name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
-        return nodeName && (nodeName.startsWith(cleanTargetName) || cleanTargetName.startsWith(nodeName));
+        return (
+          nodeName && (nodeName.startsWith(cleanTargetName) || cleanTargetName.startsWith(nodeName))
+        );
       });
     }
 
@@ -801,8 +821,7 @@ export function ApollonDiffCanvas({
           domEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
           domEl.style.transition = "all 0.15s cubic-bezier(0.4, 0, 0.2, 1)";
           domEl.style.transform = "scale(1.08)";
-          domEl.style.boxShadow =
-            "0 0 0 4px #10b981, 0 10px 25px -5px rgba(16, 185, 129, 0.5)";
+          domEl.style.boxShadow = "0 0 0 4px #10b981, 0 10px 25px -5px rgba(16, 185, 129, 0.5)";
           domEl.style.zIndex = "1000";
 
           setTimeout(() => {
@@ -840,9 +859,7 @@ export function ApollonDiffCanvas({
             <Layers className="h-4 w-4" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-slate-800">
-              Lienzo Apollon ({phaseLabel})
-            </h4>
+            <h4 className="text-xs font-bold text-slate-800">Lienzo Apollon ({phaseLabel})</h4>
             <div className="flex items-center gap-2 text-[11px] text-slate-500">
               <span className="font-semibold text-slate-700">{modelStats.nodes} Clases</span>
               <span>·</span>
@@ -1335,12 +1352,42 @@ export function DiffViewerModal({
   const detectDocKeyFromContent = (content?: string): string | null => {
     if (!content) return null;
     const trimmed = content.trim();
-    if (trimmed.startsWith("# Roadmap") || trimmed.includes("Visión y Estrategia de Arquitectura") || trimmed.includes("Roadmap:")) return "roadmap";
-    if (trimmed.startsWith("# Especificaciones") || trimmed.includes("Módulos Identificados") || trimmed.includes("Especificaciones del Producto")) return "specs";
-    if (trimmed.startsWith("# Visión General") || trimmed.includes("Propósito del Módulo") || trimmed.includes("Visión General:")) return "overview";
-    if (trimmed.startsWith("# Requerimientos") || trimmed.includes("Requerimientos Funcionales") || trimmed.includes("Requerimientos:")) return "requirements";
-    if (trimmed.includes("class ") || trimmed.includes("ClassDiagram") || trimmed.includes("@tumaet/apollon")) return "design";
-    if (trimmed.startsWith("# Discovery") || trimmed.includes("Brief de Noción") || trimmed.includes("Executive Summary")) return "brief";
+    if (
+      trimmed.startsWith("# Roadmap") ||
+      trimmed.includes("Visión y Estrategia de Arquitectura") ||
+      trimmed.includes("Roadmap:")
+    )
+      return "roadmap";
+    if (
+      trimmed.startsWith("# Especificaciones") ||
+      trimmed.includes("Módulos Identificados") ||
+      trimmed.includes("Especificaciones del Producto")
+    )
+      return "specs";
+    if (
+      trimmed.startsWith("# Visión General") ||
+      trimmed.includes("Propósito del Módulo") ||
+      trimmed.includes("Visión General:")
+    )
+      return "overview";
+    if (
+      trimmed.startsWith("# Requerimientos") ||
+      trimmed.includes("Requerimientos Funcionales") ||
+      trimmed.includes("Requerimientos:")
+    )
+      return "requirements";
+    if (
+      trimmed.includes("class ") ||
+      trimmed.includes("ClassDiagram") ||
+      trimmed.includes("@tumaet/apollon")
+    )
+      return "design";
+    if (
+      trimmed.startsWith("# Discovery") ||
+      trimmed.includes("Brief de Noción") ||
+      trimmed.includes("Executive Summary")
+    )
+      return "brief";
     return null;
   };
 
@@ -1358,8 +1405,7 @@ export function DiffViewerModal({
     (isPrimarySubphase
       ? proposal?.downstream_impacts?.find((i) => i.spec_id)?.spec_id || specs?.[0]?.id || null
       : null);
-  const primaryCategory: "global" | "spec" =
-    isPrimarySubphase || primarySpecId ? "spec" : "global";
+  const primaryCategory: "global" | "spec" = isPrimarySubphase || primarySpecId ? "spec" : "global";
 
   // 1. Build list of phase tabs from proposal & downstream impacts
   const phaseTabs = useMemo<PhaseTab[]>(
@@ -1458,7 +1504,11 @@ export function DiffViewerModal({
   }, [activePhase.doc_key, activePhase.spec_id, activePhase.spec_name, activePhase.label]);
 
   const treeData = useMemo(() => {
-    if (!designFilesContent) return { nodes: [], stats: { totalFiles: 0, totalFolders: 0, existingCount: 0, newCount: 0 } };
+    if (!designFilesContent)
+      return {
+        nodes: [],
+        stats: { totalFiles: 0, totalFolders: 0, existingCount: 0, newCount: 0 },
+      };
     return parseDirectoryTree(designFilesContent);
   }, [designFilesContent]);
 
@@ -1808,9 +1858,7 @@ export function DiffViewerModal({
         const impDecisionsMap = decisions[phaseKey] || {};
         const impChanges = imp.changes || [];
         // Changes that are NOT explicitly rejected are accepted
-        const impAccepted = impChanges.filter(
-          (_, idx) => impDecisionsMap[idx] !== "rejected",
-        );
+        const impAccepted = impChanges.filter((_, idx) => impDecisionsMap[idx] !== "rejected");
         const impAllRejected = impChanges.length > 0 && impAccepted.length === 0;
 
         return {

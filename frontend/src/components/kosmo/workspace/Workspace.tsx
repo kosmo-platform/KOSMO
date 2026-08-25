@@ -73,6 +73,8 @@ import {
   Trash2,
   FileCode2,
   Map,
+  HelpCircle,
+  ClipboardCheck,
 } from "lucide-react";
 import type {
   AgentSlotKey,
@@ -180,6 +182,10 @@ import {
   ArchitecturalAuditModal,
   type ArchitectureAlertData,
 } from "@/components/kosmo/workspace/ArchitecturalAuditModal";
+import { ChecklistPanel } from "@/components/kosmo/workspace/ChecklistPanel";
+import { ClarifyModal } from "@/components/kosmo/workspace/ClarifyModal";
+import { AnalyzeReportModal } from "@/components/kosmo/workspace/AnalyzeReportModal";
+import { applyClarifyBatch, applyAnalyzeRemediations } from "@/lib/api/api";
 import { supabase } from "@/integrations/supabase/client";
 import { apiClient } from "@/lib/api/client";
 
@@ -340,7 +346,9 @@ export function Workspace({
   }>(null);
   const [outlineOpen, setOutlineOpen] = useState<boolean>(true);
   const [editorKey, setEditorKey] = useState(0);
-  const autoStartedRef = useRef<string | null>(null);
+  const [checklistOpen, setChecklistOpen] = useState<boolean>(false);
+  const [clarifyOpen, setClarifyOpen] = useState<boolean>(false);
+  const [analyzeOpen, setAnalyzeOpen] = useState<boolean>(false);
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
@@ -490,11 +498,7 @@ export function Workspace({
         ...prev,
         progress: Math.round((1 / totalStepsCount) * 85),
         steps: prev.steps.map((s, i) =>
-          i === 0
-            ? { ...s, status: "completed" }
-            : i === 1
-              ? { ...s, status: "running" }
-              : s,
+          i === 0 ? { ...s, status: "completed" } : i === 1 ? { ...s, status: "running" } : s,
         ),
       }));
     } catch (err) {
@@ -674,6 +678,206 @@ export function Workspace({
           body: JSON.stringify({ status: "discarded" }),
         }).catch(() => {});
       }
+    }
+  };
+
+  const handleApplyClarifyBatch = async (
+    sessionId: string,
+    approvedQuestionIds: string[],
+    answersMap: Record<string, string>,
+  ) => {
+    if (!token || !projectId) return;
+
+    const phaseName = DOCS[slot.doc]?.label || slot.doc;
+    const initialSteps: ApplyStepItem[] = [
+      {
+        id: "clarify_1",
+        label: `Consolidando ${approvedQuestionIds.length} decisiones seleccionadas`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "completed",
+      },
+      {
+        id: "clarify_2",
+        label: `Agente IA integrando decisiones y refinando ${phaseName}`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "running",
+      },
+      {
+        id: "clarify_3",
+        label: "Persistiendo especificación refinada en Supabase",
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "pending",
+      },
+      {
+        id: "clarify_4",
+        label: "Actualizando editor y sincronizando vista en vivo",
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "pending",
+      },
+    ];
+
+    setApplyingModalState({
+      isOpen: true,
+      steps: initialSteps,
+      progress: 35,
+      isFinished: false,
+    });
+
+    try {
+      const res = await applyClarifyBatch(
+        token,
+        projectId,
+        sessionId,
+        slot.doc,
+        slot.specId,
+        approvedQuestionIds,
+        answersMap,
+      );
+
+      // Backend finished rewriting and saving
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: 85,
+        steps: prev.steps.map((s, i) =>
+          i <= 2 ? { ...s, status: "completed" } : i === 3 ? { ...s, status: "running" } : s,
+        ),
+      }));
+
+      const currentKey = docKey(slot.specId, slot.doc);
+      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+
+      if (res?.updated_content) {
+        const html = mdToHtml(res.updated_content);
+        setCurrentDocContent(html);
+        try {
+          localStorage.setItem(storageKey, html);
+          window.dispatchEvent(
+            new CustomEvent("kosmo:local", {
+              detail: { key: storageKey, value: html },
+            }),
+          );
+        } catch {}
+      }
+
+      setEditorKey((k) => k + 1);
+
+      // All steps finished
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: 100,
+        isFinished: true,
+        steps: prev.steps.map((s) => ({ ...s, status: "completed" })),
+      }));
+    } catch (err) {
+      console.error("Error applying clarify batch in workspace:", err);
+      setApplyingModalState((prev) => ({
+        ...prev,
+        steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
+      }));
+    }
+  };
+
+  const handleApplyAnalyzeRemediations = async (
+    reportId: string,
+    acceptedFindingIds: string[],
+    remediationsMap: Record<string, string>,
+  ) => {
+    if (!token || !projectId) return;
+
+    const phaseName = DOCS[slot.doc]?.label || slot.doc;
+    const initialSteps: ApplyStepItem[] = [
+      {
+        id: "analyze_1",
+        label: `Consolidando ${acceptedFindingIds.length} remediaciones seleccionadas`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "completed",
+      },
+      {
+        id: "analyze_2",
+        label: `Agente IA integrando remediaciones y corrigiendo ${phaseName}`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "running",
+      },
+      {
+        id: "analyze_3",
+        label: "Persistiendo especificación corregida en Supabase",
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "pending",
+      },
+      {
+        id: "analyze_4",
+        label: "Actualizando editor y sincronizando vista en vivo",
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "pending",
+      },
+    ];
+
+    setApplyingModalState({
+      isOpen: true,
+      steps: initialSteps,
+      progress: 35,
+      isFinished: false,
+    });
+
+    try {
+      const res = await applyAnalyzeRemediations(
+        token,
+        projectId,
+        reportId,
+        slot.doc,
+        slot.specId,
+        acceptedFindingIds,
+        remediationsMap,
+      );
+
+      // Backend finished rewriting and saving
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: 85,
+        steps: prev.steps.map((s, i) =>
+          i <= 2 ? { ...s, status: "completed" } : i === 3 ? { ...s, status: "running" } : s,
+        ),
+      }));
+
+      const currentKey = docKey(slot.specId, slot.doc);
+      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+
+      if (res?.updated_content) {
+        const html = mdToHtml(res.updated_content);
+        setCurrentDocContent(html);
+        try {
+          localStorage.setItem(storageKey, html);
+          window.dispatchEvent(
+            new CustomEvent("kosmo:local", {
+              detail: { key: storageKey, value: html },
+            }),
+          );
+        } catch {}
+      }
+
+      setEditorKey((k) => k + 1);
+
+      // All steps finished
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: 100,
+        isFinished: true,
+        steps: prev.steps.map((s) => ({ ...s, status: "completed" })),
+      }));
+    } catch (err) {
+      console.error("Error applying analyze remediations in workspace:", err);
+      setApplyingModalState((prev) => ({
+        ...prev,
+        steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
+      }));
     }
   };
 
@@ -984,44 +1188,105 @@ export function Workspace({
           <ChevronRight className="h-3 w-3" />
           <span className="text-foreground font-medium">{DOCS[slot.doc].label}</span>
         </div>
-        {/* Title + Git button */}
-        <div className="mt-2 flex items-start justify-between gap-4">
+        {/* Title + Quality Gates + Git button */}
+        <div className="mt-2 flex items-start justify-between gap-4 flex-wrap">
           <h1 className="text-xl font-semibold tracking-tight">
             {project.name}
             {contextSpec && (
               <span className="ml-2 text-slate-400 font-normal text-lg">/ {contextSpec.name}</span>
             )}
           </h1>
-          {(() => {
-            // Read linked repo from localStorage
-            const lsKey = `kosmo.project.${projectId}.git.repo`;
-            let repoName: string | null = null;
-            try {
-              if (typeof window !== "undefined") {
-                const raw = localStorage.getItem(lsKey);
-                if (raw) {
-                  const parsed = JSON.parse(raw);
-                  if (parsed?.full_name) repoName = parsed.full_name;
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* ── Quality Gates Contextual Buttons ── */}
+            {(() => {
+              const isCurrentPhaseGenerated =
+                slot.doc === "brief"
+                  ? discoveryGenerated
+                  : slot.doc === "roadmap"
+                    ? roadmapGenerated
+                    : slot.doc === "specs"
+                      ? specs.length > 0
+                      : isGenerated;
+
+              const showClarify =
+                isCurrentPhaseGenerated &&
+                ["brief", "discovery", "roadmap", "overview", "requirements", "tasks"].includes(slot.doc);
+              const showAnalyze =
+                isCurrentPhaseGenerated &&
+                ["roadmap", "specs", "overview", "requirements", "design"].includes(slot.doc);
+              const showChecklist = isCurrentPhaseGenerated;
+
+              return (
+                <>
+                  {showClarify && (
+                    <button
+                      onClick={() => setClarifyOpen(true)}
+                      title="Clarify: Resolver ambigüedades y decisiones clave"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      <span>Clarify</span>
+                    </button>
+                  )}
+
+                  {showAnalyze && (
+                    <button
+                      onClick={() => setAnalyzeOpen(true)}
+                      title="Analyze: Auditar consistencia y trazabilidad cross-artifact"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-violet-300 dark:border-violet-700/70 bg-violet-50/90 dark:bg-violet-950/50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-violet-900/60 shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                      <span>Analyze</span>
+                    </button>
+                  )}
+
+                  {showChecklist && (
+                    <button
+                      onClick={() => setChecklistOpen(true)}
+                      title="Checklist: Verificar calidad y completitud de requisitos"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-700/70 bg-blue-50/90 dark:bg-blue-950/50 px-2.5 py-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>Checklist</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+
+            {/* Git Button */}
+            {(() => {
+              // Read linked repo from localStorage
+              const lsKey = `kosmo.project.${projectId}.git.repo`;
+              let repoName: string | null = null;
+              try {
+                if (typeof window !== "undefined") {
+                  const raw = localStorage.getItem(lsKey);
+                  if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed?.full_name) repoName = parsed.full_name;
+                  }
                 }
-              }
-            } catch {}
-            return (
-              <button
-                onClick={onToggleGit}
-                title={t("workspace.openGit")}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shrink-0 transition-colors ${
-                  repoName
-                    ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                    : "border-border bg-card text-slate-700 hover:bg-slate-50 hover:border-slate-300"
-                }`}
-              >
-                <GitBranch
-                  className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`}
-                />
-                {repoName || "Git"}
-              </button>
-            );
-          })()}
+              } catch {}
+              return (
+                <button
+                  onClick={onToggleGit}
+                  title={t("workspace.openGit")}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shrink-0 transition-colors ${
+                    repoName
+                      ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                      : "border-border bg-card text-slate-700 hover:bg-slate-50 hover:border-slate-300"
+                  }`}
+                >
+                  <GitBranch
+                    className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`}
+                  />
+                  {repoName || "Git"}
+                </button>
+              );
+            })()}
+          </div>
         </div>
 
         {/* ── Discovery Banner (project-level, only visible in Discovery) ── */}
@@ -1605,6 +1870,56 @@ export function Workspace({
           onOpenSettings={onOpenSettings}
         />
       )}
+
+      {/* ── Quality Gates Modals & Drawers ── */}
+      <ChecklistPanel
+        isOpen={checklistOpen}
+        onClose={() => setChecklistOpen(false)}
+        projectId={projectId}
+        docKey={slot.doc}
+        specId={slot.specId}
+        specName={slot.specName}
+        phaseLabel={DOCS[slot.doc]?.label || slot.doc}
+      />
+
+      <ClarifyModal
+        isOpen={clarifyOpen}
+        onClose={() => setClarifyOpen(false)}
+        projectId={projectId}
+        docKey={slot.doc}
+        specId={slot.specId}
+        specName={slot.specName}
+        phaseLabel={DOCS[slot.doc]?.label || slot.doc}
+        onApplyBatch={handleApplyClarifyBatch}
+        onDocumentUpdated={(newMarkdownContent) => {
+          const currentKey = docKey(slot.specId, slot.doc);
+          const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+          if (newMarkdownContent) {
+            const html = mdToHtml(newMarkdownContent);
+            setCurrentDocContent(html);
+            try {
+              localStorage.setItem(storageKey, html);
+              window.dispatchEvent(
+                new CustomEvent("kosmo:local", {
+                  detail: { key: storageKey, value: html },
+                }),
+              );
+            } catch {}
+          }
+          setEditorKey((k) => k + 1);
+        }}
+      />
+
+      <AnalyzeReportModal
+        isOpen={analyzeOpen}
+        onClose={() => setAnalyzeOpen(false)}
+        projectId={projectId}
+        docKey={slot.doc}
+        specId={slot.specId}
+        specName={slot.specName}
+        phaseLabel={DOCS[slot.doc]?.label || slot.doc}
+        onApplyRemediations={handleApplyAnalyzeRemediations}
+      />
     </div>
   );
 }
