@@ -421,3 +421,246 @@ export function streamChatMessage(
   startStream(token);
   return controller;
 }
+
+// ─── Quality Gates API ────────────────────────────────────────────────────────
+
+import type {
+  ChecklistItem,
+  ChecklistResponse,
+  ClarifySessionResponse,
+  AnalysisReportResponse,
+  FindingStatus,
+} from "@/lib/types";
+
+export async function generateChecklist(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+  focus: string = "general",
+): Promise<ChecklistResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/checklist/generate`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      doc_key: docKey,
+      spec_id: specId || null,
+      focus,
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al generar checklist de calidad");
+  }
+  return res.json();
+}
+
+export async function getLatestChecklist(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+): Promise<ChecklistResponse | null> {
+  let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/checklist?doc_key=${docKey}`;
+  if (specId) url += `&spec_id=${specId}`;
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function updateChecklistItems(
+  token: string,
+  checklistId: string,
+  items: ChecklistItem[],
+): Promise<ChecklistResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/checklist/${checklistId}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ items }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al actualizar items del checklist");
+  }
+  return res.json();
+}
+
+export async function clarifyTurn(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+  answer?: string | null,
+  skip?: boolean,
+  finishEarly?: boolean,
+): Promise<ClarifySessionResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      doc_key: docKey,
+      spec_id: specId || null,
+      answer: answer || null,
+      skip: Boolean(skip),
+      finish_early: Boolean(finishEarly),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error en sesión de aclaración");
+  }
+  return res.json();
+}
+
+export async function resetClarifySession(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+): Promise<void> {
+  let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify/reset?doc_key=${docKey}`;
+  if (specId) url += `&spec_id=${specId}`;
+
+  await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function applyClarifyBatch(
+  token: string,
+  projectId: string,
+  sessionId: string,
+  docKey: string,
+  specId?: string | null,
+  questionIds?: string[],
+  answers?: Record<string, string>,
+): Promise<ClarifySessionResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify/apply`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      session_id: sessionId,
+      doc_key: docKey,
+      spec_id: specId || null,
+      question_ids: questionIds || [],
+      answers: answers || {},
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al aplicar cambios de aclaración");
+  }
+  return res.json();
+}
+
+export async function runAnalyze(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+): Promise<AnalysisReportResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/analyze`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      doc_key: docKey,
+      spec_id: specId || null,
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al ejecutar análisis de consistencia");
+  }
+  return res.json();
+}
+
+export async function getLatestAnalyzeReport(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+): Promise<AnalysisReportResponse | null> {
+  let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/analyze?doc_key=${docKey}`;
+  if (specId) url += `&spec_id=${specId}`;
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function updateFindingStatus(
+  token: string,
+  findingId: string,
+  status: FindingStatus,
+): Promise<void> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/analyze/findings/${findingId}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al actualizar estado del hallazgo");
+  }
+}
+
+export async function applyAnalyzeRemediations(
+  token: string,
+  projectId: string,
+  reportId: string,
+  docKey: string,
+  specId?: string | null,
+  acceptedFindingIds?: string[],
+  remediations?: Record<string, string>,
+): Promise<AnalysisReportResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/analyze/apply`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      report_id: reportId,
+      doc_key: docKey,
+      spec_id: specId || null,
+      accepted_finding_ids: acceptedFindingIds || [],
+      remediations: remediations || {},
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al aplicar remediaciones de análisis");
+  }
+  return res.json();
+}

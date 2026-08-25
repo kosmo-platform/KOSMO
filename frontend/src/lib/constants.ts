@@ -9,6 +9,9 @@ import {
   Route,
   Code2,
   FolderTree,
+  HelpCircle,
+  ClipboardCheck,
+  BarChart3,
   type LucideIcon,
 } from "lucide-react";
 import type {
@@ -463,3 +466,39 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
   };
 
 export const SPEC_DOCS: DocKey[] = ["overview", "requirements", "design", "tasks", "code"];
+
+export const QUALITY_GATES = {
+  clarify: {
+    key: "clarify",
+    label: "Clarify",
+    sub: "Resolver ambigüedades",
+    icon: HelpCircle,
+    color: "amber",
+    badgeColor:
+      "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800",
+    buttonBg:
+      "hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/40 dark:hover:text-amber-300",
+  },
+  checklist: {
+    key: "checklist",
+    label: "Checklist",
+    sub: "Calidad de requisitos",
+    icon: ClipboardCheck,
+    color: "blue",
+    badgeColor:
+      "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 dark:border-blue-800",
+    buttonBg:
+      "hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-950/40 dark:hover:text-blue-300",
+  },
+  analyze: {
+    key: "analyze",
+    label: "Analyze",
+    sub: "Consistencia y trazabilidad",
+    icon: BarChart3,
+    color: "violet",
+    badgeColor:
+      "bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300 border-violet-200 dark:border-violet-800",
+    buttonBg:
+      "hover:bg-violet-50 hover:text-violet-700 dark:hover:bg-violet-950/40 dark:hover:text-violet-300",
+  },
+} as const;
