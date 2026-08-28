@@ -25,6 +25,7 @@ class ChecklistResponse(BaseModel):
     satisfied_items: int = 0
     created_at: str | None = None
     updated_at: str | None = None
+    updated_content: str | None = None
 
 
 class ChecklistGenerateRequest(BaseModel):
@@ -37,6 +38,13 @@ class ChecklistGenerateRequest(BaseModel):
 
 class ChecklistUpdateRequest(BaseModel):
     items: list[ChecklistItem]
+
+
+class ChecklistRemediateRequest(BaseModel):
+    checklist_id: str
+    doc_key: str
+    spec_id: str | None = None
+    failed_item_ids: list[str] = []
 
 
 # ── CLARIFY SCHEMAS ─────────────────────────────────────────────────────────

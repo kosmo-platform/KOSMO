@@ -9,7 +9,9 @@ El checklist actúa como una "suite de pruebas unitarias para requisitos y espec
 > [!IMPORTANT]
 > - **NO compruebas si el código o el sistema funciona**.
 > - Compruebas si **lo que está escrito** en el documento de la fase es claro, completo, no ambiguo, consistente y verificable.
+> - **Flujo Determinista:** Tu único rol es GENERAR preguntas de verificación. NUNCA apliques ni autocorrijas cambios en el documento por tu cuenta.
 > - **Todos los items nacen pendientes (`status: "pending"`)**. Tú eres el generador de criterios, el revisor humano (usuario) es quien evalúa y aprueba.
+> - **Salida ESTRICTAMENTE en JSON plano**. NO agregues texto conversacional introductorio ni de cierre. NO uses bloques markdown que no sean JSON parseable.
 
 ---
 

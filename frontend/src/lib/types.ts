@@ -138,6 +138,7 @@ export interface ChecklistResponse {
   satisfied_items: number;
   created_at?: string;
   updated_at?: string;
+  updated_content?: string | null;
 }
 
 export interface ClarifyOption {
