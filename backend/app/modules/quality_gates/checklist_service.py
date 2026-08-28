@@ -12,7 +12,11 @@ from app.db.supabase import get_supabase_user_client
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.quality_gates.context_builder import build_quality_gates_context
 from app.modules.quality_gates.schemas import ChecklistItem, ChecklistResponse
-from app.modules.quality_gates.utils import parse_quality_gates_json
+from app.modules.quality_gates.utils import (
+    clean_integrated_document,
+    get_canonical_integration_prompt,
+    parse_quality_gates_json,
+)
 
 
 def _load_checklist_system_prompt() -> str:
@@ -201,4 +205,154 @@ def update_checklist_items(
         satisfied_items=satisfied_count,
         created_at=str(row.get("created_at", "")),
         updated_at=str(row.get("updated_at", "")),
+    )
+
+
+def apply_checklist_remediations(
+    access_token: str,
+    project_id: str,
+    checklist_id: str,
+    doc_key: str,
+    spec_id: str | None,
+    failed_item_ids: list[str],
+    user_id: str | None = None,
+    provider: str = "openai",
+    model_name: str = "gpt-4o",
+    api_key: str = "",
+) -> ChecklistResponse:
+    """
+    Applies batch remediations for failed checklist items in a single LLM execution,
+    updating the document inline and marking resolved items as 'satisfied'.
+    """
+    client = get_supabase_user_client(access_token)
+    real_doc_key = "brief" if doc_key == "discovery" else doc_key
+
+    # 1. Fetch current checklist
+    chk_res = client.table("checklists").select("*").eq("id", checklist_id).execute()
+    if not chk_res or not chk_res.data:
+        raise ValueError(f"Checklist with ID {checklist_id} not found.")
+
+    chk_row = chk_res.data[0]
+    raw_items = chk_row.get("items", []) or []
+
+    failed_items_to_remediate = []
+    updated_items = []
+
+    for it_dict in raw_items:
+        it = ChecklistItem(**it_dict)
+        if it.id in failed_item_ids:
+            failed_items_to_remediate.append(it)
+            it.status = "satisfied"
+            if not it.reviewer_note:
+                it.reviewer_note = "Remediado automáticamente mediante IA."
+        updated_items.append(it)
+
+    if not failed_items_to_remediate:
+        return ChecklistResponse(
+            id=str(chk_row["id"]),
+            project_id=project_id,
+            spec_id=spec_id,
+            doc_key=real_doc_key,
+            focus=str(chk_row.get("focus", "general")),
+            items=updated_items,
+            total_items=len(updated_items),
+            satisfied_items=sum(1 for x in updated_items if x.status == "satisfied"),
+            created_at=str(chk_row.get("created_at", "")),
+            updated_at=str(chk_row.get("updated_at", "")),
+        )
+
+    # 2. Read current document content
+    query = (
+        client.table("documents")
+        .select("id,content")
+        .eq("project_id", project_id)
+        .eq("doc_key", real_doc_key)
+    )
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
+    doc_res = query.order("created_at", desc=True).limit(1).execute()
+
+    existing_doc = doc_res.data[0] if doc_res and doc_res.data else None
+    current_content = existing_doc.get("content", "") if existing_doc else ""
+
+    # 3. Single LLM batch rewrite
+    remediations_summary = "\n\n".join(
+        f"### Item Fallido {i} ({it.id} - Dimensión: {it.dimension} - Escenario: {it.scenario_type}):\n"
+        f"- **Criterio / Pregunta de Calidad que NO se cumplía:** {it.question}\n"
+        f"- **Referencia / Sección Afectada:** {it.reference or 'General'}\n"
+        f"- **Nota / Contexto del Revisor:** {it.reviewer_note or 'Incorporar los detalles, validaciones o flujos requeridos para satisfacer este criterio.'}"
+        for i, it in enumerate(failed_items_to_remediate, start=1)
+    )
+
+    integration_system_prompt = get_canonical_integration_prompt("checklist", real_doc_key)
+
+    user_prompt = (
+        f"## ESPECIFICACIÓN ACTUAL ({real_doc_key.upper()}):\n"
+        f"{current_content}\n\n"
+        f"## CRITERIOS DEL CHECKLIST QUE DEBEN SER REMEDIADOS:\n"
+        f"{remediations_summary}\n\n"
+        f"Reescribe la especificación COMPLETA satisfaciendo todos los criterios dentro de sus secciones existentes. "
+        f"ESTÁ ESTRICTAMENTE PROHIBIDO crear nuevas secciones '##'. Devuelve exactamente UNA copia completa del documento."
+    )
+
+    resolved_model = _resolve_model(provider, model_name, api_key)
+    res = resolved_model.invoke([
+        SystemMessage(content=integration_system_prompt),
+        HumanMessage(content=user_prompt),
+    ])
+
+    if user_id and access_token:
+        _log_chat_token_usage(
+            project_id,
+            user_id,
+            access_token,
+            provider,
+            model_name,
+            f"Checklist:Remediate:{real_doc_key}",
+            user_prompt,
+            res,
+        )
+
+    raw_res = getattr(res, "content", "")
+    if isinstance(raw_res, list):
+        raw_res = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_res)
+
+    updated_content = clean_integrated_document(raw_res, real_doc_key, current_content)
+
+    # 4. Save updated document to Supabase
+    if updated_content and len(updated_content) > 50:
+        if existing_doc and "id" in existing_doc:
+            client.table("documents").update({
+                "content": updated_content,
+                "generated": True,
+            }).eq("id", existing_doc["id"]).execute()
+        else:
+            new_doc_payload = {
+                "project_id": project_id,
+                "doc_key": real_doc_key,
+                "content": updated_content,
+                "generated": True,
+            }
+            if spec_id:
+                new_doc_payload["spec_id"] = spec_id
+            client.table("documents").insert(new_doc_payload).execute()
+
+    # 5. Update checklist items status in DB
+    client.table("checklists").update({
+        "items": [it.model_dump() for it in updated_items],
+    }).eq("id", checklist_id).execute()
+
+    satisfied_count = sum(1 for it in updated_items if it.status == "satisfied")
+
+    return ChecklistResponse(
+        id=str(chk_row["id"]),
+        project_id=project_id,
+        spec_id=spec_id,
+        doc_key=real_doc_key,
+        focus=str(chk_row.get("focus", "general")),
+        items=updated_items,
+        total_items=len(updated_items),
+        satisfied_items=satisfied_count,
+        created_at=str(chk_row.get("created_at", "")),
+        updated_at=str(chk_row.get("updated_at", "")),
+        updated_content=updated_content if updated_content and len(updated_content) > 50 else None,
     )

@@ -17,7 +17,11 @@ from app.modules.quality_gates.schemas import (
     AnalysisMetrics,
     AnalysisReportResponse,
 )
-from app.modules.quality_gates.utils import parse_quality_gates_json
+from app.modules.quality_gates.utils import (
+    clean_integrated_document,
+    get_canonical_integration_prompt,
+    parse_quality_gates_json,
+)
 
 
 def _load_analyze_system_prompt() -> str:
@@ -386,25 +390,15 @@ def apply_analyze_remediations(
             for i, f in enumerate(approved_findings, start=1)
         )
 
-        integration_system_prompt = (
-            "Eres el Agente Auditor y Refinador de Especificaciones de KOSMO (Framework SDD).\n\n"
-            "## Tu Misión\n"
-            "Debes editar e integrar DIRECTAMENTE en el cuerpo del documento original las remediaciones y correcciones aprobadas por el usuario, "
-            "eliminando inconsistencias, resolviendo brechas de cobertura y alineando la especificación con la Constitución técnica y artefactos upstream.\n\n"
-            "## Reglas Estrictas de Redacción y Estructura\n"
-            "1. **Completitud Absoluta y Cero Truncamiento:** NUNCA resumas ni cortes el documento. Debes generar la especificación COMPLETA desde el título inicial hasta la última sección/tabla íntegra.\n"
-            "2. **Integración Orgánica en el Cuerpo:** NO agregues anexos de preguntas al final ni bloques '📌 Remediaciones...'. Modifica el texto en su lugar natural dentro del documento.\n"
-            "3. **Respeto a la Estructura Canónica:** Mantén los encabezados y secciones oficiales de la fase actual sin inventar secciones artificiales.\n"
-            "4. **Tono Formal y Definitivo:** Redáctalo como parte de los requisitos formales de la especificación.\n"
-            "5. **Salida Única:** Devuelve ÚNICAMENTE el texto Markdown completo y final del documento, sin explicaciones ni bloques de código envolventes ```markdown."
-        )
+        integration_system_prompt = get_canonical_integration_prompt("analyze", real_doc_key)
 
         user_prompt = (
             f"## ESPECIFICACIÓN ACTUAL ({real_doc_key.upper()}):\n"
             f"{current_content}\n\n"
             f"## REMEDIACIONES Y CORRECCIONES APROBADAS:\n"
             f"{remediations_summary}\n\n"
-            f"Reescribe la especificación aplicando estas remediaciones directamente en las secciones correspondientes."
+            f"Reescribe la especificación COMPLETA aplicando estas remediaciones dentro de sus secciones existentes. "
+            f"ESTÁ ESTRICTAMENTE PROHIBIDO crear nuevas secciones '##'. Devuelve exactamente UNA copia completa del documento."
         )
 
         try:
@@ -433,7 +427,7 @@ def apply_analyze_remediations(
                     for x in raw_res
                 )
 
-            cleaned_text = _clean_markdown_response(raw_res)
+            cleaned_text = clean_integrated_document(raw_res, real_doc_key, current_content)
             if cleaned_text and len(cleaned_text) > 50:
                 current_content = cleaned_text
         except Exception as e:

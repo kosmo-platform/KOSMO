@@ -233,32 +233,34 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
     mn = (model_name or "").lower()
 
-    extra_kwargs = {
-        "max_tokens": 16384,
-    }
+    extra_kwargs = {}
 
     if lc_provider == "openai":
         if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
             model_name = "gpt-4o"
         else:
             model_name = model_name
-    elif lc_provider == "google_genai" or lc_provider == "google":
+        extra_kwargs["max_tokens"] = 16384
+    elif lc_provider in ("google_genai", "google"):
         lc_provider = "google_genai"
         if not mn or any(x in mn for x in ["gpt", "claude", "deepseek"]):
             model_name = "gemini-2.5-flash"
         else:
             model_name = model_name
+        extra_kwargs["max_output_tokens"] = 16384
         extra_kwargs["thinking_budget"] = 0
     elif lc_provider == "anthropic":
         if not mn or any(x in mn for x in ["gpt", "gemini", "deepseek"]):
             model_name = "claude-3-5-sonnet-20241022"
         else:
             model_name = model_name
+        extra_kwargs["max_tokens"] = 8192
     elif lc_provider == "deepseek":
         # Native OpenAI-compatible client directly hitting api.deepseek.com with explicit thinking disabled
         lc_provider = "openai"
         extra_kwargs["base_url"] = "https://api.deepseek.com"
         extra_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+        extra_kwargs["max_tokens"] = 8192
         model_name = "deepseek-reasoner" if "pro" in mn or "reasoner" in mn else "deepseek-chat"
 
     return init_chat_model(

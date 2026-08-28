@@ -14,6 +14,7 @@ from app.modules.quality_gates.analyze_service import (
     update_finding_status,
 )
 from app.modules.quality_gates.checklist_service import (
+    apply_checklist_remediations,
     generate_phase_checklist,
     get_latest_checklist,
     update_checklist_items,
@@ -28,6 +29,7 @@ from app.modules.quality_gates.schemas import (
     AnalyzeApplyRequest,
     AnalyzeRequest,
     ChecklistGenerateRequest,
+    ChecklistRemediateRequest,
     ChecklistResponse,
     ChecklistUpdateRequest,
     ClarifyApplyRequest,
@@ -52,7 +54,10 @@ def _resolve_llm_credentials(
     configs = AgentConfigService().get_or_default(access_token, user_id, project_id)
 
     dk = "discovery" if doc_key == "brief" else doc_key
-    slot_config = configs.get(f"{dk}.creator", {})
+    # Prefer reviewer slot for quality gates validation/reasoning, fallback to creator slot
+    reviewer_config = configs.get(f"{dk}.reviewer", {})
+    creator_config = configs.get(f"{dk}.creator", {})
+    slot_config = reviewer_config if reviewer_config.get("provider") else creator_config
 
     provider = req_provider or slot_config.get("provider", "openai")
     model_name = req_model or slot_config.get("model", "gpt-4o")
@@ -140,6 +145,34 @@ async def update_checklist_endpoint(
     if not res:
         raise HTTPException(status_code=404, detail="Checklist not found")
     return res
+
+
+@router.post("/projects/{project_id}/checklist/remediate", response_model=ChecklistResponse)
+async def remediate_checklist_endpoint(
+    project_id: str,
+    body: ChecklistRemediateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    provider, model_name, api_key = _resolve_llm_credentials(
+        current_user.access_token,
+        current_user.id,
+        project_id,
+        None,
+        None,
+        body.doc_key,
+    )
+    return apply_checklist_remediations(
+        access_token=current_user.access_token,
+        project_id=project_id,
+        checklist_id=body.checklist_id,
+        doc_key=body.doc_key,
+        spec_id=body.spec_id,
+        failed_item_ids=body.failed_item_ids,
+        user_id=current_user.id,
+        provider=provider,
+        model_name=model_name,
+        api_key=api_key,
+    )
 
 
 # ── CLARIFY ENDPOINTS ────────────────────────────────────────────────────────
