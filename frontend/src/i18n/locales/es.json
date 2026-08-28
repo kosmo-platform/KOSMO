@@ -2,7 +2,7 @@
   "home": {
     "welcome": "Bienvenido",
     "summary": "Resumen de tus proyectos y consumo en KOSMO.",
-    "viewWorkspace": "Ver workspace",
+    "viewWorkspace": "Ver proyectos",
     "totalSpend": "Gasto total (MTD)",
     "tokensConsumed": "Tokens consumidos",
     "activeProjects": "Proyectos activos",
@@ -11,7 +11,11 @@
     "viewAll": "Ver todos →",
     "topSpend": "Top por gasto",
     "recentActivity": "Actividad reciente",
-    "shortcuts": "Atajos"
+    "shortcuts": "Atajos",
+    "shortcutNewProject": "Nuevo proyecto",
+    "shortcutNewProjectDesc": "Inicia un descubrimiento desde una idea.",
+    "shortcutMyWorkspace": "Mis Proyectos",
+    "shortcutMyWorkspaceDesc": "Explora y filtra todos tus proyectos."
   },
   "common": {
     "save": "Guardar",
@@ -41,7 +45,7 @@
   },
   "sidebar": {
     "home": "Inicio",
-    "myWorkspace": "Mi Portafolio",
+    "myWorkspace": "Mis Proyectos",
     "projects": "PROYECTOS",
     "noProjects": "Ningún proyecto aún.",
     "profile": "Perfil",
@@ -51,21 +55,26 @@
     "defaultUser": "Usuario"
   },
   "workspace": {
+    "projectsBreadcrumb": "Proyectos",
     "discovery": "Descubrimiento",
     "specs": "Especificaciones",
     "requirements": "Requerimientos",
     "design": "Diseño",
+    "design_files": "Árbol de Directorios",
     "tasks": "Tareas",
+    "code": "Código",
     "brief": "Descubrimiento",
-    "brief_sub": "Brief inicial y contexto.",
-    "roadmap": "Roadmap",
-    "roadmap_sub": "Master Plan",
-    "overview": "Overview",
-    "overview_sub": "Overview",
-    "specs_sub": "Módulos funcionales del producto",
-    "requirements_sub": "Requisitos",
-    "design_sub": "Diseño",
-    "tasks_sub": "Plan de ejecución",
+    "brief_sub": "Brief inicial y contexto del proyecto.",
+    "roadmap": "Hoja de Ruta",
+    "roadmap_sub": "Plan Maestro y módulos del sistema.",
+    "overview": "Visión General",
+    "overview_sub": "Alcance y límites del módulo.",
+    "specs_sub": "Módulos funcionales del producto.",
+    "requirements_sub": "Requerimientos y reglas de negocio.",
+    "design_sub": "Arquitectura y diagramas UML.",
+    "tasks_sub": "Plan de ejecución y pasos técnicos.",
+    "code_sub": "Generación e implementación.",
+    "applyDirect": "Aplicar Directo",
     "chat": "Chat IA",
     "closeChat": "Cerrar chat IA",
     "openChat": "Abrir chat IA",
@@ -73,8 +82,9 @@
     "diagram": "Diagrama de Clases",
     "generate": "Generar",
     "regenerate": "Regenerar",
-    "generateDiscovery": "Generar Discovery",
-    "goToRoadmap": "Ir a Roadmap",
+    "generateDiscovery": "Generar Descubrimiento",
+    "goToRoadmap": "Ir a Hoja de Ruta",
+    "generateRoadmap": "Generar Hoja de Ruta",
     "goToSpecs": "Ir a Especificaciones",
     "generateSpecsWithAI": "Generar Especificaciones",
     "goToFirstModule": "Ir al primer módulo",
@@ -120,6 +130,7 @@
     "phases": "Fases",
     "generated": "Generado",
     "pending": "Pendiente",
+    "dependencies": "Dependencias",
     "loadingDiagramEditor": "Cargando editor de diagramas...",
     "emptyDiagram": "Diagrama vacío",
     "emptyDiagramDesc": "Este diagrama aún no ha sido generado. Usa el botón \"Generar\" en la parte inferior para que la IA proponga la arquitectura inicial."
@@ -295,7 +306,7 @@
     "clearSuccess": "Sobreescrituras locales borradas. Se utilizarán los modelos globales."
   },
   "myWorkspace": {
-    "title": "Mi Portafolio",
+    "title": "Mis Proyectos",
     "subtitle": "Tus proyectos, métricas y agentes.",
     "newProject": "Nuevo Proyecto",
     "search": "Buscar proyectos…",
@@ -318,7 +329,7 @@
     "agentsUnconfigured": "Agentes sin configurar",
     "configure": "Configurar",
     "project": "Proyecto",
-    "status": "Status",
+    "status": "Estado",
     "tags": "Tags",
     "tokens": "Tokens",
     "cost": "Costo",
@@ -327,11 +338,19 @@
   "stages": {
     "discovery": {
       "label": "Descubrimiento",
-      "sub": "Brief inicial y contexto."
+      "sub": "Brief inicial y contexto del proyecto."
+    },
+    "roadmap": {
+      "label": "Hoja de Ruta",
+      "sub": "Plan Maestro y módulos."
     },
     "specs": {
       "label": "Especificaciones",
       "sub": "Módulos funcionales del producto."
+    },
+    "overview": {
+      "label": "Visión General",
+      "sub": "Alcance y límites del módulo."
     },
     "requirements": {
       "label": "Requerimientos",
@@ -344,7 +363,148 @@
     "tasks": {
       "label": "Tareas",
       "sub": "Plan de ejecución."
+    },
+    "code": {
+      "label": "Código",
+      "sub": "Generación e implementación."
     }
+  },
+  "qualityGates": {
+    "clarify": {
+      "title": "Aclarar",
+      "fullTitle": "Aclarar — Resolver Ambigüedades",
+      "tooltip": "Aclarar: Resolver dudas y tomar decisiones clave",
+      "guidedQuestions": "Aclaraciones y Preguntas Guiadas",
+      "questionOf": "Pregunta {{current}} de {{total}}",
+      "summary": "Resumen de Aclaraciones",
+      "recommended": "Recomendada",
+      "custom": "Personalizada",
+      "customPlaceholder": "Escribe tu propia respuesta o decisión específica...",
+      "skip": "Omitir",
+      "next": "Siguiente",
+      "prev": "Anterior",
+      "apply": "Aplicar Decisiones",
+      "applying": "Aplicando...",
+      "reset": "Reiniciar Sesión",
+      "noQuestions": "La especificación no requirió preguntas adicionales de clarificación.",
+      "noQuestionsDesc": "El texto actual es lo suficientemente claro y completo para esta fase.",
+      "allResolved": "Todas las preguntas han sido resueltas.",
+      "decisionsSummary": "Se aplicarán {{count}} decisiones al documento actual.",
+      "appliedSuccess": "¡Decisiones integradas exitosamente en la especificación!"
+    },
+    "analyze": {
+      "title": "Auditar",
+      "fullTitle": "Auditar — Consistencia y Calidad",
+      "tooltip": "Auditar: Consistencia y trazabilidad entre fases",
+      "run": "Ejecutar Análisis",
+      "running": "Analizando...",
+      "apply": "Aplicar Remediaciones",
+      "applying": "Aplicando...",
+      "score": "Score General",
+      "findings": "Hallazgos",
+      "accepted": "Aceptados",
+      "discarded": "Descartados",
+      "pending": "Pendientes",
+      "noFindings": "No se detectaron inconsistencias ni brechas de cobertura.",
+      "noFindingsDesc": "La especificación se encuentra completamente alineada con los artefactos aguas arriba.",
+      "coverageMap": "Matriz de Trazabilidad y Cobertura",
+      "severities": {
+        "critical": "Crítico",
+        "high": "Alto",
+        "medium": "Medio",
+        "low": "Bajo"
+      },
+      "categories": {
+        "duplication": "Duplicación",
+        "ambiguity": "Ambigüedad",
+        "underspecification": "Subespecificación",
+        "constitution_alignment": "Alineación con Constitución",
+        "coverage": "Brecha de Cobertura",
+        "inconsistency": "Inconsistencia"
+      },
+      "accept": "Aceptar",
+      "discard": "Descartar",
+      "undo": "Deshacer"
+    },
+    "checklist": {
+      "title": "Checklist",
+      "fullTitle": "Checklist de Calidad",
+      "tooltip": "Checklist: Validar calidad y completitud de requisitos",
+      "generate": "Generar Checklist",
+      "regenerate": "Regenerar",
+      "generating": "Generando...",
+      "generateNow": "Generar Checklist Ahora",
+      "focus": "Foco de Verificación",
+      "progress": "Progreso",
+      "passed": "Pasaron",
+      "failed": "Fallaron",
+      "pending": "Pendientes",
+      "satisfied": "Satisfecho",
+      "remediate": "Corregir con IA",
+      "remediating": "Aplicando correcciones...",
+      "remediateSelected": "Corregir seleccionados con IA",
+      "selectToRemediate": "Seleccionar para corregir",
+      "selected": "Seleccionado",
+      "criteriaFailed": "{{count}} criterio no cumple",
+      "criteriaFailed_plural": "{{count}} criterios no cumplen",
+      "emptyTitle": "No hay checklist generado aún",
+      "emptyDesc": "Genera un checklist personalizado para validar la calidad, completitud y trazabilidad de los requisitos antes de pasar a la siguiente fase.",
+      "savedAuto": "Los cambios de estado se guardan automáticamente.",
+      "focusAreas": {
+        "general": "General",
+        "security": "Seguridad y Privacidad",
+        "ux": "UX y Flujos de Usuario",
+        "data": "Modelo de Datos y Reglas",
+        "performance": "Rendimiento y Escalabilidad",
+        "api": "APIs e Integración",
+        "accessibility": "Accesibilidad"
+      }
+    }
+  },
+  "editor": {
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "bold": "Negrita",
+    "italic": "Itálica",
+    "strikethrough": "Tachado",
+    "code": "Código inline",
+    "heading1": "Encabezado 1",
+    "heading2": "Encabezado 2",
+    "heading3": "Encabezado 3",
+    "bulletList": "Lista con viñetas",
+    "orderedList": "Lista numerada",
+    "taskList": "Lista de tareas",
+    "quote": "Cita",
+    "codeBlock": "Bloque de código",
+    "divider": "Separador",
+    "table": "Tabla",
+    "link": "Enlace",
+    "enterUrl": "Ingresa la URL:"
+  },
+  "design": {
+    "classDiagram": "Diagrama de Clases",
+    "directoryTree": "Árbol de Directorios",
+    "regenerateDesign": "Regenerar Diseño",
+    "regenerateTooltip": "Regenerar diagrama de diseño con IA",
+    "loadingTree": "Cargando árbol de directorios...",
+    "emptyTree": "Sin estructura de directorios",
+    "emptyTreeDesc": "Genera el diseño del módulo para visualizar la jerarquía y estructura de archivos del proyecto.",
+    "interactiveTreeTitle": "Estructura Interactiva de Directorios del Proyecto",
+    "searchPlaceholder": "Buscar archivo o módulo…",
+    "expandAll": "Expandir Todo",
+    "collapseAll": "Colapsar",
+    "viewInteractive": "Árbol Interactivo",
+    "viewRaw": "Raw ASCII",
+    "folders": "carpetas",
+    "files": "archivos",
+    "existing": "Existente",
+    "new": "Nuevo",
+    "modified": "Modificado",
+    "colRelativePath": "Ruta Relativa",
+    "colType": "Tipo",
+    "colResponsibility": "Responsabilidad / Descripción",
+    "typeFolder": "Directorio / Carpeta",
+    "typeFile": "Archivo"
   },
   "apiErrors": {
     "string_too_short": "La contraseña debe tener al menos {{min_length}} caracteres.",

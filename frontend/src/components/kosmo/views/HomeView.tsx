@@ -208,7 +208,7 @@ export function HomeView({
             onClick={onOpenWorkspace}
             className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
-            <Briefcase className="h-4 w-4" /> {t("home.viewWorkspace", "Ver workspace")}
+            <Briefcase className="h-4 w-4" /> {t("home.viewWorkspace", "Ver proyectos")}
           </button>
           <button
             onClick={onNew}
@@ -344,9 +344,9 @@ export function HomeView({
                 <Plus className="h-4 w-4" />
               </div>
               <div className="text-left flex-1">
-                <div className="font-medium">Nuevo proyecto</div>
+                <div className="font-medium">{t("home.shortcutNewProject", "Nuevo proyecto")}</div>
                 <div className="text-[11px] text-muted-foreground">
-                  Inicia un descubrimiento desde una idea.
+                  {t("home.shortcutNewProjectDesc", "Inicia un descubrimiento desde una idea.")}
                 </div>
               </div>
             </button>
@@ -358,9 +358,9 @@ export function HomeView({
                 <Briefcase className="h-4 w-4" />
               </div>
               <div className="text-left flex-1">
-                <div className="font-medium">My Workspace</div>
+                <div className="font-medium">{t("home.shortcutMyWorkspace", "Mis Proyectos")}</div>
                 <div className="text-[11px] text-muted-foreground">
-                  Explora y filtra todos tus proyectos.
+                  {t("home.shortcutMyWorkspaceDesc", "Explora y filtra todos tus proyectos.")}
                 </div>
               </div>
             </button>
