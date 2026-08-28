@@ -204,36 +204,31 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           )}
         </div>
 
-        {/* Sidebar Main Content */}
         <div className="flex-1 overflow-y-auto kosmo-scroll px-2 py-3">
           <SidebarItem
             icon={Home}
-            label={t("sidebar.home", "Home")}
+            label={t("sidebar.home", "Inicio")}
             active={view.kind === "home"}
             collapsed={sidebarCollapsed}
             onClick={() => setView({ kind: "home" })}
           />
           <SidebarItem
             icon={Briefcase}
-            label={t("sidebar.myWorkspace", "My Workspace")}
+            label={t("sidebar.myWorkspace", "Mis Proyectos")}
             active={view.kind === "my-workspace"}
             collapsed={sidebarCollapsed}
             onClick={() => setView({ kind: "my-workspace" })}
           />
 
-          {sidebarCollapsed && (
-            <div className="w-7 h-px bg-slate-200 dark:bg-slate-800 my-3 mx-auto" />
-          )}
-
           {!sidebarCollapsed && (
             <div className="mt-5 mb-1 px-2 flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {t("sidebar.projects")}
+                {t("sidebar.projects", "PROYECTOS")}
               </span>
               <button
                 onClick={() => setView({ kind: "new-project" })}
                 className="text-slate-400 hover:text-slate-700"
-                title={t("common.newProject")}
+                title={t("common.newProject", "Nuevo proyecto")}
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -241,12 +236,12 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           )}
 
           {sidebarCollapsed ? (
-            /* Collapsed Projects List with Hover Flyout Submenus */
-            <div className="flex flex-col items-center space-y-2">
+            /* Collapsed Projects List */
+            <div className="flex flex-col items-center space-y-2 mt-2">
               <button
                 onClick={() => setView({ kind: "new-project" })}
                 className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 border border-dashed border-slate-300 transition"
-                title={t("common.newProject")}
+                title={t("common.newProject", "Nuevo proyecto")}
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -308,7 +303,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                                 setHoveredProjectInfo(null);
                               }}
                               className="p-1 text-slate-400 hover:text-slate-700 rounded-md hover:bg-slate-100"
-                              title="Configuración"
+                              title={t("sidebar.settings", "Configuración")}
                             >
                               <Settings className="h-3.5 w-3.5" />
                             </button>
@@ -343,11 +338,6 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           ) : (
             /* Normal Expanded Projects List */
             <>
-              {visibleProjects.length === 0 && (
-                <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
-                  {t("sidebar.noProjects")}
-                </div>
-              )}
               {visibleProjects.map((p) => {
                 const isOpen = !!expanded[p.id];
                 return (
@@ -373,11 +363,15 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                   </div>
                 );
               })}
+              {visibleProjects.length === 0 && (
+                <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
+                  {t("sidebar.noProjects", "Ningún proyecto aún.")}
+                </div>
+              )}
             </>
           )}
         </div>
 
-        {/* Sidebar Footer / Profile */}
         <div ref={profileRef} className="relative border-t border-border p-2">
           {profileOpen && (
             <div
@@ -387,7 +381,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
             >
               <MenuItem
                 icon={User}
-                label={t("sidebar.profile", "Profile")}
+                label={t("sidebar.profile", "Perfil")}
                 onClick={() => {
                   setView({ kind: "profile" });
                   setProfileOpen(false);
@@ -395,7 +389,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               />
               <MenuItem
                 icon={Settings}
-                label={t("sidebar.settings")}
+                label={t("sidebar.settings", "Configuración")}
                 onClick={() => {
                   setView({ kind: "global-settings", tab: "General" });
                   setProfileOpen(false);
@@ -403,7 +397,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               />
               <MenuItem
                 icon={Info}
-                label={t("sidebar.about", "Acerca de KOSMO")}
+                label={t("sidebar.about", "Acerca de")}
                 onClick={() => {
                   setView({ kind: "about" });
                   setProfileOpen(false);
@@ -412,7 +406,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               <div className="my-1 h-px bg-slate-100" />
               <MenuItem
                 icon={LogOut}
-                label={t("sidebar.logout", "Log out")}
+                label={t("sidebar.logout", "Cerrar sesión")}
                 onClick={() => {
                   setProfileOpen(false);
                   onSignOut();
@@ -437,7 +431,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                     {profile.name || t("sidebar.defaultUser", "Usuario")}
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground">
-                    {t("settings.proPlan", "Pro Workspace")}
+                    {t("settings.proPlan", "Plan Pro")}
                   </div>
                 </div>
                 <MoreHorizontal className="ml-auto h-4 w-4 text-slate-400" />
