@@ -185,7 +185,11 @@ import {
 import { ChecklistPanel } from "@/components/kosmo/workspace/ChecklistPanel";
 import { ClarifyModal } from "@/components/kosmo/workspace/ClarifyModal";
 import { AnalyzeReportModal } from "@/components/kosmo/workspace/AnalyzeReportModal";
-import { applyClarifyBatch, applyAnalyzeRemediations } from "@/lib/api/api";
+import {
+  applyClarifyBatch,
+  applyAnalyzeRemediations,
+  applyChecklistRemediations,
+} from "@/lib/api/api";
 import { supabase } from "@/integrations/supabase/client";
 import { apiClient } from "@/lib/api/client";
 
@@ -688,7 +692,7 @@ export function Workspace({
   ) => {
     if (!token || !projectId) return;
 
-    const phaseName = DOCS[slot.doc]?.label || slot.doc;
+    const phaseName = t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc);
     const initialSteps: ApplyStepItem[] = [
       {
         id: "clarify_1",
@@ -788,7 +792,7 @@ export function Workspace({
   ) => {
     if (!token || !projectId) return;
 
-    const phaseName = DOCS[slot.doc]?.label || slot.doc;
+    const phaseName = t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc);
     const initialSteps: ApplyStepItem[] = [
       {
         id: "analyze_1",
@@ -874,6 +878,120 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("Error applying analyze remediations in workspace:", err);
+      setApplyingModalState((prev) => ({
+        ...prev,
+        steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
+      }));
+    }
+  };
+
+  const handleApplyChecklistRemediations = async (checklistId: string, failedItemIds: string[]) => {
+    if (!token || !projectId) return;
+
+    const phaseName = t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc);
+    const initialSteps: ApplyStepItem[] = [
+      {
+        id: "checklist_1",
+        label: `Consolidando ${failedItemIds.length} criterios del checklist a corregir`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "completed",
+      },
+      {
+        id: "checklist_2",
+        label: `Agente IA remediando criterios y refinando ${phaseName}`,
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "running",
+      },
+      {
+        id: "checklist_3",
+        label: "Persistiendo especificación corregida en Supabase",
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "pending",
+      },
+      {
+        id: "checklist_4",
+        label: "Actualizando editor y sincronizando vista en vivo",
+        doc_key: slot.doc,
+        spec_name: slot.specName,
+        status: "pending",
+      },
+    ];
+
+    setApplyingModalState({
+      isOpen: true,
+      steps: initialSteps,
+      progress: 35,
+      isFinished: false,
+    });
+
+    try {
+      const res = await applyChecklistRemediations(
+        token,
+        projectId,
+        checklistId,
+        slot.doc,
+        slot.specId,
+        failedItemIds,
+      );
+
+      // Backend finished rewriting and saving
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: 85,
+        steps: prev.steps.map((s, i) =>
+          i <= 2 ? { ...s, status: "completed" } : i === 3 ? { ...s, status: "running" } : s,
+        ),
+      }));
+
+      const currentKey = docKey(slot.specId, slot.doc);
+      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+
+      if (res?.updated_content) {
+        const html = mdToHtml(res.updated_content);
+        setCurrentDocContent(html);
+        try {
+          localStorage.setItem(storageKey, html);
+          window.dispatchEvent(
+            new CustomEvent("kosmo:local", {
+              detail: { key: storageKey, value: html },
+            }),
+          );
+        } catch {}
+      } else {
+        // Fallback: fetch latest document from DB if not returned in response
+        const { apiClient: api } = await import("@/lib/api/client");
+        const docRes = await api.get<{ content: string | null; generated: boolean }>(
+          `/projects/${projectId}/documents/${slot.doc}${slot.specId ? `?spec_id=${slot.specId}` : ""}`,
+          token,
+        );
+        if (docRes?.content) {
+          const html = mdToHtml(docRes.content);
+          setCurrentDocContent(html);
+          try {
+            localStorage.setItem(storageKey, html);
+            window.dispatchEvent(
+              new CustomEvent("kosmo:local", {
+                detail: { key: storageKey, value: html },
+              }),
+            );
+          } catch {}
+        }
+      }
+
+      setEditorKey((k) => k + 1);
+
+      // All steps finished
+      setApplyingModalState((prev) => ({
+        ...prev,
+        progress: 100,
+        isFinished: true,
+        steps: prev.steps.map((s) => ({ ...s, status: "completed" })),
+      }));
+    } catch (err) {
+      console.error("Error applying checklist remediations in workspace:", err);
       setApplyingModalState((prev) => ({
         ...prev,
         steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
@@ -1124,7 +1242,8 @@ export function Workspace({
             <div>
               <div className="text-xs font-bold flex items-center gap-2">
                 <span className={`${stageTheme.text} dark:text-slate-100`}>
-                  ⚡ Propuesta de Cambios Pendiente en {DOCS[slot.doc]?.label || "Discovery Brief"}
+                  ⚡ Propuesta de Cambios Pendiente en{" "}
+                  {t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || "Descubrimiento")}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold tracking-wider ${stageTheme.iconBg}`}
@@ -1165,7 +1284,7 @@ export function Workspace({
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <button onClick={onHome} className="hover:text-indigo-600 hover:underline">
-            {t("workspace.projectsBreadcrumb", "Projects")}
+            {t("workspace.projectsBreadcrumb", "Proyectos")}
           </button>
           <ChevronRight className="h-3 w-3" />
           <button
@@ -1178,7 +1297,7 @@ export function Workspace({
             <>
               <ChevronRight className="h-3 w-3" />
               <button
-                onClick={() => onNav(contextSpec.id, "requirements")}
+                onClick={() => onNav(contextSpec.id, "overview")}
                 className="hover:text-indigo-600 hover:underline"
               >
                 {contextSpec.name}
@@ -1186,7 +1305,9 @@ export function Workspace({
             </>
           )}
           <ChevronRight className="h-3 w-3" />
-          <span className="text-foreground font-medium">{DOCS[slot.doc].label}</span>
+          <span className="text-foreground font-medium">
+            {t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
+          </span>
         </div>
         {/* Title + Quality Gates + Git button */}
         <div className="mt-2 flex items-start justify-between gap-4 flex-wrap">
@@ -1211,46 +1332,55 @@ export function Workspace({
 
               const showClarify =
                 isCurrentPhaseGenerated &&
-                ["brief", "discovery", "roadmap", "overview", "requirements", "tasks"].includes(
-                  slot.doc,
-                );
+                ["brief", "discovery", "roadmap", "requirements"].includes(slot.doc);
               const showAnalyze =
                 isCurrentPhaseGenerated &&
-                ["roadmap", "specs", "overview", "requirements", "design"].includes(slot.doc);
-              const showChecklist = isCurrentPhaseGenerated;
+                ["roadmap", "overview", "requirements", "design", "tasks"].includes(slot.doc);
+              const showChecklist =
+                isCurrentPhaseGenerated &&
+                ["overview", "requirements", "design", "tasks"].includes(slot.doc);
 
               return (
                 <>
                   {showClarify && (
                     <button
                       onClick={() => setClarifyOpen(true)}
-                      title="Clarify: Resolver ambigüedades y decisiones clave"
+                      title={t(
+                        "qualityGates.clarify.tooltip",
+                        "Aclarar: Resolver dudas y tomar decisiones clave",
+                      )}
                       className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 shadow-2xs transition-colors cursor-pointer"
                     >
                       <HelpCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                      <span>Clarify</span>
+                      <span>{t("qualityGates.clarify.title", "Aclarar")}</span>
                     </button>
                   )}
 
                   {showAnalyze && (
                     <button
                       onClick={() => setAnalyzeOpen(true)}
-                      title="Analyze: Auditar consistencia y trazabilidad cross-artifact"
+                      title={t(
+                        "qualityGates.analyze.tooltip",
+                        "Auditar: Consistencia y trazabilidad entre fases",
+                      )}
                       className="inline-flex items-center gap-1.5 rounded-md border border-violet-300 dark:border-violet-700/70 bg-violet-50/90 dark:bg-violet-950/50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-violet-900/60 shadow-2xs transition-colors cursor-pointer"
                     >
                       <BarChart3 className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-                      <span>Analyze</span>
+                      <span>{t("qualityGates.analyze.title", "Auditar")}</span>
                     </button>
                   )}
 
                   {showChecklist && (
                     <button
                       onClick={() => setChecklistOpen(true)}
-                      title="Checklist: Verificar calidad y completitud de requisitos"
+                      title={t(
+                        "qualityGates.checklist.tooltip",
+                        "Checklist: Validar calidad y completitud de requisitos",
+                      )}
                       className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-700/70 bg-blue-50/90 dark:bg-blue-950/50 px-2.5 py-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 shadow-2xs transition-colors cursor-pointer"
                     >
                       <ClipboardCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>Checklist</span>
+                      <span>{t("qualityGates.checklist.title", "Checklist")}</span>
                     </button>
                   )}
                 </>
@@ -1259,7 +1389,6 @@ export function Workspace({
 
             {/* Git Button */}
             {(() => {
-              // Read linked repo from localStorage
               const lsKey = `kosmo.project.${projectId}.git.repo`;
               let repoName: string | null = null;
               try {
@@ -1274,17 +1403,23 @@ export function Workspace({
               return (
                 <button
                   onClick={onToggleGit}
-                  title={t("workspace.openGit")}
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shrink-0 transition-colors ${
+                  title={
                     repoName
-                      ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                      : "border-border bg-card text-slate-700 hover:bg-slate-50 hover:border-slate-300"
+                      ? `Repositorio vinculado: ${repoName}`
+                      : t("workspace.openGit", "Abrir panel de Git")
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    repoName
+                      ? "border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200"
+                      : "border-border bg-card text-slate-600 hover:bg-slate-50 hover:border-slate-300"
                   }`}
                 >
                   <GitBranch
                     className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`}
                   />
-                  {repoName || "Git"}
+                  <span className="max-w-[120px] truncate">
+                    {repoName ? repoName.split("/")[1] || repoName : "Git"}
+                  </span>
                 </button>
               );
             })()}
@@ -1305,7 +1440,9 @@ export function Workspace({
                 <div className="text-sm font-medium text-indigo-900">
                   {t("workspace.discovery")}
                 </div>
-                <div className="text-[11px] text-slate-400">{t("workspace.discovery")} · Brief</div>
+                <div className="text-[11px] text-slate-500">
+                  {t("workspace.brief_sub", "Brief inicial y contexto del proyecto.")}
+                </div>
               </div>
               {discoveryGenerated ? (
                 <Badge tone="green">
@@ -1331,10 +1468,10 @@ export function Workspace({
             </div>
             <div className="text-left flex-1 min-w-0">
               <div className="text-sm font-medium text-sky-900">
-                {t("workspace.roadmap", "Roadmap")}
+                {t("workspace.roadmap", "Hoja de Ruta")}
               </div>
-              <div className="text-[11px] text-slate-400">
-                {t("workspace.roadmap", "Plan Maestro")}
+              <div className="text-[11px] text-slate-500">
+                {t("workspace.roadmap_sub", "Plan Maestro y módulos del sistema.")}
               </div>
             </div>
             {roadmapGenerated ? (
@@ -1547,7 +1684,7 @@ export function Workspace({
                     onClick={() => onNav(null, "roadmap")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
-                    {t("workspace.goToRoadmap", "Ir a Roadmap")}{" "}
+                    {t("workspace.goToRoadmap", "Ir a Hoja de Ruta")}{" "}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )
@@ -1558,8 +1695,8 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
-                    {t("workspace.roadmap")}
+                    <Sparkles className="h-3.5 w-3.5" />{" "}
+                    {t("workspace.generateRoadmap", "Generar Hoja de Ruta")}
                   </button>
                 ) : (
                   <button
@@ -1881,7 +2018,34 @@ export function Workspace({
         docKey={slot.doc}
         specId={slot.specId}
         specName={slot.specName}
-        phaseLabel={DOCS[slot.doc]?.label || slot.doc}
+        phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
+        onApplyRemediations={handleApplyChecklistRemediations}
+        onDocumentUpdated={async () => {
+          const currentKey = docKey(slot.specId, slot.doc);
+          const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+          try {
+            if (token) {
+              const { apiClient } = await import("@/lib/api/client");
+              const res = await apiClient.get<{ content: string | null; generated: boolean }>(
+                `/projects/${projectId}/documents/${slot.doc}${slot.specId ? `?spec_id=${slot.specId}` : ""}`,
+                token,
+              );
+              if (res?.content) {
+                const html = mdToHtml(res.content);
+                setCurrentDocContent(html);
+                localStorage.setItem(storageKey, html);
+                window.dispatchEvent(
+                  new CustomEvent("kosmo:local", {
+                    detail: { key: storageKey, value: html },
+                  }),
+                );
+              }
+            }
+          } catch (e) {
+            console.error("Error refreshing document after checklist remediation:", e);
+          }
+          setEditorKey((k) => k + 1);
+        }}
       />
 
       <ClarifyModal
@@ -1891,7 +2055,7 @@ export function Workspace({
         docKey={slot.doc}
         specId={slot.specId}
         specName={slot.specName}
-        phaseLabel={DOCS[slot.doc]?.label || slot.doc}
+        phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyBatch={handleApplyClarifyBatch}
         onDocumentUpdated={(newMarkdownContent) => {
           const currentKey = docKey(slot.specId, slot.doc);
@@ -1919,7 +2083,7 @@ export function Workspace({
         docKey={slot.doc}
         specId={slot.specId}
         specName={slot.specName}
-        phaseLabel={DOCS[slot.doc]?.label || slot.doc}
+        phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyAnalyzeRemediations}
       />
     </div>
