@@ -496,6 +496,35 @@ export async function updateChecklistItems(
   return res.json();
 }
 
+export async function applyChecklistRemediations(
+  token: string,
+  projectId: string,
+  checklistId: string,
+  docKey: string,
+  specId?: string | null,
+  failedItemIds?: string[],
+): Promise<ChecklistResponse> {
+  const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/checklist/remediate`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      checklist_id: checklistId,
+      doc_key: docKey,
+      spec_id: specId || null,
+      failed_item_ids: failedItemIds || [],
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error al aplicar remediaciones del checklist");
+  }
+  return res.json();
+}
+
 export async function clarifyTurn(
   token: string,
   projectId: string,

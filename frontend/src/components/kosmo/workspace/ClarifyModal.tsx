@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   HelpCircle,
   X,
@@ -57,6 +58,7 @@ export function ClarifyModal({
   onApplyBatch,
   onDocumentUpdated,
 }: ClarifyModalProps) {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
@@ -341,7 +343,7 @@ export function ClarifyModal({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Clarify — Aclarar Especificación
+                  {t("qualityGates.clarify.fullTitle", "Clarify — Aclarar Especificación")}
                 </h2>
                 {specName && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 font-medium text-slate-700 dark:text-slate-300">
@@ -349,17 +351,14 @@ export function ClarifyModal({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Resolviendo ambigüedades y decisiones clave en{" "}
-                <span className="font-medium">{phaseLabel}</span>
-              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{phaseLabel}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               onClick={handleReset}
-              title="Reiniciar sesión desde cero"
+              title={t("qualityGates.clarify.reset", "Reiniciar sesión")}
               className="p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg transition cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
@@ -378,8 +377,12 @@ export function ClarifyModal({
           <div className="flex items-center gap-2 font-medium text-amber-900 dark:text-amber-200">
             <span>
               {showSummary
-                ? "Resumen de Decisiones"
-                : `Pregunta ${currentIndex + 1} de ${totalQuestions}`}
+                ? t("qualityGates.clarify.summary", "Resumen de Aclaraciones")
+                : t("qualityGates.clarify.questionOf", {
+                    current: currentIndex + 1,
+                    total: totalQuestions,
+                    defaultValue: `Pregunta ${currentIndex + 1} de ${totalQuestions}`,
+                  })}
             </span>
           </div>
 
@@ -389,7 +392,8 @@ export function ClarifyModal({
                 onClick={() => setShowSummary(true)}
                 className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
               >
-                Ver Resumen ({answeredCount}/{totalQuestions}) →
+                {t("qualityGates.clarify.summary", "Ver Resumen")} ({answeredCount}/{totalQuestions}
+                ) →
               </button>
             )}
 
@@ -431,10 +435,7 @@ export function ClarifyModal({
             <div className="flex flex-col items-center justify-center py-16 text-center text-slate-400">
               <Sparkles className="h-9 w-9 text-amber-500 animate-spin mb-3" />
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Analizando la especificación en busca de ambigüedades...
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Precargando todas las preguntas críticas en una sola pasada.
+                {t("qualityGates.clarify.guidedQuestions", "Analizando la especificación...")}
               </p>
             </div>
           ) : showSummary ? (
@@ -444,31 +445,34 @@ export function ClarifyModal({
                 <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 flex items-start gap-3">
                   <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
-                    <h4 className="text-xs font-bold">¡Decisiones Incorporadas con Éxito!</h4>
-                    <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                      Las aclaraciones seleccionadas se han aplicado directamente al documento en
-                      Supabase.
-                    </p>
+                    <h4 className="text-xs font-bold">
+                      {t(
+                        "qualityGates.clarify.appliedSuccess",
+                        "¡Decisiones integradas exitosamente!",
+                      )}
+                    </h4>
                   </div>
                 </div>
               ) : (
                 <div className="flex items-center justify-between p-4 rounded-xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Resumen de Decisiones de Aclaración
+                      {t("qualityGates.clarify.summary", "Resumen de Aclaraciones")}
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                      Revisa tus respuestas y selecciona los cambios a incorporar en la
-                      especificación.
+                      {t("qualityGates.clarify.decisionsSummary", {
+                        count: answeredCount,
+                        defaultValue: `Se aplicarán ${answeredCount} decisiones.`,
+                      })}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                      {answeredCount} Respondidas
+                      {answeredCount} {t("qualityGates.analyze.accepted", "Respondidas")}
                     </span>
                     {skippedCount > 0 && (
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        {skippedCount} Omitidas
+                        {skippedCount} {t("qualityGates.clarify.skip", "Omitidas")}
                       </span>
                     )}
                   </div>
@@ -480,26 +484,9 @@ export function ClarifyModal({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                     <span>
-                      Decisiones para aplicar ({selectedCount} de {answeredCount} seleccionadas)
+                      {selectedCount} / {answeredCount}{" "}
+                      {t("qualityGates.checklist.selected", "seleccionadas")}
                     </span>
-                    <button
-                      onClick={() => {
-                        const allChecked = selectedCount === answeredCount && answeredCount > 0;
-                        const nextState: Record<string, boolean> = {};
-                        questions.forEach((q) => {
-                          const ans = userAnswers[q.question_id];
-                          if (ans && !ans.isSkipped) {
-                            nextState[q.question_id] = !allChecked;
-                          }
-                        });
-                        setSelectedToApply(nextState);
-                      }}
-                      className="text-amber-600 hover:text-amber-700 text-xs font-medium cursor-pointer"
-                    >
-                      {selectedCount === answeredCount && answeredCount > 0
-                        ? "Deseleccionar todo"
-                        : "Seleccionar todo"}
-                    </button>
                   </div>
 
                   {questions.map((q, i) => {
@@ -547,7 +534,8 @@ export function ClarifyModal({
                               <div className="flex items-center gap-2">
                                 {isAlreadyApplied && isChecked ? (
                                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                                    <Check className="h-3 w-3" /> Aplicado
+                                    <Check className="h-3 w-3" />{" "}
+                                    {t("qualityGates.checklist.satisfied", "Aplicado")}
                                   </span>
                                 ) : (
                                   <button
@@ -557,7 +545,7 @@ export function ClarifyModal({
                                     }}
                                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-amber-600 cursor-pointer"
                                   >
-                                    <Edit3 className="h-3 w-3" /> Editar
+                                    <Edit3 className="h-3 w-3" /> {t("common.edit", "Editar")}
                                   </button>
                                 )}
                               </div>
@@ -569,16 +557,13 @@ export function ClarifyModal({
 
                             {isAnswered ? (
                               <div className="mt-2 p-2.5 rounded-lg bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-900/30 text-xs">
-                                <div className="font-semibold text-[10px] text-amber-800 dark:text-amber-300 uppercase tracking-wider mb-0.5">
-                                  Decisión acordada:
-                                </div>
                                 <p className="font-medium text-slate-800 dark:text-slate-200">
                                   {ans.answerText}
                                 </p>
                               </div>
                             ) : (
                               <p className="text-xs text-slate-400 italic mt-1">
-                                Pregunta omitida (sin cambios)
+                                {t("qualityGates.clarify.skip", "Omitida")}
                               </p>
                             )}
                           </div>
@@ -589,7 +574,10 @@ export function ClarifyModal({
                 </div>
               ) : (
                 <div className="p-8 text-center text-slate-500 text-xs">
-                  La especificación no requirió preguntas adicionales.
+                  {t(
+                    "qualityGates.clarify.noQuestions",
+                    "La especificación no requirió preguntas adicionales de clarificación.",
+                  )}
                 </div>
               )}
             </div>
@@ -626,7 +614,7 @@ export function ClarifyModal({
               {currentQ.options && currentQ.options.length > 0 ? (
                 <div className="space-y-2.5 pt-2">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                    Selecciona una alternativa:
+                    {t("qualityGates.clarify.guidedQuestions", "Selecciona una alternativa:")}
                   </label>
                   {currentQ.options.map((opt) => {
                     const isSelected =
@@ -657,12 +645,12 @@ export function ClarifyModal({
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                              Opción {opt.id}: {opt.label}
+                              {opt.id}: {opt.label}
                             </span>
                             {isRecommended && (
                               <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.2 bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-bold">
                                 <Star className="h-2.5 w-2.5 fill-emerald-600" />
-                                Recomendada
+                                {t("qualityGates.clarify.recommended", "Recomendada")}
                               </span>
                             )}
                           </div>
@@ -680,13 +668,16 @@ export function ClarifyModal({
                 /* Custom answer textarea */
                 <div className="space-y-1.5 pt-2">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                    Tu respuesta o especificación:
+                    {t("qualityGates.clarify.custom", "Tu respuesta o especificación:")}
                   </label>
                   <textarea
                     value={customText}
                     onChange={(e) => setCustomText(e.target.value)}
                     rows={3}
-                    placeholder="Escribe aquí la decisión o comportamiento esperado..."
+                    placeholder={t(
+                      "qualityGates.clarify.customPlaceholder",
+                      "Escribe aquí la decisión...",
+                    )}
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 p-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
@@ -705,7 +696,7 @@ export function ClarifyModal({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Nueva Sesión
+                {t("qualityGates.clarify.reset", "Reiniciar")}
               </button>
 
               <div className="flex items-center gap-3">
@@ -713,7 +704,7 @@ export function ClarifyModal({
                   onClick={onClose}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
                 >
-                  {appliedSuccess ? "Cerrar" : "Descartar y Salir"}
+                  {appliedSuccess ? t("common.close", "Cerrar") : t("common.cancel", "Cancelar")}
                 </button>
 
                 {answeredCount > 0 && !appliedSuccess && (
@@ -725,12 +716,12 @@ export function ClarifyModal({
                     {applyingBatch ? (
                       <>
                         <Sparkles className="h-4 w-4 animate-spin" />
-                        Guardando cambios...
+                        {t("qualityGates.clarify.applying", "Aplicando...")}
                       </>
                     ) : (
                       <>
                         <Save className="h-4 w-4" />
-                        Aplicar Cambios ({selectedCount})
+                        {t("qualityGates.clarify.apply", "Aplicar Decisiones")} ({selectedCount})
                       </>
                     )}
                   </button>
@@ -747,7 +738,7 @@ export function ClarifyModal({
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
-                    Anterior
+                    {t("qualityGates.clarify.prev", "Anterior")}
                   </button>
                 )}
                 <button
@@ -755,7 +746,7 @@ export function ClarifyModal({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
                 >
                   <SkipForward className="h-3.5 w-3.5" />
-                  Omitir
+                  {t("qualityGates.clarify.skip", "Omitir")}
                 </button>
               </div>
 
@@ -765,12 +756,12 @@ export function ClarifyModal({
               >
                 {currentIndex === totalQuestions - 1 ? (
                   <>
-                    Finalizar y Ver Resumen
+                    {t("qualityGates.clarify.summary", "Ver Resumen")}
                     <ArrowRight className="h-4 w-4" />
                   </>
                 ) : (
                   <>
-                    Siguiente
+                    {t("qualityGates.clarify.next", "Siguiente")}
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}

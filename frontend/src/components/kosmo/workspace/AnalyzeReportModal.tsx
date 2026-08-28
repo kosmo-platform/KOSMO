@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import {
   BarChart3,
   X,
@@ -99,6 +100,7 @@ export function AnalyzeReportModal({
   onApplyRemediations,
   onDocumentUpdated,
 }: AnalyzeReportModalProps) {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
@@ -151,47 +153,25 @@ export function AnalyzeReportModal({
       setDecisions({});
     } catch (err) {
       console.error("Error running analysis:", err);
-      alert("No se pudo completar el análisis de consistencia. Verifica tus API Keys.");
+      alert("Error al ejecutar el análisis. Verifica tus API Keys en Configuración.");
     } finally {
       setAnalyzing(false);
     }
   };
 
-  const handleUpdateStatus = async (findingId: string, newStatus: FindingStatus) => {
-    if (!report || !token) return;
-
-    const updatedFindings = report.findings.map((f) => {
-      if (f.id === findingId) {
-        return { ...f, status: newStatus };
-      }
-      return f;
-    });
-
-    setReport({
-      ...report,
-      findings: updatedFindings,
-    });
-
-    try {
-      await updateFindingStatus(token, findingId, newStatus);
-    } catch (err) {
-      console.error("Error updating finding status:", err);
-    }
-  };
-
   const handleAcceptFinding = (findingId: string) => {
-    setDecisions((prev) => ({
-      ...prev,
-      [findingId]: "accepted",
-    }));
+    setDecisions((prev) => ({ ...prev, [findingId]: "accepted" }));
   };
 
-  const handleDismissFinding = (findingId: string) => {
-    setDecisions((prev) => ({
-      ...prev,
-      [findingId]: "dismissed",
-    }));
-    handleUpdateStatus(findingId, "wont_fix");
+  const handleDismissFinding = async (findingId: string) => {
+    setDecisions((prev) => ({ ...prev, [findingId]: "dismissed" }));
+    if (token && report) {
+      try {
+        await updateFindingStatus(token, findingId, "wont_fix");
+      } catch (err) {
+        console.error("Error saving dismissed finding status:", err);
+      }
+    }
   };
 
   const handleResetFinding = (findingId: string) => {
@@ -200,14 +180,15 @@ export function AnalyzeReportModal({
       delete next[findingId];
       return next;
     });
-    handleUpdateStatus(findingId, "open");
   };
 
   const handleSelectAll = () => {
     if (!report?.findings) return;
     const next: Record<string, "accepted" | "dismissed"> = {};
     report.findings.forEach((f) => {
-      next[f.id] = "accepted";
+      if (f.status === "open") {
+        next[f.id] = "accepted";
+      }
     });
     setDecisions(next);
   };
@@ -216,23 +197,21 @@ export function AnalyzeReportModal({
     setDecisions({});
   };
 
+  const openFindings = useMemo(() => {
+    if (!report?.findings) return [];
+    return report.findings.filter((f) => f.status === "open");
+  }, [report?.findings]);
+
   const acceptedFindingIds = useMemo(() => {
-    return Object.entries(decisions)
-      .filter(([_, d]) => d === "accepted")
-      .map(([id]) => id);
+    return Object.keys(decisions).filter((id) => decisions[id] === "accepted");
   }, [decisions]);
 
   const handleApplyBatch = async () => {
-    if (!token || !projectId || !report || applying) return;
-
-    if (acceptedFindingIds.length === 0) {
-      alert("Por favor, acepta al menos una recomendación para aplicar.");
-      return;
-    }
+    if (!report || !token || acceptedFindingIds.length === 0 || applying) return;
 
     const remediationsMap: Record<string, string> = {};
     report.findings.forEach((f) => {
-      if (decisions[f.id] === "accepted") {
+      if (acceptedFindingIds.includes(f.id) && f.recommendation) {
         remediationsMap[f.id] = f.recommendation;
       }
     });
@@ -243,7 +222,6 @@ export function AnalyzeReportModal({
       return;
     }
 
-    // Fallback in case onApplyRemediations is not supplied
     setApplying(true);
     try {
       const updatedReport = await applyAnalyzeRemediations(
@@ -256,47 +234,29 @@ export function AnalyzeReportModal({
         remediationsMap,
       );
       setReport(updatedReport);
+      setDecisions({});
       if (onDocumentUpdated) {
         onDocumentUpdated(updatedReport.updated_content);
       }
-      onClose();
     } catch (err) {
       console.error("Error applying remediations:", err);
-      alert("Ocurrió un error al aplicar las remediaciones.");
+      alert("Error al aplicar las remediaciones.");
     } finally {
       setApplying(false);
     }
   };
 
-  const allFindings = report?.findings || [];
-  const openFindings = allFindings.filter((f) => f.status !== "resolved");
-
   const dynamicMetrics = useMemo(() => {
+    const rawMetrics = report?.metrics;
     const critical = openFindings.filter((f) => f.severity === "critical").length;
     const high = openFindings.filter((f) => f.severity === "high").length;
     const medLow = openFindings.filter(
       (f) => f.severity === "medium" || f.severity === "low",
     ).length;
+    const coverage = rawMetrics?.coverage_percentage ?? 100.0;
 
-    let cov = 100.0;
-    if (allFindings.length > 0) {
-      cov = Math.max(
-        0,
-        Math.min(
-          100,
-          Math.round(((allFindings.length - openFindings.length) / allFindings.length) * 100),
-        ),
-      );
-      if (openFindings.length === 0) cov = 100.0;
-    }
-
-    return {
-      coverage: openFindings.length === 0 ? 100.0 : (report?.metrics?.coverage_percentage ?? cov),
-      critical,
-      high,
-      medLow,
-    };
-  }, [allFindings, openFindings, report?.metrics]);
+    return { critical, high, medLow, coverage };
+  }, [report?.metrics, openFindings]);
 
   const filteredFindings = openFindings.filter((f) => {
     if (filterSeverity === "all") return true;
@@ -317,7 +277,10 @@ export function AnalyzeReportModal({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Analyze — Auditoría de Consistencia y Calidad
+                  {t(
+                    "qualityGates.analyze.fullTitle",
+                    "Analyze — Auditoría de Consistencia y Calidad",
+                  )}
                 </h2>
                 {specName && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 font-medium text-slate-700 dark:text-slate-300">
@@ -325,12 +288,7 @@ export function AnalyzeReportModal({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Fase <span className="font-medium">{phaseLabel}</span> ·{" "}
-                <span className="font-medium text-violet-600 dark:text-violet-400">
-                  Auditoría Cross-Artifact y Constitución Técnica
-                </span>
-              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{phaseLabel}</p>
             </div>
           </div>
 
@@ -341,7 +299,11 @@ export function AnalyzeReportModal({
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs disabled:opacity-50 transition cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${analyzing ? "animate-spin" : ""}`} />
-              {analyzing ? "Analizando..." : report ? "Re-analizar" : "Ejecutar Análisis"}
+              {analyzing
+                ? t("qualityGates.analyze.running", "Analizando...")
+                : report
+                  ? t("workspace.regenerate", "Re-analizar")
+                  : t("qualityGates.analyze.run", "Ejecutar Análisis")}
             </button>
 
             <button
@@ -358,7 +320,7 @@ export function AnalyzeReportModal({
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 bg-violet-50/40 dark:bg-violet-950/20 border-b border-violet-100 dark:border-violet-900/30 text-xs">
             <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
               <span className="text-[11px] font-medium text-slate-500 block">
-                Cobertura General
+                {t("qualityGates.analyze.score", "Cobertura General")}
               </span>
               <span className="text-lg font-bold text-violet-600 dark:text-violet-400">
                 {dynamicMetrics.coverage.toFixed(1)}%
@@ -366,7 +328,9 @@ export function AnalyzeReportModal({
             </div>
 
             <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
-              <span className="text-[11px] font-medium text-slate-500 block">Críticos</span>
+              <span className="text-[11px] font-medium text-slate-500 block">
+                {t("qualityGates.analyze.severities.critical", "Críticos")}
+              </span>
               <span
                 className={`text-lg font-bold ${dynamicMetrics.critical > 0 ? "text-rose-600" : "text-emerald-600"}`}
               >
@@ -375,7 +339,9 @@ export function AnalyzeReportModal({
             </div>
 
             <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
-              <span className="text-[11px] font-medium text-slate-500 block">Altos</span>
+              <span className="text-[11px] font-medium text-slate-500 block">
+                {t("qualityGates.analyze.severities.high", "Altos")}
+              </span>
               <span
                 className={`text-lg font-bold ${dynamicMetrics.high > 0 ? "text-orange-600" : "text-emerald-600"}`}
               >
@@ -384,7 +350,10 @@ export function AnalyzeReportModal({
             </div>
 
             <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
-              <span className="text-[11px] font-medium text-slate-500 block">Medios / Bajos</span>
+              <span className="text-[11px] font-medium text-slate-500 block">
+                {t("qualityGates.analyze.severities.medium", "Medios")} /{" "}
+                {t("qualityGates.analyze.severities.low", "Bajos")}
+              </span>
               <span
                 className={`text-lg font-bold ${dynamicMetrics.medLow > 0 ? "text-amber-600" : "text-emerald-600"}`}
               >
@@ -399,7 +368,7 @@ export function AnalyzeReportModal({
           <div className="flex items-center justify-between px-6 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs">
             <div className="flex items-center gap-3">
               <span className="font-bold text-slate-800 dark:text-slate-200">
-                Hallazgos Detectados ({openFindings.length})
+                {t("qualityGates.analyze.findings", "Hallazgos Detectados")} ({openFindings.length})
               </span>
 
               {openFindings.length > 0 && (
@@ -408,14 +377,15 @@ export function AnalyzeReportModal({
                     onClick={handleSelectAll}
                     className="text-[11px] font-medium text-violet-600 dark:text-violet-400 hover:underline cursor-pointer inline-flex items-center gap-1"
                   >
-                    <CheckCheck className="h-3 w-3" /> Aceptar todas
+                    <CheckCheck className="h-3 w-3" />{" "}
+                    {t("qualityGates.analyze.accept", "Aceptar todas")}
                   </button>
                   <span className="text-slate-300 dark:text-slate-700">•</span>
                   <button
                     onClick={handleDeselectAll}
                     className="text-[11px] font-medium text-slate-500 hover:underline cursor-pointer"
                   >
-                    Deseleccionar
+                    {t("qualityGates.analyze.discard", "Deseleccionar")}
                   </button>
                 </div>
               )}
@@ -423,17 +393,23 @@ export function AnalyzeReportModal({
 
             <div className="flex items-center gap-1.5 text-xs">
               <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span className="text-slate-400">Filtrar:</span>
+              <span className="text-slate-400">
+                {t("qualityGates.checklist.focus", "Filtrar:")}
+              </span>
               <select
                 value={filterSeverity}
                 onChange={(e) => setFilterSeverity(e.target.value)}
                 className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 cursor-pointer"
               >
-                <option value="all">Todas las severidades</option>
-                <option value="critical">Crítico</option>
-                <option value="high">Alto</option>
-                <option value="medium">Medio</option>
-                <option value="low">Bajo</option>
+                <option value="all">{t("myWorkspace.allTags", "Todas las severidades")}</option>
+                <option value="critical">
+                  {t("qualityGates.analyze.severities.critical", "Crítico")}
+                </option>
+                <option value="high">{t("qualityGates.analyze.severities.high", "Alto")}</option>
+                <option value="medium">
+                  {t("qualityGates.analyze.severities.medium", "Medio")}
+                </option>
+                <option value="low">{t("qualityGates.analyze.severities.low", "Bajo")}</option>
               </select>
             </div>
           </div>
@@ -540,15 +516,17 @@ export function AnalyzeReportModal({
                       <div className="flex items-center gap-2">
                         {isAccepted ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                            <Check className="h-3 w-3" /> Remediación Aceptada
+                            <Check className="h-3 w-3" />{" "}
+                            {t("qualityGates.analyze.accepted", "Aceptada")}
                           </span>
                         ) : isDismissed ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-                            <Ban className="h-3 w-3" /> Descartada
+                            <Ban className="h-3 w-3" />{" "}
+                            {t("qualityGates.analyze.discarded", "Descartada")}
                           </span>
                         ) : (
                           <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-                            ● Pendiente de decisión
+                            ● {t("qualityGates.analyze.pending", "Pendiente")}
                           </span>
                         )}
                       </div>
@@ -577,9 +555,6 @@ export function AnalyzeReportModal({
                     {f.recommendation && (
                       <div className="space-y-2.5">
                         <div className="p-3 rounded-lg bg-violet-50/60 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900/40 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                          <span className="font-bold text-violet-800 dark:text-violet-300 block mb-1">
-                            💡 Recomendación de Remediación:
-                          </span>
                           {f.recommendation}
                         </div>
 
@@ -590,14 +565,16 @@ export function AnalyzeReportModal({
                               onClick={() => handleResetFinding(f.id)}
                               className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-medium px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                             >
-                              <RotateCcw className="h-3 w-3" /> Cambiar decisión
+                              <RotateCcw className="h-3 w-3" />{" "}
+                              {t("qualityGates.analyze.undo", "Deshacer")}
                             </button>
                           ) : isDismissed ? (
                             <button
                               onClick={() => handleAcceptFinding(f.id)}
                               className="inline-flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400 hover:underline font-medium px-2 py-1 rounded hover:bg-violet-50 dark:hover:bg-violet-950/50 transition cursor-pointer"
                             >
-                              <Check className="h-3 w-3" /> Aceptar en su lugar
+                              <Check className="h-3 w-3" />{" "}
+                              {t("qualityGates.analyze.accept", "Aceptar")}
                             </button>
                           ) : (
                             <>
@@ -606,14 +583,14 @@ export function AnalyzeReportModal({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition border border-slate-200 dark:border-slate-700 cursor-pointer"
                               >
                                 <Ban className="h-3 w-3 text-slate-400" />
-                                Descartar
+                                {t("qualityGates.analyze.discard", "Descartar")}
                               </button>
                               <button
                                 onClick={() => handleAcceptFinding(f.id)}
                                 className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-white bg-violet-600 hover:bg-violet-700 rounded-lg transition shadow-2xs cursor-pointer"
                               >
                                 <Check className="h-3.5 w-3.5" />
-                                Aceptar Recomendación
+                                {t("qualityGates.analyze.accept", "Aceptar")}
                               </button>
                             </>
                           )}
@@ -630,16 +607,11 @@ export function AnalyzeReportModal({
         {/* Footer: Summary & Apply Remediations Button */}
         <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 text-xs">
           <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
-            {acceptedFindingIds.length > 0 ? (
+            {acceptedFindingIds.length > 0 && (
               <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
                 <CheckCircle2 className="h-4 w-4" />
-                <strong>{acceptedFindingIds.length}</strong> remediación
-                {acceptedFindingIds.length > 1 ? "es" : ""} seleccionada
-                {acceptedFindingIds.length > 1 ? "s" : ""} para aplicar
-              </span>
-            ) : (
-              <span>
-                Selecciona las recomendaciones que deseas incorporar en la especificación.
+                <strong>{acceptedFindingIds.length}</strong>{" "}
+                {t("qualityGates.analyze.accepted", "seleccionadas")}
               </span>
             )}
           </div>
@@ -649,7 +621,7 @@ export function AnalyzeReportModal({
               onClick={onClose}
               className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-300 font-medium transition cursor-pointer"
             >
-              Cerrar Reporte
+              {t("common.close", "Cerrar")}
             </button>
 
             <button
@@ -662,7 +634,9 @@ export function AnalyzeReportModal({
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {applying ? "Aplicando..." : `Aplicar Remediaciones (${acceptedFindingIds.length})`}
+              {applying
+                ? t("qualityGates.analyze.applying", "Aplicando...")
+                : `${t("qualityGates.analyze.apply", "Aplicar Remediaciones")} (${acceptedFindingIds.length})`}
             </button>
           </div>
         </div>

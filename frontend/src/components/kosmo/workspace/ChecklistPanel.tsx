@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ClipboardCheck,
   X,
@@ -12,9 +13,18 @@ import {
   ChevronDown,
   ChevronRight,
   Filter,
+  Wand2,
+  Loader2,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { generateChecklist, getLatestChecklist, updateChecklistItems } from "@/lib/api/api";
+import {
+  generateChecklist,
+  getLatestChecklist,
+  updateChecklistItems,
+  applyChecklistRemediations,
+} from "@/lib/api/api";
 import type {
   ChecklistItem,
   ChecklistResponse,
@@ -30,17 +40,9 @@ interface ChecklistPanelProps {
   specId?: string | null;
   specName?: string | null;
   phaseLabel: string;
+  onApplyRemediations?: (checklistId: string, failedItemIds: string[]) => void;
+  onDocumentUpdated?: (newMarkdownContent?: string) => void;
 }
-
-const FOCUS_OPTIONS: { id: ChecklistFocus; label: string }[] = [
-  { id: "general", label: "General" },
-  { id: "security", label: "Seguridad y Privacidad" },
-  { id: "ux", label: "UX y Flujos de Usuario" },
-  { id: "data", label: "Modelo de Datos y Reglas" },
-  { id: "performance", label: "Rendimiento y Escalabilidad" },
-  { id: "api", label: "APIs e Integración" },
-  { id: "accessibility", label: "Accesibilidad" },
-];
 
 export function ChecklistPanel({
   isOpen,
@@ -50,15 +52,46 @@ export function ChecklistPanel({
   specId,
   specName,
   phaseLabel,
+  onApplyRemediations,
+  onDocumentUpdated,
 }: ChecklistPanelProps) {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+
+  const FOCUS_OPTIONS: { id: ChecklistFocus; label: string }[] = useMemo(
+    () => [
+      { id: "general", label: t("qualityGates.checklist.focusAreas.general", "General") },
+      {
+        id: "security",
+        label: t("qualityGates.checklist.focusAreas.security", "Seguridad y Privacidad"),
+      },
+      { id: "ux", label: t("qualityGates.checklist.focusAreas.ux", "UX y Flujos de Usuario") },
+      {
+        id: "data",
+        label: t("qualityGates.checklist.focusAreas.data", "Modelo de Datos y Reglas"),
+      },
+      {
+        id: "performance",
+        label: t("qualityGates.checklist.focusAreas.performance", "Rendimiento y Escalabilidad"),
+      },
+      { id: "api", label: t("qualityGates.checklist.focusAreas.api", "APIs e Integración") },
+      {
+        id: "accessibility",
+        label: t("qualityGates.checklist.focusAreas.accessibility", "Accesibilidad"),
+      },
+    ],
+    [t],
+  );
 
   const [checklist, setChecklist] = useState<ChecklistResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
+  const [remediating, setRemediating] = useState<boolean>(false);
   const [selectedFocus, setSelectedFocus] = useState<ChecklistFocus>("general");
   const [collapsedDimensions, setCollapsedDimensions] = useState<Record<string, boolean>>({});
+  const [selectedForRemediation, setSelectedForRemediation] = useState<Record<string, boolean>>({});
+  const [remediationToast, setRemediationToast] = useState<string | null>(null);
   const [activeTabFilter, setActiveTabFilter] = useState<
     "all" | "pending" | "satisfied" | "failed"
   >("all");
@@ -76,6 +109,14 @@ export function ChecklistPanel({
           if (data?.focus) {
             setSelectedFocus(data.focus as ChecklistFocus);
           }
+          // Auto-select all failed items for remediation
+          const failedMap: Record<string, boolean> = {};
+          data?.items?.forEach((it) => {
+            if (it.status === "failed") {
+              failedMap[it.id] = true;
+            }
+          });
+          setSelectedForRemediation(failedMap);
         }
       })
       .catch((err) => console.error("Error loading checklist:", err))
@@ -94,6 +135,7 @@ export function ChecklistPanel({
     try {
       const data = await generateChecklist(token, projectId, docKey, specId, focusToUse);
       setChecklist(data);
+      setSelectedForRemediation({});
     } catch (err) {
       console.error("Error generating checklist:", err);
       alert("No se pudo generar el checklist. Verifica tus API Keys en Configuración.");
@@ -119,10 +161,70 @@ export function ChecklistPanel({
       satisfied_items: satisfiedCount,
     });
 
+    // Auto-update remediation selection
+    if (newStatus === "failed") {
+      setSelectedForRemediation((prev) => ({ ...prev, [itemId]: true }));
+    } else {
+      setSelectedForRemediation((prev) => {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+    }
+
     try {
       await updateChecklistItems(token, checklist.id, updatedItems);
     } catch (err) {
       console.error("Error saving checklist status:", err);
+    }
+  };
+
+  const handleToggleRemediationSelect = (itemId: string) => {
+    setSelectedForRemediation((prev) => ({
+      ...prev,
+      [itemId]: !prev[itemId],
+    }));
+  };
+
+  const handleApplyRemediations = async () => {
+    if (!checklist || !token || remediating) return;
+    const failedIds = Object.keys(selectedForRemediation).filter(
+      (id) => selectedForRemediation[id],
+    );
+    if (failedIds.length === 0) return;
+
+    if (onApplyRemediations) {
+      onClose();
+      onApplyRemediations(checklist.id, failedIds);
+      return;
+    }
+
+    setRemediating(true);
+    try {
+      const updatedChecklist = await applyChecklistRemediations(
+        token,
+        projectId,
+        checklist.id,
+        docKey,
+        specId,
+        failedIds,
+      );
+      setChecklist(updatedChecklist);
+      setSelectedForRemediation({});
+      setRemediationToast(
+        `Se aplicaron exitosamente ${failedIds.length} correcciones al documento.`,
+      );
+      setTimeout(() => setRemediationToast(null), 4000);
+
+      // Notify parent to refresh document in PhaseEditor / Workspace
+      if (onDocumentUpdated) {
+        onDocumentUpdated(updatedChecklist.updated_content || undefined);
+      }
+    } catch (err) {
+      console.error("Error applying checklist remediations:", err);
+      alert("Ocurrió un error al aplicar las remediaciones del checklist.");
+    } finally {
+      setRemediating(false);
     }
   };
 
@@ -162,21 +264,19 @@ export function ChecklistPanel({
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              Checklist de Calidad
+              {t("qualityGates.checklist.fullTitle", "Checklist de Calidad")}
               {specName && (
                 <span className="text-xs px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 font-normal text-slate-600 dark:text-slate-300">
                   {specName}
                 </span>
               )}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Evaluación de requisitos en <span className="font-medium">{phaseLabel}</span>
-            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{phaseLabel}</p>
           </div>
         </div>
         <button
           onClick={onClose}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:text-slate-200 transition"
         >
           <X className="h-5 w-5" />
         </button>
@@ -186,7 +286,9 @@ export function ChecklistPanel({
       <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs">
         <div className="flex items-center gap-2">
           <Filter className="h-3.5 w-3.5 text-slate-400" />
-          <span className="font-medium text-slate-600 dark:text-slate-400">Foco:</span>
+          <span className="font-medium text-slate-600 dark:text-slate-400">
+            {t("qualityGates.checklist.focus", "Foco:")}
+          </span>
           <select
             value={selectedFocus}
             onChange={(e) => setSelectedFocus(e.target.value as ChecklistFocus)}
@@ -206,7 +308,11 @@ export function ChecklistPanel({
           className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-semibold text-white shadow-xs disabled:opacity-50 transition"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${generating ? "animate-spin" : ""}`} />
-          {generating ? "Generando..." : checklist ? "Regenerar" : "Generar Checklist"}
+          {generating
+            ? t("qualityGates.checklist.generating", "Generando...")
+            : checklist
+              ? t("qualityGates.checklist.regenerate", "Regenerar")
+              : t("qualityGates.checklist.generate", "Generar Checklist")}
         </button>
       </div>
 
@@ -215,10 +321,10 @@ export function ChecklistPanel({
         <div className="px-5 py-3.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center justify-between text-xs mb-1.5">
             <span className="font-semibold text-slate-700 dark:text-slate-300">
-              Estado de Preparación
+              {t("qualityGates.checklist.progress", "Progreso")}
             </span>
             <span className="font-bold text-blue-600 dark:text-blue-400">
-              {satisfiedItems} de {totalItems} satisfechos ({progressPercent}%)
+              {satisfiedItems} / {totalItems} ({progressPercent}%)
             </span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
@@ -244,7 +350,7 @@ export function ChecklistPanel({
                   : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
               }`}
             >
-              Todos ({totalItems})
+              {t("myWorkspace.allTags", "Todos")} ({totalItems})
             </button>
             <button
               onClick={() => setActiveTabFilter("pending")}
@@ -254,7 +360,7 @@ export function ChecklistPanel({
                   : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
               }`}
             >
-              Pendientes ({pendingItems})
+              {t("qualityGates.checklist.pending", "Pendientes")} ({pendingItems})
             </button>
             <button
               onClick={() => setActiveTabFilter("satisfied")}
@@ -264,7 +370,7 @@ export function ChecklistPanel({
                   : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
               }`}
             >
-              Satisfechos ({satisfiedItems})
+              {t("qualityGates.checklist.passed", "Pasaron")} ({satisfiedItems})
             </button>
             {failedItems > 0 && (
               <button
@@ -275,7 +381,7 @@ export function ChecklistPanel({
                     : "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
                 }`}
               >
-                Fallidos ({failedItems})
+                {t("qualityGates.checklist.failed", "Fallaron")} ({failedItems})
               </button>
             )}
           </div>
@@ -287,16 +393,13 @@ export function ChecklistPanel({
         {loading ? (
           <div className="flex flex-col items-center justify-center py-16 text-slate-400">
             <RefreshCw className="h-8 w-8 animate-spin mb-3 text-blue-500" />
-            <p className="text-sm">Cargando checklist...</p>
+            <p className="text-sm">{t("common.saving", "Cargando checklist...")}</p>
           </div>
         ) : generating ? (
           <div className="flex flex-col items-center justify-center py-16 text-slate-400 text-center">
             <Sparkles className="h-10 w-10 animate-bounce mb-3 text-blue-500" />
             <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-              Auditando requisitos con Inteligencia Artificial...
-            </p>
-            <p className="text-xs text-slate-500 mt-1 max-w-xs">
-              Evaluando completitud, claridad, consistencia y cobertura de escenarios.
+              {t("qualityGates.checklist.generating", "Auditando requisitos...")}
             </p>
           </div>
         ) : !checklist || checklist.items.length === 0 ? (
@@ -305,23 +408,25 @@ export function ChecklistPanel({
               <ClipboardCheck className="h-6 w-6" />
             </div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              No hay checklist generado aún
+              {t("qualityGates.checklist.emptyTitle", "No hay checklist generado aún")}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm">
-              Genera un checklist personalizado para validar la calidad, completitud y trazabilidad
-              de los requisitos antes de pasar a la siguiente fase.
+              {t(
+                "qualityGates.checklist.emptyDesc",
+                "Genera un checklist personalizado para validar la calidad de los requisitos.",
+              )}
             </p>
             <button
               onClick={() => handleGenerate()}
               className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm transition"
             >
               <Sparkles className="h-4 w-4" />
-              Generar Checklist Ahora
+              {t("qualityGates.checklist.generateNow", "Generar Checklist Ahora")}
             </button>
           </div>
         ) : Object.keys(groupedItems).length === 0 ? (
           <div className="py-12 text-center text-xs text-slate-500">
-            No hay criterios con el filtro seleccionado ({activeTabFilter}).
+            {t("myWorkspace.noMatches", "Sin criterios con el filtro seleccionado.")}
           </div>
         ) : (
           Object.entries(groupedItems).map(([dimension, items]) => {
@@ -422,39 +527,66 @@ export function ChecklistPanel({
                             </p>
 
                             {/* Quick status actions */}
-                            <div className="flex items-center gap-2 mt-2 pt-1">
-                              <button
-                                onClick={() => handleToggleItemStatus(item.id, "satisfied")}
-                                className={`text-[11px] font-medium transition ${
-                                  isSatisfied
-                                    ? "text-emerald-600 font-bold"
-                                    : "text-slate-400 hover:text-emerald-600"
-                                }`}
-                              >
-                                ✓ Satisfecho
-                              </button>
-                              <span className="text-slate-300 dark:text-slate-700">·</span>
-                              <button
-                                onClick={() => handleToggleItemStatus(item.id, "failed")}
-                                className={`text-[11px] font-medium transition ${
-                                  isFailed
-                                    ? "text-rose-600 font-bold"
-                                    : "text-slate-400 hover:text-rose-600"
-                                }`}
-                              >
-                                ✗ No cumple
-                              </button>
-                              <span className="text-slate-300 dark:text-slate-700">·</span>
-                              <button
-                                onClick={() => handleToggleItemStatus(item.id, "pending")}
-                                className={`text-[11px] font-medium transition ${
-                                  !isSatisfied && !isFailed
-                                    ? "text-blue-600 font-bold"
-                                    : "text-slate-400 hover:text-blue-600"
-                                }`}
-                              >
-                                ↺ Pendiente
-                              </button>
+                            <div className="flex items-center justify-between mt-2 pt-1">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => handleToggleItemStatus(item.id, "satisfied")}
+                                  className={`text-[11px] font-medium transition ${
+                                    isSatisfied
+                                      ? "text-emerald-600 font-bold"
+                                      : "text-slate-400 hover:text-emerald-600"
+                                  }`}
+                                >
+                                  ✓ {t("qualityGates.checklist.satisfied", "Satisfecho")}
+                                </button>
+                                <span className="text-slate-300 dark:text-slate-700">·</span>
+                                <button
+                                  onClick={() => handleToggleItemStatus(item.id, "failed")}
+                                  className={`text-[11px] font-medium transition ${
+                                    isFailed
+                                      ? "text-rose-600 font-bold"
+                                      : "text-slate-400 hover:text-rose-600"
+                                  }`}
+                                >
+                                  ✗ {t("qualityGates.checklist.failed", "No cumple")}
+                                </button>
+                                <span className="text-slate-300 dark:text-slate-700">·</span>
+                                <button
+                                  onClick={() => handleToggleItemStatus(item.id, "pending")}
+                                  className={`text-[11px] font-medium transition ${
+                                    !isSatisfied && !isFailed
+                                      ? "text-blue-600 font-bold"
+                                      : "text-slate-400 hover:text-blue-600"
+                                  }`}
+                                >
+                                  ↺ {t("qualityGates.checklist.pending", "Pendiente")}
+                                </button>
+                              </div>
+
+                              {isFailed && (
+                                <button
+                                  onClick={() => handleToggleRemediationSelect(item.id)}
+                                  className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border transition cursor-pointer ${
+                                    selectedForRemediation[item.id]
+                                      ? "bg-rose-100 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 font-semibold"
+                                      : "bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-700"
+                                  }`}
+                                >
+                                  {selectedForRemediation[item.id] ? (
+                                    <CheckSquare className="h-3 w-3 text-rose-600" />
+                                  ) : (
+                                    <Square className="h-3 w-3 text-slate-400" />
+                                  )}
+                                  <span>
+                                    {selectedForRemediation[item.id]
+                                      ? t("qualityGates.checklist.selected", "Seleccionado")
+                                      : t(
+                                          "qualityGates.checklist.selectToRemediate",
+                                          "Seleccionar",
+                                        )}
+                                  </span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -468,14 +600,70 @@ export function ChecklistPanel({
         )}
       </div>
 
+      {/* Batch Remediation Bar (PoC) */}
+      {failedItems > 0 && (
+        <div className="p-3.5 border-t border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-rose-900 dark:text-rose-200">
+            <Wand2 className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>
+              <strong>{failedItems}</strong>{" "}
+              {t("qualityGates.checklist.criteriaFailed", {
+                count: failedItems,
+                defaultValue: "{{count}} criterio(s) no cumplen",
+              })}
+              .{" "}
+              <span className="text-rose-700/80 dark:text-rose-300/80">
+                ({Object.values(selectedForRemediation).filter(Boolean).length})
+              </span>
+            </span>
+          </div>
+
+          <button
+            onClick={handleApplyRemediations}
+            disabled={
+              remediating || Object.values(selectedForRemediation).filter(Boolean).length === 0
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition"
+          >
+            {remediating ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{t("qualityGates.checklist.remediating", "Aplicando correcciones...")}</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>
+                  {t("qualityGates.checklist.remediate", "Corregir con IA")} (
+                  {Object.values(selectedForRemediation).filter(Boolean).length})
+                </span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {remediationToast && (
+        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-emerald-700 text-white px-4 py-2 text-xs shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <CheckCircle2 className="h-4 w-4 text-white" />
+          <span>{remediationToast}</span>
+        </div>
+      )}
+
       {/* Footer info */}
       <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
-        <span>Los cambios de estado se guardan automáticamente.</span>
+        <span>
+          {t(
+            "qualityGates.checklist.savedAuto",
+            "Los cambios de estado se guardan automáticamente.",
+          )}
+        </span>
         <button
           onClick={onClose}
           className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium transition"
         >
-          Cerrar
+          {t("common.close", "Cerrar")}
         </button>
       </div>
     </div>

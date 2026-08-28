@@ -158,7 +158,7 @@ export function SpecsOverview({
                 className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>Regenerar</span>
+                <span>{t("workspace.regenerate", "Regenerar")}</span>
               </button>
             )}
           </div>
@@ -226,7 +226,9 @@ export function SpecsOverview({
                       <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/90 dark:bg-indigo-950/70 border border-indigo-200/90 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-semibold shadow-2xs">
                           <GitFork className="h-3.5 w-3.5 text-indigo-500" />
-                          <span>Dependencias: {deps}</span>
+                          <span>
+                            {t("workspace.dependencies", "Dependencias")}: {deps}
+                          </span>
                         </span>
                       </div>
                     )}

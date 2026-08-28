@@ -557,14 +557,14 @@ export function PhaseEditor({
         {/* Toolbar */}
         <div className="flex items-center gap-0.5 border-b border-border bg-slate-50/60 px-3 py-1.5 overflow-x-auto shrink-0">
           <ToolBtn
-            title="Deshacer"
+            title={t("editor.undo", "Deshacer")}
             onClick={() => editor?.chain().focus().undo().run()}
             disabled={!editor?.can().undo()}
           >
             <Undo2 className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Rehacer"
+            title={t("editor.redo", "Rehacer")}
             onClick={() => editor?.chain().focus().redo().run()}
             disabled={!editor?.can().redo()}
           >
@@ -572,28 +572,28 @@ export function PhaseEditor({
           </ToolBtn>
           <ToolDiv />
           <ToolBtn
-            title="Negrita"
+            title={t("editor.bold", "Negrita")}
             onClick={() => editor?.chain().focus().toggleBold().run()}
             active={editor?.isActive("bold")}
           >
             <Bold className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Itálica"
+            title={t("editor.italic", "Itálica")}
             onClick={() => editor?.chain().focus().toggleItalic().run()}
             active={editor?.isActive("italic")}
           >
             <Italic className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Tachado"
+            title={t("editor.strike", "Tachado")}
             onClick={() => editor?.chain().focus().toggleStrike().run()}
             active={editor?.isActive("strike")}
           >
             <Strikethrough className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Código inline"
+            title={t("editor.code", "Código")}
             onClick={() => editor?.chain().focus().toggleCode().run()}
             active={editor?.isActive("code")}
           >
@@ -601,21 +601,21 @@ export function PhaseEditor({
           </ToolBtn>
           <ToolDiv />
           <ToolBtn
-            title="Heading 1"
+            title={t("editor.heading1", "Título 1")}
             onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
             active={editor?.isActive("heading", { level: 1 })}
           >
             <Heading1 className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Heading 2"
+            title={t("editor.heading2", "Título 2")}
             onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
             active={editor?.isActive("heading", { level: 2 })}
           >
             <Heading2 className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Heading 3"
+            title={t("editor.heading3", "Título 3")}
             onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
             active={editor?.isActive("heading", { level: 3 })}
           >
@@ -623,48 +623,48 @@ export function PhaseEditor({
           </ToolBtn>
           <ToolDiv />
           <ToolBtn
-            title="Lista"
+            title={t("editor.bulletList", "Lista con viñetas")}
             onClick={() => editor?.chain().focus().toggleBulletList().run()}
             active={editor?.isActive("bulletList")}
           >
             <List className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Lista numerada"
+            title={t("editor.orderedList", "Lista numerada")}
             onClick={() => editor?.chain().focus().toggleOrderedList().run()}
             active={editor?.isActive("orderedList")}
           >
             <ListOrdered className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Lista de tareas"
+            title={t("editor.taskList", "Lista de tareas")}
             onClick={() => editor?.chain().focus().toggleTaskList().run()}
             active={editor?.isActive("taskList")}
           >
             <ListTodo className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Cita"
+            title={t("editor.blockquote", "Cita")}
             onClick={() => editor?.chain().focus().toggleBlockquote().run()}
             active={editor?.isActive("blockquote")}
           >
             <Quote className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Bloque código"
+            title={t("editor.codeBlock", "Bloque de código")}
             onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
             active={editor?.isActive("codeBlock")}
           >
             <Code2 className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Separador"
+            title={t("editor.separator", "Separador")}
             onClick={() => editor?.chain().focus().setHorizontalRule().run()}
           >
             <Minus className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Tabla"
+            title={t("editor.table", "Tabla")}
             onClick={() =>
               editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
             }
@@ -673,7 +673,7 @@ export function PhaseEditor({
             <TableIcon className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Enlace"
+            title={t("editor.link", "Enlace")}
             onClick={() => {
               const url = prompt("URL");
               if (url) editor?.chain().focus().setLink({ href: url }).run();
