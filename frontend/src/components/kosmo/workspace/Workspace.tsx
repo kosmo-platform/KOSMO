@@ -75,6 +75,7 @@ import {
   Map,
   HelpCircle,
   ClipboardCheck,
+  Loader2,
 } from "lucide-react";
 import type {
   AgentSlotKey,
@@ -185,6 +186,9 @@ import {
 import { ChecklistPanel } from "@/components/kosmo/workspace/ChecklistPanel";
 import { ClarifyModal } from "@/components/kosmo/workspace/ClarifyModal";
 import { AnalyzeReportModal } from "@/components/kosmo/workspace/AnalyzeReportModal";
+import { CodeGenerationWidget } from "@/components/kosmo/workspace/CodeGenerationWidget";
+import { CodeGenDetailModal } from "@/components/kosmo/workspace/CodeGenDetailModal";
+import { useCodeGen } from "@/hooks/use-codegen";
 import {
   applyClarifyBatch,
   applyAnalyzeRemediations,
@@ -353,6 +357,7 @@ export function Workspace({
   const [checklistOpen, setChecklistOpen] = useState<boolean>(false);
   const [clarifyOpen, setClarifyOpen] = useState<boolean>(false);
   const [analyzeOpen, setAnalyzeOpen] = useState<boolean>(false);
+  const codeGen = useCodeGen();
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
@@ -1401,26 +1406,40 @@ export function Workspace({
                 }
               } catch {}
               return (
-                <button
-                  onClick={onToggleGit}
-                  title={
-                    repoName
-                      ? `Repositorio vinculado: ${repoName}`
-                      : t("workspace.openGit", "Abrir panel de Git")
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                    repoName
-                      ? "border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200"
-                      : "border-border bg-card text-slate-600 hover:bg-slate-50 hover:border-slate-300"
-                  }`}
-                >
-                  <GitBranch
-                    className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`}
-                  />
-                  <span className="max-w-[120px] truncate">
-                    {repoName ? repoName.split("/")[1] || repoName : "Git"}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {/* ── Background Code Generation Pill (active during generation) ── */}
+                  {codeGen.isGenerating && (
+                    <button
+                      onClick={codeGen.openWidget}
+                      title="Ver progreso de generación de código"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-violet-300 dark:border-violet-700 bg-violet-50/95 dark:bg-violet-950/90 px-3 py-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300 shadow-2xs hover:bg-violet-100 dark:hover:bg-violet-900 transition-all cursor-pointer animate-pulse"
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-600 dark:text-violet-400" />
+                      <span>Generando {codeGen.progress}%</span>
+                    </button>
+                  )}
+
+                  <button
+                    onClick={onToggleGit}
+                    title={
+                      repoName
+                        ? `Repositorio vinculado: ${repoName}`
+                        : t("workspace.openGit", "Abrir panel de Git")
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      repoName
+                        ? "border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200"
+                        : "border-border bg-card text-slate-600 hover:bg-slate-50 hover:border-slate-300"
+                    }`}
+                  >
+                    <GitBranch
+                      className={`h-3.5 w-3.5 ${repoName ? "text-indigo-500" : "text-indigo-500"}`}
+                    />
+                    <span className="max-w-[120px] truncate">
+                      {repoName ? repoName.split("/")[1] || repoName : "Git"}
+                    </span>
+                  </button>
+                </div>
               );
             })()}
           </div>
@@ -1603,6 +1622,7 @@ export function Workspace({
               ) : slot.doc === "code" ? (
                 <CodeGenView
                   projectId={projectId}
+                  projectName={project.name}
                   specId={slot.specId}
                   specName={slot.specName}
                   onGenerated={() => setGenerated({ [docKey(slot.specId, "code")]: true })}
@@ -2086,6 +2106,10 @@ export function Workspace({
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyAnalyzeRemediations}
       />
+
+      {/* ── Background Code Generation Floating Widget & Detail Modal ── */}
+      <CodeGenerationWidget />
+      <CodeGenDetailModal />
     </div>
   );
 }
