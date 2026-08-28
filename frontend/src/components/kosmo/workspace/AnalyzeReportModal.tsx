@@ -453,7 +453,8 @@ export function AnalyzeReportModal({
                 Auditando coherencia y alineación cross-artifact...
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                Comparando la especificación actual contra la Constitución técnica y artefactos upstream.
+                Comparando la especificación actual contra la Constitución técnica y artefactos
+                upstream.
               </p>
             </div>
           ) : !report ? (
@@ -465,7 +466,8 @@ export function AnalyzeReportModal({
                 Sin reporte de análisis previo
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm">
-                Ejecuta Analyze para detectar brechas de cobertura, inconsistencias y desalineaciones con la Constitución técnica.
+                Ejecuta Analyze para detectar brechas de cobertura, inconsistencias y
+                desalineaciones con la Constitución técnica.
               </p>
               <button
                 onClick={handleRunAnalysis}
@@ -484,7 +486,8 @@ export function AnalyzeReportModal({
                 ¡No se encontraron hallazgos pendientes!
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-md">
-                La especificación en esta fase se encuentra consistente y alineada con la Constitución técnica.
+                La especificación en esta fase se encuentra consistente y alineada con la
+                Constitución técnica.
               </p>
             </div>
           ) : filteredFindings.length === 0 ? (
@@ -635,7 +638,9 @@ export function AnalyzeReportModal({
                 {acceptedFindingIds.length > 1 ? "s" : ""} para aplicar
               </span>
             ) : (
-              <span>Selecciona las recomendaciones que deseas incorporar en la especificación.</span>
+              <span>
+                Selecciona las recomendaciones que deseas incorporar en la especificación.
+              </span>
             )}
           </div>
 
@@ -657,9 +662,7 @@ export function AnalyzeReportModal({
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {applying
-                ? "Aplicando..."
-                : `Aplicar Remediaciones (${acceptedFindingIds.length})`}
+              {applying ? "Aplicando..." : `Aplicar Remediaciones (${acceptedFindingIds.length})`}
             </button>
           </div>
         </div>

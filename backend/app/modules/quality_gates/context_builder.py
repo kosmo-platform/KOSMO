@@ -6,7 +6,6 @@ Extracts and formats relevant upstream and target documents from Supabase.
 from app.db.supabase import get_supabase_user_client
 from app.modules.agents.tools import DEFAULT_STEERING
 
-
 DOC_LABELS = {
     "brief": "Discovery Brief (Noción del Proyecto)",
     "discovery": "Discovery Brief (Noción del Proyecto)",
@@ -123,7 +122,7 @@ class QualityGatesContext:
             spec_summary = []
             for s in self.specs_catalog:
                 spec_summary.append(f"- **{s.get('name', '')}**: {s.get('description', '')}")
-            upstream_parts.append(f"### Catálogo Global de Módulos (Specs):\n" + "\n".join(spec_summary))
+            upstream_parts.append("### Catálogo Global de Módulos (Specs):\n" + "\n".join(spec_summary))
 
         if self.spec_info and self.spec_id:
             upstream_parts.append(

@@ -131,13 +131,16 @@ export function ClarifyModal({
     };
   }, [isOpen, token, projectId, docKey, specId]);
 
-  const questions: ClarifyQuestion[] =
-    sessionData?.questions || sessionData?.history || [];
+  const questions: ClarifyQuestion[] = sessionData?.questions || sessionData?.history || [];
   const currentQ: ClarifyQuestion | undefined = questions[currentIndex];
 
   // Helper to get selected option for current question
   const currentAnswerRecord = currentQ ? userAnswers[currentQ.question_id] : undefined;
-  const currentSelectedOptId = currentAnswerRecord?.optionId || currentQ?.recommended_option || currentQ?.options?.[0]?.id || "";
+  const currentSelectedOptId =
+    currentAnswerRecord?.optionId ||
+    currentQ?.recommended_option ||
+    currentQ?.options?.[0]?.id ||
+    "";
 
   // 2. Client-side instant answer selection (0ms latency!)
   const handleSelectOption = (optId: string) => {
@@ -393,7 +396,8 @@ export function ClarifyModal({
             {/* Clickable stepper dots */}
             <div className="flex items-center gap-1.5 ml-2">
               {questions.map((q, idx) => {
-                const isAnswered = userAnswers[q.question_id] && !userAnswers[q.question_id].isSkipped;
+                const isAnswered =
+                  userAnswers[q.question_id] && !userAnswers[q.question_id].isSkipped;
                 const isSkipped = userAnswers[q.question_id]?.isSkipped;
                 const isCurrent = idx === currentIndex && !showSummary;
 
@@ -442,7 +446,8 @@ export function ClarifyModal({
                   <div>
                     <h4 className="text-xs font-bold">¡Decisiones Incorporadas con Éxito!</h4>
                     <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                      Las aclaraciones seleccionadas se han aplicado directamente al documento en Supabase.
+                      Las aclaraciones seleccionadas se han aplicado directamente al documento en
+                      Supabase.
                     </p>
                   </div>
                 </div>
@@ -453,7 +458,8 @@ export function ClarifyModal({
                       Resumen de Decisiones de Aclaración
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                      Revisa tus respuestas y selecciona los cambios a incorporar en la especificación.
+                      Revisa tus respuestas y selecciona los cambios a incorporar en la
+                      especificación.
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">

@@ -187,7 +187,14 @@ export function ProjectSettings({
   onDeleted: (projectName: string) => void;
 }) {
   const { t } = useTranslation();
-  const tabKeys = ["General", "Constitution", "Repository", "Coding Agents", "Monitoring", "Danger Zone"];
+  const tabKeys = [
+    "General",
+    "Constitution",
+    "Repository",
+    "Coding Agents",
+    "Monitoring",
+    "Danger Zone",
+  ];
   const tabLabels: Record<string, string> = {
     General: t("projectSettings.tabGeneral", "General"),
     Constitution: t("projectSettings.tabConstitution", "Constitución / Estándares"),

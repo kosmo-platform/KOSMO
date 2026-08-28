@@ -3071,7 +3071,7 @@ async def stream_chat_agent(
                         try:
                             log_msg = await asyncio.wait_for(log_queue.get(), timeout=0.15)
                             yield {"event": "log", "data": {"text": log_msg}}
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             pass
 
                     while not log_queue.empty():

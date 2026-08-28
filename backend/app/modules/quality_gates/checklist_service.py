@@ -3,14 +3,16 @@ Checklist Service for Quality Gates in KOSMO.
 Generates, persists, and updates reviewer-owned quality checklists per phase.
 """
 
+import contextlib
 from pathlib import Path
+
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.db.supabase import get_supabase_user_client
-from app.modules.agents.service import _resolve_model, _log_chat_token_usage
+from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.quality_gates.context_builder import build_quality_gates_context
-from app.modules.quality_gates.utils import parse_quality_gates_json
 from app.modules.quality_gates.schemas import ChecklistItem, ChecklistResponse
+from app.modules.quality_gates.utils import parse_quality_gates_json
 
 
 def _load_checklist_system_prompt() -> str:
@@ -141,10 +143,7 @@ def get_latest_checklist(
     """Retrieves the most recent checklist for the specified phase / spec."""
     client = get_supabase_user_client(access_token)
     query = client.table("checklists").select("*").eq("project_id", project_id).eq("doc_key", doc_key)
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     res = query.order("updated_at", desc=True).limit(1).execute()
     if not (res and res.data and len(res.data) > 0):
@@ -155,10 +154,8 @@ def get_latest_checklist(
     items = []
     if isinstance(raw_items, list):
         for raw in raw_items:
-            try:
+            with contextlib.suppress(Exception):
                 items.append(ChecklistItem(**raw))
-            except Exception:
-                pass
 
     satisfied_count = sum(1 for it in items if it.status == "satisfied")
 

@@ -4,14 +4,15 @@ Orchestrates multi-phase downstream change analysis with full parallelism and sm
 """
 
 import asyncio
+import contextlib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable
+from typing import Any
 
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
 from app.modules.agents.propagation.downstream_fetcher import (
     _get_db,
     fetch_downstream_generated_artifacts,
-    resolve_specs_dependencies_in_content,
 )
 from app.modules.agents.propagation.schemas import DownstreamImpact
 
@@ -39,10 +40,8 @@ async def propagate_cascade(
 
     def notify(msg: str):
         if on_progress:
-            try:
+            with contextlib.suppress(Exception):
                 on_progress(msg)
-            except Exception:
-                pass
 
     db = _get_db(access_token)
 

@@ -6,7 +6,9 @@ from unittest.mock import MagicMock, patch
 
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
 from app.modules.agents.propagation.downstream_fetcher import fetch_downstream_generated_artifacts
-from app.modules.agents.propagation.parallel_propagation import propagate_cascade, propagate_cascade_sync
+from app.modules.agents.propagation.parallel_propagation import (
+    propagate_cascade_sync,
+)
 from app.modules.agents.propagation.schemas import DownstreamImpact
 
 

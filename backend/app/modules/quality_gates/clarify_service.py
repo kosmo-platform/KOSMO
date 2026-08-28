@@ -4,18 +4,19 @@ and applies refined decisions directly into Supabase documents.
 """
 
 from pathlib import Path
+
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.db.supabase import get_supabase_user_client
-from app.modules.agents.service import _resolve_model, _log_chat_token_usage
+from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.quality_gates.context_builder import build_quality_gates_context
-from app.modules.quality_gates.utils import parse_quality_gates_json
 from app.modules.quality_gates.schemas import (
     ClarifyOption,
     ClarifyProposedChange,
     ClarifyQuestion,
     ClarifySessionResponse,
 )
+from app.modules.quality_gates.utils import parse_quality_gates_json
 
 
 def _load_clarify_system_prompt() -> str:
@@ -77,10 +78,7 @@ def handle_clarify_turn(
         .eq("project_id", project_id)
         .in_("doc_key", [doc_key, real_doc_key])
     )
-    if spec_id:
-        q_session = q_session.eq("spec_id", spec_id)
-    else:
-        q_session = q_session.is_("spec_id", "null")
+    q_session = q_session.eq("spec_id", spec_id) if spec_id else q_session.is_("spec_id", "null")
 
     session_res = (
         q_session.eq("status", "active")
@@ -318,10 +316,7 @@ def reset_clarify_session(
         .eq("project_id", project_id)
         .in_("doc_key", [doc_key, real_doc_key])
     )
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
     query.in_("status", ["active", "completed"]).execute()
     return True
 
@@ -370,10 +365,7 @@ def apply_clarify_batch_proposals(
         .eq("project_id", project_id)
         .eq("doc_key", real_doc_key)
     )
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     doc_res = query.order("created_at", desc=True).limit(1).execute()
     existing_doc = (
@@ -395,7 +387,7 @@ def apply_clarify_batch_proposals(
             q_obj = ClarifyQuestion(**h)
             q_id = q_obj.question_id
 
-            if q_id in answers_map and answers_map[q_id]:
+            if answers_map.get(q_id):
                 q_obj.user_answer = answers_map[q_id]
                 q_obj.status = "answered"
 

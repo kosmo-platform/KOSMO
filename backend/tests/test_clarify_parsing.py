@@ -1,6 +1,6 @@
 import unittest
+
 from app.modules.quality_gates.utils import parse_quality_gates_json
-from app.modules.quality_gates.schemas import ClarifyOption, ClarifyQuestion
 
 
 class TestClarifyParsing(unittest.TestCase):

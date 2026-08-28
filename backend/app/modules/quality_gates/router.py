@@ -3,9 +3,16 @@ FastAPI Router for Quality Gates (Clarify, Checklist, Analyze).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from app.modules.api_keys.service import ApiKeysService
+
 from app.modules.agents.config_service import AgentConfigService
+from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.quality_gates.analyze_service import (
+    apply_analyze_remediations,
+    get_latest_analysis_report,
+    run_cross_artifact_analysis,
+    update_finding_status,
+)
 from app.modules.quality_gates.checklist_service import (
     generate_phase_checklist,
     get_latest_checklist,
@@ -15,12 +22,6 @@ from app.modules.quality_gates.clarify_service import (
     apply_clarify_batch_proposals,
     handle_clarify_turn,
     reset_clarify_session,
-)
-from app.modules.quality_gates.analyze_service import (
-    apply_analyze_remediations,
-    get_latest_analysis_report,
-    run_cross_artifact_analysis,
-    update_finding_status,
 )
 from app.modules.quality_gates.schemas import (
     AnalysisReportResponse,

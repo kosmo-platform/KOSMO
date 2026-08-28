@@ -1211,7 +1211,9 @@ export function Workspace({
 
               const showClarify =
                 isCurrentPhaseGenerated &&
-                ["brief", "discovery", "roadmap", "overview", "requirements", "tasks"].includes(slot.doc);
+                ["brief", "discovery", "roadmap", "overview", "requirements", "tasks"].includes(
+                  slot.doc,
+                );
               const showAnalyze =
                 isCurrentPhaseGenerated &&
                 ["roadmap", "specs", "overview", "requirements", "design"].includes(slot.doc);

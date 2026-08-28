@@ -3,17 +3,15 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from app.modules.agents.propagation.schemas import DownstreamImpact
 from app.modules.agents.service import (
     _load_design_chat_system,
     _load_overview_chat_system,
     _load_requirements_chat_system,
     _read_design_from_db,
     run_design_chat_agent,
-    run_overview_chat_agent,
-    run_requirements_chat_agent,
     stream_chat_agent,
 )
-from app.modules.agents.propagation.schemas import DownstreamImpact
 
 
 class TestSubphaseChatAgents(unittest.TestCase):

@@ -5,18 +5,19 @@ generates coverage metrics, and tracks findings by severity.
 """
 
 from pathlib import Path
+
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.db.supabase import get_supabase_user_client
-from app.modules.agents.service import _resolve_model, _log_chat_token_usage
+from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.quality_gates.context_builder import build_quality_gates_context
-from app.modules.quality_gates.utils import parse_quality_gates_json
 from app.modules.quality_gates.schemas import (
     AnalysisCoverageItem,
     AnalysisFinding,
     AnalysisMetrics,
     AnalysisReportResponse,
 )
+from app.modules.quality_gates.utils import parse_quality_gates_json
 
 
 def _load_analyze_system_prompt() -> str:
@@ -39,10 +40,7 @@ def _get_historical_resolved_findings(
         .eq("project_id", project_id)
         .eq("doc_key", doc_key)
     )
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     res = query.order("created_at", desc=True).limit(5).execute()
     if not (res and res.data):
@@ -229,10 +227,7 @@ def get_latest_analysis_report(
     """Retrieves the most recent analysis report for the specified phase / spec."""
     client = get_supabase_user_client(access_token)
     query = client.table("analysis_reports").select("*").eq("project_id", project_id).eq("doc_key", doc_key)
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     res = query.order("created_at", desc=True).limit(1).execute()
     if not (res and res.data and len(res.data) > 0):
@@ -371,10 +366,7 @@ def apply_analyze_remediations(
         .eq("project_id", project_id)
         .eq("doc_key", real_doc_key)
     )
-    if spec_id:
-        query = query.eq("spec_id", spec_id)
-    else:
-        query = query.is_("spec_id", "null")
+    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
 
     doc_res = query.order("created_at", desc=True).limit(1).execute()
     existing_doc = (

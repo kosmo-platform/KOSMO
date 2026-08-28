@@ -1,6 +1,6 @@
 import unittest
-from unittest.mock import MagicMock, patch
 
+from app.modules.quality_gates.context_builder import QualityGatesContext
 from app.modules.quality_gates.schemas import (
     AnalysisFinding,
     AnalysisMetrics,
@@ -12,7 +12,6 @@ from app.modules.quality_gates.schemas import (
     ClarifyQuestion,
     ClarifySessionResponse,
 )
-from app.modules.quality_gates.context_builder import QualityGatesContext
 
 
 class TestQualityGatesSchemas(unittest.TestCase):

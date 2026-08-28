@@ -89,14 +89,9 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
-  const storageKey = projectId
-    ? `kosmo.project.${projectId}.steering`
-    : "kosmo.workspace.steering";
+  const storageKey = projectId ? `kosmo.project.${projectId}.steering` : "kosmo.workspace.steering";
 
-  const [localStored, setLocalStored] = useLocal<string>(
-    storageKey,
-    CANONICAL_CONSTITUTION,
-  );
+  const [localStored, setLocalStored] = useLocal<string>(storageKey, CANONICAL_CONSTITUTION);
 
   const [rawMode, setRawMode] = useState<boolean>(false);
   const [rawText, setRawText] = useState<string>(localStored || CANONICAL_CONSTITUTION);
@@ -136,14 +131,17 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
   });
 
   // Seed editor from local storage or backend
-  const loadInitialContent = useCallback((mdContent: string) => {
-    if (!editor || editor.isDestroyed) return;
-    const html = mdToHtml(mdContent);
-    editor.commands.setContent(html);
-    seedRef.current = html;
-    setRawText(mdContent);
-    setDirty(false);
-  }, [editor]);
+  const loadInitialContent = useCallback(
+    (mdContent: string) => {
+      if (!editor || editor.isDestroyed) return;
+      const html = mdToHtml(mdContent);
+      editor.commands.setContent(html);
+      seedRef.current = html;
+      setRawText(mdContent);
+      setDirty(false);
+    },
+    [editor],
+  );
 
   // Initial load
   useEffect(() => {
@@ -290,8 +288,8 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 <Badge tone="purple">Markdown</Badge>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Convenciones tecnológicas, directrices de arquitectura y patrones de diseño que guían
-                a los agentes LLM y Quality Gates.
+                Convenciones tecnológicas, directrices de arquitectura y patrones de diseño que
+                guían a los agentes LLM y Quality Gates.
               </p>
             </div>
           </div>
@@ -591,5 +589,3 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
     </div>
   );
 }
-
-
