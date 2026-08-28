@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Layers,
   FileText,
@@ -51,6 +52,7 @@ export function DesignPhaseView({
   onRegenerate: () => void;
   isGenerated: boolean;
 }) {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<"structure" | "uml">("uml");
   const { session } = useAuth();
   const token = session?.access_token ?? null;
@@ -104,7 +106,7 @@ export function DesignPhaseView({
             }`}
           >
             <Layers className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-            <span>Class Diagram</span>
+            <span>{t("design.classDiagram", "Diagrama de Clases")}</span>
           </button>
 
           <button
@@ -116,18 +118,18 @@ export function DesignPhaseView({
             }`}
           >
             <FolderTree className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
-            <span>Directory Tree</span>
+            <span>{t("design.directoryTree", "Árbol de Directorios")}</span>
           </button>
         </div>
 
         {onRegenerate && (
           <button
             onClick={onRegenerate}
-            title="Regenerar diseño del módulo"
+            title={t("design.regenerate", "Regenerar diseño")}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-all cursor-pointer"
           >
             <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>Regenerar Diseño</span>
+            <span>{t("design.regenerate", "Regenerar Diseño")}</span>
           </button>
         )}
       </div>
@@ -277,6 +279,7 @@ export function parseDirectoryTree(treeText: string): {
 }
 
 export function DirectoryTreeTab({ content, loading }: { content: string; loading?: boolean }) {
+  const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
   const [selectedNode, setSelectedNode] = useState<FileTreeNode | null>(null);
@@ -343,7 +346,7 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-7 w-7 text-indigo-500 animate-spin" />
           <span className="text-sm font-medium text-slate-600 dark:text-slate-400">
-            Cargando árbol de directorios…
+            {t("common.loading", "Cargando...")}
           </span>
         </div>
       </div>
@@ -355,11 +358,13 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
       <div className="h-full flex flex-col items-center justify-center p-6 text-center bg-card text-card-foreground">
         <FolderTree className="h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
         <h3 className="text-base font-semibold text-slate-700 dark:text-slate-200">
-          Sin estructura de directorios
+          {t("design.emptyTree", "Sin estructura de directorios")}
         </h3>
         <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
-          Genera el diseño del módulo para visualizar la jerarquía y responsabilidad de archivos del
-          proyecto.
+          {t(
+            "design.emptyTreeDesc",
+            "Genera el diseño del módulo para visualizar la jerarquía y responsabilidad de archivos del proyecto.",
+          )}
         </p>
       </div>
     );
@@ -375,17 +380,21 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
           </div>
           <div>
             <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
-              Estructura Interactiva de Directorios del Proyecto
+              {t("design.directoryTree", "Estructura de Directorios")}
             </h3>
             <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              <span>{stats.totalFolders} carpetas</span>
+              <span>
+                {stats.totalFolders} {t("design.folders", "carpetas")}
+              </span>
               <span>·</span>
-              <span>{stats.totalFiles} archivos</span>
+              <span>
+                {stats.totalFiles} {t("design.files", "archivos")}
+              </span>
               {stats.existingCount > 0 && (
                 <>
                   <span>·</span>
                   <span className="text-slate-600 dark:text-slate-300 font-medium">
-                    {stats.existingCount} existentes
+                    {stats.existingCount} {t("design.existing", "existentes")}
                   </span>
                 </>
               )}
@@ -393,7 +402,7 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
                 <>
                   <span>·</span>
                   <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                    {stats.newCount} nuevos
+                    {stats.newCount} {t("design.newFiles", "nuevos")}
                   </span>
                 </>
               )}
@@ -410,7 +419,7 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar archivo o módulo…"
+                placeholder={t("design.searchPlaceholder", "Buscar archivo...")}
                 className="pl-8 pr-3 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/60 dark:bg-slate-800/60 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-44 md:w-56"
               />
             </div>
@@ -421,16 +430,16 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
               <button
                 onClick={expandAll}
                 className="px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 rounded transition-colors"
-                title="Expandir todas las carpetas"
+                title={t("design.expandAll", "Expandir todo")}
               >
-                Expandir Todo
+                {t("design.expandAll", "Expandir Todo")}
               </button>
               <button
                 onClick={collapseAll}
                 className="px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 rounded transition-colors"
-                title="Colapsar todas las carpetas"
+                title={t("design.collapseAll", "Colapsar todo")}
               >
-                Colapsar
+                {t("design.collapseAll", "Colapsar")}
               </button>
             </div>
           )}
@@ -442,10 +451,18 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
                 ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"
                 : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
             }`}
-            title="Cambiar entre vista visual interactiva y texto raw"
+            title={
+              rawView
+                ? t("design.interactiveTree", "Árbol Interactivo")
+                : t("design.rawAscii", "Raw ASCII")
+            }
           >
             {rawView ? <ListTree className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
-            <span>{rawView ? "Árbol Interactivo" : "Raw ASCII"}</span>
+            <span>
+              {rawView
+                ? t("design.interactiveTree", "Árbol Interactivo")
+                : t("design.rawAscii", "Raw ASCII")}
+            </span>
           </button>
         </div>
       </div>

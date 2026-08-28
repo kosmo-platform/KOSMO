@@ -874,3 +874,19 @@ ul[data-type="taskList"] li > div {
   font-weight: 700 !important;
   color: #0f172a !important;
 }
+
+/* =========================================================================
+ * Apollon Diagram Editor (Contemplative Mode)
+ * Hide the left palette/sidebar (aside element) so users cannot manually drag-and-drop
+ * new elements, keeping pan, zoom, element selection, and inspection interactive.
+ * ========================================================================= */
+.apollon-editor aside,
+.apollon-editor > aside,
+.apollon-editor div > aside,
+aside[style*="180px"],
+.apollon-editor .react-flow__panel.left,
+.apollon-editor .react-flow__panel.top-left,
+.apollon-editor [class*="element-palette"],
+.apollon-editor [class*="palette-container"] {
+  display: none !important;
+}

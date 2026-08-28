@@ -543,7 +543,11 @@ export function ApollonDesignEditor({
             </div>
           )}
           {isContentReady && (
-            <div ref={containerRef} className="h-full w-full" style={{ minHeight: "400px" }} />
+            <div
+              ref={containerRef}
+              className="h-full w-full apollon-editor"
+              style={{ minHeight: "400px" }}
+            />
           )}
           {showToast && (
             <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-50 rounded-full bg-slate-800 text-white px-4 py-2 text-sm shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-4 duration-300">
