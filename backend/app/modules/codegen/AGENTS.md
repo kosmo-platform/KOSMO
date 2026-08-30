@@ -85,15 +85,15 @@ sequenceDiagram
     participant G as GitHubService
     participant DB as Supabase
 
-    R->>S: build_task (keys + slot code + artefactos)
+    R->>S: build_task (keys + slot code + artefactos + specs implementadas)
     S->>S: preflight: lock → opencode_not_found → llm_key_missing
     S->>S: → agent_code_not_configured → github_* (si delete/sync)
-    S->>E: provision + prepare (AGENTS.md, opencode.json, specs/)
-    alt retention=delete y src/ ausente
-        S->>G: clone_workspace (git clone --depth 1, token por header)
+    S->>E: provision + prepare (AGENTS.md, opencode.json, specs/, README)
+    alt repo vinculado y workspace sin .git
+        S->>G: prepare_workspace_repo (git clone --depth 1 o init+remote)
     end
     S->>E: execute → NDJSON → CodegenEvent (SSE)
-    S->>S: collect → push_generated_code (si delete/sync)
+    S->>S: collect → commit_and_push_workspace (git add -A + commit + push)
     S->>DB: upsert doc_key="code" (JSON status)
     S->>E: cleanup(retain_files = NOT (delete y push OK))
 ```
@@ -104,10 +104,13 @@ sequenceDiagram
   Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
 - **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
   compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
-- **Un commit por spec** (`feat({spec_name}): ... — spec {spec_id}`) hecho por el **backend**
-  después de `collect()` — el agente jamás toca git ni el PAT.
-- **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el
-  siguiente run restaura `src/` con `git clone --depth 1` (token vía `http.extraHeader`, nunca URL).
+- **Un commit por spec** (`feat({spec_name}): ... — spec {spec_id}`) hecho por el **backend** con **git nativo**
+  (`commit_and_push_workspace`: `git add -A` — detecta borrados/renombres automáticamente — + commit con
+  identidad KOSMO + push). El agente jamás toca git ni el PAT. `push_files` (Git Data API) queda SOLO para el
+  push manual de specs del `GitPanelModal` (fuente navegador).
+- **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el siguiente run
+  restaura el workspace completo con `prepare_workspace_repo` (`git clone --depth 1`, o `init`+`remote` si hay
+  archivos sin repo). El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
 - **Concurrencia**: cola + `asyncio.Semaphore(settings.codegen_max_concurrent)` + **lock por
   proyecto** (in-memory → PoC con 1 worker uvicorn; a Redis al escalar).
 - **Anti-cuelgues**: `question: deny`, `doom_loop: deny` (único hang real en headless), watchdog
@@ -119,6 +122,13 @@ sequenceDiagram
 - **Modelos/proveedores**: el slot `code` se resuelve con el catálogo único
   (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo
   inválido para opencode → se omite `--model` (default del proveedor).
+- **Verificación del código generado sin servidores** (`templates.py::verification_rules`): el prompt
+  instruye al agente a validar con `compileall` + `python -c "from app.main import app"` + `ruff` + `pytest`
+  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend). PROHIBIDO levantar uvicorn/vite dev.
+  El workspace incluye `README.md` autogenerado con esos comandos.
+- **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);
+  `manifest.json` incluye el flag `implemented` y el prompt lista los módulos ya implementados (no modificarlos).
+- **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `docker` | `cloud`) → `strategy_for()`.
 - **Multiplataforma**: psutil (kill), `pathlib` (rutas), subprocess con decode `utf-8/errors=replace`.
 - Binario: `settings.opencode_binary` (PATH o ruta absoluta; `resolve_binary()`); ausente →
   error `opencode_not_found` en preflight.
@@ -134,20 +144,22 @@ No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call
 ## Estructura de archivos
 
 - `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` + `POST .../cancel` (sin lógica de negocio).
-- `schemas.py` — `CodegenRequest`, `CodegenTask`, `RuntimeHandle`, `CodegenArtifacts`.
-- `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, run, pipeline GitHub, `doc_key="code"`.
+- `schemas.py` — `CodegenRequest`, `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
+- `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, run, pipeline GitHub git-native, `doc_key="code"`.
 - `engine.py` — `CodegenEngine` + `OpenCodeEngine` (+ `DeepAgentsEngine` firma) y `kill_process_tree`/`resolve_binary`.
 - `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1) + firmas Docker/Cloud + `strategy_for()`.
 - `events.py` — `CodegenEvent`, `parse_ndjson` (bridge NDJSON→eventos), `to_sse`.
-- `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `build_prompt` (acota la spec actual).
+- `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `verification_rules` + `project_readme` + `build_prompt` (acota la spec actual y lista las implementadas).
 - `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).
 
 ## Reglas
 
 - El prompt de cada run acota el módulo: "solo archivos de `specs/{spec_id}/design_files.md`
   dentro de `src/`; consumir interfaces de specs upstream (`design.json`), no reimplementar".
-- No expongas claves: van solo al env del subprocess (`CodegenTask.env_extra`), nunca a logs/SSE/BD.
-- El push excluye `opencode.json`, `.env`, `node_modules/`, `.venv/`, `__pycache__/` y archivos > 1MB.
+- No expongas claves: van solo al env del subprocess (`CodegenTask.env_extra`) y al `GIT_CONFIG_*` del push,
+  nunca a logs/SSE/BD ni argv.
+- El push usa `git add -A` sobre el workspace: el `.gitignore` (generado) excluye `node_modules/`, `.venv/`,
+  `__pycache__/`, `.env` y `opencode.json`. No hay walk manual de archivos.
 - Al añadir una estrategia nueva: implementar las 4 firmas del ABC (no tocar router/frontend) y
   registrarla en `strategy_for()`.
 - Cambios de contrato de eventos → actualizar `frontend/src/lib/api/api.ts::streamCodeGen` y `use-codegen.ts`.

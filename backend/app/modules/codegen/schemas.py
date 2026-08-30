@@ -51,6 +51,7 @@ class CodegenTask:
     workspace_dir: Path
     documents: dict[str, Any] = field(default_factory=dict)
     specs: list[dict[str, Any]] = field(default_factory=list)
+    implemented_spec_ids: set[str] = field(default_factory=set)
     timeout_minutes: int = 45
     run_id: str = field(default_factory=lambda: f"run_{uuid.uuid4().hex[:12]}")
     process: Any = None

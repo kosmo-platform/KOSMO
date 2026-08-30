@@ -1,9 +1,12 @@
 import base64
+import os
+import subprocess
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import quote
 
 import httpx
+from fastapi import HTTPException
 
 from app.core.errors import http_error
 from app.modules.api_keys.service import ApiKeysService
@@ -306,14 +309,45 @@ class GitHubService:
 
         return results
 
-    # ── Codegen: push del workspace y clone-restore ──────────────────────
+    # ── Codegen: workspace como repo git (push/commit/restore nativos) ─────
 
-    PUSH_SKIP_DIRS: ClassVar[set[str]] = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
-    PUSH_SKIP_FILES: ClassVar[set[str]] = {"opencode.json", ".env"}
-    MAX_PUSH_FILES: ClassVar[int] = 2000
-    MAX_FILE_BYTES: ClassVar[int] = 1_000_000
+    def prepare_workspace_repo(
+        self,
+        access_token: str,
+        user_id: str,
+        repo_name: str,
+        branch: str,
+        workspace_dir: str,
+    ) -> bool:
+        """Garantiza que el workspace sea un repo git vinculado al repositorio.
 
-    def push_generated_code(
+        - Si ya tiene .git → no hace nada (False).
+        - Si el workspace está vacío → git clone --depth 1 (repo completo: src/ + specs/).
+        - Si tiene archivos sin .git (vinculación tardía) → git init + remote add origin.
+
+        Devuelve True si clonó/creó el repo (para emitir el estado "cloning").
+        El token viaja por variables de entorno GIT_CONFIG_* (nunca en argv ni URL).
+        """
+        gh_token = self._get_gh_token(access_token, user_id)
+        ws = Path(workspace_dir)
+        if (ws / ".git").exists():
+            return False
+
+        ws.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/{repo_name}"
+
+        if not any(ws.iterdir()):
+            try:
+                _run_git(["clone", "--depth", "1", "--branch", branch, url, "."], cwd=ws, token=gh_token)
+                return True
+            except HTTPException:
+                pass  # repo vacío (sin commits) → init + primer commit
+
+        _run_git(["init", "-b", branch], cwd=ws)
+        _run_git(["remote", "add", "origin", url], cwd=ws)
+        return True
+
+    def commit_and_push_workspace(
         self,
         access_token: str,
         user_id: str,
@@ -322,66 +356,36 @@ class GitHubService:
         workspace_dir: str,
         message: str,
     ) -> dict[str, Any]:
-        """Sube el workspace generado (src/ + specs/ + AGENTS.md + .gitignore) al repo.
+        """Commit + push git nativo del workspace (git add -A detecta borrados/renombres).
 
-        Excluye opencode.json, .env, dependencias instaladas y archivos grandes.
+        La identidad del commit es fija (KOSMO). Si no hay cambios, no crea commit.
+        El .gitignore del workspace excluye node_modules/.venv/.env/opencode.json.
         """
-        root = Path(workspace_dir)
-        files: list[Any] = []
-        for path in sorted(root.rglob("*")):
-            if len(files) >= self.MAX_PUSH_FILES:
-                break
-            if not path.is_file() or any(part in self.PUSH_SKIP_DIRS for part in path.parts):
-                continue
-            if path.name in self.PUSH_SKIP_FILES:
-                continue
-            if path.stat().st_size > self.MAX_FILE_BYTES:
-                continue
-            rel = path.relative_to(root).as_posix()
-            try:
-                content = path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            files.append({"path": rel, "content": content})
-
-        payload = GitPushRequest(
-            repo_name=repo_name,
-            branch=branch,
-            message=message,
-            files=files,
-        )
-        return self.push_files(access_token, user_id, payload)
-
-    def clone_workspace(
-        self,
-        access_token: str,
-        user_id: str,
-        repo_name: str,
-        branch: str,
-        destination: str,
-    ) -> None:
-        """Restaura src/ del repo vía git clone (modo retention=delete).
-
-        El token viaja por header extra (config local del clone), nunca en la URL.
-        """
+        self.prepare_workspace_repo(access_token, user_id, repo_name, branch, workspace_dir)
         gh_token = self._get_gh_token(access_token, user_id)
-        dest = Path(destination)
-        dest.mkdir(parents=True, exist_ok=True)
+        ws = Path(workspace_dir)
 
-        import subprocess
+        _run_git(["add", "-A"], cwd=ws)
+        if not _run_git(["status", "--porcelain"], cwd=ws):
+            return {"success": True, "commit_sha": None, "commit_url": None, "no_changes": True}
 
-        auth = base64.b64encode(f"x-access-token:{gh_token}".encode()).decode()
-        cmd = [
-            "git", "-c", f"http.extraHeader=Authorization: Basic {auth}",
-            "clone", "--depth", "1", "--branch", branch,
-            f"https://github.com/{repo_name}", str(dest / "src"),
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        if result.returncode != 0:
+        _run_git(
+            ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "-m", message],
+            cwd=ws,
+        )
+        sha = _run_git(["rev-parse", "HEAD"], cwd=ws)
+        try:
+            _run_git(["push", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
+        except HTTPException:
             raise http_error(
-                f"clone_workspace: no se pudo clonar el repositorio — {result.stderr[:300]}",
-                status_code=500,
-            )
+                "push rechazado: el repositorio cambió externamente. Sincroniza manualmente desde el panel de Git.",
+                status_code=409,
+            ) from None
+        return {
+            "success": True,
+            "commit_sha": sha,
+            "commit_url": f"https://github.com/{repo_name}/commit/{sha}",
+        }
 
     # ── Internal ──────────────────────────────────────────────────────────
 
@@ -391,3 +395,28 @@ class GitHubService:
         if not gh_token:
             raise http_error("GitHub no está conectado", status_code=401)
         return gh_token
+
+
+def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:
+    """Ejecuta git con el PAT como http.extraHeader vía variables de entorno.
+
+    GIT_CONFIG_COUNT/KEY_0/VALUE_0 evita exponer el token en argv (visible en ps).
+    """
+    env = os.environ.copy()
+    if token:
+        auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
+        env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {auth}"
+
+    result = subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=300,
+    )
+    if result.returncode != 0:
+        raise http_error(f"git {args[0]}: {result.stderr.strip()[:400]}", status_code=500)
+    return result.stdout.strip()

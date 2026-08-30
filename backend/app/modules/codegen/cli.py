@@ -32,7 +32,7 @@ COLORS = {
 }
 
 
-def _read_docs(project_id: str, spec_id: str | None) -> tuple[dict, list[dict], str | None]:
+def _read_docs(project_id: str, spec_id: str | None) -> tuple[dict, list[dict], str | None, set[str]]:
     admin = get_supabase_admin_client()
     specs = (
         admin.table("specs").select("id,name,position,dependencies")
@@ -40,19 +40,24 @@ def _read_docs(project_id: str, spec_id: str | None) -> tuple[dict, list[dict], 
     ).data or []
     spec_name = next((s.get("name") for s in specs if s.get("id") == spec_id), None) if spec_id else None
     rows = (
-        admin.table("documents").select("doc_key,spec_id,content")
+        admin.table("documents").select("doc_key,spec_id,content,generated")
         .eq("project_id", project_id).execute()
     ).data or []
     docs: dict = {"project": {}, "specs": {}}
+    implemented: set[str] = set()
     for row in rows:
         content = row.get("content")
+        if row.get("doc_key") == "code" and row.get("generated"):
+            if row.get("spec_id"):
+                implemented.add(row["spec_id"])
+            continue
         if not content:
             continue
         if row.get("spec_id") is None:
             docs["project"][row["doc_key"]] = content
         else:
             docs["specs"].setdefault(row["spec_id"], {})[row["doc_key"]] = content
-    return docs, specs, spec_name
+    return docs, specs, spec_name, implemented
 
 
 def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
@@ -110,7 +115,7 @@ def main() -> None:
     parser.add_argument("--strategy", default="local")
     args = parser.parse_args()
 
-    docs, specs, spec_name = _read_docs(args.project, args.spec)
+    docs, specs, spec_name, implemented = _read_docs(args.project, args.spec)
     keys, provider, model = _read_credentials(args.user)
 
     task = CodegenTask(
@@ -132,6 +137,7 @@ def main() -> None:
         workspace_dir=Path(settings.generated_code_root) / args.user / args.project,
         documents=docs,
         specs=specs,
+        implemented_spec_ids=implemented,
         timeout_minutes=settings.codegen_timeout_minutes,
     )
     asyncio.run(_run(task, args.strategy))

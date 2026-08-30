@@ -55,7 +55,8 @@ def level_config(level: str) -> dict[str, Any]:
     return {"permission": permission, "tools": tools}
 
 
-def _manifest(specs: list[dict[str, Any]]) -> dict[str, Any]:
+def _manifest(specs: list[dict[str, Any]], implemented_spec_ids: set[str] | None = None) -> dict[str, Any]:
+    implemented = implemented_spec_ids or set()
     return {
         "specs": [
             {
@@ -63,6 +64,7 @@ def _manifest(specs: list[dict[str, Any]]) -> dict[str, Any]:
                 "name": s.get("name"),
                 "position": s.get("position", i),
                 "dependencies": s.get("dependencies") or [],
+                "implemented": (s.get("id") in implemented),
             }
             for i, s in enumerate(specs)
         ]
@@ -117,6 +119,15 @@ def build_prompt(task: CodegenTask) -> str:
     ] or dep_ids
     dep_lines = "\n".join(f"- specs/{d}/design.json define las interfaces del módulo {n}" for d, n in zip(dep_ids, dep_names, strict=True))
 
+    implemented_names = [
+        s.get("name") for s in task.specs
+        if s.get("id") in task.implemented_spec_ids and s.get("id") != task.spec_id
+    ]
+    implemented_line = (
+        f"Módulos ya implementados en src/ (NO modificar su código): {', '.join(implemented_names)}."
+        if implemented_names else ""
+    )
+
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
@@ -127,7 +138,8 @@ def build_prompt(task: CodegenTask) -> str:
         f"3. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
         "4. No modifiques archivos de otros módulos del proyecto.\n"
         "5. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
-        f"6. {verification_rules(task.level)}\n"
+        f"6. {implemented_line}\n"
+        f"7. {verification_rules(task.level)}\n"
         f"Al terminar, responde con un resumen de lo implementado."
     )
 
@@ -185,7 +197,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         if content:
             (specs_dir / "project" / filename).write_text(content, encoding="utf-8")
     (specs_dir / "project" / "manifest.json").write_text(
-        json.dumps(_manifest(task.specs), indent=2, ensure_ascii=False), encoding="utf-8"
+        json.dumps(_manifest(task.specs, task.implemented_spec_ids), indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
     # specs/{spec_id}/*

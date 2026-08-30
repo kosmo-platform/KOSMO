@@ -12,6 +12,9 @@
 - `scripts/apply_migrations.py`: aplicador de migraciones que requiere `DATABASE_URL`.
 - `framework-*-kit/`: contratos, prompts, rúbricas y esquemas de fases; son documentación/activos de framework, no sustitutos de rutas en ejecución.
 
+El módulo `app/modules/codegen/` orquesta la generación de código con opencode (ver su AGENTS.md:
+estrategias de entorno + motor, preflight, pipeline GitHub git-native y retención). Requiere `git` en el servidor.
+
 ## Convenciones
 
 - Los routers deben validar entrada con esquemas Pydantic y delegar la lógica a servicios.

@@ -86,15 +86,20 @@ class CodegenService:
 
         docs_rows = (
             client.table("documents")
-            .select("doc_key,spec_id,content")
+            .select("doc_key,spec_id,content,generated")
             .eq("project_id", project_id)
             .execute()
         ).data or []
 
         documents: dict[str, Any] = {"project": {}, "specs": {}}
+        implemented_spec_ids: set[str] = set()
         for row in docs_rows:
             doc_key = row.get("doc_key")
             content = row.get("content")
+            if doc_key == "code" and row.get("generated"):
+                if row.get("spec_id"):
+                    implemented_spec_ids.add(row["spec_id"])
+                continue
             if not content:
                 continue
             if row.get("spec_id") is None:
@@ -126,6 +131,7 @@ class CodegenService:
             documents=documents,
             specs=specs,
             timeout_minutes=settings.codegen_timeout_minutes,
+            implemented_spec_ids=implemented_spec_ids,
         )
         return task
 
@@ -184,11 +190,12 @@ class CodegenService:
                 yield status_event("preparing", "preparando workspace")
                 handle = strategy.provision(task)
 
-                if task.retention == "delete" and not (task.workspace_dir / "src").exists():
-                    yield status_event("cloning", "restaurando código desde GitHub")
-                    GitHubService().clone_workspace(
-                        task.access_token, task.user_id, task.repo_name, task.branch, task.workspace_dir
+                if task.requires_github:
+                    was_cloned = GitHubService().prepare_workspace_repo(
+                        task.access_token, task.user_id, task.repo_name, task.branch, str(task.workspace_dir)
                     )
+                    if was_cloned:
+                        yield status_event("cloning", "restaurando código desde GitHub")
 
                 async for ev in strategy.execute(handle, engine, task):
                     yield ev
@@ -201,9 +208,9 @@ class CodegenService:
                 if task.requires_github:
                     yield status_event("pushing", "subiendo commit a GitHub")
                     message = self._commit_message(task)
-                    commit_info = GitHubService().push_generated_code(
+                    commit_info = GitHubService().commit_and_push_workspace(
                         task.access_token, task.user_id, task.repo_name, task.branch,
-                        task.workspace_dir, message,
+                        str(task.workspace_dir), message,
                     )
                     push_ok = True
 

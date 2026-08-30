@@ -14,6 +14,9 @@
 - `src/integrations/supabase/`: clientes e integración de autenticación.
 - `supabase/migrations/`: migraciones locales de la integración de frontend.
 
+El flujo de generación de código (fase Code) usa `useCodeGen` (singleton global) → `streamCodeGen`
+(SSE a `/codegen/...`) con barra indeterminada (sin porcentaje) y errores de preflight visibles en `CodeGenView`.
+
 ## Reglas
 
 - Respeta el alias `@/`, tipos TypeScript y separación entre presentación, hooks y cliente HTTP.
