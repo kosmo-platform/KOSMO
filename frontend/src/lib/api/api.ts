@@ -800,3 +800,19 @@ export async function saveProjectGithub(
 ): Promise<ProjectGithubConfig> {
   return apiClient.put<ProjectGithubConfig>(`/projects/${projectId}/github-config`, body, token);
 }
+
+// ─── Provider catalog (single source of truth, served by the backend) ─────
+
+export type ProviderCatalogEntry = {
+  label: string;
+  models: string[];
+  key_url: string;
+  key_prefix: string;
+};
+
+export type ProviderCatalog = Record<string, ProviderCatalogEntry>;
+
+/** GET /providers/catalog – public provider/model catalog */
+export async function fetchProviderCatalog(): Promise<ProviderCatalog> {
+  return apiClient.get<ProviderCatalog>("/providers/catalog");
+}

@@ -14,6 +14,9 @@ Este módulo implementa las fases asistidas por LLM y su conversación: discover
 ## Reglas de ejecución
 
 - No llames un proveedor si el usuario no tiene una clave configurada para él; nunca incluyas la clave en SSE, chat, logs o excepciones.
+- La resolución de proveedor/modelo y sus fallbacks usan `app/core/provider_catalog.py`
+  (`default_model_for`, `LLM_PROVIDERS`); no escribas literales de modelos en routers/servicios.
+- DeepSeek: `deepseek-v4-pro` se invoca con `thinking` habilitado; `deepseek-v4-flash` con thinking deshabilitado (rama deepseek de `_resolve_model`).
 - Los callbacks de trabajo bloqueante se puentean al event loop de forma segura. Conserva el formato SSE ya consumido por la UI.
 - Un chat no es fuente de verdad de estado aplicado: la persistencia de documentos y propuestas lo es.
 - Distingue rutas/artefactos activos de compatibilidades o referencias históricas mediante evidencia de alcance.

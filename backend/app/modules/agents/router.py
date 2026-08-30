@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
 from app.modules.agents.schemas import (
     AgentConfigRequest,
@@ -101,17 +102,10 @@ async def generate_discovery_stream(
     api_key = keys.get(provider)
     if not api_key:
         for p, k in keys.items():
-            if k and not str(p).startswith("_"):
+            if k and p in LLM_PROVIDERS:
                 provider = p
                 api_key = k
-                if p == "openai":
-                    model_name = "gpt-4o"
-                elif p == "google":
-                    model_name = "gemini-2.5-flash"
-                elif p == "anthropic":
-                    model_name = "claude-3-5-sonnet-20241022"
-                elif p == "deepseek":
-                    model_name = "deepseek-chat"
+                model_name = default_model_for(p)
                 break
 
     if not api_key:
@@ -343,17 +337,10 @@ async def project_phase_chat(
     api_key = keys.get(provider)
     if not api_key:
         for p, k in keys.items():
-            if k and not str(p).startswith("_"):
+            if k and p in LLM_PROVIDERS:
                 provider = p
                 api_key = k
-                if p == "openai":
-                    model_name = "gpt-4o"
-                elif p == "google":
-                    model_name = "gemini-2.5-flash"
-                elif p == "anthropic":
-                    model_name = "claude-3-5-sonnet-20241022"
-                elif p == "deepseek":
-                    model_name = "deepseek-chat"
+                model_name = default_model_for(p)
                 break
 
     if not api_key:
@@ -506,17 +493,10 @@ async def project_phase_chat_stream(
     api_key = keys.get(provider)
     if not api_key:
         for p, k in keys.items():
-            if k and not str(p).startswith("_"):
+            if k and p in LLM_PROVIDERS:
                 provider = p
                 api_key = k
-                if p == "openai":
-                    model_name = "gpt-4o"
-                elif p == "google":
-                    model_name = "gemini-2.5-flash"
-                elif p == "anthropic":
-                    model_name = "claude-3-5-sonnet-20241022"
-                elif p == "deepseek":
-                    model_name = "deepseek-chat"
+                model_name = default_model_for(p)
                 break
 
     if not api_key:

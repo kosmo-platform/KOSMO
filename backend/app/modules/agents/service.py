@@ -219,13 +219,7 @@ except Exception:
 
 from functools import lru_cache
 
-DEFAULT_PROVIDER_MODELS = {
-    "openai": "gpt-4o",
-    "google": "gemini-2.5-flash",
-    "google_genai": "gemini-2.5-flash",
-    "anthropic": "claude-3-5-sonnet-20241022",
-    "deepseek": "deepseek-chat",
-}
+from app.core.provider_catalog import default_model_for
 
 
 @lru_cache(maxsize=32)
@@ -237,31 +231,35 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
 
     if lc_provider == "openai":
         if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
-            model_name = "gpt-4o"
+            model_name = default_model_for("openai")
         else:
             model_name = model_name
         extra_kwargs["max_tokens"] = 16384
     elif lc_provider in ("google_genai", "google"):
         lc_provider = "google_genai"
         if not mn or any(x in mn for x in ["gpt", "claude", "deepseek"]):
-            model_name = "gemini-2.5-flash"
+            model_name = default_model_for("google")
         else:
             model_name = model_name
         extra_kwargs["max_output_tokens"] = 16384
         extra_kwargs["thinking_budget"] = 0
     elif lc_provider == "anthropic":
         if not mn or any(x in mn for x in ["gpt", "gemini", "deepseek"]):
-            model_name = "claude-3-5-sonnet-20241022"
+            model_name = default_model_for("anthropic")
         else:
             model_name = model_name
         extra_kwargs["max_tokens"] = 8192
     elif lc_provider == "deepseek":
-        # Native OpenAI-compatible client directly hitting api.deepseek.com with explicit thinking disabled
+        # Native OpenAI-compatible client directly hitting api.deepseek.com
         lc_provider = "openai"
         extra_kwargs["base_url"] = "https://api.deepseek.com"
-        extra_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+        if not mn or any(x in mn for x in ["gpt", "gemini", "claude"]):
+            model_name = default_model_for("deepseek")
+        # thinking enabled for deepseek-v4-pro, disabled for the flash variant
+        extra_kwargs["extra_body"] = {
+            "thinking": {"type": "enabled" if "pro" in (model_name or "").lower() else "disabled"}
+        }
         extra_kwargs["max_tokens"] = 8192
-        model_name = "deepseek-reasoner" if "pro" in mn or "reasoner" in mn else "deepseek-chat"
 
     return init_chat_model(
         f"{lc_provider}:{model_name}",

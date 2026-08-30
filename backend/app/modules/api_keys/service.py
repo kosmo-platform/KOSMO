@@ -4,6 +4,7 @@ import httpx
 
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
+from app.core.provider_catalog import small_model_for
 from app.db.supabase import get_supabase_user_client
 
 PROVIDER_TEST_CONFIG: dict[str, dict] = {
@@ -65,13 +66,6 @@ def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
 
 
 class ApiKeysService:
-    SMALL_MODELS: ClassVar[dict[str, str]] = {
-        "openai": "gpt-4o-mini",
-        "google": "gemini-1.5-flash",
-        "anthropic": "claude-3-5-haiku",
-        "deepseek": "deepseek-chat",
-    }
-
     SLOTS: ClassVar[list[str]] = [
         "clarifier",
         "discovery.creator",
@@ -126,7 +120,7 @@ class ApiKeysService:
         active_providers = [p for p, v in current.items() if v]
         if len(active_providers) == 1:
             # It's the first key! Update global configs
-            model = self.SMALL_MODELS.get(provider, "")
+            model = small_model_for(provider)
             if model:
                 # We need to upsert all global slots
                 updates = []
@@ -187,7 +181,7 @@ class ApiKeysService:
         # Hook: Handle deleted key dependencies
         active_providers = [p for p, v in current.items() if v]
         fallback_provider = active_providers[0] if active_providers else None
-        fallback_model = self.SMALL_MODELS.get(fallback_provider, "") if fallback_provider else ""
+        fallback_model = small_model_for(fallback_provider) if fallback_provider else ""
 
         # Find all agent_configs (global and local) that relied on the deleted provider
         affected = (

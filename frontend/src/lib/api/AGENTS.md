@@ -8,3 +8,4 @@
 - Adjunta el bearer token de la sesión cuando la ruta sea privada, conserva manejo uniforme de errores y no serialices secretos en mensajes.
 - Al añadir/cambiar un endpoint, define tipos request/response, actualiza el hook consumidor y conserva compatibilidad/versionado cuando haya clientes existentes.
 - Las conexiones SSE requieren manejo explícito de cierre, error y eventos; no las trates como JSON de una sola respuesta.
+- Excepción pública: `GET /providers/catalog` no requiere token (catálogo estático de proveedores/modelos).

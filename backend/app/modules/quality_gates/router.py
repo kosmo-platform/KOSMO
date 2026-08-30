@@ -4,6 +4,7 @@ FastAPI Router for Quality Gates (Clarify, Checklist, Analyze).
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
@@ -65,17 +66,10 @@ def _resolve_llm_credentials(
     api_key = keys.get(provider)
     if not api_key:
         for p, k in keys.items():
-            if k and not str(p).startswith("_"):
+            if k and p in LLM_PROVIDERS:
                 provider = p
                 api_key = k
-                if p == "openai":
-                    model_name = "gpt-4o"
-                elif p == "google":
-                    model_name = "gemini-2.5-flash"
-                elif p == "anthropic":
-                    model_name = "claude-3-5-sonnet-20241022"
-                elif p == "deepseek":
-                    model_name = "deepseek-chat"
+                model_name = default_model_for(p)
                 break
 
     if not api_key:

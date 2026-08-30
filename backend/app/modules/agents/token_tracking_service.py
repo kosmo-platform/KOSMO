@@ -16,41 +16,39 @@ from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
 
 logger = logging.getLogger(__name__)
 
-# Prices per 1 Million (1,000,000) tokens in USD
+# Prices per 1 Million (1,000,000) tokens in USD (current catalog only)
 MODEL_PRICING: dict[str, dict[str, dict[str, float]]] = {
     "deepseek": {
-        "deepseek-chat": {"in": 0.14, "out": 0.28},
-        "deepseek-reasoner": {"in": 0.55, "out": 2.19},
         "deepseek-v4-flash": {"in": 0.14, "out": 0.28},
         "deepseek-v4-pro": {"in": 0.435, "out": 0.87},
         "_default": {"in": 0.14, "out": 0.28},
     },
     "google": {
-        "gemini-2.5-flash": {"in": 0.15, "out": 0.60},
-        "gemini-2.5-pro": {"in": 1.25, "out": 5.00},
-        "gemini-2.0-flash": {"in": 0.10, "out": 0.40},
-        "gemini-3.1-flash-lite": {"in": 0.075, "out": 0.30},
-        "_default": {"in": 0.15, "out": 0.60},
+        "gemini-2.5-pro": {"in": 1.25, "out": 10.00},
+        "gemini-2.5-flash": {"in": 0.30, "out": 2.50},
+        "gemini-2.5-flash-lite": {"in": 0.10, "out": 0.40},
+        "gemini-3.1-flash-lite": {"in": 0.25, "out": 1.50},
+        "_default": {"in": 0.30, "out": 2.50},
     },
     "google_genai": {
-        "gemini-2.5-flash": {"in": 0.15, "out": 0.60},
-        "gemini-2.5-pro": {"in": 1.25, "out": 5.00},
-        "gemini-2.0-flash": {"in": 0.10, "out": 0.40},
-        "gemini-3.1-flash-lite": {"in": 0.075, "out": 0.30},
-        "_default": {"in": 0.15, "out": 0.60},
+        "gemini-2.5-pro": {"in": 1.25, "out": 10.00},
+        "gemini-2.5-flash": {"in": 0.30, "out": 2.50},
+        "gemini-2.5-flash-lite": {"in": 0.10, "out": 0.40},
+        "gemini-3.1-flash-lite": {"in": 0.25, "out": 1.50},
+        "_default": {"in": 0.30, "out": 2.50},
     },
     "openai": {
         "gpt-4o": {"in": 2.50, "out": 10.00},
         "gpt-4o-mini": {"in": 0.15, "out": 0.60},
-        "o1": {"in": 15.00, "out": 60.00},
-        "o3-mini": {"in": 1.10, "out": 4.40},
+        "o3": {"in": 2.00, "out": 8.00},
+        "gpt-5-mini": {"in": 0.25, "out": 2.00},
         "_default": {"in": 2.50, "out": 10.00},
     },
     "anthropic": {
-        "claude-opus-4": {"in": 15.00, "out": 75.00},
-        "claude-sonnet-4": {"in": 3.00, "out": 15.00},
-        "claude-3.7-sonnet": {"in": 3.00, "out": 15.00},
-        "claude-3.5-haiku": {"in": 0.80, "out": 4.00},
+        "claude-sonnet-4-5": {"in": 3.00, "out": 15.00},
+        "claude-haiku-4-5": {"in": 1.00, "out": 5.00},
+        "claude-opus-4-5": {"in": 5.00, "out": 25.00},
+        "claude-sonnet-5": {"in": 2.00, "out": 10.00},
         "_default": {"in": 3.00, "out": 15.00},
     },
 }

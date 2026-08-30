@@ -4,6 +4,11 @@
 
 Este módulo es el dueño de la organización persistida del trabajo: proyectos, especificaciones, sus dependencias y documentos de fase. `monitoring_router.py` expone el monitoreo asociado a proyectos.
 
+Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}/github-config`):
+leen/escriben `projects.github_repo_name/branch` y validan contra la API de GitHub usando
+`GitHubService.validate_repo` (errores tipados `pat_invalid`, `pat_scopes_missing`,
+`repo_not_found`, `repo_forbidden`).
+
 ## Reglas
 
 - Valida pertenencia del proyecto mediante la identidad autenticada, no solo por `project_id` en la URL.

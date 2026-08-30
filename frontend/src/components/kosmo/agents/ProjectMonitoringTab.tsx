@@ -94,7 +94,6 @@ import {
   DOCS,
   MAX_PROJECTS,
   PROJECTS,
-  PROVIDERS,
   SPEC_DOCS,
   STAGE_COLORS,
   STAGES,
@@ -124,6 +123,7 @@ import {
   useVisibleProjects,
 } from "@/hooks/use-project";
 import { useProjectMonitoring } from "@/hooks/use-monitoring";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 
 import {
   Card,
@@ -353,6 +353,7 @@ export function ProjectMonitoring({
   agents: AgentsConfig;
 }) {
   const { data: realMonitoring, isLoading } = useProjectMonitoring(projectId);
+  const catalog = useProviderCatalog();
 
   type SortField =
     | "stage"
@@ -680,7 +681,7 @@ export function ProjectMonitoring({
                 sortedUsage.map((r, i) => {
                   const total = r.inputCost + r.outputCost;
                   const pct = (total / maxRowCost) * 100;
-                  const providerLabel = PROVIDERS[r.provider]?.label || r.provider;
+                  const providerLabel = catalog[r.provider]?.label || r.provider;
                   const stgStyle = STAGE_BADGE_STYLE[r.stage] || {
                     bg: "bg-indigo-50",
                     text: "text-indigo-600",

@@ -97,7 +97,6 @@ import {
   DOCS,
   MAX_PROJECTS,
   PROJECTS,
-  PROVIDERS,
   SPEC_DOCS,
   STAGE_COLORS,
   STAGES,
@@ -117,6 +116,7 @@ import {
 import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
@@ -389,12 +389,13 @@ export function MissingKeyHint({
   onOpenApiKeys?: () => void;
 }) {
   const { t } = useTranslation();
+  const catalog = useProviderCatalog();
   return (
     <div className="mt-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
       <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
       <span className="flex-1 text-[11px] text-amber-800">
         {t("globalSettings.missingKeyAlert", "Falta API Key de {{provider}}", {
-          provider: PROVIDERS[provider].label,
+          provider: catalog[provider]?.label ?? provider,
         })}
       </span>
       {onOpenApiKeys && (

@@ -94,7 +94,6 @@ import {
   DOCS,
   MAX_PROJECTS,
   PROJECTS,
-  PROVIDERS,
   SPEC_DOCS,
   STAGE_COLORS,
   STAGES,
@@ -158,8 +157,15 @@ import {
 } from "@/components/kosmo/common";
 import type { TFunction } from "i18next";
 
-function buildProviderOptions(keys: ApiKeys, currentProvider: ProviderKey | "", t: TFunction) {
-  const all = Object.keys(PROVIDERS) as ProviderKey[];
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
+
+function buildProviderOptions(
+  keys: ApiKeys,
+  currentProvider: ProviderKey | "",
+  t: TFunction,
+  catalog: Record<string, { label: string; models?: string[]; keyUrl: string; keyPrefix: string }>,
+) {
+  const all = Object.keys(catalog) as ProviderKey[];
   const withKeys = all.filter((k) => !!keys[k]?.trim());
   const currentHasKey = currentProvider ? !!keys[currentProvider]?.trim() : false;
   const seen = new Set(withKeys);
@@ -173,7 +179,7 @@ function buildProviderOptions(keys: ApiKeys, currentProvider: ProviderKey | "", 
   for (const k of withKeys) {
     options.push(
       <option key={k} value={k}>
-        {PROVIDERS[k].label}
+        {catalog[k]?.label ?? k}
       </option>,
     );
   }
@@ -182,7 +188,8 @@ function buildProviderOptions(keys: ApiKeys, currentProvider: ProviderKey | "", 
     seen.add(currentProvider);
     options.push(
       <option key={currentProvider} value={currentProvider} disabled>
-        {PROVIDERS[currentProvider].label} ({t("globalSettings.missingKey", "sin API Key")})
+        {catalog[currentProvider]?.label ?? currentProvider} (
+        {t("globalSettings.missingKey", "sin API Key")})
       </option>,
     );
   }
@@ -191,7 +198,7 @@ function buildProviderOptions(keys: ApiKeys, currentProvider: ProviderKey | "", 
     if (!seen.has(k)) {
       options.push(
         <option key={k} value={k} disabled>
-          {PROVIDERS[k].label} ({t("globalSettings.missingKey", "sin API Key")})
+          {catalog[k]?.label ?? k} ({t("globalSettings.missingKey", "sin API Key")})
         </option>,
       );
     }
@@ -218,9 +225,10 @@ export function AgentRow({
   onEditPrompt?: () => void;
 }) {
   const { t } = useTranslation();
+  const catalog = useProviderCatalog();
   const hasKey = spec.provider ? !!keys[spec.provider]?.trim() : false;
   const models: string[] =
-    spec.provider && PROVIDERS[spec.provider]?.models ? PROVIDERS[spec.provider].models! : [];
+    spec.provider && catalog[spec.provider]?.models ? catalog[spec.provider].models! : [];
   return (
     <div className="rounded-lg border border-border p-4">
       <div className="flex items-center gap-3">
@@ -250,11 +258,11 @@ export function AgentRow({
             value={spec.provider || ""}
             onChange={(e) => {
               const p = e.target.value as ProviderKey;
-              onChange({ provider: p, model: (p && PROVIDERS[p]?.models?.[0]) || "" });
+              onChange({ provider: p, model: (p && catalog[p]?.models?.[0]) || "" });
             }}
             className="mt-1 w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           >
-            {buildProviderOptions(keys, spec.provider, t)}
+            {buildProviderOptions(keys, spec.provider, t, catalog)}
           </select>
         </div>
         <div>

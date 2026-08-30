@@ -156,14 +156,18 @@ import {
   ProjectTree,
 } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import type { TFunction } from "i18next";
+
+type CatalogEntry = { label: string; models?: string[]; keyUrl: string; keyPrefix: string };
 
 export function buildProviderOptions(
   keys: ApiKeys,
   currentProvider: ProviderKey | "",
   t: TFunction,
+  catalog: Record<string, CatalogEntry> = PROVIDERS,
 ) {
-  const all = Object.keys(PROVIDERS) as ProviderKey[];
+  const all = Object.keys(catalog) as ProviderKey[];
   const withKeys = all.filter((k) => !!keys[k]?.trim());
   const currentHasKey = currentProvider ? !!keys[currentProvider]?.trim() : false;
   const withKeysSet = new Set(withKeys);
@@ -178,7 +182,7 @@ export function buildProviderOptions(
   for (const k of withKeys) {
     options.push(
       <option key={k} value={k}>
-        {PROVIDERS[k].label}
+        {catalog[k]?.label ?? k}
       </option>,
     );
   }
@@ -187,7 +191,8 @@ export function buildProviderOptions(
     seen.add(currentProvider);
     options.push(
       <option key={currentProvider} value={currentProvider} disabled>
-        {PROVIDERS[currentProvider].label} ({t("globalSettings.missingKey", "sin API Key")})
+        {catalog[currentProvider]?.label ?? currentProvider} (
+        {t("globalSettings.missingKey", "sin API Key")})
       </option>,
     );
   }
@@ -197,7 +202,7 @@ export function buildProviderOptions(
     if (!seen.has(k)) {
       options.push(
         <option key={k} value={k} disabled>
-          {PROVIDERS[k].label} ({t("globalSettings.missingKey", "sin API Key")})
+          {catalog[k]?.label ?? k} ({t("globalSettings.missingKey", "sin API Key")})
         </option>,
       );
     }
@@ -236,9 +241,10 @@ export function AgentPickerInner({
   hideMissingKey?: boolean;
 }) {
   const { t } = useTranslation();
+  const catalog = useProviderCatalog();
   const hasKey = spec.provider ? !!keys[spec.provider]?.trim() : false;
   const models: string[] =
-    spec.provider && PROVIDERS[spec.provider]?.models ? PROVIDERS[spec.provider].models! : [];
+    spec.provider && catalog[spec.provider]?.models ? catalog[spec.provider].models! : [];
   return (
     <div>
       <div className="grid gap-3 md:grid-cols-2">
@@ -250,11 +256,11 @@ export function AgentPickerInner({
             value={spec.provider}
             onChange={(e) => {
               const p = e.target.value as ProviderKey;
-              onChange({ provider: p, model: PROVIDERS[p]?.models?.[0] ?? "" });
+              onChange({ provider: p, model: catalog[p]?.models?.[0] ?? "" });
             }}
             className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           >
-            {buildProviderOptions(keys, spec.provider, t)}
+            {buildProviderOptions(keys, spec.provider, t, catalog)}
           </select>
         </div>
         <div>

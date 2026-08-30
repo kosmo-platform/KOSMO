@@ -12,3 +12,7 @@ Este módulo almacena por usuario un conjunto cifrado de API keys, permite proba
 ## Integración
 
 Los clientes usan `/auth/me/api-keys`; si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
+
+- La lista de proveedores y el modelo "pequeño" de auto-asignación provienen de
+  `app/core/provider_catalog.py` (`small_model_for`); no dupliques listas de modelos aquí.
+- Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.

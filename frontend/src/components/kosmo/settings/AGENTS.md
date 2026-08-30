@@ -8,3 +8,5 @@ Esta área reúne los ajustes del workspace/proyecto, estándares y administraci
 - Conserva el modelo de configuración global más override por proyecto.
 - Valida antes de guardar, muestra errores recuperables y no almacenes la clave en localStorage ni en URLs.
 - Si cambias proveedores/slots, coordina `lib/constants`, `lib/types`, hooks y los contratos backend.
+  Los metadatos de proveedor (label, keyUrl, keyPrefix) se leen de `useProviderCatalog`.
+- El vínculo GitHub por proyecto vive en la BD (`useProjectGithub`); no uses localStorage para repo/branch.

@@ -41,19 +41,24 @@ export const PROVIDERS: Record<
   },
   google: {
     label: "Google (Gemini)",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.1-flash-lite"],
+    models: [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-3.1-flash-lite",
+    ],
     keyUrl: "https://aistudio.google.com/apikey",
     keyPrefix: "AIza",
   },
   openai: {
     label: "OpenAI",
-    models: ["gpt-4o", "gpt-4o-mini", "o1", "o3-mini"],
+    models: ["gpt-4o", "gpt-4o-mini", "o3", "gpt-5-mini"],
     keyUrl: "https://platform.openai.com/api-keys",
     keyPrefix: "sk-",
   },
   anthropic: {
     label: "Anthropic (Claude)",
-    models: ["claude-opus-4", "claude-sonnet-4", "claude-3.7-sonnet", "claude-3.5-haiku"],
+    models: ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-5"],
     keyUrl: "https://console.anthropic.com/keys",
     keyPrefix: "sk-ant-",
   },

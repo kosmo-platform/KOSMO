@@ -24,6 +24,13 @@ def create_app() -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "service": settings.app_name}
 
+    from app.core.provider_catalog import catalog_public
+
+    @app.get(f"{settings.api_v1_prefix}/providers/catalog", tags=["providers"])
+    def providers_catalog() -> dict:
+        """Public provider/model catalog — single source of truth for the frontend."""
+        return catalog_public()
+
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(projects_router, prefix=settings.api_v1_prefix)
     app.include_router(api_keys_router, prefix=settings.api_v1_prefix)

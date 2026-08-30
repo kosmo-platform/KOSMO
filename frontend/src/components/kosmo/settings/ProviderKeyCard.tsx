@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
 import { PROVIDERS } from "@/lib/constants";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { Badge } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
 
@@ -27,7 +28,8 @@ type Props = {
 
 export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, onReveal }: Props) {
   const { t } = useTranslation();
-  const info = PROVIDERS[provider];
+  const catalog = useProviderCatalog();
+  const info = catalog[provider] ?? PROVIDERS[provider];
   const hasSavedKey = !!savedKey?.trim();
 
   const [mode, setMode] = useState<"view" | "edit">("view");
