@@ -303,7 +303,12 @@
     "agentConfigDesc": "Configura los modelos LLM específicos para este proyecto.",
     "globalFallback": "Si no hay un modelo local configurado, se utilizará la configuración global.",
     "clearOverrides": "Borrar sobreescrituras",
-    "clearSuccess": "Sobreescrituras locales borradas. Se utilizarán los modelos globales."
+    "clearSuccess": "Sobreescrituras locales borradas. Se utilizarán los modelos globales.",
+    "patWarning": "Conecta tu GitHub PAT para vincular repositorios",
+    "goToApiKeys": "Ir a API Keys",
+    "repoName": "Nombre del repositorio",
+    "repoCreate": "Crear repositorio",
+    "repoCreateDesc": "Descripción"
   },
   "myWorkspace": {
     "title": "Mis Proyectos",

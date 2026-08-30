@@ -1,4 +1,5 @@
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -6,50 +7,63 @@ from app.core.errors import http_error
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.github.schemas import GitHubStatusResponse, GitPushRequest, GitRepoInfo
 
+GITHUB_API = "https://api.github.com"
+GITHUB_HEADERS = {"Accept": "application/vnd.github.v3+json"}
+
+MAX_PUSH_RETRIES = 3
+
 
 class GitHubService:
     def __init__(self):
         self.api_keys_service = ApiKeysService()
 
+    # ── Status ────────────────────────────────────────────────────────────
+
     def get_status(self, access_token: str, user_id: str) -> GitHubStatusResponse:
         keys = self.api_keys_service.get_keys(access_token, user_id)
         gh_token = keys.get("github")
         if not gh_token:
-            return GitHubStatusResponse(connected=False)
+            return GitHubStatusResponse(connected=False, error="not_configured")
 
         try:
             response = httpx.get(
-                "https://api.github.com/user",
-                headers={
-                    "Authorization": f"Bearer {gh_token}",
-                    "Accept": "application/vnd.github.v3+json",
-                },
+                f"{GITHUB_API}/user",
+                headers={**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"},
                 timeout=5.0,
             )
             if response.status_code == 200:
                 data = response.json()
                 return GitHubStatusResponse(
-                    connected=True, username=data.get("login"), avatar_url=data.get("avatar_url")
+                    connected=True,
+                    username=data.get("login"),
+                    avatar_url=data.get("avatar_url"),
                 )
-            return GitHubStatusResponse(connected=True)
+            if response.status_code in (401, 403):
+                return GitHubStatusResponse(connected=False, error="pat_invalid")
+            return GitHubStatusResponse(connected=False, error="unknown")
         except Exception:
-            return GitHubStatusResponse(connected=True)
+            return GitHubStatusResponse(connected=False, error="network_error")
+
+    # ── Repos ─────────────────────────────────────────────────────────────
 
     def list_repos(self, access_token: str, user_id: str) -> list[GitRepoInfo]:
         gh_token = self._get_gh_token(access_token, user_id)
 
         try:
-            # We fetch user's repos (including private ones) sorted by updated
-            response = httpx.get(
-                "https://api.github.com/user/repos?sort=updated&per_page=100",
-                headers={
-                    "Authorization": f"Bearer {gh_token}",
-                    "Accept": "application/vnd.github.v3+json",
-                },
-                timeout=15.0,
-            )
-            response.raise_for_status()
-            return [GitRepoInfo(**repo) for repo in response.json()]
+            repos: list[GitRepoInfo] = []
+            url = f"{GITHUB_API}/user/repos?sort=updated&per_page=100"
+            while url:
+                response = httpx.get(
+                    url,
+                    headers={**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"},
+                    timeout=15.0,
+                )
+                response.raise_for_status()
+                repos.extend(GitRepoInfo(**repo) for repo in response.json())
+                url = response.links.get("next", {}).get("url", "") if response.links else ""
+            return repos
+        except httpx.HTTPStatusError as e:
+            raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
         except Exception as e:
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
 
@@ -60,11 +74,8 @@ class GitHubService:
 
         try:
             response = httpx.post(
-                "https://api.github.com/user/repos",
-                headers={
-                    "Authorization": f"Bearer {gh_token}",
-                    "Accept": "application/vnd.github.v3+json",
-                },
+                f"{GITHUB_API}/user/repos",
+                headers={**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"},
                 json={
                     "name": name,
                     "private": private,
@@ -76,107 +87,146 @@ class GitHubService:
             response.raise_for_status()
             return GitRepoInfo(**response.json())
         except httpx.HTTPStatusError as e:
+            if e.response.status_code == 422:
+                raise http_error("repo_name_taken: Ya existe un repo con ese nombre", status_code=409) from e
             raise http_error(f"GitHub Error: {e.response.text}", status_code=e.response.status_code) from e
         except Exception as e:
             raise http_error(f"Error creating repository: {e!s}", status_code=500) from e
+
+    # ── Validation ────────────────────────────────────────────────────────
+
+    def validate_repo(self, access_token: str, user_id: str, repo_name: str) -> GitRepoInfo:
+        """Verify the PAT is valid and the repo exists and is accessible.
+
+        Raises typed HTTP errors: pat_not_configured, pat_invalid, pat_scopes_missing,
+        repo_not_found, repo_forbidden.
+        """
+        gh_token = self._get_gh_token(access_token, user_id)
+        headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
+
+        user_resp = httpx.get(f"{GITHUB_API}/user", headers=headers, timeout=10.0)
+        if user_resp.status_code in (401, 403):
+            raise http_error("pat_invalid: Tu GitHub PAT no es válido", status_code=401)
+        if user_resp.status_code != 200:
+            raise http_error("pat_invalid: No se pudo validar tu GitHub PAT", status_code=502)
+
+        scopes = (user_resp.headers.get("x-oauth-scopes") or "").lower()
+        if scopes and "repo" not in scopes and "write" not in scopes:
+            raise http_error(
+                "pat_scopes_missing: Tu PAT necesita el permiso repo (contents:write)",
+                status_code=403,
+            )
+
+        repo_resp = httpx.get(f"{GITHUB_API}/repos/{repo_name}", headers=headers, timeout=10.0)
+        if repo_resp.status_code == 404:
+            raise http_error("repo_not_found: El repositorio no existe", status_code=404)
+        if repo_resp.status_code in (401, 403):
+            raise http_error("repo_forbidden: No tienes acceso a ese repositorio", status_code=403)
+        if repo_resp.status_code != 200:
+            raise http_error("repo_not_found: No se pudo verificar el repositorio", status_code=502)
+
+        data = repo_resp.json()
+        return GitRepoInfo(
+            id=data["id"],
+            name=data["name"],
+            full_name=data["full_name"],
+            private=bool(data.get("private")),
+            html_url=data["html_url"],
+            updated_at=data.get("updated_at"),
+        )
+
+    # ── Push ──────────────────────────────────────────────────────────────
 
     def push_files(
         self, access_token: str, user_id: str, payload: GitPushRequest
     ) -> dict[str, Any]:
         gh_token = self._get_gh_token(access_token, user_id)
-        headers = {
-            "Authorization": f"Bearer {gh_token}",
-            "Accept": "application/vnd.github.v3+json",
-        }
-        base_url = f"https://api.github.com/repos/{payload.repo_name}"
+        headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
+        base_url = f"{GITHUB_API}/repos/{payload.repo_name}"
+        encoded_branch = quote(payload.branch, safe="")
 
-        try:
-            # Check if repo exists; if not, create it
-            repo_resp = httpx.get(base_url, headers=headers)
-            if repo_resp.status_code == 404:
-                _owner, repo_name = payload.repo_name.split("/")
-                self.create_repo(
-                    access_token,
-                    user_id,
-                    name=repo_name,
-                    private=False,
-                    description="KOSMO Generated App",
-                )
-
-            # 1. Get latest commit SHA for branch
-            ref_resp = httpx.get(f"{base_url}/git/ref/heads/{payload.branch}", headers=headers)
-
-            is_empty_repo = False
-            latest_commit_sha = None
-            base_tree_sha = None
-
-            if ref_resp.status_code == 404:
-                is_empty_repo = True
-            else:
-                ref_resp.raise_for_status()
-                latest_commit_sha = ref_resp.json()["object"]["sha"]
-
-                # 2. Get base tree SHA
-                commit_resp = httpx.get(
-                    f"{base_url}/git/commits/{latest_commit_sha}", headers=headers
-                )
-                commit_resp.raise_for_status()
-                base_tree_sha = commit_resp.json()["tree"]["sha"]
-
-            # 3. Create tree with new files
-            tree = []
-            for file in payload.files:
-                tree.append(
-                    {"path": file.path, "mode": "100644", "type": "blob", "content": file.content}
-                )
-
-            tree_payload = {"tree": tree}
-            if base_tree_sha:
-                tree_payload["base_tree"] = base_tree_sha
-
-            tree_resp = httpx.post(f"{base_url}/git/trees", headers=headers, json=tree_payload)
-            tree_resp.raise_for_status()
-            new_tree_sha = tree_resp.json()["sha"]
-
-            # 4. Create commit
-            commit_payload = {
-                "message": payload.message,
-                "tree": new_tree_sha,
-            }
-            if latest_commit_sha:
-                commit_payload["parents"] = [latest_commit_sha]
-            else:
-                commit_payload["parents"] = []
-
-            create_commit_resp = httpx.post(
-                f"{base_url}/git/commits", headers=headers, json=commit_payload
-            )
-            create_commit_resp.raise_for_status()
-            new_commit_sha = create_commit_resp.json()["sha"]
-            new_commit_url = create_commit_resp.json()["html_url"]
-
-            # 5. Update or create branch reference
-            if is_empty_repo:
-                update_ref_resp = httpx.post(
-                    f"{base_url}/git/refs",
-                    headers=headers,
-                    json={"ref": f"refs/heads/{payload.branch}", "sha": new_commit_sha},
-                )
-            else:
-                update_ref_resp = httpx.patch(
-                    f"{base_url}/git/refs/heads/{payload.branch}",
-                    headers=headers,
-                    json={"sha": new_commit_sha},
-                )
-            update_ref_resp.raise_for_status()
-
-            return {"success": True, "commit_sha": new_commit_sha, "commit_url": new_commit_url}
-        except httpx.HTTPStatusError as e:
+        repo_resp = httpx.get(base_url, headers=headers, timeout=15.0)
+        if repo_resp.status_code == 404:
             raise http_error(
-                f"GitHub Push Error: {e.response.text}", status_code=e.response.status_code
-            ) from e
-        except Exception as e:
-            raise http_error(f"Error pushing to GitHub: {e!s}", status_code=500) from e
+                "repo_not_found: El repositorio no existe. Vincúlalo desde la configuración del proyecto",
+                status_code=404,
+            )
+        repo_resp.raise_for_status()
+
+        last_error: Exception | None = None
+        for attempt in range(MAX_PUSH_RETRIES):
+            try:
+                ref_resp = httpx.get(
+                    f"{base_url}/git/ref/heads/{encoded_branch}", headers=headers, timeout=15.0
+                )
+                is_empty_repo = ref_resp.status_code == 404
+                latest_commit_sha = None
+                base_tree_sha = None
+                if not is_empty_repo:
+                    ref_resp.raise_for_status()
+                    latest_commit_sha = ref_resp.json()["object"]["sha"]
+                    commit_resp = httpx.get(
+                        f"{base_url}/git/commits/{latest_commit_sha}", headers=headers, timeout=15.0
+                    )
+                    commit_resp.raise_for_status()
+                    base_tree_sha = commit_resp.json()["tree"]["sha"]
+
+                tree: list[dict[str, Any]] = []
+                for file in payload.files:
+                    tree.append(
+                        {"path": file.path, "mode": "100644", "type": "blob", "content": file.content}
+                    )
+                for deleted_path in payload.deleted_paths:
+                    tree.append({"path": deleted_path, "mode": "100644", "type": "blob", "sha": None})
+
+                tree_payload: dict[str, Any] = {"tree": tree}
+                if base_tree_sha:
+                    tree_payload["base_tree"] = base_tree_sha
+                tree_resp = httpx.post(f"{base_url}/git/trees", headers=headers, json=tree_payload, timeout=30.0)
+                tree_resp.raise_for_status()
+                new_tree_sha = tree_resp.json()["sha"]
+
+                commit_payload: dict[str, Any] = {"message": payload.message, "tree": new_tree_sha}
+                if latest_commit_sha:
+                    commit_payload["parents"] = [latest_commit_sha]
+                create_commit_resp = httpx.post(
+                    f"{base_url}/git/commits", headers=headers, json=commit_payload, timeout=15.0
+                )
+                create_commit_resp.raise_for_status()
+                new_commit_sha = create_commit_resp.json()["sha"]
+                new_commit_url = create_commit_resp.json()["html_url"]
+
+                if is_empty_repo:
+                    update_ref_resp = httpx.post(
+                        f"{base_url}/git/refs",
+                        headers=headers,
+                        json={"ref": f"refs/heads/{payload.branch}", "sha": new_commit_sha},
+                        timeout=15.0,
+                    )
+                else:
+                    update_ref_resp = httpx.patch(
+                        f"{base_url}/git/refs/heads/{encoded_branch}",
+                        headers=headers,
+                        json={"sha": new_commit_sha},
+                        timeout=15.0,
+                    )
+                update_ref_resp.raise_for_status()
+
+                return {"success": True, "commit_sha": new_commit_sha, "commit_url": new_commit_url}
+            except httpx.HTTPStatusError as e:
+                last_error = e
+                if e.response.status_code in (409, 422) and attempt < MAX_PUSH_RETRIES - 1:
+                    continue
+                raise http_error(
+                    f"GitHub Push Error: {e.response.text}", status_code=e.response.status_code
+                ) from e
+            except Exception as e:
+                last_error = e
+                raise http_error(f"Error pushing to GitHub: {e!s}", status_code=500) from e
+
+        raise http_error(f"Error pushing to GitHub: {last_error}", status_code=500)
+
+    # ── Commits ───────────────────────────────────────────────────────────
 
     def list_commits(
         self, access_token: str, user_id: str, repo_name: str, branch: str = "main"
@@ -184,11 +234,8 @@ class GitHubService:
         gh_token = self._get_gh_token(access_token, user_id)
         try:
             response = httpx.get(
-                f"https://api.github.com/repos/{repo_name}/commits",
-                headers={
-                    "Authorization": f"Bearer {gh_token}",
-                    "Accept": "application/vnd.github.v3+json",
-                },
+                f"{GITHUB_API}/repos/{repo_name}/commits",
+                headers={**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"},
                 params={"sha": branch, "per_page": 20},
                 timeout=15.0,
             )
@@ -211,44 +258,38 @@ class GitHubService:
         except Exception as e:
             raise http_error(f"Error fetching commits: {e!s}", status_code=500) from e
 
+    # ── Pull ──────────────────────────────────────────────────────────────
+
     def pull_files(
         self, access_token: str, user_id: str, repo_name: str, branch: str = "main"
     ) -> list[dict]:
-        """Pull all tracked files from the GitHub repo and return their contents."""
+        """Pull every blob under specs/ from the GitHub repo (unified layout)."""
         gh_token = self._get_gh_token(access_token, user_id)
-        tracked_paths = [
-            "SDD/brief.md",
-            "SDD/roadmap.md",
-            "src/README.md",
-        ]
-        # Also fetch the tree to find spec docs dynamically
+        headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
+        encoded_branch = quote(branch, safe="")
+
+        paths: list[str] = []
         try:
             tree_resp = httpx.get(
-                f"https://api.github.com/repos/{repo_name}/git/trees/{branch}",
-                headers={
-                    "Authorization": f"Bearer {gh_token}",
-                    "Accept": "application/vnd.github.v3+json",
-                },
+                f"{GITHUB_API}/repos/{repo_name}/git/trees/{encoded_branch}",
+                headers=headers,
                 params={"recursive": "1"},
                 timeout=15.0,
             )
             if tree_resp.status_code == 200:
-                tree = tree_resp.json().get("tree", [])
-                for item in tree:
-                    if item.get("type") == "blob" and item["path"].startswith("SDD/") and item["path"] not in tracked_paths:
-                            tracked_paths.append(item["path"])
+                for item in tree_resp.json().get("tree", []):
+                    path = item.get("path", "")
+                    if item.get("type") == "blob" and path.startswith("specs/"):
+                        paths.append(path)
         except Exception:
             pass
 
         results = []
-        for path in tracked_paths:
+        for path in paths:
             try:
                 resp = httpx.get(
-                    f"https://api.github.com/repos/{repo_name}/contents/{path}",
-                    headers={
-                        "Authorization": f"Bearer {gh_token}",
-                        "Accept": "application/vnd.github.v3+json",
-                    },
+                    f"{GITHUB_API}/repos/{repo_name}/contents/{path}",
+                    headers=headers,
                     params={"ref": branch},
                     timeout=10.0,
                 )
@@ -262,6 +303,8 @@ class GitHubService:
                 pass
 
         return results
+
+    # ── Internal ──────────────────────────────────────────────────────────
 
     def _get_gh_token(self, access_token: str, user_id: str) -> str:
         keys = self.api_keys_service.get_keys(access_token, user_id)

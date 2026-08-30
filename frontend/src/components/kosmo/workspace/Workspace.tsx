@@ -121,6 +121,7 @@ import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
+import { useProjectGithub } from "@/hooks/use-project-github";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import { useAuth } from "@/hooks/use-auth";
 import { useTranslation } from "react-i18next";
@@ -344,6 +345,7 @@ export function Workspace({
   const [agents] = useProjectAgents(projectId);
   const project = useProjectById(projectId);
   const [specs] = useProjectSpecs(projectId);
+  const { repoName: gitRepoName } = useProjectGithub(projectId);
   const [generated, setGenerated, { isLoaded: generatedLoaded }] = useGenerated(projectId);
   const [working, setWorking] = useState<null | {
     specId: string | null;
@@ -1394,17 +1396,7 @@ export function Workspace({
 
             {/* Git Button */}
             {(() => {
-              const lsKey = `kosmo.project.${projectId}.git.repo`;
-              let repoName: string | null = null;
-              try {
-                if (typeof window !== "undefined") {
-                  const raw = localStorage.getItem(lsKey);
-                  if (raw) {
-                    const parsed = JSON.parse(raw);
-                    if (parsed?.full_name) repoName = parsed.full_name;
-                  }
-                }
-              } catch {}
+              const repoName = gitRepoName;
               return (
                 <div className="flex items-center gap-2">
                   {/* ── Background Code Generation Pill (active during generation) ── */}

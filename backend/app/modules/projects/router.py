@@ -4,11 +4,15 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
+from app.core.errors import http_error
 from app.db.supabase import get_supabase_user_client
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.github.service import GitHubService
 from app.modules.projects.schemas import (
     DocumentUpdateRequest,
     ProjectCreateRequest,
+    ProjectGithubConfigResponse,
+    ProjectGithubConfigUpdateRequest,
     ProjectListResponse,
     ProjectResponse,
     ProjectUpdateRequest,
@@ -40,13 +44,83 @@ def list_documents(
     client = get_supabase_user_client(current_user.access_token)
     result = (
         client.table("documents")
-        .select("doc_key,spec_id,generated")
+        .select("doc_key,spec_id,generated,content")
         .eq("project_id", project_id)
         .execute()
     )
     if result and result.data:
         return result.data
     return []
+
+
+@router.get("/{project_id}/github-config", response_model=ProjectGithubConfigResponse)
+def get_project_github_config(
+    project_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Get the GitHub repository linked to a project."""
+    client = get_supabase_user_client(current_user.access_token)
+    result = (
+        client.table("projects")
+        .select("github_repo_name,github_branch")
+        .eq("id", project_id)
+        .maybe_single()
+        .execute()
+    )
+    row = result.data if result else None
+    if row is None:
+        raise http_error("Project not found", status_code=404)
+    repo_name = row.get("github_repo_name")
+    branch = row.get("github_branch") or "main"
+    return ProjectGithubConfigResponse(repo_name=repo_name, branch=branch, linked=bool(repo_name))
+
+
+@router.put("/{project_id}/github-config", response_model=ProjectGithubConfigResponse)
+def update_project_github_config(
+    project_id: str,
+    payload: ProjectGithubConfigUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Link/unlink a GitHub repository to a project, validating it against the GitHub API."""
+    client = get_supabase_user_client(current_user.access_token)
+    existing = (
+        client.table("projects")
+        .select("github_repo_name,github_branch")
+        .eq("id", project_id)
+        .maybe_single()
+        .execute()
+    )
+    if existing.data is None:
+        raise http_error("Project not found", status_code=404)
+
+    current_repo = existing.data.get("github_repo_name")
+    current_branch = existing.data.get("github_branch") or "main"
+    patch = payload.model_dump(exclude_unset=True)
+
+    new_repo = current_repo
+    if "repo_name" in patch:
+        if patch["repo_name"]:
+            info = GitHubService().validate_repo(
+                current_user.access_token, current_user.id, patch["repo_name"]
+            )
+            new_repo = info.full_name
+        else:
+            new_repo = None
+
+    new_branch = current_branch
+    if patch.get("branch"):
+        new_branch = patch["branch"]
+
+    client.table("projects").update(
+        {
+            "github_repo_name": new_repo,
+            "github_branch": new_branch or "main",
+        }
+    ).eq("id", project_id).execute()
+
+    return ProjectGithubConfigResponse(
+        repo_name=new_repo, branch=new_branch or "main", linked=bool(new_repo)
+    )
 
 
 @router.get("/{project_id}/documents/{doc_key}")

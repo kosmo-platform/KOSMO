@@ -306,7 +306,12 @@
     "agentConfigDesc": "Configure specific LLM models for this project.",
     "globalFallback": "If no local model is configured, the global configuration will be used.",
     "clearOverrides": "Clear overrides",
-    "clearSuccess": "Local overrides cleared. Global models will be used."
+    "clearSuccess": "Local overrides cleared. Global models will be used.",
+    "patWarning": "Connect your GitHub PAT to link repositories",
+    "goToApiKeys": "Go to API Keys",
+    "repoName": "Repository name",
+    "repoCreate": "Create repository",
+    "repoCreateDesc": "Description"
   },
   "myWorkspace": {
     "title": "My Portfolio",

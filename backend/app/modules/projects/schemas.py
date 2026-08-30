@@ -36,3 +36,14 @@ class ProjectListResponse(BaseModel):
 class DocumentUpdateRequest(BaseModel):
     content: str
     spec_id: str | None = None
+
+
+class ProjectGithubConfigResponse(BaseModel):
+    repo_name: str | None = None
+    branch: str = "main"
+    linked: bool = False
+
+
+class ProjectGithubConfigUpdateRequest(BaseModel):
+    repo_name: str | None = None
+    branch: str | None = None

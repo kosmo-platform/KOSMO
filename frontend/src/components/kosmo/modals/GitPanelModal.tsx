@@ -22,9 +22,21 @@ import {
   Rocket,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { useLocal } from "@/hooks/use-local";
+import { useProjectGithub } from "@/hooks/use-project-github";
+import { useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
-import { mdToHtml } from "@/lib/markdown";
+import {
+  fetchDocuments,
+  fetchSpecs,
+  getGithubStatus,
+  listGithubRepos,
+  listGithubCommits,
+  createGithubRepo,
+  pushToGithub,
+  pullFromGithub,
+} from "@/lib/api/api";
+import type { DocumentItem, GitRepoInfo } from "@/lib/api/api";
+import type { SpecRef } from "@/lib/types";
 
 /* ─── Types ─── */
 type ViewState =
@@ -35,15 +47,6 @@ type ViewState =
   | "link_existing"
   | "dashboard";
 type TabKey = "changes" | "history" | "config";
-
-type GitRepoInfo = {
-  id: number;
-  name: string;
-  full_name: string;
-  private: boolean;
-  html_url: string;
-  updated_at?: string;
-};
 
 type CommitInfo = {
   sha: string;
@@ -57,7 +60,6 @@ type CommitInfo = {
 type FileEntry = {
   path: string;
   content: string;
-  isNew: boolean;
 };
 
 type LogEntry = {
@@ -89,190 +91,99 @@ function timeAgo(dateStr: string): string {
   }
 }
 
-function hashString(str: string): string {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return hash.toString(36);
-}
+/* ─── Unified repo layout mapping (BD documents ↔ GitHub paths) ─── */
+const PROJECT_DOCS: Record<string, string> = {
+  brief: "specs/project/brief.md",
+  roadmap: "specs/project/roadmap.md",
+  steering: "specs/project/steering.md",
+};
 
-/** Convert stored HTML → plain Markdown using the browser's DOMParser */
-function htmlStoredToMd(raw: string): string {
-  if (!raw) return "";
-  try {
-    const doc = new DOMParser().parseFromString(raw, "text/html");
-    // Re-use the same logic as htmlToMd from @/lib/markdown but inline here
-    // to avoid importing a module that uses HTMLElement (safe in browser)
-    const inline = (el: Node): string => {
-      let s = "";
-      el.childNodes.forEach((n) => {
-        if (n.nodeType === 3) {
-          s += (n as Text).data;
-          return;
-        }
-        if (n.nodeType !== 1) return;
-        const e = n as HTMLElement;
-        const t = e.tagName.toLowerCase();
-        if (t === "strong" || t === "b") s += `**${inline(e)}**`;
-        else if (t === "em" || t === "i") s += `*${inline(e)}*`;
-        else if (t === "code") s += `\`${e.textContent ?? ""}\``;
-        else if (t === "br") s += "\n";
-        else s += inline(e);
-      });
-      return s;
-    };
-    const out: string[] = [];
-    const walk = (nodes: NodeListOf<ChildNode> | ChildNode[]) => {
-      nodes.forEach((n) => {
-        if (n.nodeType === 3) {
-          const t = (n as Text).data;
-          if (t.trim()) {
-            out.push(t.trim());
-            out.push("");
-          }
-          return;
-        }
-        if (n.nodeType !== 1) return;
-        const el = n as HTMLElement;
-        const tag = el.tagName.toLowerCase();
-        if (/^h[1-6]$/.test(tag)) {
-          out.push("#".repeat(+tag[1]) + " " + inline(el));
-          out.push("");
-        } else if (tag === "p") {
-          out.push(inline(el));
-          out.push("");
-        } else if (tag === "ul") {
-          Array.from(el.children)
-            .filter((c) => c.tagName === "LI")
-            .forEach((li) => out.push("- " + inline(li as HTMLElement)));
-          out.push("");
-        } else if (tag === "ol") {
-          let i = 1;
-          Array.from(el.children)
-            .filter((c) => c.tagName === "LI")
-            .forEach((li) => out.push(`${i++}. ` + inline(li as HTMLElement)));
-          out.push("");
-        } else if (tag === "blockquote") {
-          out.push("> " + inline(el));
-          out.push("");
-        } else if (tag === "pre") {
-          out.push("```");
-          out.push(el.textContent ?? "");
-          out.push("```");
-          out.push("");
-        } else if (["div", "section", "article", "body"].includes(tag)) {
-          walk(el.childNodes);
-        } else {
-          const t = inline(el);
-          if (t.trim()) {
-            out.push(t);
-            out.push("");
-          }
-        }
-      });
-    };
-    walk(doc.body.childNodes);
-    return (
-      out
-        .join("\n")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim() + "\n"
-    );
-  } catch {
-    // If DOMParser not available or fails, strip tags naively
-    return raw
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-}
+const SPEC_DOC_FILES: Record<string, string> = {
+  overview: "overview.md",
+  requirements: "requirements.md",
+  design: "design.json",
+  design_files: "design_files.md",
+  tasks: "tasks.md",
+  design_doc: "design_doc.md",
+  design_research: "design_research.md",
+  design_review: "design_review.md",
+};
 
-/* ─── Scan localStorage for generated docs ─── */
-function buildFileList(projectId: string, syncedFiles: Record<string, string>): FileEntry[] {
-  if (typeof window === "undefined") return [];
+const FILE_DOC_KEYS: Record<string, string> = {
+  "overview.md": "overview",
+  "requirements.md": "requirements",
+  "design.json": "design",
+  "design_files.md": "design_files",
+  "tasks.md": "tasks",
+  "design_doc.md": "design_doc",
+  "design_research.md": "design_research",
+  "design_review.md": "design_review",
+};
+
+function buildFileList(documents: DocumentItem[], specs: SpecRef[]): FileEntry[] {
   const found: FileEntry[] = [];
 
-  // Brief → kosmo.phase.{projectId}.brief
-  const brief = localStorage.getItem(`kosmo.phase.${projectId}.brief`);
-  if (brief && brief.trim()) {
+  for (const doc of documents) {
+    const content = doc.content;
+    if (!content || !content.trim()) continue;
+
+    if (doc.spec_id == null) {
+      const file = PROJECT_DOCS[doc.doc_key];
+      if (file) found.push({ path: file, content });
+      continue;
+    }
+
+    const file = SPEC_DOC_FILES[doc.doc_key];
+    if (file) found.push({ path: `specs/${doc.spec_id}/${file}`, content });
+  }
+
+  if (specs.length > 0) {
+    const manifest = {
+      specs: specs.map((s, index) => ({
+        id: s.id,
+        name: s.name,
+        position: index,
+        dependencies: s.dependencies ?? [],
+      })),
+    };
     found.push({
-      path: "SDD/brief.md",
-      content: htmlStoredToMd(brief),
-      isNew: !syncedFiles["SDD/brief.md"],
+      path: "specs/project/manifest.json",
+      content: JSON.stringify(manifest, null, 2),
     });
   }
 
-  // Roadmap → kosmo.phase.{projectId}.roadmap
-  const roadmap = localStorage.getItem(`kosmo.phase.${projectId}.roadmap`);
-  if (roadmap && roadmap.trim()) {
-    found.push({
-      path: "SDD/roadmap.md",
-      content: htmlStoredToMd(roadmap),
-      isNew: !syncedFiles["SDD/roadmap.md"],
-    });
+  return found.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function pathToDoc(path: string): { docKey: string; specId: string | null } | null {
+  const projectMatch = path.match(/^specs\/project\/(.+)\.md$/);
+  if (projectMatch) {
+    const docKey = Object.entries(PROJECT_DOCS).find(([, p]) => p === path)?.[0];
+    if (docKey) return { docKey, specId: null };
+    return null; // manifest.json or unknown project file
   }
 
-  // Specs list (try both namespaces the app uses)
-  const specsRaw =
-    localStorage.getItem(`kosmo.mock.specs.${projectId}`) ??
-    localStorage.getItem(`kosmo.project.${projectId}.specs`);
-
-  if (specsRaw) {
-    try {
-      const specs = JSON.parse(specsRaw);
-      for (const spec of specs) {
-        const specSlug = spec.name.toLowerCase().replace(/[^a-z0-9]/g, "-");
-        const specDir = `SDD/specs/${specSlug}`;
-        // A spec is exportable only when its four design artifacts travel
-        // together: routes/components, API contract, project structure and UML.
-        for (const doc of [
-          "overview",
-          "requirements",
-          "design_routes",
-          "design_api",
-          "design_files",
-          "design",
-          "tasks",
-        ]) {
-          let val = null;
-          let docPath = "";
-          let finalContent = "";
-
-          if (doc === "design") {
-            val = localStorage.getItem(`kosmo.apollon.${projectId}.${spec.id}_design`);
-            if (val && val.trim()) {
-              docPath = `${specDir}/design.json`;
-              finalContent = val;
-            }
-          } else {
-            val = localStorage.getItem(`kosmo.phase.${projectId}.${spec.id}.${doc}`);
-            if (val && val.trim()) {
-              docPath = `${specDir}/${doc}.md`;
-              finalContent = htmlStoredToMd(val);
-            }
-          }
-
-          if (val && val.trim()) {
-            found.push({
-              path: docPath,
-              content: finalContent,
-              isNew: !syncedFiles[docPath],
-            });
-          }
-        }
-      }
-    } catch {}
+  const specMatch = path.match(/^specs\/([^/]+)\/(.+)\.(md|json)$/);
+  if (specMatch) {
+    const specId = specMatch[1];
+    const fileName = `${specMatch[2]}.${specMatch[3]}`;
+    const docKey = FILE_DOC_KEYS[fileName];
+    if (docKey) return { docKey, specId };
   }
+  return null;
+}
 
-  // Always include src/README placeholder
-  found.push({
-    path: "src/README.md",
-    content: "# Código fuente\nEsta carpeta contendrá el código generado.",
-    isNew: !syncedFiles["src/README.md"],
-  });
-  return found;
+function statusErrorToMessage(error: string | null | undefined): string {
+  switch (error) {
+    case "not_configured":
+      return "No tienes un GitHub PAT configurado.";
+    case "pat_invalid":
+      return "Tu GitHub PAT no es válido.";
+    case "network_error":
+      return "No se pudo conectar con GitHub. Revisa tu conexión.";
+    default:
+      return error || "No se pudo conectar con GitHub.";
+  }
 }
 
 /* ─── Main Component ─── */
@@ -287,19 +198,12 @@ export function GitPanelModal({
   onClose: () => void;
   onOpenSettings?: () => void;
 }) {
-  const { session } = useAuth();
+  const { session, user } = useAuth();
+  const qc = useQueryClient();
+  const { linked, repoName, branch, linkRepo, setBranch, unlinkRepo, createAndLinkRepo } =
+    useProjectGithub(projectId);
   const [view, setView] = useState<ViewState>("loading");
   const [githubUsername, setGithubUsername] = useState("");
-
-  const [linkedRepo, setLinkedRepo] = useLocal<GitRepoInfo | null>(
-    `kosmo.project.${projectId}.git.repo`,
-    null,
-  );
-  const [branch, setBranch] = useLocal<string>(`kosmo.project.${projectId}.git.branch`, "main");
-  const [syncedFiles, setSyncedFiles] = useLocal<Record<string, string>>(
-    `kosmo.project.${projectId}.git.synced`,
-    {},
-  );
 
   const [repos, setRepos] = useState<GitRepoInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -317,75 +221,45 @@ export function GitPanelModal({
   const [isPushing, setIsPushing] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
 
-  // Reactive file list — rebuilt from localStorage whenever something changes
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
 
   const [commits, setCommits] = useState<CommitInfo[]>([]);
   const [loadingCommits, setLoadingCommits] = useState(false);
 
-  /* ─── Reactive file scanner ─── */
-  const rescan = useCallback(() => {
-    const allFound = buildFileList(projectId, syncedFiles);
-    const changed = allFound.filter((f) => syncedFiles[f.path] !== hashString(f.content));
-    setFiles(changed);
-    // Keep existing selection but auto-select new entries
-    setSelectedFiles((prev) => {
-      const next = new Set(prev);
-      changed.forEach((f) => {
-        if (!next.has(f.path)) next.add(f.path);
-      });
-      return next;
-    });
-  }, [projectId, syncedFiles]);
-
-  // Listen to storage events for real-time updates
-  useEffect(() => {
-    rescan();
-    const onStorage = (e: StorageEvent | Event) => {
-      const key = (e as StorageEvent).key ?? (e as CustomEvent<{ key: string }>).detail?.key;
-      if (!key) {
-        rescan();
-        return;
-      }
-      if (
-        key.startsWith(`kosmo.phase.${projectId}`) ||
-        key.startsWith(`kosmo.mock.specs.${projectId}`) ||
-        key.startsWith(`kosmo.project.${projectId}.specs`) ||
-        key.startsWith(`kosmo.mock.generated.${projectId}`) ||
-        key.startsWith(`kosmo.apollon.${projectId}`)
-      ) {
-        rescan();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("kosmo:local", onStorage as EventListener);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("kosmo:local", onStorage as EventListener);
-    };
-  }, [projectId, rescan]);
+  /* ─── Load exportable files from the DB ─── */
+  const loadFiles = useCallback(async () => {
+    if (!session) return;
+    try {
+      const [documents, specs] = await Promise.all([
+        fetchDocuments(session.access_token, projectId),
+        fetchSpecs(session.access_token, projectId).catch(() => [] as SpecRef[]),
+      ]);
+      const list = buildFileList(documents, specs);
+      setFiles(list);
+      setSelectedFiles(new Set(list.map((f) => f.path)));
+    } catch {
+      setFiles([]);
+    }
+  }, [session, projectId]);
 
   /* ─── Init GitHub status ─── */
   const checkGithubStatus = useCallback(async () => {
     if (!session) return;
     try {
-      const res = await apiClient.get<{
-        connected: boolean;
-        username?: string;
-        avatar_url?: string;
-      }>("/github/status", session.access_token);
+      const res = await getGithubStatus(session.access_token);
       if (res.connected) {
         setGithubUsername(res.username ?? "");
-        setView(linkedRepo ? "dashboard" : "select_action");
+        setView(linked ? "dashboard" : "select_action");
       } else {
+        setError(statusErrorToMessage(res.error));
         setView("connect_github");
       }
     } catch (e: unknown) {
       setError((e as Error)?.message ?? "Error desconocido");
       setView("connect_github");
     }
-  }, [session, linkedRepo]);
+  }, [session, linked]);
 
   useEffect(() => {
     checkGithubStatus();
@@ -393,10 +267,10 @@ export function GitPanelModal({
 
   /* ─── Fetch repos ─── */
   const fetchRepos = async () => {
+    if (!session) return;
     setLoading(true);
     try {
-      const res = await apiClient.get<GitRepoInfo[]>("/github/repos", session?.access_token);
-      setRepos(res);
+      setRepos(await listGithubRepos(session.access_token));
     } catch {
       setError("Error cargando repositorios");
     } finally {
@@ -410,16 +284,12 @@ export function GitPanelModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.post<GitRepoInfo>(
-        "/github/repos",
-        {
-          name: newRepoName,
-          description: newRepoDesc,
-          private: newRepoPrivate,
-        },
-        session?.access_token,
-      );
-      setLinkedRepo(res);
+      const created = await createGithubRepo(session!.access_token, {
+        name: newRepoName,
+        description: newRepoDesc,
+        private: newRepoPrivate,
+      });
+      await linkRepo(created.full_name);
       setView("dashboard");
     } catch (e: unknown) {
       setError((e as Error)?.message || "Error creando repositorio");
@@ -428,41 +298,40 @@ export function GitPanelModal({
     }
   };
 
+  /* ─── Link existing ─── */
+  const handleLink = async (fullName: string) => {
+    setError(null);
+    try {
+      await linkRepo(fullName);
+      setView("dashboard");
+    } catch (e: unknown) {
+      setError((e as Error)?.message || "Error vinculando repositorio");
+    }
+  };
+
   /* ─── Push ─── */
   const doPush = async () => {
-    if (!linkedRepo || !commitMessage.trim()) return;
+    if (!linked || !repoName || !commitMessage.trim()) return;
     const pushFiles = files.filter((f) => selectedFiles.has(f.path));
     if (pushFiles.length === 0) return;
     setIsPushing(true);
     setLogs([{ text: `Preparando ${pushFiles.length} archivo(s)…`, kind: "info" }]);
     try {
-      const res = await apiClient.post<{ commit_sha: string }>(
-        "/github/push",
-        {
-          repo_name: linkedRepo.full_name,
-          branch,
-          message: commitMessage,
-          files: pushFiles.map((f) => ({ path: f.path, content: f.content })),
-        },
-        session?.access_token,
-      );
+      const res = await pushToGithub(session!.access_token, {
+        repo_name: repoName,
+        branch,
+        message: commitMessage,
+        files: pushFiles.map((f) => ({ path: f.path, content: f.content })),
+      });
       setLogs((l) => [
         ...l,
-        { text: `Subiendo a ${linkedRepo.full_name}…`, kind: "progress" as const },
+        { text: `Subiendo a ${repoName}…`, kind: "progress" as const },
         {
           text: `✓ Commit: ${res.commit_sha.substring(0, 7)} — "${commitMessage}"`,
           kind: "success" as const,
         },
       ]);
       setCommitMessage("");
-
-      const newSynced = { ...syncedFiles };
-      pushFiles.forEach((f) => {
-        newSynced[f.path] = hashString(f.content);
-      });
-      setSyncedFiles(newSynced);
-      localStorage.setItem(`kosmo.project.${projectId}.git.last_commit`, res.commit_sha);
-
       setTimeout(() => fetchCommits(), 1500);
     } catch (e: unknown) {
       setLogs((l) => [...l, { text: `✗ ${(e as Error)?.message}`, kind: "error" as const }]);
@@ -473,113 +342,22 @@ export function GitPanelModal({
 
   /* ─── Pull ─── */
   const doPull = async () => {
-    if (!linkedRepo) return;
+    if (!linked || !repoName) return;
     setIsPulling(true);
-    setLogs([{ text: `Comprobando actualizaciones en ${linkedRepo.full_name}…`, kind: "info" }]);
+    setLogs([{ text: `Descargando specs desde ${repoName}…`, kind: "info" }]);
     try {
-      // 1. Check if repo is already at the latest pulled/pushed commit
-      const commitsRes = await apiClient
-        .get<
-          CommitInfo[]
-        >(`/github/commits?repo_name=${encodeURIComponent(linkedRepo.full_name)}&branch=${encodeURIComponent(branch)}`, session?.access_token)
-        .catch(() => []);
-
-      const latestSha = commitsRes[0]?.sha;
-      const lastPulledSha = localStorage.getItem(`kosmo.project.${projectId}.git.last_commit`);
-
-      if (latestSha && latestSha === lastPulledSha) {
-        setLogs((l) => [
-          ...l,
-          {
-            text: `✓ El repositorio ya está al día. No hay cambios que descargar.`,
-            kind: "success" as const,
-          },
-        ]);
-        setIsPulling(false);
-        return;
-      }
-
-      setLogs((l) => [...l, { text: `Descargando archivos…`, kind: "info" }]);
-      const pulledFiles = await apiClient.post<{ path: string; content: string; sha: string }[]>(
-        "/github/pull",
-        {
-          repo_name: linkedRepo.full_name,
-          branch,
-        },
-        session?.access_token,
-      );
-
+      const pulledFiles = await pullFromGithub(session!.access_token, repoName, branch);
       let saved = 0;
-      const newSynced = { ...syncedFiles };
-
-      const specsRaw =
-        localStorage.getItem(`kosmo.mock.specs.${projectId}`) ??
-        localStorage.getItem(`kosmo.project.${projectId}.specs`);
-      const allSpecs = specsRaw ? JSON.parse(specsRaw) : [];
-
       for (const file of pulledFiles) {
-        newSynced[file.path] = hashString(file.content);
-        // Map GitHub path back to localStorage key. Markdown -> HTML
-        if (file.path === "SDD/brief.md") {
-          const htmlContent = mdToHtml(file.content);
-          localStorage.setItem(`kosmo.phase.${projectId}.brief`, htmlContent);
-          window.dispatchEvent(
-            new CustomEvent("kosmo:local", {
-              detail: { key: `kosmo.phase.${projectId}.brief`, value: htmlContent },
-            }),
-          );
-          saved++;
-        } else if (file.path === "SDD/roadmap.md") {
-          const htmlContent = mdToHtml(file.content);
-          localStorage.setItem(`kosmo.phase.${projectId}.roadmap`, htmlContent);
-          window.dispatchEvent(
-            new CustomEvent("kosmo:local", {
-              detail: { key: `kosmo.phase.${projectId}.roadmap`, value: htmlContent },
-            }),
-          );
-          saved++;
-        } else if (file.path.startsWith("SDD/specs/")) {
-          const match = file.path.match(/SDD\/specs\/([^/]+)\/(.+)$/);
-          if (match) {
-            const specSlug = match[1];
-            const fileName = match[2];
-            const spec = allSpecs.find(
-              (s: { name: string; id: string }) =>
-                s.name.toLowerCase().replace(/[^a-z0-9]/g, "-") === specSlug,
-            );
-            if (spec) {
-              if (fileName === "design.json") {
-                localStorage.setItem(`kosmo.apollon.${projectId}.${spec.id}_design`, file.content);
-                window.dispatchEvent(
-                  new CustomEvent("kosmo:local", {
-                    detail: {
-                      key: `kosmo.apollon.${projectId}.${spec.id}_design`,
-                      value: file.content,
-                    },
-                  }),
-                );
-                saved++;
-              } else if (fileName.endsWith(".md")) {
-                const docType = fileName.replace(".md", "");
-                const htmlContent = mdToHtml(file.content);
-                localStorage.setItem(`kosmo.phase.${projectId}.${spec.id}.${docType}`, htmlContent);
-                window.dispatchEvent(
-                  new CustomEvent("kosmo:local", {
-                    detail: {
-                      key: `kosmo.phase.${projectId}.${spec.id}.${docType}`,
-                      value: htmlContent,
-                    },
-                  }),
-                );
-                saved++;
-              }
-            }
-          }
-        }
+        const target = pathToDoc(file.path);
+        if (!target) continue;
+        await apiClient.put(
+          `/projects/${projectId}/documents/${target.docKey}`,
+          { content: file.content, spec_id: target.specId },
+          session!.access_token,
+        );
+        saved++;
       }
-      setSyncedFiles(newSynced);
-      if (latestSha) localStorage.setItem(`kosmo.project.${projectId}.git.last_commit`, latestSha);
-
       setLogs((l) => [
         ...l,
         {
@@ -587,7 +365,8 @@ export function GitPanelModal({
           kind: "success" as const,
         },
       ]);
-      rescan();
+      if (user?.id) qc.invalidateQueries({ queryKey: ["projects", user.id] });
+      await loadFiles();
     } catch (e: unknown) {
       setLogs((l) => [...l, { text: `✗ ${(e as Error)?.message}`, kind: "error" as const }]);
     } finally {
@@ -597,15 +376,12 @@ export function GitPanelModal({
 
   /* ─── Commits ─── */
   const fetchCommits = async () => {
-    if (!linkedRepo) return;
+    if (!linked || !repoName) return;
     setLoadingCommits(true);
     try {
-      const res = await apiClient.get<CommitInfo[]>(
-        `/github/commits?repo_name=${encodeURIComponent(linkedRepo.full_name)}&branch=${encodeURIComponent(branch)}`,
-        session?.access_token,
-      );
-      setCommits(res);
+      setCommits(await listGithubCommits(session!.access_token, repoName, branch));
     } catch {
+      /* ignore */
     } finally {
       setLoadingCommits(false);
     }
@@ -633,6 +409,7 @@ export function GitPanelModal({
   const switchTab = (tab: TabKey) => {
     setActiveTab(tab);
     if (tab === "history" && commits.length === 0) fetchCommits();
+    if (tab === "changes") loadFiles();
   };
 
   const TABS: { key: TabKey; icon: typeof FileText; label: string }[] = [
@@ -661,9 +438,9 @@ export function GitPanelModal({
             </div>
             <div>
               <div className="text-sm font-semibold leading-none">
-                {linkedRepo ? linkedRepo.full_name : "GitHub Sync"}
+                {linked ? repoName : "GitHub Sync"}
               </div>
-              {linkedRepo && (
+              {linked && (
                 <div className="flex items-center gap-2 mt-1">
                   <span className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                     <GitBranch className="h-2.5 w-2.5" /> {branch}
@@ -708,7 +485,7 @@ export function GitPanelModal({
                   <div className="flex items-center gap-1.5 text-red-700 text-xs font-medium mb-1">
                     <AlertCircle className="h-3.5 w-3.5" /> Error de conexión
                   </div>
-                  <p className="text-xs text-red-600 font-mono break-all">{error}</p>
+                  <p className="text-xs text-red-600">{error}</p>
                   <button
                     onClick={() => {
                       setError(null);
@@ -845,10 +622,7 @@ export function GitPanelModal({
                   {repos.map((repo) => (
                     <button
                       key={repo.id}
-                      onClick={() => {
-                        setLinkedRepo(repo);
-                        setView("dashboard");
-                      }}
+                      onClick={() => handleLink(repo.full_name)}
                       className="w-full p-3 hover:bg-slate-50 text-left flex items-center gap-3 transition-colors"
                     >
                       <div className="grid h-8 w-8 place-items-center rounded-md bg-slate-900 text-white shrink-0">
@@ -870,6 +644,11 @@ export function GitPanelModal({
                   )}
                 </div>
               )}
+              {error && (
+                <div className="mt-3 text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-md">
+                  {error}
+                </div>
+              )}
               <div className="mt-4 flex justify-end shrink-0">
                 <button onClick={() => setView("select_action")} className={secondaryBtn}>
                   Cancelar
@@ -879,7 +658,7 @@ export function GitPanelModal({
           )}
 
           {/* ── Dashboard ── */}
-          {view === "dashboard" && linkedRepo && (
+          {view === "dashboard" && linked && (
             <div className="flex flex-col h-full min-h-0">
               {/* Tabs bar */}
               <div className="flex items-center border-b border-border px-5 shrink-0 bg-card">
@@ -904,9 +683,9 @@ export function GitPanelModal({
                 ))}
                 {/* Push/Pull/Deploy quick actions in tab bar */}
                 <div className="ml-auto flex items-center gap-1.5 py-1.5">
-                  {linkedRepo && (
+                  {linked && (
                     <a
-                      href={`https://render.com/deploy?repo=https://github.com/${linkedRepo.full_name}`}
+                      href={`https://render.com/deploy?repo=https://github.com/${repoName}`}
                       target="_blank"
                       rel="noreferrer"
                       title="Desplegar en Render con 1-Click"
@@ -982,15 +761,6 @@ export function GitPanelModal({
                             <span className="font-mono text-xs text-slate-700 truncate flex-1">
                               {f.path}
                             </span>
-                            {f.isNew ? (
-                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 bg-emerald-50 text-emerald-700">
-                                N
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 bg-amber-50 text-amber-700">
-                                M
-                              </span>
-                            )}
                           </button>
                         ))}
                         {files.length === 0 && (
@@ -1132,22 +902,13 @@ export function GitPanelModal({
                           <Github className="h-5 w-5" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="font-semibold text-sm truncate">
-                            {linkedRepo.full_name}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-500 bg-white border border-border px-1.5 py-0.5 rounded">
-                              <GitBranch className="h-2.5 w-2.5" /> {branch}
-                            </span>
-                            {linkedRepo.private && (
-                              <span className="text-[10px] text-slate-500 bg-white border border-border px-1.5 py-0.5 rounded">
-                                Privado
-                              </span>
-                            )}
-                          </div>
+                          <div className="font-semibold text-sm truncate">{repoName}</div>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-500 bg-white border border-border px-1.5 py-0.5 rounded mt-0.5">
+                            <GitBranch className="h-2.5 w-2.5" /> {branch}
+                          </span>
                         </div>
                         <a
-                          href={linkedRepo.html_url}
+                          href={`https://github.com/${repoName}`}
                           target="_blank"
                           rel="noreferrer"
                           className="grid h-8 w-8 place-items-center rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors shrink-0"
@@ -1184,10 +945,13 @@ export function GitPanelModal({
                       </p>
                       <button
                         onClick={() => {
-                          setLinkedRepo(null);
-                          setView("select_action");
-                          setCommits([]);
-                          setLogs([]);
+                          unlinkRepo()
+                            .then(() => {
+                              setCommits([]);
+                              setLogs([]);
+                              setView("select_action");
+                            })
+                            .catch((e) => setError((e as Error)?.message));
                         }}
                         className={dangerBtn}
                       >

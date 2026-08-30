@@ -16,7 +16,8 @@ class GitPushRequest(BaseModel):
     repo_name: str
     branch: str = "main"
     message: str
-    files: list[GitFile]
+    files: list[GitFile] = Field(default_factory=list)
+    deleted_paths: list[str] = Field(default_factory=list)
 
 
 class GitPullRequest(BaseModel):
@@ -37,3 +38,4 @@ class GitHubStatusResponse(BaseModel):
     connected: bool
     username: str | None = None
     avatar_url: str | None = None
+    error: str | None = None

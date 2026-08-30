@@ -693,3 +693,110 @@ export async function applyAnalyzeRemediations(
   }
   return res.json();
 }
+
+// ─── GitHub ───────────────────────────────────────────────────────────────
+
+export type GitRepoInfo = {
+  id: number;
+  name: string;
+  full_name: string;
+  private: boolean;
+  html_url: string;
+  updated_at?: string | null;
+};
+
+export type GithubStatus = {
+  connected: boolean;
+  username?: string | null;
+  avatar_url?: string | null;
+  error?: string | null;
+};
+
+export type ProjectGithubConfig = {
+  repo_name: string | null;
+  branch: string;
+  linked: boolean;
+};
+
+export type GitPushPayload = {
+  repo_name: string;
+  branch: string;
+  message: string;
+  files: { path: string; content: string }[];
+  deleted_paths?: string[];
+};
+
+export type GitPulledFile = { path: string; content: string; sha: string };
+
+/** GET /github/status – check GitHub PAT connection */
+export async function getGithubStatus(token: string): Promise<GithubStatus> {
+  return apiClient.get<GithubStatus>("/github/status", token);
+}
+
+/** GET /github/repos – list user repositories (paginated server-side) */
+export async function listGithubRepos(token: string): Promise<GitRepoInfo[]> {
+  return apiClient.get<GitRepoInfo[]>("/github/repos", token);
+}
+
+/** POST /github/repos – create a repository */
+export async function createGithubRepo(
+  token: string,
+  body: { name: string; description?: string; private: boolean },
+): Promise<GitRepoInfo> {
+  return apiClient.post<GitRepoInfo>("/github/repos", body, token);
+}
+
+/** POST /github/push – push files (and deletes) to the linked repo */
+export async function pushToGithub(
+  token: string,
+  payload: GitPushPayload,
+): Promise<{ success: boolean; commit_sha: string; commit_url: string }> {
+  return apiClient.post("/github/push", payload, token);
+}
+
+/** POST /github/pull – pull every blob under specs/ from the repo */
+export async function pullFromGithub(
+  token: string,
+  repoName: string,
+  branch: string,
+): Promise<GitPulledFile[]> {
+  return apiClient.post<GitPulledFile[]>("/github/pull", { repo_name: repoName, branch }, token);
+}
+
+/** GET /github/commits – recent commits of a repo */
+export async function listGithubCommits(
+  token: string,
+  repoName: string,
+  branch: string,
+): Promise<
+  {
+    sha: string;
+    message: string;
+    author: string;
+    date: string;
+    avatar_url: string | null;
+    html_url: string;
+  }[]
+> {
+  return apiClient.get(
+    `/github/commits?repo_name=${encodeURIComponent(repoName)}&branch=${encodeURIComponent(branch)}`,
+    token,
+  );
+}
+
+/** GET /projects/:id/github-config – linked repo for a project */
+export async function getProjectGithub(
+  token: string,
+  projectId: string,
+): Promise<ProjectGithubConfig> {
+  return apiClient.get<ProjectGithubConfig>(`/projects/${projectId}/github-config`, token);
+}
+
+/** PUT /projects/:id/github-config – link/unlink repo or change branch */
+export async function saveProjectGithub(
+  token: string,
+  projectId: string,
+  body: { repo_name?: string | null; branch?: string },
+): Promise<ProjectGithubConfig> {
+  return apiClient.put<ProjectGithubConfig>(`/projects/${projectId}/github-config`, body, token);
+}
