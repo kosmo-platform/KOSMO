@@ -7,6 +7,7 @@
 - `api_keys/`: claves de proveedores cifradas y su validación.
 - `agents/`: generación, chat, configuración y propagación de fases SDD.
 - `github/`: conexión y operaciones con repositorios del usuario.
+- `codegen/`: generación de código con opencode (Strategy de entorno + Engine de motor).
 
 Cada módulo usa el patrón `router.py` → `schemas.py` → `service.py`. Las rutas no deben contener lógica de persistencia ni llamadas LLM/GitHub extensas.
 

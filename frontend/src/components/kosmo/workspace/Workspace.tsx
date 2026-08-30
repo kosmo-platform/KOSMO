@@ -1618,6 +1618,7 @@ export function Workspace({
                   specId={slot.specId}
                   specName={slot.specName}
                   onGenerated={() => setGenerated({ [docKey(slot.specId, "code")]: true })}
+                  onOpenSettings={onOpenSettings}
                 />
               ) : slot.doc === "design" ? (
                 <DesignPhaseView

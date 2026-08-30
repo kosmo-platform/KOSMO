@@ -2,7 +2,7 @@
 
 ## Punto de entrada y flujo
 
-`main.py` construye `FastAPI`, configura CORS, expone `GET /health` y registra los routers de autenticación, proyectos, claves API, agentes, GitHub y monitoreo. `core/` contiene configuración/criptografía/errores, `db/` crea clientes Supabase y `modules/` contiene rebanadas de negocio.
+`main.py` construye `FastAPI`, configura CORS, expone `GET /health`, `GET /providers/catalog` y registra los routers de autenticación, proyectos, claves API, agentes, GitHub, quality gates, codegen y monitoreo. `core/` contiene configuración/criptografía/errores/catálogo de proveedores, `db/` crea clientes Supabase y `modules/` contiene rebanadas de negocio.
 
 ## Reglas de diseño
 

@@ -16,7 +16,7 @@ import {
   Layers,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { useCodeGen, MOCK_GENERATION_DURATION_SECONDS } from "@/hooks/use-codegen";
+import { useCodeGen } from "@/hooks/use-codegen";
 
 export function CodeGenView({
   projectId,
@@ -24,45 +24,29 @@ export function CodeGenView({
   specName,
   projectName = "Proyecto",
   onGenerated,
+  onOpenSettings,
 }: {
   projectId: string;
   specId: string | null;
   specName: string | null;
   projectName?: string;
   onGenerated?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const {
     isGenerating,
-    progress,
     activeStepTitle,
     status,
-    previewUrl: genPreviewUrl,
-    backendUrl: genBackendUrl,
+    repoUrl,
+    commitSha,
+    lastError,
     startGeneration,
     openWidget,
     openDetailModal,
   } = useCodeGen();
 
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [backendUrl, setBackendUrl] = useState<string | null>(null);
-  const [repairMessage, setRepairMessage] = useState("");
-  const [repairing, setRepairing] = useState(false);
-  const [repairLog, setRepairLog] = useState<string[]>([]);
-  const [diagnostics, setDiagnostics] = useState<{ stdout: string; stderr: string } | null>(null);
-  const [targetDir, setTargetDir] = useState<string>(() => {
-    try {
-      return localStorage.getItem(`kosmo.project.${projectId}.target_dir`) || "";
-    } catch {
-      return "";
-    }
-  });
-
-  const handleTargetDirChange = (val: string) => {
-    setTargetDir(val);
-    try {
-      localStorage.setItem(`kosmo.project.${projectId}.target_dir`, val);
-    } catch {}
-  };
+  const [deleteAfterPush, setDeleteAfterPush] = useState(false);
+  const [syncGithub, setSyncGithub] = useState(false);
 
   const { session } = useAuth();
   const token = session?.access_token ?? null;
@@ -73,10 +57,10 @@ export function CodeGenView({
       projectName,
       specId,
       specName,
-      durationSeconds: MOCK_GENERATION_DURATION_SECONDS,
+      token,
+      retention: deleteAfterPush ? "delete" : "keep",
+      syncGithub,
       onDone: () => {
-        setPreviewUrl("http://localhost:5173");
-        setBackendUrl("http://localhost:8000/docs");
         onGenerated?.();
       },
     });
@@ -97,7 +81,7 @@ export function CodeGenView({
               </h2>
               {isGenerating && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/80 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-                  <Loader2 className="h-3 w-3 animate-spin" /> {progress}%
+                  <Loader2 className="h-3 w-3 animate-spin" /> en curso
                 </span>
               )}
             </div>
@@ -132,7 +116,7 @@ export function CodeGenView({
               <div className="flex items-center gap-2.5">
                 <Loader2 className="h-4 w-4 text-violet-600 dark:text-violet-400 animate-spin" />
                 <span className="text-xs font-bold text-violet-900 dark:text-violet-200">
-                  Generación activa en segundo plano ({progress}%)
+                  Generación activa en segundo plano
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -153,10 +137,7 @@ export function CodeGenView({
             </div>
 
             <div className="h-2 w-full rounded-full bg-violet-200/60 dark:bg-violet-900/40 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-violet-500 to-indigo-600 transition-all duration-300 rounded-full"
-                style={{ width: `${progress}%` }}
-              />
+              <div className="h-full w-full animate-pulse bg-gradient-to-r from-violet-500 to-indigo-600 rounded-full" />
             </div>
             <p className="text-[11px] text-violet-700 dark:text-violet-300/90 font-mono truncate">
               {activeStepTitle || "Sintetizando estructura y validando tipos..."}
@@ -174,32 +155,28 @@ export function CodeGenView({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
-                    ¡Código generado y desplegado en sandbox local!
+                    ¡Código generado correctamente!
                   </h3>
                   <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
-                    El backend FastAPI y la interfaz React están listos para ser probados.
+                    {commitSha
+                      ? `Commit ${commitSha.slice(0, 7)} sincronizado en GitHub.`
+                      : "El código quedó en el workspace del proyecto en el servidor."}
                   </p>
                 </div>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-emerald-200/50">
-              <a
-                href="http://localhost:5173"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 transition-colors"
-              >
-                <ExternalLink className="h-3.5 w-3.5" /> Abrir Frontend (localhost:5173)
-              </a>
-              <a
-                href="http://localhost:8000/docs"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-foreground hover:bg-accent transition-colors"
-              >
-                <FileWarning className="h-3.5 w-3.5 text-violet-500" /> Swagger API (localhost:8000)
-              </a>
+              {repoUrl && commitSha && (
+                <a
+                  href={repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Ver commit en GitHub
+                </a>
+              )}
               <button
                 onClick={openDetailModal}
                 className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
@@ -210,22 +187,70 @@ export function CodeGenView({
           </div>
         )}
 
+        {/* Error banner (preflight o fallo del agente) */}
+        {status === "error" && lastError && (
+          <div className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />
+              <span className="text-xs font-bold text-red-900 dark:text-red-200">
+                La generación no pudo ejecutarse
+              </span>
+            </div>
+            <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
+              {lastError}
+            </p>
+            {onOpenSettings && (
+              <button
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+              >
+                Abrir Ajustes del proyecto
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Opciones de generación */}
+        <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-3">
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={syncGithub}
+              onChange={(e) => setSyncGithub(e.target.checked)}
+              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span className="text-xs text-slate-700">Subir a GitHub al terminar (sin borrar)</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={deleteAfterPush}
+              onChange={(e) => setDeleteAfterPush(e.target.checked)}
+              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span className="text-xs text-slate-700">
+              Eliminar archivos locales tras subir a GitHub (requiere repositorio vinculado)
+            </span>
+          </label>
+          <p className="text-[11px] text-muted-foreground">
+            Verificación por defecto: completa (full) — instalación, tests y corrección dinámica.
+          </p>
+        </div>
+
         {/* Configuration Path */}
         <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-2">
           <label className="block text-xs font-bold text-foreground flex items-center gap-2">
-            <FolderTree className="h-3.5 w-3.5 text-violet-500" /> Carpeta de Destino Local para el
-            Código:
+            <FolderTree className="h-3.5 w-3.5 text-violet-500" /> Workspace de generación
+            (servidor)
           </label>
-          <input
-            type="text"
-            value={targetDir}
-            onChange={(e) => handleTargetDirChange(e.target.value)}
-            placeholder="Ej: F:\MiCarpetaLocal\CodigoGenerado (Dejar en blanco para guardar en /generated_projects del proyecto)"
-            className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-violet-500 shadow-2xs"
-          />
+          <p className="text-xs font-mono text-muted-foreground">
+            {`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/src`}
+          </p>
           <p className="text-[11px] text-muted-foreground">
-            Los archivos del proyecto (backend, frontend, docs) se escribirán y persistirán
-            directamente en esta ruta de tu disco local.
+            El código se escribe en el workspace del proyecto en el servidor (spec tras spec, mismo
+            src/). Con GitHub vinculado puedes subir el commit y, si activas "eliminar archivos
+            locales", el workspace se limpia tras el push y se restaura con clone en la siguiente
+            spec.
           </p>
         </div>
 

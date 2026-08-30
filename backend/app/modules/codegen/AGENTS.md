@@ -1,0 +1,153 @@
+# `modules/codegen` — generación de código (Fase 8 KOSMO)
+
+Este módulo orquesta **opencode** (motor de agente) dentro de **workspaces locales por proyecto**
+y ejecuta el pipeline completo de generación de código a partir de los artefactos SDD (fases 1-7).
+
+## Arquitectura (dos ejes ortogonales)
+
+```mermaid
+classDiagram
+    direction TB
+
+    class CodegenEngine {
+        <<Protocol — QUIÉN genera>>
+        +prepare(workspace, task)
+        +run(task) AsyncIterator~CodegenEvent~
+        +collect(workspace) CodegenArtifacts
+        +terminate(process)
+    }
+    class OpenCodeEngine {
+        +opencode run --format json -d ws --auto
+        +parsea NDJSON → CodegenEvent
+    }
+    class DeepAgentsEngine {
+        <<firma futura>>
+    }
+
+    class CodegenStrategy {
+        <<ABC — DÓNDE corre>>
+        +provision(task) RuntimeHandle
+        +execute(handle, engine, task) AsyncIterator
+        +collect(handle) CodegenArtifacts
+        +cleanup(handle, retain_files=True)
+    }
+    class LocalStrategy {
+        +subprocess en el servidor
+        +kill con psutil (multiplataforma)
+        +rmtree si retain_files=False
+    }
+    class DockerStrategy {
+        <<firma futura: contenedor efímero>>
+    }
+    class CloudSandboxStrategy {
+        <<firma futura: sandbox remoto>>
+    }
+
+    class CodegenService {
+        +build_task(current_user, project_id, payload)
+        +preflight(task)
+        +start_run(task) AsyncIterator~CodegenEvent~
+        +cancel(run_id)
+        +_persist_code_doc()
+    }
+    class TemplateWriter {
+        +level_config(level)  Simple Factory
+        +write_workspace(ws, task, docs)
+        +build_prompt(task)
+    }
+
+    CodegenEngine <|.. OpenCodeEngine
+    CodegenEngine <|.. DeepAgentsEngine
+    CodegenStrategy <|-- LocalStrategy
+    CodegenStrategy <|-- DockerStrategy
+    CodegenStrategy <|-- CloudSandboxStrategy
+    CodegenService --> CodegenStrategy : delega
+    CodegenStrategy --> CodegenEngine : compone
+    CodegenService --> TemplateWriter
+    CodegenService --> GitHubService : push_generated_code / clone_workspace
+```
+
+- **`CodegenStrategy`** = ciclo de vida del entorno (crear → ejecutar → recolectar → limpiar).
+  `execute(handle, engine, task)` es el único punto que toca al motor: para pasar a Docker/cloud
+  solo se implementa la estrategia; el engine viaja dentro del entorno (mismo `OpenCodeEngine`
+  dentro del contenedor).
+- **`CodegenEngine`** = semántica de generación. opencode es un Adapter; `DeepAgentsEngine` sería
+  otra implementación del mismo Protocol.
+
+## Flujo de un run (CodegenService.start_run)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Router (SSE)
+    participant S as CodegenService
+    participant E as OpenCodeEngine (subprocess)
+    participant G as GitHubService
+    participant DB as Supabase
+
+    R->>S: build_task (keys + slot code + artefactos)
+    S->>S: preflight: lock → opencode_not_found → llm_key_missing
+    S->>S: → agent_code_not_configured → github_* (si delete/sync)
+    S->>E: provision + prepare (AGENTS.md, opencode.json, specs/)
+    alt retention=delete y src/ ausente
+        S->>G: clone_workspace (git clone --depth 1, token por header)
+    end
+    S->>E: execute → NDJSON → CodegenEvent (SSE)
+    S->>S: collect → push_generated_code (si delete/sync)
+    S->>DB: upsert doc_key="code" (JSON status)
+    S->>E: cleanup(retain_files = NOT (delete y push OK))
+```
+
+## Decisiones de diseño (respetarlas)
+
+- **Defaults**: `retention="keep"` · `level="full"` (bash libre: instalación, tests, servidores).
+  Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
+- **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
+  compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
+- **Un commit por spec** (`feat({spec_name}): ... — spec {spec_id}`) hecho por el **backend**
+  después de `collect()` — el agente jamás toca git ni el PAT.
+- **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el
+  siguiente run restaura `src/` con `git clone --depth 1` (token vía `http.extraHeader`, nunca URL).
+- **Concurrencia**: cola + `asyncio.Semaphore(settings.codegen_max_concurrent)` + **lock por
+  proyecto** (in-memory → PoC con 1 worker uvicorn; a Redis al escalar).
+- **Anti-cuelgues**: `question: deny`, `doom_loop: deny` (único hang real en headless), watchdog
+  `settings.codegen_timeout_minutes` vía `asyncio.timeout`, kill de árbol con **psutil**
+  (multiplataforma: Windows/Linux/mac).
+- **Sin telemetría de tokens** para codegen (opencode corre en subprocess con keys BYOK del
+  usuario: invisibles para LangChain). La etapa Code es externa al dashboard.
+- **Sin porcentaje de progreso** (opencode no lo reporta): el frontend usa barra indeterminada.
+- **Modelos/proveedores**: el slot `code` se resuelve con el catálogo único
+  (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo
+  inválido para opencode → se omite `--model` (default del proveedor).
+- **Multiplataforma**: psutil (kill), `pathlib` (rutas), subprocess con decode `utf-8/errors=replace`.
+- Binario: `settings.opencode_binary` (PATH o ruta absoluta; `resolve_binary()`); ausente →
+  error `opencode_not_found` en preflight.
+
+## Contrato de eventos (`events.py`)
+
+`status{phase: queued|preparing|cloning|running|pushing|cleaning}` · `text` · `tool_call{tool,args,output}` ·
+`file_written{path}` (derivado de write/edit/apply_patch) · `done{status, files_count, commit_sha?, repo_url?}` ·
+`error{code, message}` con códigos: `timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|cancelled`.
+
+No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call` bash.
+
+## Estructura de archivos
+
+- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` + `POST .../cancel` (sin lógica de negocio).
+- `schemas.py` — `CodegenRequest`, `CodegenTask`, `RuntimeHandle`, `CodegenArtifacts`.
+- `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, run, pipeline GitHub, `doc_key="code"`.
+- `engine.py` — `CodegenEngine` + `OpenCodeEngine` (+ `DeepAgentsEngine` firma) y `kill_process_tree`/`resolve_binary`.
+- `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1) + firmas Docker/Cloud + `strategy_for()`.
+- `events.py` — `CodegenEvent`, `parse_ndjson` (bridge NDJSON→eventos), `to_sse`.
+- `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `build_prompt` (acota la spec actual).
+- `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).
+
+## Reglas
+
+- El prompt de cada run acota el módulo: "solo archivos de `specs/{spec_id}/design_files.md`
+  dentro de `src/`; consumir interfaces de specs upstream (`design.json`), no reimplementar".
+- No expongas claves: van solo al env del subprocess (`CodegenTask.env_extra`), nunca a logs/SSE/BD.
+- El push excluye `opencode.json`, `.env`, `node_modules/`, `.venv/`, `__pycache__/` y archivos > 1MB.
+- Al añadir una estrategia nueva: implementar las 4 firmas del ABC (no tocar router/frontend) y
+  registrarla en `strategy_for()`.
+- Cambios de contrato de eventos → actualizar `frontend/src/lib/api/api.ts::streamCodeGen` y `use-codegen.ts`.

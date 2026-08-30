@@ -816,3 +816,156 @@ export type ProviderCatalog = Record<string, ProviderCatalogEntry>;
 export async function fetchProviderCatalog(): Promise<ProviderCatalog> {
   return apiClient.get<ProviderCatalog>("/providers/catalog");
 }
+
+// ─── Codegen (SSE) ────────────────────────────────────────────────────────
+
+export type CodegenDonePayload = {
+  status: string;
+  files_count?: number;
+  commit_sha?: string | null;
+  repo_url?: string | null;
+  summary?: string;
+};
+
+export type CodegenErrorPayload = { code: string; message: string };
+
+export type CodegenEventHandlers = {
+  onStatus?: (phase: string, detail?: string) => void;
+  onText?: (text: string) => void;
+  onToolCall?: (p: { tool: string; args: unknown; output: string }) => void;
+  onFileWritten?: (path: string) => void;
+  onDone?: (p: CodegenDonePayload) => void;
+  onError?: (p: CodegenErrorPayload) => void;
+};
+
+/** POST /codegen/projects/:id/generate/stream — feed SSE de la generación de código */
+export function streamCodeGen(
+  token: string,
+  projectId: string,
+  body: { spec_id?: string | null; level?: string; retention?: string; sync_github?: boolean },
+  handlers: CodegenEventHandlers,
+): AbortController {
+  const controller = new AbortController();
+  const url = `${BACKEND_URL}/api/v1/codegen/projects/${projectId}/generate/stream`;
+
+  async function startStream(authToken: string) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      if (response.status === 401) {
+        try {
+          const { data } = await supabase.auth.refreshSession();
+          if (data.session?.access_token) {
+            return startStream(data.session.access_token);
+          }
+        } catch {}
+        handlers.onError?.({
+          code: "auth",
+          message: "La sesión ha expirado. Vuelve a iniciar sesión.",
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        const text = await response.text();
+        let detail = text;
+        try {
+          detail = JSON.parse(text).detail;
+        } catch {}
+        handlers.onError?.({ code: "http", message: String(detail) });
+        return;
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        handlers.onError?.({ code: "http", message: "No response body" });
+        return;
+      }
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let eventType = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            eventType = "";
+            continue;
+          }
+          if (line.startsWith("event: ")) {
+            eventType = line.slice(7).trim();
+          } else if (line.startsWith("data: ")) {
+            const data = line.slice(6);
+            try {
+              const parsed = JSON.parse(data);
+              switch (eventType) {
+                case "status":
+                  handlers.onStatus?.(parsed.phase, parsed.detail);
+                  break;
+                case "text":
+                  handlers.onText?.(parsed.text ?? "");
+                  break;
+                case "tool_call":
+                  handlers.onToolCall?.({
+                    tool: parsed.tool ?? "",
+                    args: parsed.args ?? {},
+                    output: parsed.output ?? "",
+                  });
+                  break;
+                case "file_written":
+                  handlers.onFileWritten?.(parsed.path ?? "");
+                  break;
+                case "done":
+                  handlers.onDone?.(parsed);
+                  return;
+                case "error":
+                  handlers.onError?.({
+                    code: parsed.code ?? "unknown",
+                    message: parsed.message ?? "Error desconocido",
+                  });
+                  return;
+              }
+            } catch {
+              /* frame inválido */
+            }
+          }
+        }
+      }
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== "AbortError") {
+        handlers.onError?.({
+          code: "network",
+          message: (err as Error)?.message || "Connection failed",
+        });
+      }
+    }
+  }
+
+  startStream(token);
+  return controller;
+}
+
+/** POST /codegen/projects/:id/cancel — cancela un run en curso */
+export async function cancelCodeGen(
+  token: string,
+  projectId: string,
+  runId: string,
+): Promise<void> {
+  await apiClient.post(`/codegen/projects/${projectId}/cancel`, { run_id: runId }, token);
+}

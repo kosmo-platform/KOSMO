@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class CodegenRequest(BaseModel):
+    spec_id: str | None = None
+    level: str = Field(default="full", pattern="^(static-pure|static-lint|full)$")
+    retention: str = Field(default="keep", pattern="^(keep|delete)$")
+    sync_github: bool = False
+
+
+class CodegenCancelRequest(BaseModel):
+    run_id: str
+
+
+@dataclass
+class CodegenArtifacts:
+    files: list[str] = field(default_factory=list)
+    summary: str = ""
+
+
+@dataclass
+class RuntimeHandle:
+    workspace_dir: Path
+    process: Any = None
+
+
+@dataclass
+class CodegenTask:
+    user_id: str
+    access_token: str
+    project_id: str
+    project_name: str
+    spec_id: str | None
+    spec_name: str | None
+    level: str
+    retention: str
+    sync_github: bool
+    prompt: str
+    provider: str
+    model: str
+    api_keys: dict[str, str]
+    repo_name: str | None
+    branch: str
+    workspace_dir: Path
+    documents: dict[str, Any] = field(default_factory=dict)
+    specs: list[dict[str, Any]] = field(default_factory=list)
+    timeout_minutes: int = 45
+    run_id: str = field(default_factory=lambda: f"run_{uuid.uuid4().hex[:12]}")
+    process: Any = None
+    cancel_requested: bool = False
+
+    @property
+    def env_extra(self) -> dict[str, str]:
+        return {
+            "OPENAI_API_KEY": self.api_keys.get("openai", ""),
+            "ANTHROPIC_API_KEY": self.api_keys.get("anthropic", ""),
+            "GOOGLE_GENERATIVE_AI_API_KEY": self.api_keys.get("google", ""),
+            "DEEPSEEK_API_KEY": self.api_keys.get("deepseek", ""),
+        }
+
+    @property
+    def requires_github(self) -> bool:
+        return self.retention == "delete" or self.sync_github

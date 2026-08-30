@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { streamCodeGen, cancelCodeGen } from "@/lib/api/api";
 
-export const MOCK_GENERATION_DURATION_SECONDS = 15; // Fácilmente configurable para pruebas
+export const MOCK_GENERATION_DURATION_SECONDS = 15; // solo por compatibilidad con llamadores legacy
 
 export interface CodeGenStep {
   id: string;
@@ -11,9 +12,9 @@ export interface CodeGenStep {
 
 export interface CodeGenState {
   isGenerating: boolean;
-  progress: number; // 0 to 100
-  elapsedSeconds: number;
-  totalDurationSeconds: number;
+  progress: number; // legado del mock: ya no se usa (barra indeterminada)
+  elapsedSeconds: number; // legado: sin uso
+  totalDurationSeconds: number; // legado: sin uso
   currentStepIndex: number;
   activeStepTitle: string;
   steps: CodeGenStep[];
@@ -29,39 +30,41 @@ export interface CodeGenState {
   previewUrl: string | null;
   backendUrl: string | null;
   repoUrl: string | null;
+  commitSha: string | null;
+  lastError: string | null;
   runId: string | null;
 }
 
 const DEFAULT_STEPS: Omit<CodeGenStep, "status">[] = [
   {
     id: "step_1",
-    label: "Leyendo requirements.md y design.md",
-    detail: "Extrayendo contratos de API y modelos de datos EARS",
+    label: "Leyendo specs y verificando credenciales",
+    detail: "Preflight: keys LLM, slot code, GitHub y binario opencode",
   },
   {
     id: "step_2",
-    label: "Planificando arquitectura del módulo",
-    detail: "Estructurando rutas FastAPI y componentes React",
+    label: "Preparando workspace del proyecto",
+    detail: "AGENTS.md, opencode.json, specs/ y .gitignore",
   },
   {
     id: "step_3",
-    label: "Generando backend (FastAPI · SQLAlchemy)",
-    detail: "Creando routers, schemas Pydantic y modelos DB",
+    label: "Generando código con opencode",
+    detail: "Bucle del agente: edición de archivos y verificación",
   },
   {
     id: "step_4",
-    label: "Generando frontend (React · Vite · TS)",
-    detail: "Implementando UI, hooks TanStack y componentes Tailwind",
+    label: "Ejecutando verificación (full)",
+    detail: "Installs, tests y correcciones dinámicas",
   },
   {
     id: "step_5",
-    label: "Ejecutando pruebas y verificando sintaxis",
-    detail: "Validando tipado TypeScript y linters",
+    label: "Sincronizando con GitHub",
+    detail: "Commit feat(spec) — spec_id (si aplica)",
   },
   {
     id: "step_6",
-    label: "Empaquetando artefactos y persistiendo",
-    detail: "Sincronizando sandbox local y repositorio",
+    label: "Persistiendo resultado",
+    detail: "doc_key=code y limpieza según retención",
   },
 ];
 
@@ -69,7 +72,7 @@ const INITIAL_STATE: CodeGenState = {
   isGenerating: false,
   progress: 0,
   elapsedSeconds: 0,
-  totalDurationSeconds: MOCK_GENERATION_DURATION_SECONDS,
+  totalDurationSeconds: 0,
   currentStepIndex: 0,
   activeStepTitle: "",
   steps: DEFAULT_STEPS.map((s) => ({ ...s, status: "pending" })),
@@ -85,6 +88,8 @@ const INITIAL_STATE: CodeGenState = {
   previewUrl: null,
   backendUrl: null,
   repoUrl: null,
+  commitSha: null,
+  lastError: null,
   runId: null,
 };
 
@@ -108,7 +113,9 @@ function updateGlobalState(
   emitChange();
 }
 
-let activeInterval: ReturnType<typeof setInterval> | null = null;
+let activeAbort: AbortController | null = null;
+let lastToken: string | null = null;
+const MAX_LOGS = 300;
 
 export function useCodeGen() {
   const [state, setState] = useState<CodeGenState>(globalState);
@@ -124,29 +131,36 @@ export function useCodeGen() {
     };
   }, []);
 
+  const pushLog = useCallback((line: string) => {
+    updateGlobalState((prev) => ({ ...prev, logs: [...prev.logs, line].slice(-MAX_LOGS) }));
+  }, []);
+
   const startGeneration = useCallback(
     (opts: {
       projectId: string;
       projectName: string;
       specId?: string | null;
       specName?: string | null;
-      durationSeconds?: number;
+      token?: string | null;
+      level?: string;
+      retention?: string;
+      syncGithub?: boolean;
+      durationSeconds?: number; // ignorado (compat con el mock)
       onDone?: () => void;
     }) => {
-      if (activeInterval) {
-        clearInterval(activeInterval);
-        activeInterval = null;
+      activeAbort?.abort();
+      if (!opts.token) {
+        updateGlobalState({
+          isGenerating: false,
+          status: "error",
+          lastError: "No hay sesión activa. Inicia sesión para generar código.",
+        });
+        return;
       }
-
+      lastToken = opts.token;
       onDoneCallbackRef.current = opts.onDone || null;
-      const duration = opts.durationSeconds || MOCK_GENERATION_DURATION_SECONDS;
-      const initialLogs = [
-        "Iniciando sandbox local para generación de código...",
-        `Proyecto: ${opts.projectName}`,
-        `Módulo / Spec: ${opts.specName || "Root"}`,
-        "Cargando especificaciones y diagramas UML...",
-      ];
 
+      const runId = `run_${Date.now().toString(36)}`;
       const initialSteps: CodeGenStep[] = DEFAULT_STEPS.map((s, idx) => ({
         ...s,
         status: idx === 0 ? "running" : "pending",
@@ -154,13 +168,17 @@ export function useCodeGen() {
 
       updateGlobalState({
         isGenerating: true,
-        progress: 2,
+        progress: 0,
         elapsedSeconds: 0,
-        totalDurationSeconds: duration,
+        totalDurationSeconds: 0,
         currentStepIndex: 0,
         activeStepTitle: initialSteps[0].label,
         steps: initialSteps,
-        logs: initialLogs,
+        logs: [
+          "Iniciando generación de código con opencode…",
+          `Proyecto: ${opts.projectName}`,
+          `Módulo / Spec: ${opts.specName || "Scaffold"}`,
+        ],
         projectId: opts.projectId,
         projectName: opts.projectName,
         specId: opts.specId ?? null,
@@ -172,96 +190,111 @@ export function useCodeGen() {
         previewUrl: null,
         backendUrl: null,
         repoUrl: null,
-        runId: `run_${Date.now().toString(36)}`,
+        commitSha: null,
+        lastError: null,
+        runId,
       });
 
-      const tickMs = 250;
-      const totalTicks = (duration * 1000) / tickMs;
-      let currentTick = 0;
-
-      activeInterval = setInterval(() => {
-        currentTick++;
-        const progressRaw = Math.min(100, Math.round((currentTick / totalTicks) * 100));
-        const elapsedSec = Math.round((currentTick * tickMs) / 1000);
-
-        // Calculate current step index based on progress
-        const totalSteps = DEFAULT_STEPS.length;
-        const stepIndex = Math.min(totalSteps - 1, Math.floor((progressRaw / 100) * totalSteps));
-
+      const markStep = (idx: number) => {
         updateGlobalState((prev) => {
-          const updatedSteps = prev.steps.map((step, idx) => {
-            if (idx < stepIndex) return { ...step, status: "completed" as const };
-            if (idx === stepIndex && progressRaw < 100)
-              return { ...step, status: "running" as const };
-            if (idx === stepIndex && progressRaw >= 100)
-              return { ...step, status: "completed" as const };
-            return { ...step, status: "pending" as const };
-          });
-
-          // Add log messages as steps progress
-          const currentLogs = [...prev.logs];
-          if (stepIndex > prev.currentStepIndex) {
-            const completedStep = prev.steps[prev.currentStepIndex];
-            if (completedStep) {
-              currentLogs.push(`✓ Completado: ${completedStep.label}`);
-            }
-            const nextStep = updatedSteps[stepIndex];
-            if (nextStep) {
-              currentLogs.push(`>_ ${nextStep.label}`);
-              if (nextStep.detail) {
-                currentLogs.push(`   └─ ${nextStep.detail}`);
-              }
-            }
-          }
-
-          if (progressRaw >= 100) {
-            if (activeInterval) {
-              clearInterval(activeInterval);
-              activeInterval = null;
-            }
-            currentLogs.push("✓ Generación de código finalizada con éxito.");
-            currentLogs.push("   └─ Servidor backend listo en http://localhost:8000");
-            currentLogs.push("   └─ Aplicación frontend lista en http://localhost:5173");
-
-            if (onDoneCallbackRef.current) {
-              onDoneCallbackRef.current();
-            }
-
-            return {
-              ...prev,
-              progress: 100,
-              elapsedSeconds: duration,
-              currentStepIndex: totalSteps - 1,
-              activeStepTitle: "¡Código generado exitosamente!",
-              steps: updatedSteps.map((s) => ({ ...s, status: "completed" as const })),
-              logs: currentLogs,
-              isGenerating: false,
-              status: "completed",
-              previewUrl: "http://localhost:5173",
-              backendUrl: "http://localhost:8000/docs",
-              repoUrl: "https://github.com",
-            };
-          }
-
+          const steps = prev.steps.map((s, i) => ({
+            ...s,
+            status:
+              i < idx
+                ? ("completed" as const)
+                : i === idx
+                  ? ("running" as const)
+                  : ("pending" as const),
+          }));
           return {
             ...prev,
-            progress: progressRaw,
-            elapsedSeconds: elapsedSec,
-            currentStepIndex: stepIndex,
-            activeStepTitle: updatedSteps[stepIndex]?.label || prev.activeStepTitle,
-            steps: updatedSteps,
-            logs: currentLogs,
+            steps,
+            currentStepIndex: idx,
+            activeStepTitle: steps[idx]?.label || "",
           };
         });
-      }, tickMs);
+      };
+
+      activeAbort = streamCodeGen(
+        opts.token,
+        opts.projectId,
+        {
+          spec_id: opts.specId ?? null,
+          level: opts.level,
+          retention: opts.retention,
+          sync_github: opts.syncGithub,
+        },
+        {
+          onStatus: (phase, detail) => {
+            const stepMap: Record<string, number> = {
+              queued: 0,
+              preparing: 1,
+              cloning: 1,
+              running: 2,
+              pushing: 4,
+              cleaning: 5,
+            };
+            markStep(stepMap[phase] ?? 2);
+            pushLog(`• ${phase}${detail ? ` — ${detail}` : ""}`);
+          },
+          onText: () => {},
+          onToolCall: ({ tool, output }) => {
+            pushLog(`>_ ${tool}${output ? `\n   └─ ${output.slice(0, 400)}` : ""}`);
+          },
+          onFileWritten: (path) => {
+            pushLog(`✓ ${path}`);
+          },
+          onDone: (p) => {
+            updateGlobalState((prev) => ({
+              ...prev,
+              isGenerating: false,
+              status: "completed",
+              progress: 100,
+              repoUrl: p.repo_url ?? prev.repoUrl,
+              commitSha: p.commit_sha ?? null,
+              steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
+              activeStepTitle: "¡Código generado exitosamente!",
+              logs: [
+                ...prev.logs,
+                "✓ Generación de código finalizada.",
+                ...(p.commit_sha ? [`   └─ Commit: ${p.commit_sha.slice(0, 7)} en GitHub`] : []),
+              ],
+            }));
+            onDoneCallbackRef.current?.();
+          },
+          onError: ({ code, message }) => {
+            if (code === "cancelled") {
+              updateGlobalState((prev) => ({
+                ...prev,
+                isGenerating: false,
+                status: "cancelled",
+                logs: [...prev.logs, "⚠ Generación cancelada por el usuario."],
+              }));
+              return;
+            }
+            updateGlobalState((prev) => ({
+              ...prev,
+              isGenerating: false,
+              status: "error",
+              lastError: message,
+              logs: [...prev.logs, `✗ ${message}`],
+            }));
+          },
+        },
+      );
     },
-    [],
+    [pushLog],
   );
 
-  const cancelGeneration = useCallback(() => {
-    if (activeInterval) {
-      clearInterval(activeInterval);
-      activeInterval = null;
+  const cancelGeneration = useCallback(async () => {
+    activeAbort?.abort();
+    const current = globalState;
+    if (current.runId && current.projectId && lastToken) {
+      try {
+        await cancelCodeGen(lastToken, current.projectId, current.runId);
+      } catch {
+        /* el backend ya habrá terminado o el abort cerró el stream */
+      }
     }
     updateGlobalState((prev) => ({
       ...prev,
@@ -297,10 +330,7 @@ export function useCodeGen() {
   }, []);
 
   const resetState = useCallback(() => {
-    if (activeInterval) {
-      clearInterval(activeInterval);
-      activeInterval = null;
-    }
+    activeAbort?.abort();
     updateGlobalState(INITIAL_STATE);
   }, []);
 

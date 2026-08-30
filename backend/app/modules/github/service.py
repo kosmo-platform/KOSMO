@@ -1,4 +1,6 @@
-from typing import Any
+import base64
+from pathlib import Path
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
@@ -303,6 +305,83 @@ class GitHubService:
                 pass
 
         return results
+
+    # ── Codegen: push del workspace y clone-restore ──────────────────────
+
+    PUSH_SKIP_DIRS: ClassVar[set[str]] = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
+    PUSH_SKIP_FILES: ClassVar[set[str]] = {"opencode.json", ".env"}
+    MAX_PUSH_FILES: ClassVar[int] = 2000
+    MAX_FILE_BYTES: ClassVar[int] = 1_000_000
+
+    def push_generated_code(
+        self,
+        access_token: str,
+        user_id: str,
+        repo_name: str,
+        branch: str,
+        workspace_dir: str,
+        message: str,
+    ) -> dict[str, Any]:
+        """Sube el workspace generado (src/ + specs/ + AGENTS.md + .gitignore) al repo.
+
+        Excluye opencode.json, .env, dependencias instaladas y archivos grandes.
+        """
+        root = Path(workspace_dir)
+        files: list[Any] = []
+        for path in sorted(root.rglob("*")):
+            if len(files) >= self.MAX_PUSH_FILES:
+                break
+            if not path.is_file() or any(part in self.PUSH_SKIP_DIRS for part in path.parts):
+                continue
+            if path.name in self.PUSH_SKIP_FILES:
+                continue
+            if path.stat().st_size > self.MAX_FILE_BYTES:
+                continue
+            rel = path.relative_to(root).as_posix()
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            files.append({"path": rel, "content": content})
+
+        payload = GitPushRequest(
+            repo_name=repo_name,
+            branch=branch,
+            message=message,
+            files=files,
+        )
+        return self.push_files(access_token, user_id, payload)
+
+    def clone_workspace(
+        self,
+        access_token: str,
+        user_id: str,
+        repo_name: str,
+        branch: str,
+        destination: str,
+    ) -> None:
+        """Restaura src/ del repo vía git clone (modo retention=delete).
+
+        El token viaja por header extra (config local del clone), nunca en la URL.
+        """
+        gh_token = self._get_gh_token(access_token, user_id)
+        dest = Path(destination)
+        dest.mkdir(parents=True, exist_ok=True)
+
+        import subprocess
+
+        auth = base64.b64encode(f"x-access-token:{gh_token}".encode()).decode()
+        cmd = [
+            "git", "-c", f"http.extraHeader=Authorization: Basic {auth}",
+            "clone", "--depth", "1", "--branch", branch,
+            f"https://github.com/{repo_name}", str(dest / "src"),
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if result.returncode != 0:
+            raise http_error(
+                f"clone_workspace: no se pudo clonar el repositorio — {result.stderr[:300]}",
+                status_code=500,
+            )
 
     # ── Internal ──────────────────────────────────────────────────────────
 

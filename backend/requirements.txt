@@ -25,3 +25,5 @@ json-repair>=0.63.0
 # deepagents must be installed separately after all other packages to avoid
 # httpx version conflict (supabase requires httpx<0.28, google-genai requires >=0.28.1):
 #   uv pip install "deepagents>=0.6.0" --no-deps
+
+psutil>=6.0

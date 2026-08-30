@@ -15,3 +15,5 @@ Los hooks encapsulan React Query, Supabase y el cliente API para autenticación,
   única fuente de listas/labels de proveedores; `constants.ts` PROVIDERS es solo fallback de carga.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
+- **Generación de código**: `useCodeGen` es un singleton global que consume `streamCodeGen` (SSE);
+  sin porcentaje de progreso (barra indeterminada). El token de sesión se pasa por `startGeneration`.
