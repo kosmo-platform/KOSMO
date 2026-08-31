@@ -114,6 +114,12 @@ async def generate_discovery_stream(
             detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
         )
 
+    if doc_key == "code":
+        raise HTTPException(
+            status_code=400,
+            detail="La fase Code usa el endpoint de codegen: POST /codegen/projects/{project_id}/generate/stream",
+        )
+
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()

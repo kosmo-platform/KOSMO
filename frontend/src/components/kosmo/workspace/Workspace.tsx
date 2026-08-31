@@ -125,7 +125,6 @@ import { useProjectGithub } from "@/hooks/use-project-github";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import { useAuth } from "@/hooks/use-auth";
 import { useTranslation } from "react-i18next";
-import { MOCK_VARIANTS } from "@/lib/mock-data";
 import {
   useDeletedProjects,
   useGenerated,
@@ -325,6 +324,8 @@ export function Workspace({
   gitOpen,
   onToggleGit,
   onOpenSettings,
+  onOpenAgents,
+  onOpenRepository,
 }: {
   projectId: string;
   specId: string | null;
@@ -338,6 +339,8 @@ export function Workspace({
   gitOpen: boolean;
   onToggleGit: () => void;
   onOpenSettings?: () => void;
+  onOpenAgents?: () => void;
+  onOpenRepository?: () => void;
 }) {
   const { session } = useAuth();
   const { t } = useTranslation();
@@ -1114,6 +1117,20 @@ export function Workspace({
         model: agents.discovery.creator.model,
       }),
     );
+
+    if (target.doc === "code") {
+      // La fase Code usa el flujo real de codegen (opencode + SSE), no el pipeline de fases.
+      codeGen.startGeneration({
+        projectId,
+        projectName: project.name,
+        specId: target.specId ?? null,
+        specName: target.specName ?? null,
+        token,
+        onDone: () => setGenerated({ [docKey(target.specId, "code")]: true }),
+      });
+      return;
+    }
+
     const label = `${DOCS[target.doc].sub}${target.specName ? ` · ${target.specName}` : ""}`;
     setWorking({ specId: target.specId, doc: target.doc, mode, toLabel: label, navigateOnDone });
   };
@@ -1619,6 +1636,9 @@ export function Workspace({
                   specName={slot.specName}
                   onGenerated={() => setGenerated({ [docKey(slot.specId, "code")]: true })}
                   onOpenSettings={onOpenSettings}
+                  onOpenAgents={onOpenAgents}
+                  onOpenApiKeys={onOpenSettings}
+                  onOpenRepository={onOpenRepository}
                 />
               ) : slot.doc === "design" ? (
                 <DesignPhaseView
@@ -1872,16 +1892,9 @@ export function Workspace({
               sseModel={isSSE ? sseModel : undefined}
               sseDocKey={isSSE ? sseDocKey : undefined}
               sseSpecId={working.specId}
+              onOpenAgents={onOpenAgents}
+              onOpenApiKeys={onOpenSettings}
               onDone={async (content?: string) => {
-                const variantIdx = (() => {
-                  let hash = 0;
-                  for (let i = 0; i < projectId.length; i++) {
-                    hash = ((hash << 5) - hash + projectId.charCodeAt(i)) | 0;
-                  }
-                  return Math.abs(hash) % MOCK_VARIANTS.length;
-                })();
-                const variant = MOCK_VARIANTS[variantIdx];
-
                 if (working.mode === "generate-specs") {
                   if (content) {
                     // Real SSE data: parse specs list
@@ -1906,30 +1919,16 @@ export function Workspace({
                         setEditorKey((k) => k + 1);
                       }
                     } catch {}
-                  } else {
-                    // Mock fallback
-                    const newSpecs = variant.specNames.map((name, i) => ({
-                      id: `mock-spec-${projectId}-${i}`,
-                      name,
-                      description: variant.specDescriptions?.[i],
-                    }));
-                    window.dispatchEvent(
-                      new CustomEvent("kosmo:local", {
-                        detail: { key: `kosmo.mock.specs.${projectId}`, value: newSpecs },
-                      }),
-                    );
-                    localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(newSpecs));
                   }
                 } else {
                   const generatedKey = docKey(working.specId, working.doc);
 
-                  // Si content es un string vacío, significa que falló el backend. No marcar como generado.
-                  // Si content es undefined, significa que es Mock Mode, sí marcar.
-                  if (content !== "") {
+                  // Si no hay contenido real (error o vacío), no marcar como generado.
+                  if (content) {
                     setGenerated({ [generatedKey]: true });
                   }
 
-                  // Save real content from SSE, or fall back to mock
+                  // Persistir solo contenido real del SSE
                   if (
                     content &&
                     ["brief", "roadmap", "overview", "requirements", "tasks"].includes(working.doc)
@@ -1985,25 +1984,8 @@ export function Workspace({
                         console.error("Failed to parse AI design JSON", err);
                         localStorage.removeItem(storageKey);
                       }
-                    } else if (content === undefined) {
-                      // Only save mock diagram in Mock Mode (when content is undefined)
-                      const specName = specs.find((s) => s.id === working.specId)?.name;
-                      const perSpecDesign = specName ? variant.designBySpec?.[specName] : undefined;
-                      localStorage.setItem(
-                        storageKey,
-                        JSON.stringify(
-                          perSpecDesign ?? Object.values(variant.designBySpec ?? {})[0] ?? {},
-                        ),
-                      );
                     }
                     setEditorKey((k) => k + 1);
-                  } else if (working.doc !== "code") {
-                    const phaseStorageKey = `kosmo.phase.${projectId}.${generatedKey}`;
-                    const specName = specs.find((s) => s.id === working.specId)?.name;
-                    localStorage.setItem(
-                      phaseStorageKey,
-                      phaseInitialHtml(working.doc, specName, variantIdx),
-                    );
                   }
                 }
 

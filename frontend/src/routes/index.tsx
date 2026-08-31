@@ -589,6 +589,16 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               gitOpen={gitOpen}
               onToggleGit={() => setGitOpen((v) => !v)}
               onOpenSettings={openApiKeys}
+              onOpenAgents={() =>
+                setView({
+                  kind: "project-settings",
+                  projectId: view.projectId,
+                  tab: "Coding Agents",
+                })
+              }
+              onOpenRepository={() =>
+                setView({ kind: "project-settings", projectId: view.projectId, tab: "Repository" })
+              }
             />
           )}
         </div>

@@ -32,6 +32,7 @@ export interface CodeGenState {
   repoUrl: string | null;
   commitSha: string | null;
   lastError: string | null;
+  lastErrorCode: string | null;
   runId: string | null;
 }
 
@@ -90,6 +91,7 @@ const INITIAL_STATE: CodeGenState = {
   repoUrl: null,
   commitSha: null,
   lastError: null,
+  lastErrorCode: null,
   runId: null,
 };
 
@@ -192,6 +194,7 @@ export function useCodeGen() {
         repoUrl: null,
         commitSha: null,
         lastError: null,
+        lastErrorCode: null,
         runId,
       });
 
@@ -277,6 +280,7 @@ export function useCodeGen() {
               isGenerating: false,
               status: "error",
               lastError: message,
+              lastErrorCode: code,
               logs: [...prev.logs, `✗ ${message}`],
             }));
           },

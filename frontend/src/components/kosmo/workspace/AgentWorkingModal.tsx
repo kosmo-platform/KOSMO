@@ -9,94 +9,12 @@ import {
   Check,
   AlertTriangle,
   Terminal,
-  Brain,
+  Settings2,
+  KeyRound,
 } from "lucide-react";
 import { Badge } from "@/components/kosmo/common";
 import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
-
-/* ── Data model ── */
-
-type IterationStep = {
-  iteration: number;
-  creator: string;
-  reviewer: string;
-  approved: number;
-  total: number;
-  passed: boolean;
-  issues?: string[];
-};
-
-const SCRIPTS: Record<"generate" | "regenerate" | "generate-specs", IterationStep[]> = {
-  generate: [
-    {
-      iteration: 1,
-      creator: "Generando contenido inicial a partir del contexto del proyecto…",
-      reviewer: "Revisión parcial: faltan restricciones y precisión en el alcance.",
-      approved: 3,
-      total: 5,
-      passed: false,
-      issues: ["Precisar el alcance del módulo principal", "Agregar restricciones técnicas"],
-    },
-    {
-      iteration: 2,
-      creator: "Corrigiendo según feedback: ampliando alcance y restricciones…",
-      reviewer: "Mejora sustancial. Falta un criterio de aceptación menor.",
-      approved: 4,
-      total: 5,
-      passed: false,
-      issues: ["Incluir criterio de rendimiento esperado"],
-    },
-    {
-      iteration: 3,
-      creator: "Ajuste final: criterio de rendimiento incorporado.",
-      reviewer: "Todos los criterios validados. Documento aprobado.",
-      approved: 5,
-      total: 5,
-      passed: true,
-    },
-  ],
-  "generate-specs": [
-    {
-      iteration: 1,
-      creator: "Analizando documento de Discovery para extraer módulos funcionales…",
-      reviewer: "Análisis completo. Se detectaron solapamientos entre las entidades propuestas.",
-      approved: 2,
-      total: 3,
-      passed: false,
-      issues: ["Definir fronteras claras entre módulos", "Consolidar funcionalidades redundantes"],
-    },
-    {
-      iteration: 2,
-      creator: "Refinando arquitectura de módulos y eliminando redundancias…",
-      reviewer: "Módulos bien delimitados. Arquitectura validada con los requisitos de Discovery.",
-      approved: 3,
-      total: 3,
-      passed: true,
-    },
-  ],
-  regenerate: [
-    {
-      iteration: 1,
-      creator: "Releyendo la versión anterior y detectando áreas de mejora…",
-      reviewer: "Estructura correcta. Precisar sección de dependencias.",
-      approved: 4,
-      total: 5,
-      passed: false,
-      issues: ["Detallar dependencias entre módulos"],
-    },
-    {
-      iteration: 2,
-      creator: "Dependencias detalladas. Versión regenerada lista.",
-      reviewer: "Todos los criterios aprobados. Documento validado.",
-      approved: 5,
-      total: 5,
-      passed: true,
-    },
-  ],
-};
-
-const STEP_MS = 850;
 
 export function AgentWorkingModal({
   mode,
@@ -109,6 +27,8 @@ export function AgentWorkingModal({
   sseModel,
   sseDocKey,
   sseSpecId,
+  onOpenAgents,
+  onOpenApiKeys,
 }: {
   mode: "generate" | "regenerate" | "generate-specs";
   toLabel: string;
@@ -120,32 +40,13 @@ export function AgentWorkingModal({
   sseModel?: string;
   sseDocKey?: string;
   sseSpecId?: string | null;
+  onOpenAgents?: () => void;
+  onOpenApiKeys?: () => void;
 }) {
   const { t } = useTranslation();
-  const useSSE = !!(
-    sseToken &&
-    sseProjectId &&
-    sseProvider &&
-    sseModel &&
-    (mode === "generate" || mode === "regenerate" || mode === "generate-specs")
-  );
-  const isDiscoverySSE = useSSE;
-
-  // debug
-  useEffect(() => {
-    console.log(
-      "[AgentWorkingModal]",
-      JSON.stringify({
-        hasToken: !!sseToken,
-        hasProject: !!sseProjectId,
-        hasProvider: !!sseProvider,
-        hasModel: !!sseModel,
-        mode,
-        useSSE,
-        isDiscoverySSE,
-      }),
-    );
-  }, [sseToken, sseProjectId, sseProvider, sseModel, mode, useSSE, isDiscoverySSE]);
+  // SSE real solo si hay sesión, proyecto, proveedor y modelo configurados.
+  const useSSE = !!(sseToken && sseProjectId && sseProvider && sseModel);
+  const notConfigured = !useSSE;
 
   // SSE state
   const [sseEvaluations, setSseEvaluations] = useState<Evaluation[]>([]);
@@ -156,60 +57,26 @@ export function AgentWorkingModal({
   >(null);
   const [liveStatus, setLiveStatus] = useState<string>("Iniciando agente y cargando contexto…");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const startedKeyRef = useRef<string | null>(null);
 
   // Timer effect
   useEffect(() => {
-    if (sseFinished || sseError) return;
+    if (sseFinished || sseError || !useSSE) return;
     const interval = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
     return () => clearInterval(interval);
-  }, [sseFinished, sseError]);
+  }, [sseFinished, sseError, useSSE]);
 
-  // Mock state
-  const mockIterations = SCRIPTS[mode];
-  const totalMockSteps = mockIterations.length * 2;
-  const [mockStep, setMockStep] = useState(0);
-  const mockFinished = mockStep >= totalMockSteps;
-
-  const scrollRef = useRef<HTMLDivElement>(null);
   const verb = mode === "regenerate" ? t("workspace.regenerating") : t("workspace.generating");
-  const finished = isDiscoverySSE ? sseFinished : mockFinished;
-  const iterationsCount = isDiscoverySSE ? sseEvaluations.length : mockIterations.length;
-
-  // Compute approved/total from last evaluation
-  let lastApproved = 0;
-  let lastTotal = 0;
-  if (isDiscoverySSE && sseEvaluations.length > 0) {
-    const last = sseEvaluations[sseEvaluations.length - 1];
-    lastApproved = last.criteria?.filter((c) => c.passed).length ?? 0;
-    lastTotal = last.criteria?.length ?? 0;
-  } else if (!isDiscoverySSE && mockIterations.length > 0) {
-    const last = mockIterations[mockIterations.length - 1];
-    lastApproved = last.approved;
-    lastTotal = last.total;
-  }
-
-  const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
-
-  const startedKeyRef = useRef<string | null>(null);
 
   // SSE connection
   useEffect(() => {
-    if (!isDiscoverySSE) return;
-    if (!sseToken || !sseProjectId) return;
-
-    if (!sseProvider || !sseModel) {
-      setSseFinished(true);
-      setSseError(
-        t(
-          "globalSettings.agentNotConfigured",
-          "No tienes un agente configurado para esta etapa. Por favor, selecciona uno.",
-        ),
-      );
-      return;
-    }
+    if (!useSSE) return;
+    if (!sseToken || !sseProjectId || !sseProvider || !sseModel) return;
 
     const currentKey = `${sseProjectId}-${sseDocKey || "brief"}-${sseSpecId || "global"}-${mode}`;
     if (startedKeyRef.current === currentKey) {
@@ -229,7 +96,7 @@ export function AgentWorkingModal({
       sseToken,
       sseProjectId,
       sseProvider,
-      sseModel!,
+      sseModel,
       sseDocKey || "brief",
       (evaluation) => {
         setSseEvaluations((prev) => [...prev, evaluation]);
@@ -266,35 +133,27 @@ export function AgentWorkingModal({
       },
     );
     abortRef.current = ctrl;
-
-    return () => {
-      // Abort only on modal unmount
-    };
-  }, [
-    isDiscoverySSE,
-    sseToken,
-    sseProjectId,
-    sseProvider,
-    sseModel,
-    sseDocKey,
-    sseSpecId,
-    mode,
-    t,
-  ]);
-
-  // Mock timer
-  useEffect(() => {
-    if (isDiscoverySSE) return;
-    if (mockStep < totalMockSteps) {
-      const t = setTimeout(() => setMockStep((s) => s + 1), STEP_MS);
-      return () => clearTimeout(t);
-    }
-  }, [mockStep, totalMockSteps, isDiscoverySSE]);
+  }, [useSSE, sseToken, sseProjectId, sseProvider, sseModel, sseDocKey, sseSpecId, mode, t]);
 
   // Auto scroll
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [mockStep, sseEvaluations]);
+  }, [sseEvaluations, thinkingLogs]);
+
+  const errorMessage = (() => {
+    if (!sseError) return "";
+    const errObj =
+      typeof sseError === "object" && sseError !== null
+        ? (sseError as { code?: string; message?: string })
+        : null;
+    if (errObj?.code === "insufficient_balance") return t("workspace.errorInsufficientBalance");
+    if (errObj?.code === "invalid_key") return t("workspace.errorInvalidKey");
+    if (errObj?.code === "rate_limit") return t("workspace.errorRateLimit");
+    if (errObj?.code === "network_error") return t("workspace.errorNetwork");
+    if (errObj?.code === "unknown_error") return errObj.message || t("workspace.errorGeneric");
+    if (typeof sseError === "string") return sseError;
+    return (sseError as Error)?.message || JSON.stringify(sseError);
+  })();
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 backdrop-blur-sm p-4">
@@ -302,11 +161,19 @@ export function AgentWorkingModal({
         {/* ── Header ── */}
         <div className="px-5 py-4 border-b border-border flex items-center gap-3">
           <div
-            className={`grid h-9 w-9 place-items-center rounded-md ${sseError ? "bg-red-50 text-red-600" : "bg-indigo-50 text-indigo-600"}`}
+            className={`grid h-9 w-9 place-items-center rounded-md ${
+              notConfigured
+                ? "bg-amber-50 text-amber-600"
+                : sseError
+                  ? "bg-red-50 text-red-600"
+                  : "bg-indigo-50 text-indigo-600"
+            }`}
           >
-            {sseError ? (
+            {notConfigured ? (
               <AlertTriangle className="h-4 w-4" />
-            ) : finished ? (
+            ) : sseError ? (
+              <AlertTriangle className="h-4 w-4" />
+            ) : sseFinished ? (
               <CheckCircle2 className="h-4 w-4" />
             ) : (
               <Sparkles className="h-4 w-4" />
@@ -315,13 +182,15 @@ export function AgentWorkingModal({
           <div className="flex-1 min-w-0">
             <h3 className="text-sm font-semibold text-slate-800 tracking-tight flex items-center gap-2">
               <span>
-                {sseError
-                  ? t("workspace.errorGeneric", "Error de Generación")
-                  : finished
-                    ? t("workspace.proposalReady", "Propuesta lista")
-                    : `${verb}…`}
+                {notConfigured
+                  ? t("workspace.agentNotConfiguredTitle", "Agente no configurado")
+                  : sseError
+                    ? t("workspace.errorGeneric", "Error de Generación")
+                    : sseFinished
+                      ? t("workspace.proposalReady", "Propuesta lista")
+                      : `${verb}…`}
               </span>
-              {!finished && !sseError && (
+              {!sseFinished && !sseError && !notConfigured && (
                 <span className="text-[11px] font-mono bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full border border-indigo-100">
                   {Math.floor(elapsedSeconds / 60)
                     .toString()
@@ -332,7 +201,9 @@ export function AgentWorkingModal({
             </h3>
             <p className="text-xs text-muted-foreground truncate">{toLabel}</p>
           </div>
-          {!finished && !sseError && <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />}
+          {!sseFinished && !sseError && !notConfigured && (
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
+          )}
         </div>
 
         {/* ── Body ── */}
@@ -340,11 +211,46 @@ export function AgentWorkingModal({
           ref={scrollRef}
           className="max-h-96 overflow-y-auto px-5 py-4 space-y-1 bg-slate-50/50"
         >
-          {isDiscoverySSE ? (
-            /* ── SSE Stream ── */
+          {notConfigured ? (
+            /* ── Advertencia: falta configuración (nunca mock) ── */
+            <div className="flex flex-col items-center justify-center py-10 text-center">
+              <div className="grid h-12 w-12 place-items-center rounded-full bg-amber-100 text-amber-600 mb-3">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <h4 className="text-sm font-semibold text-amber-800 mb-1">
+                {t("workspace.agentNotConfiguredTitle", "Agente no configurado")}
+              </h4>
+              <p className="text-xs text-amber-700 max-w-xs leading-relaxed mb-4">
+                {t(
+                  "workspace.agentNotConfiguredDesc",
+                  "No hay proveedor/modelo configurado para esta etapa o falta la API key. Configúralos antes de generar.",
+                )}
+              </p>
+              <div className="flex flex-col gap-2 w-full max-w-xs">
+                {onOpenAgents && (
+                  <button
+                    onClick={onOpenAgents}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    {t("workspace.configureAgent", "Configurar agente")}
+                  </button>
+                )}
+                {onOpenApiKeys && (
+                  <button
+                    onClick={onOpenApiKeys}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {t("workspace.goToApiKeys", "Ir a API Keys")}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
             <>
               {/* Real-time Agent Stream Terminal View */}
-              {!sseFinished && (
+              {!sseFinished && !sseError && (
                 <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2 my-2 shadow-inner font-mono text-xs animate-in fade-in slide-in-from-top-1 duration-200">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-[10px] uppercase font-bold tracking-wider text-emerald-400">
                     <div className="flex items-center gap-1.5">
@@ -478,16 +384,32 @@ export function AgentWorkingModal({
               })}
 
               {sseError && (
-                <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-900 dark:text-red-200 text-xs space-y-2 my-2">
-                  <div className="flex items-center gap-2 font-semibold text-red-700 dark:text-red-400">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    <span>Error durante la generación de la propuesta</span>
+                <div className="mt-4 p-3 rounded-md bg-red-50 border border-red-200 flex items-start gap-2 text-sm text-red-900 shadow-sm animate-in fade-in slide-in-from-bottom-2">
+                  <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
+                  <div className="flex-1">
+                    <p className="font-medium text-red-800 mb-1">
+                      {t("workspace.errorGeneric", "Ha ocurrido un error")}
+                    </p>
+                    <p className="text-red-700 leading-relaxed text-xs">{errorMessage}</p>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {onOpenAgents && (
+                        <button
+                          onClick={onOpenAgents}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <Settings2 className="h-3 w-3" /> Configurar agente
+                        </button>
+                      )}
+                      {onOpenApiKeys && (
+                        <button
+                          onClick={onOpenApiKeys}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <KeyRound className="h-3 w-3" /> Ir a API Keys
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="leading-relaxed font-mono text-[11px] bg-white/60 dark:bg-black/20 p-2 rounded border border-red-200/50">
-                    {typeof sseError === "object"
-                      ? (sseError as Error)?.message || JSON.stringify(sseError)
-                      : String(sseError)}
-                  </p>
                 </div>
               )}
 
@@ -506,165 +428,29 @@ export function AgentWorkingModal({
                 </div>
               )}
             </>
-          ) : mode === "generate" && sseToken && sseProjectId ? (
-            /* ── Error: Discovery should use SSE but provider/model missing ── */
-            <div className="flex flex-col items-center justify-center py-10 text-center">
-              <div className="grid h-12 w-12 place-items-center rounded-full bg-amber-100 text-amber-600 mb-3">
-                <AlertTriangle className="h-6 w-6" />
-              </div>
-              <h4 className="text-sm font-semibold text-amber-800 mb-1">Agente no configurado</h4>
-              <p className="text-xs text-amber-700 max-w-xs leading-relaxed">
-                No se encontró la configuración del agente de Discovery (proveedor/modelo).
-                Configurá los agentes en Settings → Coding Agents → Discovery.
-              </p>
-            </div>
-          ) : (
-            /* ── Mock Script ── */
-            <>
-              {mockIterations.map((iter, iterIdx) => {
-                const creatorStep = iterIdx * 2;
-                const reviewerStep = iterIdx * 2 + 1;
-                const showCreator = mockStep > creatorStep;
-                const showReviewer = mockStep > reviewerStep;
-
-                if (mockStep <= creatorStep) return null;
-
-                return (
-                  <div key={iter.iteration}>
-                    <div className="flex items-center gap-2 pt-3 pb-2">
-                      <div className="h-px flex-1 bg-slate-200" />
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        {t("workspace.iteration")} {iter.iteration}
-                      </span>
-                      <div className="h-px flex-1 bg-slate-200" />
-                    </div>
-
-                    {showCreator && (
-                      <div className="flex items-start gap-2.5 py-1.5">
-                        <div className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-violet-100 text-violet-700">
-                          <Bot className="h-3.5 w-3.5" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-600 mb-0.5">
-                            {t("workspace.creator")}
-                          </div>
-                          <div className="inline-block rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm border bg-card border-border text-slate-700">
-                            {iter.creator}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {showReviewer && (
-                      <div className="flex items-start gap-2.5 py-1.5">
-                        <div className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-100 text-emerald-700">
-                          <Eye className="h-3.5 w-3.5" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 mb-0.5">
-                            {t("workspace.reviewer")}
-                          </div>
-                          <div
-                            className={`inline-block rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm border ${
-                              iter.passed
-                                ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-                                : "bg-amber-50 border-amber-200 text-amber-900"
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span>{iter.reviewer}</span>
-                              <Badge tone={iter.passed ? "green" : "amber"}>
-                                {iter.passed ? (
-                                  <CheckCircle2 className="h-3 w-3 mr-0.5" />
-                                ) : (
-                                  <AlertTriangle className="h-3 w-3 mr-0.5" />
-                                )}
-                                {iter.approved}/{iter.total} {t("workspace.criteria")}
-                              </Badge>
-                            </div>
-                            {iter.issues && iter.issues.length > 0 && (
-                              <ul className="mt-1.5 space-y-0.5">
-                                {iter.issues.map((issue, j) => (
-                                  <li
-                                    key={j}
-                                    className="flex items-start gap-1 text-[11px] text-amber-800"
-                                  >
-                                    <span className="shrink-0 mt-px">⚠</span>
-                                    <span>{issue}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {!mockFinished && !sseError && (
-                <div className="flex items-center gap-2 text-[11px] text-muted-foreground pl-1 pt-2">
-                  <span className="inline-flex gap-0.5">
-                    <TypingDot delay={0} />
-                    <TypingDot delay={150} />
-                    <TypingDot delay={300} />
-                  </span>
-                  {mockStep % 2 === 0
-                    ? t("workspace.creatorTyping")
-                    : t("workspace.reviewerAnalyzing")}
-                </div>
-              )}
-            </>
-          )}
-
-          {sseError && (
-            <div className="mt-4 p-3 rounded-md bg-red-50 border border-red-200 flex items-start gap-2 text-sm text-red-900 shadow-sm animate-in fade-in slide-in-from-bottom-2">
-              <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
-              <div>
-                <p className="font-medium text-red-800 mb-1">
-                  {t("workspace.errorGeneric", "Ha ocurrido un error")}
-                </p>
-                <p className="text-red-700 leading-relaxed text-xs">
-                  {(() => {
-                    const errObj =
-                      typeof sseError === "object" && sseError !== null
-                        ? (sseError as { code?: string; message?: string })
-                        : null;
-                    if (errObj?.code === "insufficient_balance")
-                      return t("workspace.errorInsufficientBalance");
-                    if (errObj?.code === "invalid_key") return t("workspace.errorInvalidKey");
-                    if (errObj?.code === "rate_limit") return t("workspace.errorRateLimit");
-                    if (errObj?.code === "network_error") return t("workspace.errorNetwork");
-                    if (errObj?.code === "unknown_error")
-                      return errObj.message || t("workspace.errorGeneric");
-                    return typeof sseError === "string"
-                      ? sseError
-                      : (sseError as Error)?.message || JSON.stringify(sseError);
-                  })()}
-                </p>
-              </div>
-            </div>
           )}
         </div>
 
         {/* ── Footer ── */}
         <div className="px-5 py-3 border-t border-border bg-card flex items-center justify-between gap-2">
           <p className="text-[11px] text-muted-foreground">
-            {finished
-              ? sseError
-                ? t("workspace.errorRetry")
-                : t("workspace.completedIn", { count: iterationsCount }) +
-                  `. ` +
-                  t("workspace.criteriaApproved", { approved: lastApproved, total: lastTotal })
-              : t("workspace.canCancel")}
+            {notConfigured
+              ? t(
+                  "workspace.configureToContinue",
+                  "Configura el agente y la API key para continuar",
+                )
+              : sseFinished
+                ? sseError
+                  ? t("workspace.errorRetry")
+                  : t("workspace.completedIn", { count: sseEvaluations.length }) + ". "
+                : t("workspace.canCancel")}
           </p>
           <div className="flex items-center gap-2">
             <button
               onClick={onCancel}
               className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              {sseError ? (
+              {sseError || notConfigured ? (
                 t("workspace.close", "Close")
               ) : (
                 <>
@@ -672,10 +458,10 @@ export function AgentWorkingModal({
                 </>
               )}
             </button>
-            {!sseError && (
+            {!sseError && !notConfigured && (
               <button
-                onClick={() => onDone(isDiscoverySSE ? (sseContent ?? undefined) : undefined)}
-                disabled={!finished}
+                onClick={() => onDone(sseContent ?? undefined)}
+                disabled={!sseFinished}
                 className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Check className="h-3.5 w-3.5" />{" "}

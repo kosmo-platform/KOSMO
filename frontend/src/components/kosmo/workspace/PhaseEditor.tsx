@@ -132,7 +132,6 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
-import { MOCK_VARIANTS, variantIndexFromSpecNames } from "@/lib/mock-data";
 import { useTranslation } from "react-i18next";
 import {
   useDeletedProjects,
@@ -287,7 +286,6 @@ export function PhaseEditor({
   // Re-seed editor whenever the active doc/scope changes. Load saved content
   // from localStorage (per project + scope) if any, else use the template.
   const [allSpecs] = useProjectSpecs(projectId);
-  const variantIdx = variantIndexFromSpecNames((allSpecs ?? []).map((s) => s.name));
 
   useEffect(() => {
     if (!editor) return;
@@ -358,24 +356,24 @@ export function PhaseEditor({
               setEditorContent(htmlContent);
               setLoadedFromBackend(true);
             } else {
-              setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
+              setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
             }
           } else if (!editor.isDestroyed) {
-            setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
+            setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
           }
         })
         .catch((err) => {
           console.error("[PhaseEditor] Failed to load document from backend:", err);
           if (!editor.isDestroyed) {
-            setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
+            setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
           }
         });
       return;
     }
 
     // 4. No token: show template or empty synchronously
-    setEditorContent(isGenerated ? phaseInitialHtml(doc, specName, variantIdx) : "");
-  }, [storageKey, doc, specName, variantIdx, isGenerated, projectId, token, specId, editor]);
+    setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
+  }, [storageKey, doc, specName, isGenerated, projectId, token, specId, editor]);
 
   const onSave = useCallback(async () => {
     if (isSaving || !editor) return;
@@ -714,10 +712,12 @@ export function PhaseEditor({
   );
 }
 
-export function phaseInitialHtml(doc: DocKey, specName?: string | null, variantIdx = 0) {
-  const variant = MOCK_VARIANTS[variantIdx] ?? MOCK_VARIANTS[0];
+export function phaseInitialHtml(doc: DocKey, specName?: string | null, _variantIdx = 0) {
   if (doc === "brief") {
-    return variant.briefHtml;
+    return `
+      <h1>Product Brief</h1>
+      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+    `;
   }
   const spec = specName ?? "Spec";
   if (doc === "overview") {
@@ -727,8 +727,16 @@ export function phaseInitialHtml(doc: DocKey, specName?: string | null, variantI
     `;
   }
   if (doc === "requirements") {
-    const perSpec = specName ? variant.requirementsBySpec?.[specName] : undefined;
-    return perSpec ?? variant.requirementsHtml;
+    return `
+      <h1>Requirements · ${spec}</h1>
+      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+    `;
+  }
+  if (doc === "roadmap") {
+    return `
+      <h1>Roadmap</h1>
+      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+    `;
   }
   if (doc === "design" || doc === "design_doc") {
     return `

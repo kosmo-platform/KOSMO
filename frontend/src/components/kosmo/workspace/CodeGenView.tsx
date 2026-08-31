@@ -25,6 +25,9 @@ export function CodeGenView({
   projectName = "Proyecto",
   onGenerated,
   onOpenSettings,
+  onOpenAgents,
+  onOpenApiKeys,
+  onOpenRepository,
 }: {
   projectId: string;
   specId: string | null;
@@ -32,6 +35,9 @@ export function CodeGenView({
   projectName?: string;
   onGenerated?: () => void;
   onOpenSettings?: () => void;
+  onOpenAgents?: () => void;
+  onOpenApiKeys?: () => void;
+  onOpenRepository?: () => void;
 }) {
   const {
     isGenerating,
@@ -40,6 +46,7 @@ export function CodeGenView({
     repoUrl,
     commitSha,
     lastError,
+    lastErrorCode,
     startGeneration,
     openWidget,
     openDetailModal,
@@ -199,14 +206,48 @@ export function CodeGenView({
             <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
               {lastError}
             </p>
-            {onOpenSettings && (
-              <button
-                onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-              >
-                Abrir Ajustes del proyecto
-              </button>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {lastErrorCode === "agent_code_not_configured" && onOpenAgents && (
+                <button
+                  onClick={onOpenAgents}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  Configurar agente de código
+                </button>
+              )}
+              {lastErrorCode === "llm_key_missing" && onOpenApiKeys && (
+                <button
+                  onClick={onOpenApiKeys}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  Ir a API Keys
+                </button>
+              )}
+              {lastErrorCode === "github_repo_missing" && onOpenRepository && (
+                <button
+                  onClick={onOpenRepository}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  Vincular repositorio
+                </button>
+              )}
+              {lastErrorCode === "github_not_linked" && onOpenApiKeys && (
+                <button
+                  onClick={onOpenApiKeys}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  Conectar GitHub PAT
+                </button>
+              )}
+              {onOpenSettings && (
+                <button
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                >
+                  Abrir Ajustes
+                </button>
+              )}
+            </div>
           </div>
         )}
 
