@@ -3,32 +3,39 @@
 Patrón Adapter (Engine façade): la estrategia no conoce los internals de opencode;
 solo prepara el workspace, ejecuta y recolecta. DeepAgentsEngine queda como firma
 futura (mismo Protocol, sin cambios en estrategias/router).
+
+Concurrencia: el runner es SÍNCRONO (subprocess.Popen + readline) y se ejecuta en un
+hilo del executor de la estrategia — no depende del transporte de subprocesos de
+asyncio (funciona con y sin --reload en Windows/Linux/mac).
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
-from collections.abc import AsyncIterator
+import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 import psutil
 
 from app.core.config import settings
-from app.modules.codegen.events import CodegenEvent, error_event, event, parse_ndjson
+from app.modules.codegen.events import CodegenEvent, error_event, parse_ndjson
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask
 from app.modules.codegen.templates import build_prompt, write_workspace
 
 MAX_FILE_BYTES = 500_000
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
 
+EmitFn = Callable[[CodegenEvent], None]
+
 
 class CodegenEngine(Protocol):
     def prepare(self, workspace: Path, task: CodegenTask) -> None: ...
 
-    async def run(self, task: CodegenTask) -> AsyncIterator[CodegenEvent]: ...
+    def run(self, task: CodegenTask, emit: EmitFn) -> None: ...
 
     def collect(self, workspace: Path) -> CodegenArtifacts: ...
 
@@ -56,6 +63,20 @@ def resolve_binary() -> str | None:
     return shutil.which(binary)
 
 
+def _drain_stderr(pipe: Any, sink: list[str]) -> None:
+    """Drena stderr en un hilo para evitar deadlocks por pipe lleno (guarda la cola)."""
+    try:
+        while True:
+            raw = pipe.readline()
+            if not raw:
+                break
+            sink.append(raw.decode("utf-8", "replace").strip())
+            if len(sink) > 20:
+                sink.pop(0)
+    except Exception:
+        pass
+
+
 class OpenCodeEngine:
     """V1 — opencode one-shot: `opencode run --format json -d <ws> --auto <prompt>`."""
 
@@ -65,7 +86,7 @@ class OpenCodeEngine:
     def prepare(self, workspace: Path, task: CodegenTask) -> None:
         write_workspace(workspace, task, task.documents)
 
-    async def run(self, task: CodegenTask) -> AsyncIterator[CodegenEvent]:
+    def run(self, task: CodegenTask, emit: EmitFn) -> None:
         args = [
             "run",
             "--format", "json",
@@ -86,28 +107,35 @@ class OpenCodeEngine:
         if settings.codegen_skills_path:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [settings.codegen_skills_path]})
 
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
+        proc = subprocess.Popen(
+            cmd,
             cwd=str(task.workspace_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=env,
         )
         task.process = proc
 
+        stderr_tail: list[str] = []
+        threading.Thread(target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True).start()
+
         try:
             if proc.stdout is None:
                 return
-            async for raw in proc.stdout:
+            for raw in proc.stdout:
                 line = raw.decode("utf-8", "replace").strip()
                 if not line:
                     continue
                 for ev in parse_ndjson(line):
-                    yield ev
-            await proc.wait()
+                    emit(ev)
+            proc.wait()
             if proc.returncode != 0:
-                stderr = (await proc.stderr.read()).decode("utf-8", "replace")[:500] if proc.stderr else ""
-                yield error_event("agent_error", f"opencode terminó con código {proc.returncode}. {stderr}")
+                emit(
+                    error_event(
+                        "agent_error",
+                        f"opencode terminó con código {proc.returncode}. {'; '.join(stderr_tail[-20:])}",
+                    )
+                )
         finally:
             task.process = None
 
@@ -137,6 +165,11 @@ class DeepAgentsEngine:
     def prepare(self, workspace: Path, task: CodegenTask) -> None:
         raise NotImplementedError("DeepAgentsEngine.prepare no implementado")
 
-    async def run(self, task: CodegenTask) -> AsyncIterator[CodegenEvent]:
+    def run(self, task: CodegenTask, emit: EmitFn) -> None:
         raise NotImplementedError("DeepAgentsEngine.run no implementado")
-        yield event("status", phase="unused")  # pragma: no cover
+
+    def collect(self, workspace: Path) -> CodegenArtifacts:
+        raise NotImplementedError("DeepAgentsEngine.collect no implementado")
+
+    def terminate(self, process: Any) -> None:
+        raise NotImplementedError("DeepAgentsEngine.terminate no implementado")

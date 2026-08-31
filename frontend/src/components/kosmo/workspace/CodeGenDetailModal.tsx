@@ -13,7 +13,6 @@ import {
   Check,
   Minimize2,
   Sparkles,
-  Rocket,
 } from "lucide-react";
 import { useCodeGen } from "@/hooks/use-codegen";
 
@@ -22,15 +21,16 @@ export function CodeGenDetailModal() {
     showDetailModal,
     closeDetailModal,
     isGenerating,
-    progress,
     steps,
     logs,
     activeStepTitle,
     projectName,
     specName,
     status,
-    previewUrl,
-    backendUrl,
+    repoUrl,
+    commitSha,
+    filesCount,
+    lastError,
     cancelGeneration,
   } = useCodeGen();
 
@@ -46,6 +46,7 @@ export function CodeGenDetailModal() {
   if (!showDetailModal) return null;
 
   const isDone = status === "completed";
+  const isError = status === "error";
 
   const handleCopyLogs = () => {
     navigator.clipboard.writeText(logs.join("\n"));
@@ -64,17 +65,20 @@ export function CodeGenDetailModal() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-foreground">
-                  Ejecución de Sandbox y Generación de Código
-                </h3>
+                <h3 className="text-base font-bold text-foreground">Generación de Código</h3>
                 {isGenerating && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/80 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
-                    <Loader2 className="h-3 w-3 animate-spin" /> {progress}%
+                    <Loader2 className="h-3 w-3 animate-spin" /> En curso
                   </span>
                 )}
                 {isDone && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                     <CheckCircle2 className="h-3 w-3" /> Completado
+                  </span>
+                )}
+                {isError && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-red-100 dark:bg-red-950/80 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                    Error
                   </span>
                 )}
               </div>
@@ -110,16 +114,29 @@ export function CodeGenDetailModal() {
             <div className="p-4 border-b border-border bg-muted/20">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Fases de Compilación y Síntesis
+                  Fases de la generación
                 </span>
-                <span className="text-xs font-mono font-bold text-violet-600 dark:text-violet-400">
-                  {progress}%
+                <span className="text-xs font-mono font-bold text-violet-600 dark:text-violet-400 truncate max-w-[60%]">
+                  {isGenerating
+                    ? activeStepTitle || "En curso…"
+                    : isDone
+                      ? "Completado"
+                      : isError
+                        ? "Error"
+                        : "—"}
                 </span>
               </div>
               <div className="h-2 w-full rounded-full bg-secondary overflow-hidden mb-3">
                 <div
-                  className="h-full bg-gradient-to-r from-violet-500 to-indigo-600 transition-all duration-300 rounded-full"
-                  style={{ width: `${progress}%` }}
+                  className={`h-full bg-gradient-to-r from-violet-500 to-indigo-600 rounded-full transition-all duration-300 ${
+                    isDone
+                      ? "w-full"
+                      : isError
+                        ? "w-full opacity-60"
+                        : isGenerating
+                          ? "w-full animate-pulse"
+                          : "w-0"
+                  }`}
                 />
               </div>
 
@@ -188,7 +205,9 @@ export function CodeGenDetailModal() {
                             ? "text-violet-300 font-semibold"
                             : line.startsWith("   └─")
                               ? "text-slate-400 pl-2"
-                              : "text-slate-300"
+                              : line.startsWith("✗")
+                                ? "text-red-400 font-semibold"
+                                : "text-slate-300"
                     }
                   >
                     {line}
@@ -196,92 +215,68 @@ export function CodeGenDetailModal() {
                 ))}
                 {isGenerating && (
                   <div className="flex items-center gap-2 text-violet-400 italic mt-2 animate-pulse">
-                    <span>❯ Sintetizando artefactos de código...</span>
+                    <span>❯ opencode trabajando en el workspace…</span>
                   </div>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Right Column: Generated File Tree & Quick Deploy Actions (1 col) */}
+          {/* Right Column: Resumen real del run (1 col) */}
           <div className="p-5 flex flex-col justify-between overflow-y-auto space-y-5 bg-card">
-            {/* Tech Stack Specs */}
-            <div className="space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                <Cpu className="h-3.5 w-3.5 text-violet-500" /> Stack Tecnológico
-              </h4>
-              <div className="grid grid-cols-1 gap-2 text-xs">
-                <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-                  <div className="text-[10px] uppercase font-bold text-muted-foreground">
-                    Backend
-                  </div>
-                  <div className="font-semibold text-foreground mt-0.5">
-                    FastAPI · SQLAlchemy · Python
-                  </div>
-                </div>
-                <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-                  <div className="text-[10px] uppercase font-bold text-muted-foreground">
-                    Frontend
-                  </div>
-                  <div className="font-semibold text-foreground mt-0.5">
-                    React · Vite · TypeScript · Tailwind v4
-                  </div>
-                </div>
-                <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-                  <div className="text-[10px] uppercase font-bold text-muted-foreground">
-                    Persistencia
-                  </div>
-                  <div className="font-semibold text-foreground mt-0.5">
-                    SQLite Sandbox (aiosqlite)
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Generated Structure Preview */}
+            {/* Workspace */}
             <div className="space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                <FolderTree className="h-3.5 w-3.5 text-violet-500" /> Estructura de Salida
+                <FolderTree className="h-3.5 w-3.5 text-violet-500" /> Workspace del proyecto
               </h4>
               <div className="rounded-xl border border-border bg-muted/20 p-3 font-mono text-[11px] text-muted-foreground leading-relaxed">
-                <div>📁 generated_projects/</div>
-                <div className="pl-3">├── 📁 backend/</div>
-                <div className="pl-6">├── 📄 main.py</div>
-                <div className="pl-6">├── 📁 app/routes/</div>
-                <div className="pl-6">└── 📄 models.py</div>
-                <div className="pl-3">├── 📁 frontend/</div>
-                <div className="pl-6">├── 📁 src/components/</div>
-                <div className="pl-6">└── 📄 App.tsx</div>
-                <div className="pl-3">└── 📄 render.yaml</div>
+                <div>{"{GENERATED_CODE_ROOT}"}</div>
+                <div className="pl-3">└── {"{user_id}"}</div>
+                <div className="pl-6">└── {"{project_id}"}</div>
+                <div className="pl-9">└── src/ ← código generado</div>
               </div>
             </div>
 
-            {/* Live Actions & Links */}
+            {/* Resultado */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5 text-violet-500" /> Resultado
+              </h4>
+              <div className="rounded-xl border border-border bg-muted/20 p-3 text-xs text-muted-foreground space-y-1.5">
+                {isDone && filesCount !== null && (
+                  <div className="font-semibold text-foreground">
+                    {filesCount} archivos generados
+                  </div>
+                )}
+                {isDone && commitSha && (
+                  <div className="font-mono">Commit: {commitSha.slice(0, 7)}</div>
+                )}
+                {isError && lastError && (
+                  <div className="text-red-600 dark:text-red-400 break-words">{lastError}</div>
+                )}
+                {!isDone && !isError && (
+                  <div>La generación está en curso. Los eventos se reflejan en la terminal.</div>
+                )}
+              </div>
+            </div>
+
+            {/* Live Actions */}
             <div className="pt-3 border-t border-border space-y-2">
-              {isDone ? (
-                <>
-                  <a
-                    href="http://localhost:5173"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" /> Abrir Frontend (localhost:5173)
-                  </a>
-                  <a
-                    href="http://localhost:8000/docs"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-secondary px-4 py-2 text-xs font-medium text-foreground hover:bg-secondary/80 transition-colors"
-                  >
-                    <FileCode2 className="h-3.5 w-3.5 text-violet-500" /> Documentación API
-                    (Swagger)
-                  </a>
-                </>
-              ) : (
+              {isDone && repoUrl && commitSha && (
+                <a
+                  href={repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Ver commit en GitHub
+                </a>
+              )}
+              {!isDone && (
                 <button
                   onClick={cancelGeneration}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 transition-colors cursor-pointer"
+                  disabled={!isGenerating}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Cancelar Generación
                 </button>

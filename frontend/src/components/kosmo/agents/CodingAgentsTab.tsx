@@ -277,7 +277,7 @@ export function CodingAgentsTab({
               <div className="text-xs text-muted-foreground">
                 {t(
                   "globalSettings.codeAgentDesc",
-                  "Genera el código full-stack. El modelo lo selecciona automáticamente el backend.",
+                  "Genera el código full-stack del proyecto con opencode.",
                 )}
               </div>
             </div>
@@ -289,21 +289,13 @@ export function CodingAgentsTab({
               <FileCode2 className="h-3 w-3" /> {t("globalSettings.prompt", "Prompt")}
             </button>
           </div>
-          <div>
-            <label className="text-[11px] font-medium text-muted-foreground">
-              {t("globalSettings.provider", "Proveedor")}
-            </label>
-            <select
-              value={agents.code?.provider || ""}
-              onChange={(e) => {
-                const p = e.target.value as ProviderKey;
-                updateCode({ provider: p, model: "" });
-              }}
-              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-            >
-              {buildProviderOptions(keys, agents.code?.provider || "", t)}
-            </select>
-          </div>
+          <AgentPickerInner
+            spec={agents.code}
+            keys={keys}
+            onChange={updateCode}
+            onOpenApiKeys={onOpenApiKeys}
+            hideMissingKey
+          />
         </Card>
       </div>
 

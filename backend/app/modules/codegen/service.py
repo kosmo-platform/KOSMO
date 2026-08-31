@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import traceback
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -227,7 +229,9 @@ class CodegenService:
         except FileNotFoundError as exc:
             yield error_event("opencode_not_found", str(exc))
         except Exception as exc:  # defensivo: nunca romper el stream sin evento
-            yield error_event("internal", f"{type(exc).__name__}: {exc}"[:400])
+            tb = traceback.format_exc()
+            logging.getLogger("codegen").error("Error interno en run %s: %s\n%s", task.run_id, exc, tb)
+            yield error_event("internal", f"{type(exc).__name__}: {exc}", detail=tb[-2000:])
         finally:
             retain = True
             if handle is not None:

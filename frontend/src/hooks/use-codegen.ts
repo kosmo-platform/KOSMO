@@ -31,6 +31,7 @@ export interface CodeGenState {
   backendUrl: string | null;
   repoUrl: string | null;
   commitSha: string | null;
+  filesCount: number | null;
   lastError: string | null;
   lastErrorCode: string | null;
   runId: string | null;
@@ -90,6 +91,7 @@ const INITIAL_STATE: CodeGenState = {
   backendUrl: null,
   repoUrl: null,
   commitSha: null,
+  filesCount: null,
   lastError: null,
   lastErrorCode: null,
   runId: null,
@@ -193,6 +195,7 @@ export function useCodeGen() {
         backendUrl: null,
         repoUrl: null,
         commitSha: null,
+        filesCount: null,
         lastError: null,
         lastErrorCode: null,
         runId,
@@ -255,11 +258,13 @@ export function useCodeGen() {
               progress: 100,
               repoUrl: p.repo_url ?? prev.repoUrl,
               commitSha: p.commit_sha ?? null,
+              filesCount: p.files_count ?? null,
               steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
               activeStepTitle: "¡Código generado exitosamente!",
               logs: [
                 ...prev.logs,
                 "✓ Generación de código finalizada.",
+                ...(p.files_count ? [`   └─ Archivos generados: ${p.files_count}`] : []),
                 ...(p.commit_sha ? [`   └─ Commit: ${p.commit_sha.slice(0, 7)} en GitHub`] : []),
               ],
             }));

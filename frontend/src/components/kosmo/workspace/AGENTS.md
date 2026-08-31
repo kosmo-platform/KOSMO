@@ -19,6 +19,11 @@
   sin porcentaje de progreso (barra indeterminada), toggles `retention`/`sync_github`, errores de
   preflight con CTAs específicos (`llm_key_missing`→API Keys, `agent_code_not_configured`→Coding Agents,
   `github_repo_missing`→Repository, `github_not_linked`→API Keys). No reintroduzcas URLs hardcodeadas de localhost.
+- `CodeGenDetailModal`/`CodeGenerationWidget` muestran SOLO datos reales del run (fases, logs del
+  terminal, workspace, `files_count`/commit, errores). Prohibido reintroducir porcentajes, árboles de
+  salida falsos o tarjetas de stack hardcodeadas.
+- El slot `code` (CodingAgentsTab) exige **proveedor y modelo** (AgentPickerInner + catálogo), igual
+  que los agentes de fases.
 - Conserva el feedback SSE, estados de espera y cancelación/reintento; no bloquees la interfaz durante generación.
 - Una propuesta solo se marca aplicada cuando el backend/persistencia lo confirma.
 - Para contenido Mermaid/Markdown, utiliza los parsers/renderers existentes y conserva estados de error.

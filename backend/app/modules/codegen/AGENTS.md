@@ -113,6 +113,18 @@ sequenceDiagram
   archivos sin repo). El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
 - **Concurrencia**: cola + `asyncio.Semaphore(settings.codegen_max_concurrent)` + **lock por
   proyecto** (in-memory → PoC con 1 worker uvicorn; a Redis al escalar).
+- **Spawn multiplataforma (sin dependencia del loop)**: `OpenCodeEngine.run` es **síncrono**
+  (`subprocess.Popen` + `readline`, con drenado de stderr en hilo aparte); `LocalStrategy.execute`
+  lo corre en un hilo del executor y cruza los eventos con `asyncio.Queue` +
+  `call_soon_threadsafe` (mismo patrón que `agents/router.py`). Funciona con y sin `--reload`,
+  en Windows/Linux/mac. El event loop de FastAPI nunca se bloquea.
+- **Aislamiento por usuario**: 1 subprocess por run con `cwd` = workspace del usuario y `env` con
+  SOLO sus keys LLM (`task.env_extra`); kill con psutil apunta al árbol exacto de ese proceso.
+- **Desconexión del cliente**: si el SSE se cierra, la estrategia drena la cola en background
+  (`_drain`) — la generación sigue viva sin crecer memoria.
+- **Errores con contexto**: el `except` genérico de `CodegenService.start_run` captura
+  `traceback.format_exc()` → log completo en consola del backend + campo `detail` en el evento
+  `error` (nunca más un "NotImplementedError:" sin pista).
 - **Anti-cuelgues**: `question: deny`, `doom_loop: deny` (único hang real en headless), watchdog
   `settings.codegen_timeout_minutes` vía `asyncio.timeout`, kill de árbol con **psutil**
   (multiplataforma: Windows/Linux/mac).
@@ -146,8 +158,9 @@ No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call
 - `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` + `POST .../cancel` (sin lógica de negocio).
 - `schemas.py` — `CodegenRequest`, `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
 - `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, run, pipeline GitHub git-native, `doc_key="code"`.
-- `engine.py` — `CodegenEngine` + `OpenCodeEngine` (+ `DeepAgentsEngine` firma) y `kill_process_tree`/`resolve_binary`.
-- `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1) + firmas Docker/Cloud + `strategy_for()`.
+- `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
+  (`Popen`+`readline`, drenado de stderr) + `DeepAgentsEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+- `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1, executor+queue) + firmas Docker/Cloud + `strategy_for()`.
 - `events.py` — `CodegenEvent`, `parse_ndjson` (bridge NDJSON→eventos), `to_sse`.
 - `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `verification_rules` + `project_readme` + `build_prompt` (acota la spec actual y lista las implementadas).
 - `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).

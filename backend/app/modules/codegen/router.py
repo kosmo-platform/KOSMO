@@ -39,6 +39,9 @@ async def generate_code_stream(
             async for event in service.start_run(task):
                 yield to_sse(event)
         except Exception as exc:  # red de seguridad del stream
+            import traceback
+
+            traceback.print_exc()
             yield to_sse(error_event("internal", f"{type(exc).__name__}: {exc}"[:400]))
 
     return StreamingResponse(generator(), media_type="text/event-stream", headers=SSE_HEADERS)
