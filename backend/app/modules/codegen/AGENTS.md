@@ -17,7 +17,7 @@ classDiagram
         +terminate(process)
     }
     class OpenCodeEngine {
-        +opencode run --format json -d ws --auto
+        +opencode run --format json --dir ws --auto
         +parsea NDJSON → CodegenEvent
     }
     class DeepAgentsEngine {

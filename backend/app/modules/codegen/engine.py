@@ -78,7 +78,7 @@ def _drain_stderr(pipe: Any, sink: list[str]) -> None:
 
 
 class OpenCodeEngine:
-    """V1 — opencode one-shot: `opencode run --format json -d <ws> --auto <prompt>`."""
+    """V1 — opencode one-shot: `opencode run --format json --dir <ws> --auto <prompt>`."""
 
     def __init__(self, binary: str | None = None) -> None:
         self.binary = binary or resolve_binary() or settings.opencode_binary
@@ -90,7 +90,7 @@ class OpenCodeEngine:
         args = [
             "run",
             "--format", "json",
-            "-d", str(task.workspace_dir),
+            "--dir", str(task.workspace_dir),
             "--auto",
         ]
         if task.provider and task.model:
