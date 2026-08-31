@@ -1,20 +1,28 @@
 """Router SSE del módulo codegen.
 
-POST /codegen/projects/{project_id}/generate/stream — generación con feed en vivo.
-POST /codegen/projects/{project_id}/cancel          — cancelación por run_id.
+POST /codegen/projects/{project_id}/generate/stream — generación con feed en vivo
+    (frame inicial `event: run {run_id}`; los eventos llevan `seq` monótono).
+GET  /codegen/runs/{run_id}/stream?after=<seq>   — reconexión estándar: replay + vivo.
+GET  /codegen/runs/{run_id}                      — estado/final del run (gracia 10 min).
+GET  /codegen/runs?project_id=                   — runs del usuario (recuperación).
+POST /codegen/projects/{project_id}/cancel       — cancelación por run_id.
 
-Patrón SSE replicado de agents/router.py: StreamingResponse + generador async
-(el service es async puro, sin executor). El contrato de eventos es el de events.py.
+El pipeline corre en background (`CodegenService.start`): el POST solo emite el frame
+`run` y luego streamea igual que una reconexión (`attach` desde seq 0). La desconexión
+del cliente nunca cancela la generación.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import traceback
+
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 
+from app.core.errors import http_error
 from app.modules.auth.dependencies import CurrentUser, get_current_user
-from app.modules.codegen.events import error_event, to_sse
+from app.modules.codegen.events import error_event, event, to_sse
 from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest
-from app.modules.codegen.service import CodegenService
+from app.modules.codegen.service import CodegenError, CodegenService
 
 router = APIRouter(prefix="/codegen", tags=["codegen"])
 
@@ -33,18 +41,67 @@ async def generate_code_stream(
 ) -> StreamingResponse:
     service = CodegenService()
     task = service.build_task(current_user, project_id, payload)
+    # Registrar ANTES de emitir el primer frame: el attach inmediato del cliente
+    # (o una reconexión temprana) ya encuentra el run.
+    service.start(task)
 
     async def generator():
+        # El cliente conoce el run_id desde el primer frame: clave para la reconexión.
+        yield to_sse(event("run", run_id=task.run_id))
         try:
-            async for event in service.start_run(task):
-                yield to_sse(event)
+            async for ev in service.attach(current_user.id, task.run_id, after=0):
+                yield to_sse(ev)
+        except CodegenError as exc:
+            yield to_sse(error_event(exc.code, exc.message))
         except Exception as exc:  # red de seguridad del stream
-            import traceback
-
             traceback.print_exc()
             yield to_sse(error_event("internal", f"{type(exc).__name__}: {exc}"[:400]))
 
     return StreamingResponse(generator(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.get("/runs/{run_id}/stream")
+async def attach_codegen_stream(
+    run_id: str,
+    after: int = Query(default=0, ge=0),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> StreamingResponse:
+    service = CodegenService()
+    # 404 HTTP real (no frame SSE): el frontend así distingue "run expirado"
+    # y cae al documento durable doc_key="code".
+    if service.get_run_status(current_user.id, run_id) is None:
+        raise http_error("La generación no existe o ya expiró", status_code=404)
+
+    async def generator():
+        try:
+            async for ev in service.attach(current_user.id, run_id, after=after):
+                yield to_sse(ev)
+        except CodegenError as exc:
+            yield to_sse(error_event(exc.code, exc.message))
+        except Exception as exc:  # red de seguridad del stream
+            traceback.print_exc()
+            yield to_sse(error_event("internal", f"{type(exc).__name__}: {exc}"[:400]))
+
+    return StreamingResponse(generator(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.get("/runs/{run_id}")
+def get_codegen_run(
+    run_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict:
+    status = CodegenService().get_run_status(current_user.id, run_id)
+    if status is None:
+        raise http_error("La generación no existe o ya expiró", status_code=404)
+    return status
+
+
+@router.get("/runs")
+def list_codegen_runs(
+    project_id: str | None = None,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> list[dict]:
+    return CodegenService().list_runs(current_user.id, project_id=project_id)
 
 
 @router.post("/projects/{project_id}/cancel")
@@ -53,5 +110,9 @@ def cancel_codegen(
     payload: CodegenCancelRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> dict:
-    CodegenService().cancel(payload.run_id)
+    service = CodegenService()
+    task = service._runs.get(payload.run_id)
+    if task is None or task.user_id != current_user.id:
+        raise http_error("La generación no existe o ya expiró", status_code=404)
+    service.cancel(payload.run_id)
     return {"status": "cancelled"}

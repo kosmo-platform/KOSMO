@@ -9,7 +9,7 @@ import {
   ExternalLink,
   FileCode,
 } from "lucide-react";
-import { useCodeGen } from "@/hooks/use-codegen";
+import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
 
 export function CodeGenerationWidget() {
   const {
@@ -29,6 +29,7 @@ export function CodeGenerationWidget() {
     repoUrl,
     commitSha,
     filesCount,
+    durationMinutes,
     lastError,
   } = useCodeGen();
 
@@ -182,6 +183,14 @@ export function CodeGenerationWidget() {
             {/* Completed state quick links */}
             {isDone && (
               <div className="space-y-2.5 pt-1">
+                {durationMinutes !== null && (
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Duración total de la generación:{" "}
+                    <span className="font-semibold text-foreground">
+                      {formatMinutes(durationMinutes)}
+                    </span>
+                  </p>
+                )}
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   {commitSha
                     ? `Commit ${commitSha.slice(0, 7)} sincronizado en GitHub.`

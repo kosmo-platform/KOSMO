@@ -2,17 +2,30 @@
 
 Responsabilidades (en orden):
   1. build_task: credenciales (ApiKeysService), slot "code" (AgentConfigService) con
-     fallback del catálogo único, artefactos (documents/specs) y contexto del proyecto.
+      fallback del catálogo único, artefactos (documents/specs) y contexto del proyecto.
   2. preflight: lock → binario opencode → keys LLM → slot code → GitHub (si aplica).
-  3. run: cola + semáforo global + lock por proyecto → provision → (clone restore si
-     retention=delete) → ejecución → collect → commit/push (backend) → doc_key="code"
-     → cleanup(retain_files según retention).
+  3. pipeline (background task): cola + semáforo global + lock por proyecto →
+     provision → (clone restore si retention=delete) → ejecución → collect →
+     commit/push (backend) → doc_key="code" → cleanup(retain_files según retention).
+
+Broadcast/reconexión (estándar SSE):
+  - `start()` registra el run y lanza `_pipeline()` como tarea de background: la
+    desconexión del cliente NUNCA cancela la generación. El streaming (inicial y
+    reconexiones) lee de `attach()`, que hace replay del `event_log` (últimos 500,
+    con `seq` monótono) y luego transmite en vivo vía colas de suscriptores.
+  - El resultado final SIEMPRE se persiste en BD (doc_key="code") con su `status`
+    (completed|error|timeout|cancelled|internal) y `duration_minutes`.
+  - Gracia post-fin: el run permanece consultable 10 min tras terminar.
+  - `reap_orphans()` (al arrancar la app) mata procesos opencode huérfanos de
+    reinicios previos del backend vía los archivos `.run.pid` del workspace.
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import time
 import traceback
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -42,6 +55,12 @@ SPEC_DOC_KEYS = (
     "design_doc", "design_research", "design_review",
 )
 
+EVENT_LOG_MAX = 500
+SUBSCRIBER_QUEUE_MAX = 100
+FINISH_GRACE_SECONDS = 600  # gracia post-fin: el run sigue consultable 10 min
+
+logger = logging.getLogger("codegen")
+
 
 class CodegenError(Exception):
     def __init__(self, code: str, message: str, status_code: int = 400) -> None:
@@ -55,6 +74,7 @@ class CodegenService:
     _semaphore = asyncio.Semaphore(settings.codegen_max_concurrent)
     _project_locks: ClassVar[dict[str, asyncio.Lock]] = {}
     _runs: ClassVar[dict[str, CodegenTask]] = {}
+    _bg_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
 
     # ── Construcción del task ────────────────────────────────────────────
 
@@ -134,6 +154,7 @@ class CodegenService:
             specs=specs,
             timeout_minutes=settings.codegen_timeout_minutes,
             implemented_spec_ids=implemented_spec_ids,
+            started_at=datetime.now(UTC).isoformat(),
         )
         return task
 
@@ -175,21 +196,67 @@ class CodegenService:
             if not task.repo_name:
                 raise CodegenError("github_repo_missing", "Vincula un repositorio en Configuración → Repository")
 
+    # ── Publicación / broadcast ──────────────────────────────────────────
+
+    def _publish(self, task: CodegenTask, ev: CodegenEvent) -> CodegenEvent:
+        task.seq_counter += 1
+        ev.seq = task.seq_counter
+        task.event_log.append({"kind": ev.kind, "payload": dict(ev.payload), "seq": ev.seq})
+        if len(task.event_log) > EVENT_LOG_MAX:
+            task.event_log.pop(0)
+
+        for queue in list(task.subscribers):
+            try:
+                queue.put_nowait(ev)
+            except asyncio.QueueFull:
+                task.subscribers.discard(queue)  # consumidor lento: se reconecta con after=seq
+        return ev
+
+    def _finish(self, task: CodegenTask, status: str, extra: dict[str, Any] | None = None) -> None:
+        task.finished = True
+        task.final_info = {"status": status, **(extra or {})}
+        for queue in list(task.subscribers):
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(None)
+        task.subscribers.clear()
+
     # ── Run ──────────────────────────────────────────────────────────────
 
-    async def start_run(self, task: CodegenTask) -> AsyncIterator[CodegenEvent]:
+    def register(self, task: CodegenTask) -> None:
+        """Registra el run ANTES de emitir el primer frame: cierra la carrera del attach."""
         self._runs[task.run_id] = task
+
+    def start(self, task: CodegenTask) -> None:
+        """Lanza el pipeline en background: la desconexión del cliente nunca lo cancela.
+
+        El streaming (inicial y reconexiones) lee de `attach()`, que hace replay del
+        `event_log` y luego transmite en vivo — el pipeline no conoce al consumidor.
+        """
+        self.register(task)
+        bg = asyncio.create_task(self._pipeline(task))
+        self._bg_tasks.add(bg)
+        bg.add_done_callback(self._bg_tasks.discard)
+
+    async def _pipeline(self, task: CodegenTask) -> None:
+        """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
+        started_monotonic = time.monotonic()
         engine = OpenCodeEngine()
         strategy = strategy_for(settings.codegen_strategy)
         handle = None
         push_ok = False
         commit_info: dict[str, Any] = {}
+        artifacts = CodegenArtifacts()
+        outcome = "internal"
+
+        # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
+        self._safe_persist(task, artifacts, {}, status="running", generated=False)
+
         try:
-            yield status_event("queued")
+            self._publish(task, status_event("queued"))
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
                 self._preflight(task)
-                yield status_event("preparing", "preparando workspace")
+                self._publish(task, status_event("preparing", "preparando workspace"))
                 handle = strategy.provision(task)
 
                 if task.requires_github:
@@ -197,18 +264,35 @@ class CodegenService:
                         task.access_token, task.user_id, task.repo_name, task.branch, str(task.workspace_dir)
                     )
                     if was_cloned:
-                        yield status_event("cloning", "restaurando código desde GitHub")
+                        self._publish(task, status_event("cloning", "restaurando código desde GitHub"))
 
+                terminal_error: dict[str, Any] | None = None
                 async for ev in strategy.execute(handle, engine, task):
-                    yield ev
+                    self._publish(task, ev)
+                    if (
+                        ev.kind == "error"
+                        and ev.payload.get("code") not in ("cancelled",)
+                        and not task.cancel_requested
+                    ):
+                        terminal_error = {"code": ev.payload.get("code"), "message": ev.payload.get("message", "")}
                 if task.cancel_requested:
-                    yield error_event("cancelled", "Generación cancelada")
+                    outcome = "cancelled"
+                    self._safe_persist(
+                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+                    )
+                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    return
+                if terminal_error:
+                    outcome = terminal_error["code"] or "error"
+                    self._safe_persist(
+                        task, artifacts, {}, status=outcome, generated=False, error=terminal_error["message"]
+                    )
                     return
 
                 artifacts = strategy.collect(handle)
 
                 if task.requires_github:
-                    yield status_event("pushing", "subiendo commit a GitHub")
+                    self._publish(task, status_event("pushing", "subiendo commit a GitHub"))
                     message = self._commit_message(task)
                     commit_info = GitHubService().commit_and_push_workspace(
                         task.access_token, task.user_id, task.repo_name, task.branch,
@@ -216,38 +300,155 @@ class CodegenService:
                     )
                     push_ok = True
 
-                self._persist_code_doc(task, artifacts, commit_info)
-                yield done_event(
-                    "ok",
-                    files_count=len(artifacts.files),
-                    summary="",
-                    commit_sha=commit_info.get("commit_sha"),
-                    repo_url=f"https://github.com/{task.repo_name}" if task.repo_name else None,
+                outcome = "completed"
+                duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
+                self._safe_persist(
+                    task, artifacts, commit_info, status="completed", generated=True,
+                    duration_minutes=duration_minutes,
+                )
+                self._publish(
+                    task,
+                    done_event(
+                        "ok",
+                        files_count=len(artifacts.files),
+                        summary="",
+                        commit_sha=commit_info.get("commit_sha"),
+                        repo_url=f"https://github.com/{task.repo_name}" if task.repo_name else None,
+                        duration_minutes=duration_minutes,
+                    ),
                 )
         except CodegenError as exc:
-            yield error_event(exc.code, exc.message)
+            outcome = exc.code if exc.code in ("timeout",) else "error"
+            self._safe_persist(task, artifacts, {}, status=outcome, generated=False, error=exc.message)
+            self._publish(task, error_event(exc.code, exc.message))
         except FileNotFoundError as exc:
-            yield error_event("opencode_not_found", str(exc))
-        except Exception as exc:  # defensivo: nunca romper el stream sin evento
+            outcome = "error"
+            self._safe_persist(task, artifacts, {}, status="error", generated=False, error=str(exc))
+            self._publish(task, error_event("opencode_not_found", str(exc)))
+        except Exception as exc:  # defensivo: nunca romper el pipeline sin evento
+            outcome = "internal"
             tb = traceback.format_exc()
-            logging.getLogger("codegen").error("Error interno en run %s: %s\n%s", task.run_id, exc, tb)
-            yield error_event("internal", f"{type(exc).__name__}: {exc}", detail=tb[-2000:])
+            logger.error("Error interno en run %s: %s\n%s", task.run_id, exc, tb)
+            self._safe_persist(task, artifacts, {}, status="internal", generated=False, error=str(exc))
+            self._publish(task, error_event("internal", f"{type(exc).__name__}: {exc}", detail=tb[-2000:]))
         finally:
             retain = True
             if handle is not None:
                 if task.retention == "delete" and push_ok:
                     retain = False
                 strategy.cleanup(handle, retain_files=retain)
-            self._runs.pop(task.run_id, None)
+            duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
+            self._finish(task, outcome, {
+                "files_count": len(artifacts.files),
+                "commit_sha": commit_info.get("commit_sha"),
+                "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
+                "duration_minutes": duration_minutes,
+            })
+            # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
+            loop = asyncio.get_running_loop()
+            loop.call_later(FINISH_GRACE_SECONDS, lambda: self._runs.pop(task.run_id, None))
 
     def cancel(self, run_id: str) -> None:
         task = self._runs.get(run_id)
-        if task is None:
+        if task is None or task.finished:
             return
         task.cancel_requested = True
         if task.process is not None:
             from app.modules.codegen.engine import kill_process_tree
             kill_process_tree(task.process)
+
+    # ── Reconexión (estándar SSE) ────────────────────────────────────────
+
+    async def attach(self, user_id: str, run_id: str, after: int = 0) -> AsyncIterator[CodegenEvent]:
+        """Replay de eventos faltantes (seq > after) + transmisión en vivo."""
+        task = self._runs.get(run_id)
+        if task is None or task.user_id != user_id:
+            raise CodegenError("run_not_found", "La generación no existe o ya expiró", 404)
+
+        # Replay desde el log (el evento final también está en el log).
+        for entry in task.event_log:
+            if entry["seq"] > after:
+                yield CodegenEvent(kind=entry["kind"], payload=entry["payload"], seq=entry["seq"])
+
+        if task.finished:
+            return
+
+        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAX)
+        task.subscribers.add(queue)
+        try:
+            while True:
+                ev = await queue.get()
+                if ev is None:
+                    break
+                if ev.seq is not None and ev.seq <= after:
+                    continue
+                yield ev
+        finally:
+            task.subscribers.discard(queue)
+
+    def get_run_status(self, user_id: str, run_id: str) -> dict[str, Any] | None:
+        task = self._runs.get(run_id)
+        if task is None or task.user_id != user_id:
+            return None
+        fin = task.final_info
+        return {
+            "run_id": task.run_id,
+            "active": not task.finished,
+            "status": "running" if not task.finished else fin.get("status", "unknown"),
+            "project_id": task.project_id,
+            "spec_id": task.spec_id,
+            "spec_name": task.spec_name,
+            "started_at": task.started_at,
+            "files_count": fin.get("files_count"),
+            "commit_sha": fin.get("commit_sha"),
+            "repo_url": fin.get("repo_url"),
+            "duration_minutes": fin.get("duration_minutes"),
+        }
+
+    def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
+        runs = []
+        for task in self._runs.values():
+            if task.user_id != user_id:
+                continue
+            if project_id and task.project_id != project_id:
+                continue
+            runs.append(self.get_run_status(user_id, task.run_id) or {})
+        return runs
+
+    # ── Huérfanos ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def reap_orphans() -> None:
+        """Mata procesos opencode huérfanos de reinicios previos del backend.
+
+        Lee `{GENERATED_CODE_ROOT}/{user_id}/{project_id}/.run.pid`; si el PID sigue
+        vivo, mata el árbol completo y elimina el archivo (multiplataforma, psutil).
+        """
+        import psutil
+
+        root = Path(settings.generated_code_root)
+        if not root.exists():
+            return
+        for pid_file in root.glob("*/*/.run.pid"):
+            try:
+                pid = int(pid_file.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                pid_file.unlink(missing_ok=True)
+                continue
+            try:
+                proc = psutil.Process(pid)
+            except psutil.NoSuchProcess:
+                pid_file.unlink(missing_ok=True)
+                continue
+            try:
+                children = proc.children(recursive=True)
+                for child in reversed(children):
+                    child.kill()
+                proc.kill()
+                logger.warning("Reaper: matado huérfano %s (pid=%s)", pid_file.parent, pid)
+            except Exception:
+                logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
+            pid_file.unlink(missing_ok=True)
 
     # ── Persistencia ─────────────────────────────────────────────────────
 
@@ -258,17 +459,46 @@ class CodegenService:
         return f"{prefix}({name}): generación de código — spec {task.spec_id}"
 
     @staticmethod
-    def _persist_code_doc(task: CodegenTask, artifacts: CodegenArtifacts, commit_info: dict[str, Any]) -> None:
+    def _safe_persist(
+        task: CodegenTask,
+        artifacts: CodegenArtifacts,
+        commit_info: dict[str, Any],
+        status: str,
+        generated: bool,
+        error: str | None = None,
+        duration_minutes: float | None = None,
+    ) -> None:
+        """La persistencia nunca debe tumbar la generación: fallo → warning y seguir."""
+        try:
+            CodegenService._persist_code_doc(
+                task, artifacts, commit_info, status=status, generated=generated,
+                error=error, duration_minutes=duration_minutes,
+            )
+        except Exception:
+            logger.warning("No se pudo persistir doc_key=code del run %s", task.run_id, exc_info=True)
+
+    @staticmethod
+    def _persist_code_doc(
+        task: CodegenTask,
+        artifacts: CodegenArtifacts,
+        commit_info: dict[str, Any],
+        status: str,
+        generated: bool,
+        error: str | None = None,
+        duration_minutes: float | None = None,
+    ) -> None:
         client = get_supabase_user_client(task.access_token)
         content = json.dumps(
             {
-                "status": "completed",
+                "status": status,
                 "spec_id": task.spec_id,
                 "run_id": task.run_id,
                 "commit_sha": commit_info.get("commit_sha"),
                 "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
                 "files_count": len(artifacts.files),
                 "summary": artifacts.summary,
+                "error": error,
+                "duration_minutes": duration_minutes,
                 "generated_at": datetime.now(UTC).isoformat(),
             },
             ensure_ascii=False,
@@ -277,7 +507,7 @@ class CodegenService:
             "project_id": task.project_id,
             "doc_key": "code",
             "content": content,
-            "generated": True,
+            "generated": generated,
         }
         if task.spec_id:
             row["spec_id"] = task.spec_id

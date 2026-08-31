@@ -15,5 +15,11 @@ Los hooks encapsulan React Query, Supabase y el cliente API para autenticación,
   única fuente de listas/labels de proveedores; `constants.ts` PROVIDERS es solo fallback de carga.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
-- **Generación de código**: `useCodeGen` es un singleton global que consume `streamCodeGen` (SSE);
+- **Generación de código**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)
+  y se re-conecta tras reload con `attachCodegenStream` (replay por `seq` desde un snapshot en localStorage);
   sin porcentaje de progreso (barra indeterminada). El token de sesión se pasa por `startGeneration`.
+  Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
+  (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
+  y backoff; `run_not_found` (404 HTTP o frame error) → fallback al documento durable
+  `documents/code`; el estado `done` lleva `durationMinutes` (calculado por el backend) que el
+  widget y el modal renderizan al final.

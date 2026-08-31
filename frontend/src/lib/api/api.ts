@@ -825,25 +825,98 @@ export type CodegenDonePayload = {
   commit_sha?: string | null;
   repo_url?: string | null;
   summary?: string;
+  duration_minutes?: number;
 };
 
 export type CodegenErrorPayload = { code: string; message: string };
 
-export type CodegenEventHandlers = {
-  onStatus?: (phase: string, detail?: string) => void;
-  onText?: (text: string) => void;
-  onToolCall?: (p: { tool: string; args: unknown; output: string }) => void;
-  onFileWritten?: (path: string) => void;
-  onDone?: (p: CodegenDonePayload) => void;
+export type CodegenStreamHandlers = {
+  onRun?: (runId: string) => void;
+  onEvent?: (kind: string, data: Record<string, unknown>) => void;
   onError?: (p: CodegenErrorPayload) => void;
 };
 
-/** POST /codegen/projects/:id/generate/stream — feed SSE de la generación de código */
-export function streamCodeGen(
+export type CodegenRunStatus = {
+  run_id: string;
+  active: boolean;
+  status: string;
+  project_id: string;
+  spec_id?: string | null;
+  spec_name?: string | null;
+  started_at: string;
+  files_count?: number | null;
+  commit_sha?: string | null;
+  repo_url?: string | null;
+  duration_minutes?: number | null;
+};
+
+/** Parser de frames SSE compartido entre el stream inicial y el re-attach. */
+async function consumeSseFrames(
+  response: Response,
+  handlers: CodegenStreamHandlers,
+  withRunFrame: boolean,
+) {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    handlers.onError?.({ code: "http", message: "No response body" });
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let eventType = "";
+  let sawTerminal = false;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        eventType = "";
+        continue;
+      }
+      if (line.startsWith("event: ")) {
+        eventType = line.slice(7).trim();
+      } else if (line.startsWith("data: ")) {
+        const data = line.slice(6);
+        try {
+          const parsed = JSON.parse(data) as Record<string, unknown>;
+          if (withRunFrame && eventType === "run") {
+            handlers.onRun?.(String(parsed.run_id ?? ""));
+            continue;
+          }
+          if (eventType) {
+            if (eventType === "done" || eventType === "error") {
+              sawTerminal = true;
+            }
+            handlers.onEvent?.(eventType, parsed);
+          }
+        } catch {
+          /* frame inválido */
+        }
+      }
+    }
+  }
+
+  // Cierre sin frame terminal (done/error): el backend pudo reiniciarse o la
+  // conexión cayó — el caller decide si reintentar o consultar el estado.
+  if (!sawTerminal) {
+    handlers.onError?.({ code: "stream_closed", message: "Conexión cerrada por el servidor" });
+  }
+}
+
+/** POST /codegen/projects/:id/generate/stream — feed SSE inicial (frame run + eventos con seq). */
+export function streamCodegenEvents(
   token: string,
   projectId: string,
   body: { spec_id?: string | null; level?: string; retention?: string; sync_github?: boolean },
-  handlers: CodegenEventHandlers,
+  handlers: CodegenStreamHandlers,
 ): AbortController {
   const controller = new AbortController();
   const url = `${BACKEND_URL}/api/v1/codegen/projects/${projectId}/generate/stream`;
@@ -884,69 +957,7 @@ export function streamCodeGen(
         return;
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) {
-        handlers.onError?.({ code: "http", message: "No response body" });
-        return;
-      }
-
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let eventType = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) {
-            eventType = "";
-            continue;
-          }
-          if (line.startsWith("event: ")) {
-            eventType = line.slice(7).trim();
-          } else if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-            try {
-              const parsed = JSON.parse(data);
-              switch (eventType) {
-                case "status":
-                  handlers.onStatus?.(parsed.phase, parsed.detail);
-                  break;
-                case "text":
-                  handlers.onText?.(parsed.text ?? "");
-                  break;
-                case "tool_call":
-                  handlers.onToolCall?.({
-                    tool: parsed.tool ?? "",
-                    args: parsed.args ?? {},
-                    output: parsed.output ?? "",
-                  });
-                  break;
-                case "file_written":
-                  handlers.onFileWritten?.(parsed.path ?? "");
-                  break;
-                case "done":
-                  handlers.onDone?.(parsed);
-                  return;
-                case "error":
-                  handlers.onError?.({
-                    code: parsed.code ?? "unknown",
-                    message: parsed.message ?? "Error desconocido",
-                  });
-                  return;
-              }
-            } catch {
-              /* frame inválido */
-            }
-          }
-        }
-      }
+      await consumeSseFrames(response, handlers, true);
     } catch (err: unknown) {
       if ((err as Error)?.name !== "AbortError") {
         handlers.onError?.({
@@ -959,6 +970,67 @@ export function streamCodeGen(
 
   startStream(token);
   return controller;
+}
+
+/** GET /codegen/runs/:id/stream?after= — re-attach estándar (replay + vivo). */
+export function attachCodegenStream(
+  token: string,
+  runId: string,
+  after: number,
+  handlers: CodegenStreamHandlers,
+): AbortController {
+  const controller = new AbortController();
+  const url = `${BACKEND_URL}/api/v1/codegen/runs/${runId}/stream?after=${after}`;
+
+  async function startStream(authToken: string) {
+    try {
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        signal: controller.signal,
+      });
+
+      if (response.status === 401) {
+        try {
+          const { data } = await supabase.auth.refreshSession();
+          if (data.session?.access_token) {
+            return startStream(data.session.access_token);
+          }
+        } catch {}
+        handlers.onError?.({ code: "auth", message: "Sesión expirada." });
+        return;
+      }
+
+      if (response.status === 404) {
+        handlers.onError?.({
+          code: "run_not_found",
+          message: "La generación ya no existe en el servidor.",
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        handlers.onError?.({ code: "http", message: `Error ${response.status}` });
+        return;
+      }
+
+      await consumeSseFrames(response, handlers, false);
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== "AbortError") {
+        handlers.onError?.({
+          code: "network",
+          message: (err as Error)?.message || "Connection failed",
+        });
+      }
+    }
+  }
+
+  startStream(token);
+  return controller;
+}
+
+/** GET /codegen/runs/:id — estado/final del run (gracia post-fin). */
+export async function getCodegenRun(token: string, runId: string): Promise<CodegenRunStatus> {
+  return apiClient.get<CodegenRunStatus>(`/codegen/runs/${runId}`, token);
 }
 
 /** POST /codegen/projects/:id/cancel — cancela un run en curso */

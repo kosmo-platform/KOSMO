@@ -17,9 +17,7 @@ from app.core.config import settings
 from app.core.crypto import decrypt_keys
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
 from app.db.supabase import get_supabase_admin_client
-from app.modules.codegen.engine import OpenCodeEngine
 from app.modules.codegen.schemas import CodegenTask
-from app.modules.codegen.strategies import strategy_for
 
 COLORS = {
     "status": "\033[96m",
@@ -79,30 +77,33 @@ def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
     return keys, provider, model
 
 
-async def _run(task: CodegenTask, kind: str) -> None:
-    engine = OpenCodeEngine()
-    strategy = strategy_for(kind)
-    handle = strategy.provision(task)
-    try:
-        async for ev in strategy.execute(handle, engine, task):
-            color = COLORS.get(ev.kind, COLORS["reset"])
-            suffix = ""
-            if ev.kind == "tool_call":
-                suffix = f" >_ {ev.payload.get('tool')} {str(ev.payload.get('output'))[:120]}"
-            elif ev.kind == "file_written":
-                suffix = f" ✓ {ev.payload.get('path')}"
-            elif ev.kind == "status":
-                suffix = f" • {ev.payload.get('phase')} {ev.payload.get('detail') or ''}"
-            elif ev.kind == "text":
-                suffix = f" {ev.payload.get('text', '')[:200]}"
-            elif ev.kind == "done":
-                suffix = f" archivos={ev.payload.get('files_count')} commit={ev.payload.get('commit_sha')}"
-            elif ev.kind == "error":
-                suffix = f" ({ev.payload.get('code')}) {ev.payload.get('message')}"
-            print(f"{color}[{ev.kind}]{COLORS['reset']}{suffix}", flush=True)
-        print("Artifacts:", strategy.collect(handle).files[:20])
-    finally:
-        strategy.cleanup(handle, retain_files=True)
+async def _run(task: CodegenTask, user_id: str) -> None:
+    """Usa el mismo flujo que el router: pipeline en background + attach (replay + vivo)."""
+    from app.modules.codegen.service import CodegenService
+
+    service = CodegenService()
+    service.start(task)
+    print(f"[run] {task.run_id}", flush=True)
+    async for ev in service.attach(user_id, task.run_id, after=0):
+        color = COLORS.get(ev.kind, COLORS["reset"])
+        suffix = ""
+        if ev.kind == "tool_call":
+            suffix = f" >_ {ev.payload.get('tool')} {str(ev.payload.get('output'))[:120]}"
+        elif ev.kind == "file_written":
+            suffix = f" ✓ {ev.payload.get('path')}"
+        elif ev.kind == "status":
+            suffix = f" • {ev.payload.get('phase')} {ev.payload.get('detail') or ''}"
+        elif ev.kind == "text":
+            suffix = f" {ev.payload.get('text', '')[:200]}"
+        elif ev.kind == "done":
+            suffix = (
+                f" archivos={ev.payload.get('files_count')}"
+                f" commit={ev.payload.get('commit_sha')}"
+                f" duración_min={ev.payload.get('duration_minutes')}"
+            )
+        elif ev.kind == "error":
+            suffix = f" ({ev.payload.get('code')}) {ev.payload.get('message')}"
+        print(f"{color}[{ev.kind}]{COLORS['reset']}{suffix}", flush=True)
 
 
 def main() -> None:
@@ -140,7 +141,7 @@ def main() -> None:
         implemented_spec_ids=implemented,
         timeout_minutes=settings.codegen_timeout_minutes,
     )
-    asyncio.run(_run(task, args.strategy))
+    asyncio.run(_run(task, args.user))
 
 
 if __name__ == "__main__":

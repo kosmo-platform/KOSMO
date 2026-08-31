@@ -17,6 +17,7 @@ FILE_TOOLS = ("write", "edit", "apply_patch")
 class CodegenEvent:
     kind: str  # status | text | tool_call | file_written | done | error
     payload: dict[str, Any] = field(default_factory=dict)
+    seq: int | None = None
 
 
 def event(kind: str, **payload: Any) -> CodegenEvent:
@@ -24,7 +25,10 @@ def event(kind: str, **payload: Any) -> CodegenEvent:
 
 
 def to_sse(ev: CodegenEvent) -> str:
-    return f"event: {ev.kind}\ndata: {json.dumps(ev.payload, ensure_ascii=False)}\n\n"
+    data = dict(ev.payload)
+    if ev.seq is not None:
+        data["seq"] = ev.seq
+    return f"event: {ev.kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 def _stringify(value: Any) -> str:

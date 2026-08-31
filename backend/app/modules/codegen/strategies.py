@@ -22,7 +22,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any
 
-from app.modules.codegen.engine import CodegenEngine, OpenCodeEngine, kill_process_tree
+from app.modules.codegen.engine import CodegenEngine, OpenCodeEngine
 from app.modules.codegen.events import CodegenEvent, error_event, status_event
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
 
@@ -86,8 +86,9 @@ class LocalStrategy(CodegenStrategy):
             engine.terminate(task.process)
             yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
         finally:
-            # Si el consumidor se cancela (cliente desconectado), drenar la cola en
-            # background para que el run siga vivo sin crecer la memoria.
+            # El consumidor (pipeline en background) no puede ser cancelado por el
+            # cliente. Si aun así se cancela (shutdown del backend), drenar la cola
+            # y matar el proceso: nada queda huérfano.
             if not done.is_set():
                 drain_task = loop.create_task(self._drain(queue, future))
                 drain_task.add_done_callback(lambda t: None)
@@ -109,7 +110,8 @@ class LocalStrategy(CodegenStrategy):
         return engine.collect(handle.workspace_dir)
 
     def cleanup(self, handle: RuntimeHandle, retain_files: bool = True) -> None:
-        kill_process_tree(handle.process)
+        # El proceso se mata vía cancel()/timeout/shutdown (task.process); aquí solo
+        # se gestionan los archivos del workspace.
         if not retain_files:
             shutil.rmtree(handle.workspace_dir, ignore_errors=True)
 

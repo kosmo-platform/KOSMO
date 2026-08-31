@@ -46,6 +46,11 @@ def create_app() -> FastAPI:
     app.include_router(quality_gates_router, prefix=settings.api_v1_prefix)
     app.include_router(codegen_router, prefix=settings.api_v1_prefix)
 
+    # Reaper de huérfanos: mata procesos opencode de reinicios previos (`.run.pid`).
+    from app.modules.codegen.service import CodegenService
+
+    CodegenService.reap_orphans()
+
     return app
 
 

@@ -1,5 +1,12 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { streamCodeGen, cancelCodeGen } from "@/lib/api/api";
+import { useState, useEffect, useCallback } from "react";
+import {
+  streamCodegenEvents,
+  attachCodegenStream,
+  cancelCodeGen,
+  getCodegenRun,
+} from "@/lib/api/api";
+import { apiClient } from "@/lib/api/client";
+import { supabase } from "@/integrations/supabase/client";
 
 export const MOCK_GENERATION_DURATION_SECONDS = 15; // solo por compatibilidad con llamadores legacy
 
@@ -32,6 +39,7 @@ export interface CodeGenState {
   repoUrl: string | null;
   commitSha: string | null;
   filesCount: number | null;
+  durationMinutes: number | null;
   lastError: string | null;
   lastErrorCode: string | null;
   runId: string | null;
@@ -92,15 +100,99 @@ const INITIAL_STATE: CodeGenState = {
   repoUrl: null,
   commitSha: null,
   filesCount: null,
+  durationMinutes: null,
   lastError: null,
   lastErrorCode: null,
   runId: null,
 };
 
-// Global singleton state listener for cross-component synchronization
+// ---------------------------------------------------------------------------
+// Singleton global + persistencia en localStorage (reconexión tras reload)
+// ---------------------------------------------------------------------------
 type Listener = (state: CodeGenState) => void;
 let globalState: CodeGenState = INITIAL_STATE;
 const listeners = new Set<Listener>();
+
+const SNAPSHOT_KEY = "kosmo.codegen.run";
+const MAX_LOGS = 300;
+
+let lastSeq = 0;
+let startedAtRef: number | null = null;
+
+function persist() {
+  try {
+    const snapshot = {
+      runId: globalState.runId,
+      projectId: globalState.projectId,
+      projectName: globalState.projectName,
+      specId: globalState.specId,
+      specName: globalState.specName,
+      status: globalState.status,
+      logs: globalState.logs.slice(-80),
+      steps: globalState.steps,
+      repoUrl: globalState.repoUrl,
+      commitSha: globalState.commitSha,
+      filesCount: globalState.filesCount,
+      durationMinutes: globalState.durationMinutes,
+      widgetOpen: globalState.widgetOpen,
+      isMinimized: globalState.isMinimized,
+      lastSeq,
+      lastError: globalState.lastError,
+      lastErrorCode: globalState.lastErrorCode,
+      startedAt: startedAtRef,
+    };
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {
+    /* storage lleno o bloqueado: la reconexión se degrada sin persistir */
+  }
+}
+
+function clearPersisted() {
+  try {
+    localStorage.removeItem(SNAPSHOT_KEY);
+  } catch {
+    /* noop */
+  }
+}
+
+function hydrate() {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    if (!raw) return;
+    const snap = JSON.parse(raw) as Partial<CodeGenState> & {
+      lastSeq?: number;
+      startedAt?: number | null;
+    };
+    if (!snap.runId || !snap.projectId) return;
+    const status = snap.status ?? "idle";
+    if (status === "generating") {
+      globalState = {
+        ...INITIAL_STATE,
+        ...snap,
+        status: "generating",
+        isGenerating: true,
+        widgetOpen: true,
+        steps: snap.steps?.length ? snap.steps : INITIAL_STATE.steps,
+      };
+      lastSeq = snap.lastSeq ?? 0;
+      startedAtRef = snap.startedAt ?? null;
+    } else if (status === "completed") {
+      globalState = {
+        ...INITIAL_STATE,
+        ...snap,
+        status: "completed",
+        isGenerating: false,
+        progress: 100,
+        widgetOpen: snap.widgetOpen ?? true,
+      };
+    } else {
+      return;
+    }
+  } catch {
+    /* snapshot corrupto: arranque limpio */
+  }
+}
+hydrate();
 
 function emitChange() {
   listeners.forEach((l) => l(globalState));
@@ -114,16 +206,326 @@ function updateGlobalState(
   } else {
     globalState = { ...globalState, ...updater };
   }
+  persist();
   emitChange();
 }
 
+// ---------------------------------------------------------------------------
+// Streaming: run inicial + re-attach estándar con dedupe por seq
+// ---------------------------------------------------------------------------
 let activeAbort: AbortController | null = null;
 let lastToken: string | null = null;
-const MAX_LOGS = 300;
+let onDoneCallback: (() => void) | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let backoffMs = 2000;
+// El stream POST inicial está sano y abierto: NO re-conectarse (se auto-mataría).
+let initialStreamOpen = false;
+
+const STEP_MAP: Record<string, number> = {
+  queued: 0,
+  preparing: 1,
+  cloning: 1,
+  running: 2,
+  verifying: 3,
+  pushing: 4,
+  cleaning: 5,
+};
+
+function markStep(idx: number) {
+  updateGlobalState((prev) => {
+    const steps = prev.steps.map((s, i) => ({
+      ...s,
+      status:
+        i < idx ? ("completed" as const) : i === idx ? ("running" as const) : ("pending" as const),
+    }));
+    return {
+      ...prev,
+      steps,
+      currentStepIndex: idx,
+      activeStepTitle: steps[idx]?.label || "",
+    };
+  });
+}
+
+function pushLog(line: string) {
+  updateGlobalState((prev) => ({ ...prev, logs: [...prev.logs, line].slice(-MAX_LOGS) }));
+}
+
+function applyEvent(kind: string, data: Record<string, unknown>) {
+  const seq = typeof data.seq === "number" ? data.seq : null;
+  if (seq !== null) {
+    if (seq <= lastSeq) return;
+    lastSeq = seq;
+  }
+
+  switch (kind) {
+    case "status": {
+      const phase = String(data.phase ?? "running");
+      const detail = typeof data.detail === "string" && data.detail ? data.detail : null;
+      markStep(STEP_MAP[phase] ?? 2);
+      pushLog(`• ${phase}${detail ? ` — ${detail}` : ""}`);
+      return;
+    }
+    case "text": {
+      const text = String(data.text ?? "").trim();
+      if (text) pushLog(`▸ ${text.slice(0, 500)}`);
+      return;
+    }
+    case "tool_call": {
+      const tool = String(data.tool ?? "");
+      const output = typeof data.output === "string" ? data.output.slice(0, 400) : "";
+      pushLog(`>_ ${tool}${output ? `\n   └─ ${output}` : ""}`);
+      return;
+    }
+    case "file_written":
+      pushLog(`✓ ${String(data.path ?? "")}`);
+      return;
+    case "done": {
+      initialStreamOpen = false;
+      updateGlobalState((prev) => ({
+        ...prev,
+        isGenerating: false,
+        status: "completed",
+        progress: 100,
+        repoUrl: typeof data.repo_url === "string" ? data.repo_url : prev.repoUrl,
+        commitSha: typeof data.commit_sha === "string" ? data.commit_sha : null,
+        filesCount: typeof data.files_count === "number" ? data.files_count : null,
+        durationMinutes: typeof data.duration_minutes === "number" ? data.duration_minutes : null,
+        steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
+        activeStepTitle: "¡Código generado exitosamente!",
+        logs: [
+          ...prev.logs,
+          "✓ Generación de código finalizada.",
+          ...(typeof data.duration_minutes === "number"
+            ? [`   └─ Duración total: ${formatMinutes(data.duration_minutes)}`]
+            : []),
+          ...(typeof data.files_count === "number"
+            ? [`   └─ Archivos generados: ${data.files_count}`]
+            : []),
+          ...(typeof data.commit_sha === "string"
+            ? [`   └─ Commit: ${data.commit_sha.slice(0, 7)} en GitHub`]
+            : []),
+        ],
+      }));
+      const cb = onDoneCallback;
+      onDoneCallback = null;
+      cb?.();
+      return;
+    }
+    case "error": {
+      const code = String(data.code ?? "unknown");
+      const message = String(data.message ?? "Error desconocido");
+      if (code === "cancelled") {
+        initialStreamOpen = false;
+        updateGlobalState((prev) => ({
+          ...prev,
+          isGenerating: false,
+          status: "cancelled",
+          logs: [...prev.logs, "⚠ Generación cancelada por el usuario."],
+        }));
+        return;
+      }
+      if (code === "run_not_found") {
+        // El run ya no existe en memoria: recuperar del documento durable.
+        initialStreamOpen = false;
+        void fallbackToDocument();
+        return;
+      }
+      initialStreamOpen = false;
+      updateGlobalState((prev) => ({
+        ...prev,
+        isGenerating: false,
+        status: "error",
+        lastError: message,
+        lastErrorCode: code,
+        logs: [...prev.logs, `✗ ${message}`],
+      }));
+      return;
+    }
+  }
+}
+
+export function formatMinutes(minutes: number): string {
+  if (minutes < 1) {
+    return `${Math.max(1, Math.round(minutes * 60))} s`;
+  }
+  const m = Math.floor(minutes);
+  const s = Math.round((minutes - m) * 60);
+  return s > 0 ? `${m} min ${s} s` : `${m} min`;
+}
+
+function stopReconnect() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect() {
+  if (globalState.status !== "generating" || !globalState.runId) return;
+  stopReconnect();
+  const delay = backoffMs;
+  backoffMs = Math.min(backoffMs * 2, 30000);
+  reconnectTimer = setTimeout(() => {
+    if (globalState.status === "generating" && document.visibilityState === "visible") {
+      connect();
+    }
+  }, delay);
+}
+
+/** Último recurso: el run expiró en el backend → leer el documento durable doc_key=code. */
+async function fallbackToDocument() {
+  const { projectId, specId, status } = globalState;
+  if (!projectId || status !== "generating") return;
+  const token = await ensureToken();
+  if (!token) {
+    applyEvent("error", {
+      code: "auth",
+      message: "No hay sesión activa para recuperar el resultado.",
+    });
+    return;
+  }
+  try {
+    const doc = await apiClient.get<{ content?: string }>(
+      `/projects/${projectId}/documents/code${specId ? `?spec_id=${specId}` : ""}`,
+      token,
+    );
+    if (doc?.content) {
+      const parsed = JSON.parse(doc.content) as {
+        status?: string;
+        files_count?: number;
+        commit_sha?: string;
+        repo_url?: string;
+        duration_minutes?: number;
+        error?: string;
+      };
+      if (parsed.status === "completed") {
+        applyEvent("done", {
+          repo_url: parsed.repo_url,
+          commit_sha: parsed.commit_sha,
+          files_count: parsed.files_count,
+          duration_minutes: parsed.duration_minutes,
+        });
+      } else if (parsed.status === "cancelled") {
+        applyEvent("error", { code: "cancelled", message: "Generación cancelada." });
+      } else if (parsed.status === "running") {
+        applyEvent("error", {
+          code: "run_interrupted",
+          message: "El servidor se reinició durante la generación. Vuelve a generar el módulo.",
+        });
+      } else {
+        applyEvent("error", {
+          code: parsed.status || "error",
+          message: parsed.error || "La generación terminó sin resultado.",
+        });
+      }
+      return;
+    }
+    applyEvent("error", { code: "error", message: "No hay resultado de generación guardado." });
+  } catch {
+    applyEvent("error", {
+      code: "error",
+      message: "No se pudo recuperar el resultado de la generación.",
+    });
+  }
+}
+
+/** Cierre de stream sin frame terminal: consultar el estado del run en el backend. */
+async function handleStreamClosed() {
+  if (globalState.status !== "generating") return;
+  const { runId } = globalState;
+  if (!runId) {
+    applyEvent("error", {
+      code: "error",
+      message: "Conexión perdida antes de iniciar la generación.",
+    });
+    return;
+  }
+  const token = await ensureToken();
+  if (!token) {
+    applyEvent("error", { code: "auth", message: "Sesión expirada." });
+    return;
+  }
+  try {
+    const st = await getCodegenRun(token, runId);
+    if (st.active) {
+      scheduleReconnect();
+      return;
+    }
+    if (st.status === "completed") {
+      applyEvent("done", {
+        repo_url: st.repo_url,
+        commit_sha: st.commit_sha,
+        files_count: st.files_count,
+        duration_minutes: st.duration_minutes,
+      });
+      return;
+    }
+    if (st.status === "cancelled") {
+      applyEvent("error", { code: "cancelled", message: "Generación cancelada." });
+      return;
+    }
+    applyEvent("error", {
+      code: st.status || "error",
+      message: "La generación terminó sin resultado.",
+    });
+  } catch {
+    // 404 (gracia expirada) u otra falla → documento durable.
+    void fallbackToDocument();
+  }
+}
+
+function handleStreamError(code: string, message: string) {
+  initialStreamOpen = false;
+  if (code === "auth") {
+    applyEvent("error", { code: "auth", message });
+    return;
+  }
+  if (code === "run_not_found") {
+    void fallbackToDocument();
+    return;
+  }
+  if (code === "stream_closed") {
+    void handleStreamClosed();
+    return;
+  }
+  if (globalState.status === "generating") {
+    if (!globalState.runId) {
+      applyEvent("error", { code, message });
+      return;
+    }
+    scheduleReconnect();
+  }
+}
+
+async function ensureToken(): Promise<string | null> {
+  if (lastToken) return lastToken;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token ?? null;
+    if (token) lastToken = token;
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+function connect() {
+  if (globalState.status !== "generating" || !globalState.runId) return;
+  if (initialStreamOpen) return; // el stream POST inicial sigue sano
+  void ensureToken().then((token) => {
+    if (!token || globalState.status !== "generating" || initialStreamOpen) return;
+    activeAbort?.abort();
+    stopReconnect();
+    activeAbort = attachCodegenStream(token, globalState.runId as string, lastSeq, {
+      onEvent: (kind, data) => applyEvent(kind, data),
+      onError: ({ code, message }) => handleStreamError(code, message),
+    });
+  });
+}
 
 export function useCodeGen() {
   const [state, setState] = useState<CodeGenState>(globalState);
-  const onDoneCallbackRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const listener: Listener = (newState) => {
@@ -135,8 +537,30 @@ export function useCodeGen() {
     };
   }, []);
 
-  const pushLog = useCallback((line: string) => {
-    updateGlobalState((prev) => ({ ...prev, logs: [...prev.logs, line].slice(-MAX_LOGS) }));
+  // Re-attach automático: al hidratar un run "generating" (reload) o al cambiar de
+  // estado. NUNCA mientras el stream POST inicial siga abierto (se auto-mataría).
+  useEffect(() => {
+    if (state.status === "generating" && state.runId && !initialStreamOpen) {
+      backoffMs = 2000;
+      connect();
+    } else {
+      stopReconnect();
+    }
+  }, [state.status, state.runId]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        globalState.status === "generating" &&
+        !initialStreamOpen
+      ) {
+        backoffMs = 2000;
+        connect();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
   const startGeneration = useCallback(
@@ -153,18 +577,22 @@ export function useCodeGen() {
       onDone?: () => void;
     }) => {
       activeAbort?.abort();
+      stopReconnect();
       if (!opts.token) {
         updateGlobalState({
           isGenerating: false,
           status: "error",
           lastError: "No hay sesión activa. Inicia sesión para generar código.",
+          lastErrorCode: "auth",
         });
         return;
       }
       lastToken = opts.token;
-      onDoneCallbackRef.current = opts.onDone || null;
+      lastSeq = 0;
+      initialStreamOpen = true;
+      onDoneCallback = opts.onDone || null;
+      startedAtRef = Date.now();
 
-      const runId = `run_${Date.now().toString(36)}`;
       const initialSteps: CodeGenStep[] = DEFAULT_STEPS.map((s, idx) => ({
         ...s,
         status: idx === 0 ? "running" : "pending",
@@ -196,32 +624,13 @@ export function useCodeGen() {
         repoUrl: null,
         commitSha: null,
         filesCount: null,
+        durationMinutes: null,
         lastError: null,
         lastErrorCode: null,
-        runId,
+        runId: null, // el servidor lo entrega en el primer frame `run`
       });
 
-      const markStep = (idx: number) => {
-        updateGlobalState((prev) => {
-          const steps = prev.steps.map((s, i) => ({
-            ...s,
-            status:
-              i < idx
-                ? ("completed" as const)
-                : i === idx
-                  ? ("running" as const)
-                  : ("pending" as const),
-          }));
-          return {
-            ...prev,
-            steps,
-            currentStepIndex: idx,
-            activeStepTitle: steps[idx]?.label || "",
-          };
-        });
-      };
-
-      activeAbort = streamCodeGen(
+      activeAbort = streamCodegenEvents(
         opts.token,
         opts.projectId,
         {
@@ -231,78 +640,30 @@ export function useCodeGen() {
           sync_github: opts.syncGithub,
         },
         {
-          onStatus: (phase, detail) => {
-            const stepMap: Record<string, number> = {
-              queued: 0,
-              preparing: 1,
-              cloning: 1,
-              running: 2,
-              pushing: 4,
-              cleaning: 5,
-            };
-            markStep(stepMap[phase] ?? 2);
-            pushLog(`• ${phase}${detail ? ` — ${detail}` : ""}`);
+          onRun: (runId) => {
+            updateGlobalState((prev) => ({ ...prev, runId }));
           },
-          onText: () => {},
-          onToolCall: ({ tool, output }) => {
-            pushLog(`>_ ${tool}${output ? `\n   └─ ${output.slice(0, 400)}` : ""}`);
-          },
-          onFileWritten: (path) => {
-            pushLog(`✓ ${path}`);
-          },
-          onDone: (p) => {
-            updateGlobalState((prev) => ({
-              ...prev,
-              isGenerating: false,
-              status: "completed",
-              progress: 100,
-              repoUrl: p.repo_url ?? prev.repoUrl,
-              commitSha: p.commit_sha ?? null,
-              filesCount: p.files_count ?? null,
-              steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
-              activeStepTitle: "¡Código generado exitosamente!",
-              logs: [
-                ...prev.logs,
-                "✓ Generación de código finalizada.",
-                ...(p.files_count ? [`   └─ Archivos generados: ${p.files_count}`] : []),
-                ...(p.commit_sha ? [`   └─ Commit: ${p.commit_sha.slice(0, 7)} en GitHub`] : []),
-              ],
-            }));
-            onDoneCallbackRef.current?.();
-          },
-          onError: ({ code, message }) => {
-            if (code === "cancelled") {
-              updateGlobalState((prev) => ({
-                ...prev,
-                isGenerating: false,
-                status: "cancelled",
-                logs: [...prev.logs, "⚠ Generación cancelada por el usuario."],
-              }));
-              return;
-            }
-            updateGlobalState((prev) => ({
-              ...prev,
-              isGenerating: false,
-              status: "error",
-              lastError: message,
-              lastErrorCode: code,
-              logs: [...prev.logs, `✗ ${message}`],
-            }));
-          },
+          onEvent: (kind, data) => applyEvent(kind, data),
+          onError: ({ code, message }) => handleStreamError(code, message),
         },
       );
     },
-    [pushLog],
+    [],
   );
 
   const cancelGeneration = useCallback(async () => {
     activeAbort?.abort();
+    stopReconnect();
+    initialStreamOpen = false;
     const current = globalState;
-    if (current.runId && current.projectId && lastToken) {
-      try {
-        await cancelCodeGen(lastToken, current.projectId, current.runId);
-      } catch {
-        /* el backend ya habrá terminado o el abort cerró el stream */
+    if (current.runId && current.projectId) {
+      const token = await ensureToken();
+      if (token) {
+        try {
+          await cancelCodeGen(token, current.projectId, current.runId);
+        } catch {
+          /* el backend ya habrá terminado o el abort cerró el stream */
+        }
       }
     }
     updateGlobalState((prev) => ({
@@ -340,6 +701,12 @@ export function useCodeGen() {
 
   const resetState = useCallback(() => {
     activeAbort?.abort();
+    stopReconnect();
+    lastSeq = 0;
+    startedAtRef = null;
+    onDoneCallback = null;
+    initialStreamOpen = false;
+    clearPersisted();
     updateGlobalState(INITIAL_STATE);
   }, []);
 

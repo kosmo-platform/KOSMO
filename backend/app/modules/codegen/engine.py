@@ -10,6 +10,7 @@ asyncio (funciona con y sin --reload en Windows/Linux/mac).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -116,6 +117,13 @@ class OpenCodeEngine:
         )
         task.process = proc
 
+        # PID en disco: permite matar el proceso huérfano si el backend se reinicia.
+        pid_file = task.workspace_dir / ".run.pid"
+        try:
+            pid_file.write_text(str(proc.pid), encoding="utf-8")
+        except OSError:
+            pid_file = None
+
         stderr_tail: list[str] = []
         threading.Thread(target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True).start()
 
@@ -138,6 +146,9 @@ class OpenCodeEngine:
                 )
         finally:
             task.process = None
+            if pid_file is not None:
+                with contextlib.suppress(OSError):
+                    pid_file.unlink(missing_ok=True)
 
     def collect(self, workspace: Path) -> CodegenArtifacts:
         files: list[str] = []

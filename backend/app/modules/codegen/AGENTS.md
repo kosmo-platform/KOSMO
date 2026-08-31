@@ -46,8 +46,14 @@ classDiagram
     class CodegenService {
         +build_task(current_user, project_id, payload)
         +preflight(task)
-        +start_run(task) AsyncIterator~CodegenEvent~
+        +register(task)
+        +start(task)  lanza _pipeline en background
+        +_pipeline(task)  flujo completo inmune a desconexiones
+        +attach(user_id, run_id, after) AsyncIterator~CodegenEvent~
+        +get_run_status(user_id, run_id)
+        +list_runs(user_id, project_id=None)
         +cancel(run_id)
+        +reap_orphans()
         +_persist_code_doc()
     }
     class TemplateWriter {
@@ -74,7 +80,7 @@ classDiagram
 - **`CodegenEngine`** = semántica de generación. opencode es un Adapter; `DeepAgentsEngine` sería
   otra implementación del mismo Protocol.
 
-## Flujo de un run (CodegenService.start_run)
+## Flujo de un run (CodegenService.start → _pipeline en background)
 
 ```mermaid
 sequenceDiagram
@@ -86,16 +92,20 @@ sequenceDiagram
     participant DB as Supabase
 
     R->>S: build_task (keys + slot code + artefactos + specs implementadas)
+    R->>S: start() → register en _runs + create_task(_pipeline)
+    Note over S: el pipeline NUNCA se cancela por desconexión del cliente
     S->>S: preflight: lock → opencode_not_found → llm_key_missing
     S->>S: → agent_code_not_configured → github_* (si delete/sync)
     S->>E: provision + prepare (AGENTS.md, opencode.json, specs/, README)
     alt repo vinculado y workspace sin .git
         S->>G: prepare_workspace_repo (git clone --depth 1 o init+remote)
     end
-    S->>E: execute → NDJSON → CodegenEvent (SSE)
+    S->>E: execute → NDJSON → CodegenEvent (publicados vía _publish)
     S->>S: collect → commit_and_push_workspace (git add -A + commit + push)
-    S->>DB: upsert doc_key="code" (JSON status)
+    S->>DB: upsert doc_key="code" (JSON status + duration_minutes)
     S->>E: cleanup(retain_files = NOT (delete y push OK))
+    Note over R,S: el streaming (POST inicial y reconexiones) lee de attach():
+    Note over R,S: replay del event_log + vivo por colas de suscriptores
 ```
 
 ## Decisiones de diseño (respetarlas)
@@ -120,8 +130,19 @@ sequenceDiagram
   en Windows/Linux/mac. El event loop de FastAPI nunca se bloquea.
 - **Aislamiento por usuario**: 1 subprocess por run con `cwd` = workspace del usuario y `env` con
   SOLO sus keys LLM (`task.env_extra`); kill con psutil apunta al árbol exacto de ese proceso.
-- **Desconexión del cliente**: si el SSE se cierra, la estrategia drena la cola en background
-  (`_drain`) — la generación sigue viva sin crecer memoria.
+- **Desconexión del cliente**: el pipeline corre en un `asyncio.create_task` (`start()`); el POST
+  inicial y las reconexiones solo leen de `attach()` (replay + colas de suscriptores). Cerrar el
+  SSE NUNCA cancela la generación. Si el pipeline mismo se cancela (shutdown del backend),
+  `LocalStrategy.execute` drena la cola y mata el proceso (`engine.terminate`) — sin huérfanos.
+- **Reaper de huérfanos**: `CodegenService.reap_orphans()` corre al arrancar la app (`main.py`)
+  y mata procesos vivos listados en `{GENERATED_CODE_ROOT}/{user}/{project}/.run.pid` (psutil).
+- **Re-conexión estándar (re-attach)**: el broadcaster `CodegenService._publish` alimenta un
+  `event_log` con `seq` monótono por run; `attach(user_id, run_id, after)` hace replay de
+  `seq > after` y luego en vivo (subscriber queue). Tras `_finish`, el run queda consultable
+  `FINISH_GRACE_SECONDS=600` (`GET /runs/{run_id}`, `GET /runs`) y con **resultado durable** en
+  `doc_key="code"` (`status` incluye running/completed/cancelled/timeout/error/internal y
+  `duration_minutes`). El frontend persiste `lastSeq` en localStorage y re-conecta con
+  `GET /runs/{run_id}/stream?after=`; si el run expiró (404 HTTP), cae al documento durable.
 - **Errores con contexto**: el `except` genérico de `CodegenService.start_run` captura
   `traceback.format_exc()` → log completo en consola del backend + campo `detail` en el evento
   `error` (nunca más un "NotImplementedError:" sin pista).
@@ -147,17 +168,34 @@ sequenceDiagram
 
 ## Contrato de eventos (`events.py`)
 
-`status{phase: queued|preparing|cloning|running|pushing|cleaning}` · `text` · `tool_call{tool,args,output}` ·
-`file_written{path}` (derivado de write/edit/apply_patch) · `done{status, files_count, commit_sha?, repo_url?}` ·
-`error{code, message}` con códigos: `timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|cancelled`.
+Todos los eventos llevan `seq` (monótono por run), excepto el frame inicial `event: run {run_id}`
+(sin seq: el frontend solo captura el run_id). El stream inicial es `event: run` seguido de `status{phase: queued|preparing|cloning|running|verifying|pushing|cleaning}` ·
+`text` · `tool_call{tool,args,output}` · `file_written{path}` (derivado de write/edit/apply_patch) ·
+`done{status, files_count, commit_sha?, repo_url?, duration_minutes}` · `error{code, message}` con códigos:
+`timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|cancelled|run_not_found`.
+
+`duration_minutes` (minutos con 2 decimales) lo calcula el backend con `time.monotonic()` entre el
+inicio y el fin del pipeline (incluye opencode, collect, push y persistencia); viaja en `done`,
+en `GET /runs/{id}` y en el JSON durable de `doc_key="code"`.
 
 No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call` bash.
 
+## Endpoints SSE
+
+- `POST /codegen/projects/{id}/generate/stream` — registra el run (`start()`, pipeline en
+  background) y emite `event: run` primero; el resto del feed es un `attach(after=0)`.
+- `GET /codegen/runs/{run_id}/stream?after=<seq>` — re-attach: replay `seq > after` + vivo.
+  Si el run no existe → **404 HTTP** (JSON), no frame SSE: el frontend así distingue
+  "run expirado" y cae al documento durable.
+- `GET /codegen/runs/{run_id}` / `GET /codegen/runs?project_id=` — estado (gracia 10 min post-fin).
+- `POST /codegen/projects/{id}/cancel` — cancelación por `run_id` (ownership check).
+
 ## Estructura de archivos
 
-- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` + `POST .../cancel` (sin lógica de negocio).
+- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía attach), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel` (sin lógica de negocio).
 - `schemas.py` — `CodegenRequest`, `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
-- `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, run, pipeline GitHub git-native, `doc_key="code"`.
+- `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, `start()`/
+  `_pipeline()` en background, broadcast/replay (`_publish`/`attach`), `reap_orphans()`, pipeline GitHub git-native, `doc_key="code"`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
   (`Popen`+`readline`, drenado de stderr) + `DeepAgentsEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1, executor+queue) + firmas Docker/Cloud + `strategy_for()`.
@@ -175,4 +213,4 @@ No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call
   `__pycache__/`, `.env` y `opencode.json`. No hay walk manual de archivos.
 - Al añadir una estrategia nueva: implementar las 4 firmas del ABC (no tocar router/frontend) y
   registrarla en `strategy_for()`.
-- Cambios de contrato de eventos → actualizar `frontend/src/lib/api/api.ts::streamCodeGen` y `use-codegen.ts`.
+- Cambios de contrato de eventos → actualizar `frontend/src/lib/api/api.ts::streamCodegenEvents/attachCodegenStream` y `use-codegen.ts`.

@@ -14,7 +14,7 @@ import {
   Minimize2,
   Sparkles,
 } from "lucide-react";
-import { useCodeGen } from "@/hooks/use-codegen";
+import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
 
 export function CodeGenDetailModal() {
   const {
@@ -30,6 +30,7 @@ export function CodeGenDetailModal() {
     repoUrl,
     commitSha,
     filesCount,
+    durationMinutes,
     lastError,
     cancelGeneration,
   } = useCodeGen();
@@ -246,6 +247,11 @@ export function CodeGenDetailModal() {
                 {isDone && filesCount !== null && (
                   <div className="font-semibold text-foreground">
                     {filesCount} archivos generados
+                  </div>
+                )}
+                {isDone && durationMinutes !== null && (
+                  <div className="font-semibold text-foreground">
+                    Duración total: {formatMinutes(durationMinutes)}
                   </div>
                 )}
                 {isDone && commitSha && (

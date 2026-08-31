@@ -56,6 +56,12 @@ class CodegenTask:
     run_id: str = field(default_factory=lambda: f"run_{uuid.uuid4().hex[:12]}")
     process: Any = None
     cancel_requested: bool = False
+    started_at: str = ""
+    event_log: list[dict[str, Any]] = field(default_factory=list)
+    seq_counter: int = 0
+    finished: bool = False
+    final_info: dict[str, Any] = field(default_factory=dict)
+    subscribers: set[Any] = field(default_factory=set, repr=False)
 
     @property
     def env_extra(self) -> dict[str, str]:
