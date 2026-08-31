@@ -13,6 +13,8 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthProvider } from "@/hooks/use-auth";
 import { Toaster } from "@/components/ui/sonner";
+import { CodeGenerationWidget } from "@/components/kosmo/workspace/CodeGenerationWidget";
+import { CodeGenDetailModal } from "@/components/kosmo/workspace/CodeGenDetailModal";
 import "../i18n"; // Configuración de react-i18next
 
 function NotFoundComponent() {
@@ -145,7 +147,10 @@ function RootComponent() {
       <AuthProvider>
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
-        <Toaster position="bottom-right" richColors />
+        {/* Widget global de generación: visible en cualquier vista de la app. */}
+        <CodeGenerationWidget />
+        <CodeGenDetailModal />
+        <Toaster position="top-right" richColors />
       </AuthProvider>
     </QueryClientProvider>
   );

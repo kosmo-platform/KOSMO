@@ -9,10 +9,13 @@ from pydantic import BaseModel, Field
 
 
 class CodegenRequest(BaseModel):
+    """Request de generación. Los campos opcionales se resuelven contra la política
+    del sistema (settings): si el cliente no los envía, valen CODEGEN_* del .env."""
+
     spec_id: str | None = None
-    level: str = Field(default="full", pattern="^(static-pure|static-lint|full)$")
-    retention: str = Field(default="keep", pattern="^(keep|delete)$")
-    sync_github: bool = False
+    level: str | None = Field(default=None, pattern="^(static-pure|static-lint|full)$")
+    retention: str | None = Field(default=None, pattern="^(keep|delete)$")
+    sync_github: bool | None = None
 
 
 class CodegenCancelRequest(BaseModel):

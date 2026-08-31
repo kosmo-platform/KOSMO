@@ -32,6 +32,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
+from fastapi import HTTPException
+
 from app.core.config import settings
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
 from app.db.supabase import get_supabase_user_client
@@ -140,9 +142,9 @@ class CodegenService:
             project_name=project_name,
             spec_id=payload.spec_id,
             spec_name=spec_name,
-            level=payload.level,
-            retention=payload.retention,
-            sync_github=payload.sync_github,
+            level=payload.level or settings.codegen_level,
+            retention=payload.retention or settings.codegen_retention,
+            sync_github=payload.sync_github if payload.sync_github is not None else settings.codegen_sync_github,
             prompt="",
             provider=provider,
             model=model,
@@ -260,9 +262,12 @@ class CodegenService:
                 handle = strategy.provision(task)
 
                 if task.requires_github:
-                    was_cloned = GitHubService().prepare_workspace_repo(
-                        task.access_token, task.user_id, task.repo_name, task.branch, str(task.workspace_dir)
-                    )
+                    try:
+                        was_cloned = GitHubService().prepare_workspace_repo(
+                            task.access_token, task.user_id, task.repo_name, task.branch, str(task.workspace_dir)
+                        )
+                    except HTTPException as exc:
+                        raise CodegenError("github_push_failed", f"GitHub: {exc.detail}") from exc
                     if was_cloned:
                         self._publish(task, status_event("cloning", "restaurando código desde GitHub"))
 
@@ -294,10 +299,20 @@ class CodegenService:
                 if task.requires_github:
                     self._publish(task, status_event("pushing", "subiendo commit a GitHub"))
                     message = self._commit_message(task)
-                    commit_info = GitHubService().commit_and_push_workspace(
-                        task.access_token, task.user_id, task.repo_name, task.branch,
-                        str(task.workspace_dir), message,
-                    )
+                    try:
+                        commit_info = GitHubService().commit_and_push_workspace(
+                            task.access_token, task.user_id, task.repo_name, task.branch,
+                            str(task.workspace_dir), message,
+                        )
+                    except HTTPException as exc:
+                        # El código SÍ existe y se conserva (push_ok=False → nunca se borra).
+                        outcome = "push_failed"
+                        self._safe_persist(
+                            task, artifacts, {}, status="push_failed", generated=True,
+                            error=f"GitHub: {exc.detail}",
+                        )
+                        self._publish(task, error_event("github_push_failed", f"GitHub: {exc.detail}"))
+                        return
                     push_ok = True
 
                 outcome = "completed"
@@ -454,9 +469,13 @@ class CodegenService:
 
     @staticmethod
     def _commit_message(task: CodegenTask) -> str:
+        """Mensaje del commit desde la plantilla del sistema (CODEGEN_COMMIT_MESSAGE_TEMPLATE)."""
         name = task.spec_name or "scaffold"
-        prefix = "chore" if not task.spec_id else "feat"
-        return f"{prefix}({name}): generación de código — spec {task.spec_id}"
+        try:
+            return settings.codegen_commit_message_template.format(spec_name=name, spec_id=task.spec_id or "")
+        except (KeyError, ValueError):
+            prefix = "chore" if not task.spec_id else "feat"
+            return f"{prefix}({name}): generación de código — spec {task.spec_id}"
 
     @staticmethod
     def _safe_persist(

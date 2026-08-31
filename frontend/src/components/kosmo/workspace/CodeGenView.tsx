@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   CheckCircle2,
   Globe,
@@ -11,12 +10,13 @@ import {
   Send,
   FileWarning,
   Loader2,
-  FolderTree,
   ExternalLink,
   Layers,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useCodeGen } from "@/hooks/use-codegen";
+import { useCodegenSettings } from "@/hooks/use-codegen-settings";
+import { useProjectGithub } from "@/hooks/use-project-github";
 
 export function CodeGenView({
   projectId,
@@ -52,11 +52,14 @@ export function CodeGenView({
     openDetailModal,
   } = useCodeGen();
 
-  const [deleteAfterPush, setDeleteAfterPush] = useState(false);
-  const [syncGithub, setSyncGithub] = useState(false);
-
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const settings = useCodegenSettings();
+  const { linked, patConfigured } = useProjectGithub(projectId);
+
+  // GitHub es obligatorio según la política del sistema (CODEGEN_SYNC_GITHUB=true).
+  const githubRequired = settings.sync_github;
+  const githubMissing = githubRequired && (!patConfigured || !linked);
 
   const handleStartGenerate = () => {
     startGeneration({
@@ -65,8 +68,6 @@ export function CodeGenView({
       specId,
       specName,
       token,
-      retention: deleteAfterPush ? "delete" : "keep",
-      syncGithub,
       onDone: () => {
         onGenerated?.();
       },
@@ -239,6 +240,26 @@ export function CodeGenView({
                   Conectar GitHub PAT
                 </button>
               )}
+              {lastErrorCode === "github_push_failed" && (
+                <>
+                  {!patConfigured && onOpenApiKeys && (
+                    <button
+                      onClick={onOpenApiKeys}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      Conectar GitHub PAT
+                    </button>
+                  )}
+                  {onOpenRepository && (
+                    <button
+                      onClick={onOpenRepository}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      Revisar repositorio
+                    </button>
+                  )}
+                </>
+              )}
               {onOpenSettings && (
                 <button
                   onClick={onOpenSettings}
@@ -251,48 +272,53 @@ export function CodeGenView({
           </div>
         )}
 
-        {/* Opciones de generación */}
+        {/* Política de generación del sistema + advertencia de GitHub */}
         <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-3">
-          <label className="flex items-center gap-2 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={syncGithub}
-              onChange={(e) => setSyncGithub(e.target.checked)}
-              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-            />
-            <span className="text-xs text-slate-700">Subir a GitHub al terminar (sin borrar)</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={deleteAfterPush}
-              onChange={(e) => setDeleteAfterPush(e.target.checked)}
-              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-            />
-            <span className="text-xs text-slate-700">
-              Eliminar archivos locales tras subir a GitHub (requiere repositorio vinculado)
+          <p className="text-xs text-slate-700">
+            Al terminar: los archivos{" "}
+            <span className="font-semibold">
+              {settings.retention === "delete"
+                ? "se suben a GitHub y el workspace se limpia (restaura con clone en la siguiente spec)"
+                : "se conservan en el servidor y se sube un commit a GitHub"}
             </span>
-          </label>
-          <p className="text-[11px] text-muted-foreground">
-            Verificación por defecto: completa (full) — instalación, tests y corrección dinámica.
+            . Nivel de verificación: <span className="font-semibold">{settings.level}</span>{" "}
+            (configuración del sistema).
           </p>
-        </div>
 
-        {/* Configuration Path */}
-        <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-2">
-          <label className="block text-xs font-bold text-foreground flex items-center gap-2">
-            <FolderTree className="h-3.5 w-3.5 text-violet-500" /> Workspace de generación
-            (servidor)
-          </label>
-          <p className="text-xs font-mono text-muted-foreground">
-            {`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/src`}
-          </p>
-          <p className="text-[11px] text-muted-foreground">
-            El código se escribe en el workspace del proyecto en el servidor (spec tras spec, mismo
-            src/). Con GitHub vinculado puedes subir el commit y, si activas "eliminar archivos
-            locales", el workspace se limpia tras el push y se restaura con clone en la siguiente
-            spec.
-          </p>
+          {githubMissing && (
+            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <FileWarning className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                  GitHub es obligatorio para generar código
+                </span>
+              </div>
+              <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                {!patConfigured
+                  ? "No tienes un GitHub PAT conectado."
+                  : "El proyecto no tiene repositorio vinculado."}{" "}
+                La generación será rechazada por el servidor hasta configurarlo.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {!patConfigured && onOpenApiKeys && (
+                  <button
+                    onClick={onOpenApiKeys}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                  >
+                    Conectar GitHub PAT
+                  </button>
+                )}
+                {!linked && onOpenRepository && (
+                  <button
+                    onClick={onOpenRepository}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                  >
+                    Vincular repositorio
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Tech Stack Specs */}

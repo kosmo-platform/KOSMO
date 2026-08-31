@@ -18,6 +18,7 @@ import traceback
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 
+from app.core.config import settings
 from app.core.errors import http_error
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.events import error_event, event, to_sse
@@ -31,6 +32,20 @@ SSE_HEADERS = {
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
 }
+
+
+@router.get("/settings")
+def codegen_settings() -> dict:
+    """Política de generación del sistema (público, sin secretos).
+
+    El frontend la consume para decidir UX (banner de GitHub, texto informativo);
+    la autoridad real es el preflight del backend. Fuente: settings/.env.
+    """
+    return {
+        "retention": settings.codegen_retention,
+        "sync_github": settings.codegen_sync_github,
+        "level": settings.codegen_level,
+    }
 
 
 @router.post("/projects/{project_id}/generate/stream")

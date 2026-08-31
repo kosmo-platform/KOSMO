@@ -14,3 +14,4 @@
   `status/text/tool_call/file_written/done/error` con `seq` monótono y `done.duration_minutes`)
   con el mismo patrón de frames y retry 401 que `streamDiscovery`. `consumeSseFrames` avisa con
   `onError({code:"stream_closed"})` si el stream cierra sin `done`/`error` (no lo trates como éxito).
+  `fetchCodegenSettings` consume `GET /codegen/settings` (público) para la política del sistema.

@@ -5,7 +5,6 @@ import {
   Cpu,
   Layers,
   FileCode2,
-  FolderTree,
   CheckCircle2,
   Loader2,
   ExternalLink,
@@ -225,19 +224,6 @@ export function CodeGenDetailModal() {
 
           {/* Right Column: Resumen real del run (1 col) */}
           <div className="p-5 flex flex-col justify-between overflow-y-auto space-y-5 bg-card">
-            {/* Workspace */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                <FolderTree className="h-3.5 w-3.5 text-violet-500" /> Workspace del proyecto
-              </h4>
-              <div className="rounded-xl border border-border bg-muted/20 p-3 font-mono text-[11px] text-muted-foreground leading-relaxed">
-                <div>{"{GENERATED_CODE_ROOT}"}</div>
-                <div className="pl-3">└── {"{user_id}"}</div>
-                <div className="pl-6">└── {"{project_id}"}</div>
-                <div className="pl-9">└── src/ ← código generado</div>
-              </div>
-            </div>
-
             {/* Resultado */}
             <div className="space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">

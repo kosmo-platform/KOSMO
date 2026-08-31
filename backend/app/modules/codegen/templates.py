@@ -182,9 +182,30 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         json.dumps(level_config(task.level), indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
-    # .gitignore
+    # .gitignore — excluye artefactos para que el push git nativo no suba basura
     (workspace / ".gitignore").write_text(
-        "node_modules/\n.venv/\n__pycache__/\n.env\n.git/\nopencode.json\n", encoding="utf-8"
+        "\n".join(
+            [
+                "node_modules/",
+                ".venv/",
+                "__pycache__/",
+                "*.pyc",
+                ".env",
+                ".git/",
+                "opencode.json",
+                ".run.pid",
+                ".pytest_cache/",
+                ".ruff_cache/",
+                ".mypy_cache/",
+                "dist/",
+                "build/",
+                "*.db",
+                "*.sqlite",
+                "*.sqlite3",
+                "",
+            ]
+        ),
+        encoding="utf-8",
     )
 
     # README con comandos de verificación/ejecución

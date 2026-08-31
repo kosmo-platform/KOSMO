@@ -819,6 +819,17 @@ export async function fetchProviderCatalog(): Promise<ProviderCatalog> {
 
 // ─── Codegen (SSE) ────────────────────────────────────────────────────────
 
+export type CodegenSettings = {
+  retention: "keep" | "delete";
+  sync_github: boolean;
+  level: "static-pure" | "static-lint" | "full";
+};
+
+/** GET /codegen/settings – política de generación del sistema (público, sin secretos). */
+export async function fetchCodegenSettings(): Promise<CodegenSettings> {
+  return apiClient.get<CodegenSettings>("/codegen/settings");
+}
+
 export type CodegenDonePayload = {
   status: string;
   files_count?: number;

@@ -186,8 +186,6 @@ import {
 import { ChecklistPanel } from "@/components/kosmo/workspace/ChecklistPanel";
 import { ClarifyModal } from "@/components/kosmo/workspace/ClarifyModal";
 import { AnalyzeReportModal } from "@/components/kosmo/workspace/AnalyzeReportModal";
-import { CodeGenerationWidget } from "@/components/kosmo/workspace/CodeGenerationWidget";
-import { CodeGenDetailModal } from "@/components/kosmo/workspace/CodeGenDetailModal";
 import { useCodeGen } from "@/hooks/use-codegen";
 import {
   applyClarifyBatch,
@@ -2081,10 +2079,6 @@ export function Workspace({
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyAnalyzeRemediations}
       />
-
-      {/* ── Background Code Generation Floating Widget & Detail Modal ── */}
-      <CodeGenerationWidget />
-      <CodeGenDetailModal />
     </div>
   );
 }

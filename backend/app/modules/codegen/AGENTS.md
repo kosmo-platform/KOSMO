@@ -110,8 +110,18 @@ sequenceDiagram
 
 ## Decisiones de diseño (respetarlas)
 
-- **Defaults**: `retention="keep"` · `level="full"` (bash libre: instalación, tests, servidores).
-  Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
+- **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
+  `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea
+  sin ellos), `CODEGEN_LEVEL="full"`, `CODEGEN_COMMIT_MESSAGE_TEMPLATE` (placeholders
+  `{spec_name}`, `{spec_id}`). `CodegenRequest` trae esos campos opcionales: si el cliente no
+  los envía, valen los settings. El endpoint público `GET /codegen/settings` expone la política
+  (retention/sync_github/level) para que el front decida UX (banner de GitHub); la autoridad
+  real SIEMPRE es el preflight.
+- **Push fallido**: si clone/commit/push falla (`HTTPException`), el run termina con evento
+  `github_push_failed` y doc durable `status="push_failed", generated=true` — el código generado
+  SIEMPRE se conserva (nunca se borra el workspace sin push exitoso).
+- **Commit**: mensaje desde `CODEGEN_COMMIT_MESSAGE_TEMPLATE` (backend, git nativo, identidad KOSMO).
+- Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
 - **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
   compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
 - **Un commit por spec** (`feat({spec_name}): ... — spec {spec_id}`) hecho por el **backend** con **git nativo**
@@ -172,16 +182,21 @@ Todos los eventos llevan `seq` (monótono por run), excepto el frame inicial `ev
 (sin seq: el frontend solo captura el run_id). El stream inicial es `event: run` seguido de `status{phase: queued|preparing|cloning|running|verifying|pushing|cleaning}` ·
 `text` · `tool_call{tool,args,output}` · `file_written{path}` (derivado de write/edit/apply_patch) ·
 `done{status, files_count, commit_sha?, repo_url?, duration_minutes}` · `error{code, message}` con códigos:
-`timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|cancelled|run_not_found`.
+`timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|github_push_failed|cancelled|run_not_found`.
 
 `duration_minutes` (minutos con 2 decimales) lo calcula el backend con `time.monotonic()` entre el
 inicio y el fin del pipeline (incluye opencode, collect, push y persistencia); viaja en `done`,
 en `GET /runs/{id}` y en el JSON durable de `doc_key="code"`.
 
 No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call` bash.
+Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_start`,
+`tool_use` (part.type="tool" con state.input/output; write usa `input.filePath` camelCase),
+`text` (part.type="text"), `step_finish`. El parser conserva mapeos defensivos
+(`message.part.*`, `session.*`) por si cambia la superficie.
 
 ## Endpoints SSE
 
+- `GET /codegen/settings` — política pública del sistema (retention/sync_github/level), sin token.
 - `POST /codegen/projects/{id}/generate/stream` — registra el run (`start()`, pipeline en
   background) y emite `event: run` primero; el resto del feed es un `attach(after=0)`.
 - `GET /codegen/runs/{run_id}/stream?after=<seq>` — re-attach: replay `seq > after` + vivo.
@@ -192,15 +207,18 @@ No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call
 
 ## Estructura de archivos
 
-- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía attach), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel` (sin lógica de negocio).
-- `schemas.py` — `CodegenRequest`, `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
+- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía attach), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `GET /settings` (política pública; sin lógica de negocio).
+- `schemas.py` — `CodegenRequest` (campos opcionales → se resuelven contra settings), `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
 - `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, `start()`/
   `_pipeline()` en background, broadcast/replay (`_publish`/`attach`), `reap_orphans()`, pipeline GitHub git-native, `doc_key="code"`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
-  (`Popen`+`readline`, drenado de stderr) + `DeepAgentsEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+  (`Popen`+`readline`, drenado de stderr; parser inyectable) + `DeepAgentsEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+- `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
+  **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
+  parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
 - `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1, executor+queue) + firmas Docker/Cloud + `strategy_for()`.
-- `events.py` — `CodegenEvent`, `parse_ndjson` (bridge NDJSON→eventos), `to_sse`.
-- `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `verification_rules` + `project_readme` + `build_prompt` (acota la spec actual y lista las implementadas).
+- `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
+- `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `verification_rules` + `project_readme` + `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado.
 - `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).
 
 ## Reglas
@@ -210,7 +228,8 @@ No existe evento `diagnostic` en opencode v1: los linters llegan como `tool_call
 - No expongas claves: van solo al env del subprocess (`CodegenTask.env_extra`) y al `GIT_CONFIG_*` del push,
   nunca a logs/SSE/BD ni argv.
 - El push usa `git add -A` sobre el workspace: el `.gitignore` (generado) excluye `node_modules/`, `.venv/`,
-  `__pycache__/`, `.env` y `opencode.json`. No hay walk manual de archivos.
+  `__pycache__/`, `*.pyc`, `.env`, `opencode.json`, `.run.pid`, caches (`pytest/ruff/mypy`), `dist/`,
+  `build/` y `*.db`/`*.sqlite*`. No hay walk manual de archivos.
 - Al añadir una estrategia nueva: implementar las 4 firmas del ABC (no tocar router/frontend) y
   registrarla en `strategy_for()`.
 - Cambios de contrato de eventos → actualizar `frontend/src/lib/api/api.ts::streamCodegenEvents/attachCodegenStream` y `use-codegen.ts`.

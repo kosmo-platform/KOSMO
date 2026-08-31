@@ -23,7 +23,8 @@ from typing import Any, Protocol
 import psutil
 
 from app.core.config import settings
-from app.modules.codegen.events import CodegenEvent, error_event, parse_ndjson
+from app.modules.codegen.events import CodegenEvent, error_event
+from app.modules.codegen.parsers import EngineEventParser, OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask
 from app.modules.codegen.templates import build_prompt, write_workspace
 
@@ -79,10 +80,15 @@ def _drain_stderr(pipe: Any, sink: list[str]) -> None:
 
 
 class OpenCodeEngine:
-    """V1 — opencode one-shot: `opencode run --format json --dir <ws> --auto <prompt>`."""
+    """V1 — opencode one-shot: `opencode run --format json --dir <ws> --auto <prompt>`.
 
-    def __init__(self, binary: str | None = None) -> None:
+    El formato NDJSON se adapta con un `EngineEventParser` inyectable (default
+    `OpenCodeEventParser`): un motor futuro solo cambia el parser, nunca el contrato.
+    """
+
+    def __init__(self, binary: str | None = None, parser: EngineEventParser | None = None) -> None:
         self.binary = binary or resolve_binary() or settings.opencode_binary
+        self.parser = parser or OpenCodeEventParser()
 
     def prepare(self, workspace: Path, task: CodegenTask) -> None:
         write_workspace(workspace, task, task.documents)
@@ -134,7 +140,7 @@ class OpenCodeEngine:
                 line = raw.decode("utf-8", "replace").strip()
                 if not line:
                     continue
-                for ev in parse_ndjson(line):
+                for ev in self.parser.parse_line(line):
                     emit(ev)
             proc.wait()
             if proc.returncode != 0:

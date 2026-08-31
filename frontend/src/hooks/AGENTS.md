@@ -13,6 +13,9 @@ Los hooks encapsulan React Query, Supabase y el cliente API para autenticación,
 
 - **Proveedores/modelos**: `useProviderCatalog` consume `GET /providers/catalog` (público) y es la
   única fuente de listas/labels de proveedores; `constants.ts` PROVIDERS es solo fallback de carga.
+- **Política de codegen**: `useCodegenSettings` consume `GET /codegen/settings` (público:
+  retention/sync_github/level). El front la usa SOLO para UX (banner de GitHub, texto informativo);
+  la autoridad real es el preflight del backend. No hardcodear la política en componentes.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
 - **Generación de código**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)
