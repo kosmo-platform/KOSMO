@@ -1418,10 +1418,9 @@ export function Workspace({
                 ["brief", "discovery", "roadmap", "requirements"].includes(slot.doc);
               const showAnalyze =
                 isCurrentPhaseGenerated &&
-                ["roadmap", "overview", "requirements", "design", "tasks"].includes(slot.doc);
+                ["roadmap", "overview", "requirements", "tasks"].includes(slot.doc);
               const showChecklist =
-                isCurrentPhaseGenerated &&
-                ["overview", "requirements", "design", "tasks"].includes(slot.doc);
+                isCurrentPhaseGenerated && ["overview", "requirements", "tasks"].includes(slot.doc);
 
               return (
                 <>
