@@ -589,6 +589,9 @@ def save_design_files(markdown: str) -> str:
     """Save the Project Structure design document.
     Must include ONLY the complete directory tree using ├── └── │ syntax with
     [Existente] and [Nuevo] markers. Do not include Markdown tables or a file plan.
+    Root of the tree MUST be `src/`; backend layout MUST be src/backend/pyproject.toml +
+    src/backend/backend/ (package `backend` with __init__.py/main.py/database.py).
+    Paths must match the real repo exactly (no invented roots like `proyecto/`).
     This determines what files get created during code generation."""
     return _save_design_doc_key(markdown, "design_files", "Design Project Structure")
 

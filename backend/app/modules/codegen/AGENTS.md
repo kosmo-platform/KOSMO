@@ -135,10 +135,22 @@ sequenceDiagram
   un stack = añadir una entrada al registro; el módulo `deployments` es agnóstico al stack.
 - **Deploy-ready por diseño**: `write_workspace` escribe `render.yaml` (servicios deterministas
   `{slug}-api`/`{slug}-web`, plan Free SIN disco persistente — los free web services no lo
-  soportan — y `DATABASE_URL=sqlite:///./app.db` efímero) y `Dockerfile` (raíz, python slim +
-  `pip install ./backend` + uvicorn en `$PORT`). El agente tiene regla explícita de NO
-  modificarlos. La regla de `DATABASE_URL` (sqlite local por defecto, postgres si la env existe)
-  deja preparada la migración futura a Postgres.
+  soportan — y `DATABASE_URL=sqlite:///./app.db` efímero; `VITE_API_URL` con el prefijo `/api`,
+  rewrite SPA `/* → /index.html` y `SECRET_KEY` con `generateValue: true`) y `Dockerfile` (raíz,
+  python slim + `pip install ./backend` + uvicorn en `$PORT`, import `backend.main`). El agente
+  tiene regla explícita de NO modificarlos. La regla de `DATABASE_URL` (sqlite local por defecto,
+  postgres si la env existe) deja preparada la migración futura a Postgres.
+- **Verificación determinista post-agente (hard gates)**: tras `collect()` y ANTES del push, el
+  pipeline: (1) re-escribe `render.yaml`/`Dockerfile` canónicos (`write_deploy_files`), y
+  (2) ejecuta `_verify_artifact_contract`: greps de contrato (paquete `src/backend/backend/`,
+  `main.py` con `/health` + `BACKEND_CORS_ORIGINS`, `database.py` con `DATABASE_URL`, api client
+  con `import.meta.env.VITE_API_URL ?? '/api'`) y la toolchain (`ruff`, import `backend.main`,
+  `pytest -p no:cacheprovider`, `bunx tsc --noEmit`, `bunx eslint`, y `bun run build` con
+  level=full) con timeout de 10 min por check. Si algo falla → run termina
+  `deploy_check_failed`/`verification_failed`, archivos conservados, SIN push. Garantía
+  determinista: nunca se despliega config rota ni código que no pase su propia batería de checks.
+  (Los bugs lógicos no cubiertos por tests siguen siendo imposibles de garantizar en general;
+  Playwright queda como fase futura on-demand.)
 - **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el
   enlace 1-Click de Render (wizard una vez por repo); el estado lo gestiona
   `app/modules/deployments` (ver su AGENTS.md). El pipeline de codegen NO hace llamadas a

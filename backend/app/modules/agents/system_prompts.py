@@ -126,20 +126,47 @@ Cada clase, atributo, método y archivo debe tener origen en un requisito u upst
 
 ### 1. save_design_files(markdown) — Árbol de Directorios (Project Structure)
 Este artefacto contiene EXCLUSIVAMENTE el árbol de directorios completo.
-Para backend usa la estructura modular apropiada: backend/{spec_folder}/models.py, schemas.py, services.py y routes.py.
+La RAÍZ del árbol es `src/` (así lo lee el agente de código: todo vive dentro de `src/`).
+
+Convención CANÓNICA del backend (obligatoria — el Dockerfile importa `backend.main`):
+- `src/backend/` es la raíz del proyecto Python: contiene `pyproject.toml` (y `uv.lock`).
+- El paquete Python se llama SIEMPRE `backend`: `src/backend/backend/` con `__init__.py`,
+  `main.py`, `database.py` y las carpetas de cada módulo (`{spec_folder}/models.py`,
+  `schemas.py`, `services.py`, `routes.py`).
 
 Árbol de directorios con marcadores [Existente] y [Nuevo]:
 ```text
-proyecto/
+src/
 ├── backend/
-│   ├── main.py [Existente]
-│   └── mi_modulo/ [Nuevo]
-│       ├── __init__.py [Nuevo]
-│       ├── models.py [Nuevo]
-│       ├── services.py [Nuevo]
-│       └── routes.py [Nuevo]
-...
+│   ├── pyproject.toml [Existente]
+│   ├── backend/
+│   │   ├── __init__.py [Existente]
+│   │   ├── main.py [Existente]
+│   │   ├── database.py [Existente]
+│   │   └── mi_modulo/ [Nuevo]
+│   │       ├── __init__.py [Nuevo]
+│   │       ├── models.py [Nuevo]
+│   │       ├── schemas.py [Nuevo]
+│   │       ├── services.py [Nuevo]
+│   │       └── routes.py [Nuevo]
+└── frontend/
+    ├── index.html [Existente]
+    ├── package.json [Existente]
+    ├── vite.config.ts [Existente]
+    └── src/
+        ├── main.tsx [Existente]
+        ├── App.tsx [Existente]
+        └── pages/ [Nuevo]
 ```
+
+Reglas del árbol (críticas para que el agente de código no se pierda):
+- Las rutas DEBEN coincidir EXACTAMENTE con el repo real (src/...). Nada de raíces
+  inventadas como `proyecto/`.
+- El scaffold (pyproject.toml, index.html, package.json, vite.config.ts, tsconfig.json,
+  tailwind/postcss config, main.tsx, App.tsx, index.css) se marca [Existente] si ya se
+  generó en una spec previa; [Nuevo] solo si es la PRIMERA spec del proyecto.
+- Marca [Existente] los archivos de specs upstream ya implementadas (no se tocan).
+- Sin tablas Markdown ni comentarios adicionales: solo el árbol.
 
 ### 2. save_design(classes, relationships) — Diagrama de Clases de Software Completo
 A diferencia de diagramas UML puramente de dominio, aquí DEBES diseñar la arquitectura de software completa.

@@ -48,9 +48,19 @@ DEPLOY_RULES_FASTAPI_REACT = (
     "2. backend/main.py: orígenes CORS desde la variable BACKEND_CORS_ORIGINS (CSV) si existe; "
     "si no, localhost (http://localhost:5173, http://localhost:3000).\n"
     "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
-    "4. frontend/src/api/client.ts: URL base = import.meta.env.VITE_API_URL ?? '/api'.\n"
-    "5. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
-    "6. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; Render los usa tal cual).\n"
+    "4. frontend/src/api/client.ts: usa EXACTAMENTE este snippet (VITE_API_URL en Render INCLUYE el\n"
+    "   prefijo /api, p.ej. https://{slug}-api.onrender.com/api):\n"
+    "       const API_BASE = import.meta.env.VITE_API_URL ?? '/api'\n"
+    "5. El paquete Python del backend DEBE importarse como `backend.main` (carpeta\n"
+    "   src/backend/backend/ con __init__.py y main.py) — el Dockerfile canónico ejecuta\n"
+    "   `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
+    "6. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
+    "7. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href>\n"
+    "   o window.location (el static site solo sirve /).\n"
+    "8. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil\n"
+    "   hardcodeado en producción.\n"
+    "9. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
+    "10. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
 )
 
 
@@ -88,15 +98,21 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         f"        value: https://{slug}-web.onrender.com,http://localhost:5173,http://localhost:3000\n"
         "      - key: PYTHON_VERSION\n"
         "        value: 3.12.0\n"
+        "      - key: SECRET_KEY\n"
+        "        generateValue: true\n"
         "  - type: web\n"
         f"    name: {slug}-web\n"
         "    runtime: static\n"
         "    rootDir: src/frontend\n"
         "    buildCommand: bun install && bun run build\n"
         "    staticPublishPath: ./dist\n"
+        "    routes:\n"
+        "      - type: rewrite\n"
+        "        source: /*\n"
+        "        destination: /index.html\n"
         "    envVars:\n"
         "      - key: VITE_API_URL\n"
-        f"        value: https://{slug}-api.onrender.com\n"
+        f"        value: https://{slug}-api.onrender.com/api\n"
     )
 
 
@@ -252,7 +268,9 @@ def build_prompt(task: CodegenTask) -> str:
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
         f"1. Crea/modifica ÚNICAMENTE los archivos definidos en specs/{task.spec_id}/design_files.md, "
-        "dentro de src/.\n"
+        "dentro de src/ (la raíz del árbol es `src/`; las rutas del árbol coinciden exactamente "
+        "con el repo). El paquete Python del backend se importa como `backend.main` "
+        "(src/backend/backend/).\n"
         f"2. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
         f"specs/{task.spec_id}/design.json.\n"
         f"3. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
@@ -293,9 +311,28 @@ def project_readme(task: CodegenTask) -> str:
         "```\n\n"
         "## Despliegue (Render)\n\n"
         "El repo incluye `render.yaml` (Blueprint) y `Dockerfile` escritos por KOSMO.\n"
-        "NO los modifiques. Render los usa tal cual: API en `/health`, SQLite en el disco\n"
-        "persistente (`DATABASE_URL=sqlite:////data/app.db`) y frontend estático en `dist/`.\n"
+        "NO los modifiques: se re-escriben canónicamente y se validan antes de cada push.\n"
+        "Render los usa tal cual: API en `/health`, CORS por `BACKEND_CORS_ORIGINS`, frontend\n"
+        "estático en `dist/` con rewrite SPA (cualquier ruta sirve `index.html`) y\n"
+        "`VITE_API_URL` apunta a `https://{slug}-api.onrender.com/api`.\n"
+        "El nombre del Blueprint en Render es libre (solo es una etiqueta); los nombres de\n"
+        "los servicios y sus URLs los define este `render.yaml`.\n"
+        "ATENCIÓN free tier: SQLite es efímero — los datos se pierden al dormir/redeployar.\n"
+        "Para persistencia usa Postgres (el backend ya soporta `DATABASE_URL` postgresql://)\n"
+        "o un plan pago.\n"
     )
+
+
+def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
+    """Escribe render.yaml + Dockerfile canónicos (determinista; KOSMO, nunca el agente).
+
+    Se invoca ANTES del agente (write_workspace) y DESPUÉS (pipeline, antes del push)
+    para garantizar que el commit SIEMPRE lleve el deploy config correcto aunque el
+    agente los haya tocado.
+    """
+    slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
+    (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
+    (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
 
 
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
@@ -350,9 +387,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
 
     # Despliegue (determinista, lo escribe KOSMO — nunca el agente): render.yaml + Dockerfile.
     # El módulo deployments sincroniza el render.yaml con la API de Render.
-    slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
-    (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
-    (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
+    write_deploy_files(workspace, task)
 
     # specs/project/*
     project_docs = docs.get("project", {})
@@ -399,7 +434,9 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         f"{dag_lines or '- (sin specs)'}\n\n"
         "## Alcance por generación\n"
         "Cada run implementa UNA spec (ver specs/{spec_id}/design_files.md) dentro de src/,\n"
-        "consumiendo las interfaces de sus specs upstream. No modificar módulos ajenos.\n\n"
+        "consumiendo las interfaces de sus specs upstream. No modificar módulos ajenos.\n"
+        "- El árbol de design_files.md usa `src/` como raíz; sus rutas coinciden con el repo.\n"
+        "- Paquete Python canónico: src/backend/backend/ (se importa como `backend.main`).\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
         "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"

@@ -25,6 +25,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import subprocess
+import sys
 import time
 import traceback
 from collections.abc import AsyncIterator
@@ -49,6 +52,7 @@ from app.modules.codegen.events import (
 )
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import strategy_for
+from app.modules.codegen.templates import write_deploy_files
 from app.modules.github.service import GitHubService
 
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
@@ -333,6 +337,11 @@ class CodegenService:
 
                 artifacts = strategy.collect(handle)
 
+                # Deploy config canónico (se re-escribe por si el agente lo tocó) +
+                # hard gates deterministas: contrato de despliegue + toolchain.
+                write_deploy_files(task.workspace_dir, task)
+                await self._verify_artifact_contract(task)
+
                 if task.requires_github:
                     self._publish(task, status_event("pushing", "subiendo commit a GitHub"))
                     message = self._commit_message(task)
@@ -370,7 +379,7 @@ class CodegenService:
                     ),
                 )
         except CodegenError as exc:
-            outcome = exc.code if exc.code in ("timeout",) else "error"
+            outcome = exc.code if exc.code in ("timeout", "deploy_check_failed", "verification_failed") else "error"
             self._safe_persist(task, artifacts, {}, status=outcome, generated=False, error=exc.message)
             self._publish(task, error_event(exc.code, exc.message))
         except FileNotFoundError as exc:
@@ -407,6 +416,127 @@ class CodegenService:
         if task.process is not None:
             from app.modules.codegen.engine import kill_process_tree
             kill_process_tree(task.process)
+
+    # ── Verificación determinista post-agente ─────────────────────────────
+
+    VERIFY_CHECK_TIMEOUT_SECONDS = 600  # 10 min por check: nunca se cuelga el pipeline
+
+    @staticmethod
+    def _workspace_python(workspace: Path) -> list[str]:
+        """Python del venv del workspace (multiplataforma) o el del sistema."""
+        for rel in (".venv/Scripts/python.exe", ".venv/bin/python"):
+            candidate = workspace / "src" / "backend" / rel
+            if candidate.exists():
+                return [str(candidate)]
+        return [sys.executable or "python"]
+
+    @staticmethod
+    def _run_check(workspace: Path, cwd_rel: str, cmd: list[str], check_name: str) -> tuple[bool, str]:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(workspace / cwd_rel),
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS,
+                errors="replace",
+            )
+        except subprocess.TimeoutExpired:
+            mins = CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS // 60
+            return False, f"{check_name}: TIMEOUT (> {mins} min)"
+        except Exception as exc:  # binario ausente, etc.
+            return False, f"{check_name}: {type(exc).__name__}: {exc}"
+        if proc.returncode != 0:
+            tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-800:]
+            return False, f"{check_name} falló (exit={proc.returncode}):\n{tail}"
+        return True, ""
+
+    @staticmethod
+    def _deploy_contract_violations(workspace: Path) -> list[str]:
+        """Invariantes del contrato de despliegue (greps deterministas, sin LLM)."""
+        violations: list[str] = []
+        backend_root = workspace / "src" / "backend"
+        frontend = workspace / "src" / "frontend"
+
+        # 1. Paquete canónico backend.main (el Dockerfile hace `uvicorn backend.main:app`).
+        if not (backend_root / "backend" / "__init__.py").exists():
+            violations.append(
+                "Falta src/backend/backend/__init__.py (el paquete Python DEBE llamarse 'backend')"
+            )
+        main_file = backend_root / "backend" / "main.py"
+        if main_file.exists():
+            main_txt = main_file.read_text(encoding="utf-8", errors="replace")
+            if "/health" not in main_txt:
+                violations.append("main.py no expone GET /health")
+            if "BACKEND_CORS_ORIGINS" not in main_txt:
+                violations.append("main.py no configura CORS desde BACKEND_CORS_ORIGINS")
+        else:
+            violations.append("No existe src/backend/backend/main.py")
+
+        db_file = backend_root / "backend" / "database.py"
+        if db_file.exists():
+            if "DATABASE_URL" not in db_file.read_text(encoding="utf-8", errors="replace"):
+                violations.append("database.py no lee la variable DATABASE_URL")
+        else:
+            violations.append("No existe src/backend/backend/database.py")
+
+        # 2. Api client del frontend con el patrón VITE_API_URL.
+        api_dir = frontend / "src" / "api"
+        if api_dir.exists():
+            found = any(
+                "import.meta.env.VITE_API_URL" in f.read_text(encoding="utf-8", errors="replace")
+                for f in api_dir.glob("*.ts*")
+            )
+            if not found:
+                violations.append(
+                    "El api client no usa el snippet import.meta.env.VITE_API_URL ?? '/api'"
+                )
+        else:
+            violations.append("No existe src/frontend/src/api/ (cliente API)")
+        return violations
+
+    @classmethod
+    def _verification_checks(cls, workspace: Path, level: str) -> list[tuple[str, str, list[str]]]:
+        """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
+        py = cls._workspace_python(workspace)
+        checks: list[tuple[str, str, list[str]]] = [
+            ("ruff backend", "src/backend", [*py, "-m", "ruff", "check", "."]),
+            ("import app", "src/backend", [*py, "-c", "from backend.main import app"]),
+        ]
+        if (workspace / "src" / "backend" / "tests").exists():
+            checks.append(
+                ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
+            )
+        checks += [
+            ("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]),
+            ("eslint frontend", "src/frontend", ["bunx", "eslint", "."]),
+        ]
+        if level == "full":
+            checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
+        return checks
+
+    async def _verify_artifact_contract(self, task: CodegenTask) -> None:
+        """Hard gates post-agente: si algo falla, el run NO pushea (archivos conservados).
+
+        Levanta CodegenError con código `deploy_check_failed` (contrato) o
+        `verification_failed` (toolchain): 100% determinista, sin LLM.
+        """
+        ws = task.workspace_dir
+        violations = self._deploy_contract_violations(ws)
+        if violations:
+            raise CodegenError(
+                "deploy_check_failed",
+                "Contrato de despliegue violado: " + " | ".join(violations[:6]),
+            )
+
+        loop = asyncio.get_running_loop()
+        for name, cwd_rel, cmd in self._verification_checks(ws, task.level):
+            self._publish(task, status_event("verifying", name))
+            ok, msg = await loop.run_in_executor(None, self._run_check, ws, cwd_rel, cmd, name)
+            if not ok:
+                raise CodegenError("verification_failed", msg[-1200:])
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────
 

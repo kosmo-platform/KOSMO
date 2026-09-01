@@ -7,6 +7,12 @@ Este módulo implementa las fases asistidas por LLM y su conversación: discover
 ## Artefactos y configuración
 
 - El contenido de fase se persiste como documentos del proyecto/spec; conserva las claves de documento activas y valida cualquier cambio contra sus lectores.
+- **Convención del árbol de directorios (`design_files`)**: la raíz es `src/` (sin raíces
+  inventadas tipo `proyecto/`); backend canónico `src/backend/pyproject.toml` +
+  `src/backend/backend/` (paquete `backend`, import `backend.main` — coincide con el Dockerfile
+  del codegen); scaffold marcado [Existente] cuando ya se generó. Ver `system_prompts.py`
+  (DESIGN_CREATOR) y el docstring de `save_design_files`. Cambios aquí afectan directamente a la
+  generación de código: coordinar con `codegen/templates.py` (reglas del prompt + gate de contrato).
 - `config_service.py` mezcla valores por defecto con preferencias globales y overrides `project_{project_id}.<slot>`.
 - `prompts.py`, `system_prompts.py` y las rúbricas forman parte del comportamiento del producto: modifícalos con la misma revisión que código y contratos.
 - `propagation/` analiza impactos hacia specs posteriores; consulta su guía local.
