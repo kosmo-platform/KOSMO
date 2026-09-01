@@ -15,10 +15,11 @@ router = APIRouter(prefix="/projects", tags=["deployments"])
 
 
 def _to_http(exc: DeploymentError) -> HTTPException:
-    status = 400
-    if exc.code in ("project_not_found", "github_repo_missing"):
-        status = 404 if exc.code == "project_not_found" else 400
-    return HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message})
+    if exc.code == "project_not_found":
+        return HTTPException(status_code=404, detail={"code": exc.code, "message": exc.message})
+    if exc.code == "deployment_storage_error":
+        return HTTPException(status_code=500, detail={"code": exc.code, "message": exc.message})
+    return HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message})
 
 
 @router.post("/{project_id}/deploy", response_model=DeployResponse)

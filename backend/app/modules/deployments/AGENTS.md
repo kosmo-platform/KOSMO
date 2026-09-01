@@ -88,8 +88,13 @@ classDiagram
 
 - La API key de Render jamás sale del backend: viaja solo en el header `Authorization`
   del `RenderClient` y se guarda encriptada (Fernet) en `api_keys`.
+- **Dependencia de esquema**: `projects.deployment` lo crea la migración
+  `20260831_add_project_deployment.sql` (aplicar con `python scripts/apply_migrations.py`).
+  Si el endpoint responde `deployment_storage_error` (500) es que la migración está
+  pendiente — el error tipado lo deja claro en vez de un 500 opaco.
 - No agregues polling infinito en el backend: el estado lo refresca el frontend (o el
   pipeline una sola vez tras el push). Las llamadas de Render son por demanda.
+- `refresh_status` NO escribe en BD cuando nada cambió (el poll del front es cada 10 s).
 - Antes de tocar `render_client.py`, revisa el OpenAPI oficial
   (`https://api-docs.render.com/openapi/render-public-api-1.json`); los payloads fueron
   verificados contra esa especificación (nov 2026).

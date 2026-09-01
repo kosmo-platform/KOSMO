@@ -62,13 +62,21 @@ class DeploymentService:
     @staticmethod
     def _project_row(access_token: str, project_id: str) -> dict[str, Any]:
         client = get_supabase_user_client(access_token)
-        row = (
-            client.table("projects")
-            .select("github_repo_name,github_branch,deployment")
-            .eq("id", project_id)
-            .maybe_single()
-            .execute()
-        )
+        try:
+            row = (
+                client.table("projects")
+                .select("github_repo_name,github_branch,deployment")
+                .eq("id", project_id)
+                .maybe_single()
+                .execute()
+            )
+        except Exception as exc:
+            # Incluye el caso "columna deployment inexistente" (migración pendiente):
+            # el endpoint responde un error tipado en vez de un 500 opaco.
+            raise DeploymentError(
+                "deployment_storage_error",
+                f"No se pudo leer el estado de despliegue (¿migración pendiente?): {exc}",
+            ) from exc
         if not row.data:
             raise DeploymentError("project_not_found", "Proyecto no encontrado")
         return row.data
@@ -242,9 +250,13 @@ class DeploymentService:
         finally:
             client.close()
 
-        deployment.status = aggregate_status(render_states)
+        next_status = aggregate_status(render_states)
+        unchanged = next_status == deployment.status and urls == deployment.urls
+        deployment.status = next_status
         deployment.urls = urls
-        self._save_deployment(access_token, project_id, deployment)
+        # Solo escribir cuando algo cambió (el poll del front es cada 10 s).
+        if not unchanged:
+            self._save_deployment(access_token, project_id, deployment)
         return deployment
 
     def render_configured(self, access_token: str, user_id: str) -> bool:
