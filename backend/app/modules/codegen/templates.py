@@ -197,9 +197,11 @@ def verification_rules(level: str) -> str:
         rules += [
             "3. Tests dinámicos (sin servidor): pytest (backend) y bun test (frontend).",
             "4. Build de producción: bun run build (valida el empaquetado sin dev server).",
-            "5. PROHIBIDO levantar servidores de larga duración (uvicorn, vite dev).",
-            "   Si necesitas un smoke test de servidor: usa puerto aleatorio + timeout corto",
-            "   y TERMINA el proceso al finalizar.",
+            "5. PROHIBIDO TERMINANTEMENTE levantar servidores de CUALQUIER tipo (uvicorn, vite dev,"
+            "   fastapi dev, python -m http.server, etc.), incluso como 'smoke test' o en segundo"
+            "   plano: en Windows los procesos en segundo plano heredan los pipes del tool y"
+            "   cuelgan la generación para siempre. Para validar endpoints usa el TestClient de"
+            "   FastAPI/httpx DENTRO de pytest (sin abrir ningún puerto).",
         ]
     else:
         rules.append("3. PROHIBIDO levantar servidores o ejecutar la aplicación.")
@@ -378,7 +380,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "La verificación del agente NO levanta servidores de larga duración:\n"
         "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"
         "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
-        "- Smoke test de servidor solo con puerto aleatorio, timeout corto y terminando el proceso.\n\n"
+        "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Despliegue (Render)\n"
         f"{deploy_rules_for(task.stack)}\n\n"
         "## Convenciones (steering)\n"

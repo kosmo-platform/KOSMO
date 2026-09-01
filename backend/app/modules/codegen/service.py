@@ -470,16 +470,19 @@ class CodegenService:
 
     @staticmethod
     def reap_orphans() -> None:
-        """Mata procesos opencode huérfanos de reinicios previos del backend.
+        """Mata procesos huérfanos de reinicios previos del backend.
 
-        Lee `{GENERATED_CODE_ROOT}/{user_id}/{project_id}/.run.pid`; si el PID sigue
-        vivo, mata el árbol completo y elimina el archivo (multiplataforma, psutil).
+        1. opencode vía `{GENERATED_CODE_ROOT}/{user_id}/{project_id}/.run.pid` (árbol completo).
+        2. Smoke servers huérfanos: procesos python/uvicorn lanzados por el agente dentro de
+           un workspace (su CommandLine contiene GENERATED_CODE_ROOT) que no están en ningún
+           árbol de run — p.ej. un `uvicorn backend.main:app` en background que sobrevivió.
         """
         import psutil
 
         root = Path(settings.generated_code_root)
         if not root.exists():
             return
+
         for pid_file in root.glob("*/*/.run.pid"):
             try:
                 pid = int(pid_file.read_text(encoding="utf-8").strip())
@@ -500,6 +503,27 @@ class CodegenService:
             except Exception:
                 logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
             pid_file.unlink(missing_ok=True)
+
+        # Smoke servers huérfanos (python/uvicorn con el workspace en su CommandLine).
+        root_lower = str(root).lower()
+        for proc in psutil.process_iter(attrs=["pid", "name", "cmdline"]):
+            try:
+                name = (proc.info.get("name") or "").lower()
+                cmd = " ".join(proc.info.get("cmdline") or [])
+            except Exception:
+                continue
+            if not cmd or root_lower not in cmd.lower():
+                continue
+            if not (name.startswith("python") or name.startswith("uvicorn")):
+                continue
+            try:
+                children = proc.children(recursive=True)
+                for child in reversed(children):
+                    child.kill()
+                proc.kill()
+                logger.warning("Reaper: matado smoke server huérfano (pid=%s)", proc.info.get("pid"))
+            except Exception:
+                logger.warning("Reaper: no se pudo matar smoke pid=%s", proc.info.get("pid"), exc_info=True)
 
     # ── Persistencia ─────────────────────────────────────────────────────
 

@@ -113,6 +113,10 @@ class OpenCodeEngine:
         env = {**os.environ, **task.env_extra}
         if settings.codegen_skills_path:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [settings.codegen_skills_path]})
+        # Anti-cuelgues: ningún tool call bash puede superar este timeout (ms).
+        # Sin esto, un proceso en segundo plano que hereda los pipes del tool
+        # (p.ej. uvicorn) deja a opencode esperando EOF para siempre.
+        env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
 
         proc = subprocess.Popen(
             cmd,

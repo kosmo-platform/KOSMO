@@ -166,8 +166,11 @@ sequenceDiagram
   inicial y las reconexiones solo leen de `attach()` (replay + colas de suscriptores). Cerrar el
   SSE NUNCA cancela la generación. Si el pipeline mismo se cancela (shutdown del backend),
   `LocalStrategy.execute` drena la cola y mata el proceso (`engine.terminate`) — sin huérfanos.
-- **Reaper de huérfanos**: `CodegenService.reap_orphans()` corre al arrancar la app (`main.py`)
-  y mata procesos vivos listados en `{GENERATED_CODE_ROOT}/{user}/{project}/.run.pid` (psutil).
+- **Reaper de huérfanos**: `CodegenService.reap_orphans()` corre al arrancar la app (`main.py`) y
+  mata: (1) procesos vivos listados en `{GENERATED_CODE_ROOT}/{user}/{project}/.run.pid`, y
+  (2) **smoke servers huérfanos** — procesos python/uvicorn cuyo CommandLine contiene
+  `GENERATED_CODE_ROOT` (p.ej. un `uvicorn backend.main:app` en background que sobrevivió a un
+  tool call del agente). Todo con psutil (multiplataforma).
 - **Re-conexión estándar (re-attach)**: el broadcaster `CodegenService._publish` alimenta un
   `event_log` con `seq` monótono por run; `attach(user_id, run_id, after)` hace replay de
   `seq > after` y luego en vivo (subscriber queue). Tras `_finish`, el run queda consultable
@@ -180,7 +183,15 @@ sequenceDiagram
   `error` (nunca más un "NotImplementedError:" sin pista).
 - **Anti-cuelgues**: `question: deny`, `doom_loop: deny` (único hang real en headless), watchdog
   `settings.codegen_timeout_minutes` vía `asyncio.timeout`, kill de árbol con **psutil**
-  (multiplataforma: Windows/Linux/mac).
+  (multiplataforma: Windows/Linux/mac). Además:
+  - **Bash timeout**: `OpenCodeEngine.run` inyecta
+    `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS=120000` en el env del subprocess — ningún tool
+    call bash puede colgar más de 2 min (opencode lo corta y el agente continúa).
+  - **Incidente documentado (smoke test)**: un `uvicorn` lanzado en background por el agente
+    heredó los pipes del tool en Windows → opencode esperó EOF para siempre (proceso vivo =
+    "command still running" para opencode; sin el timeout por defecto, nunca retornaba). Por eso
+    `verification_rules` ahora PROHIBE levantar servidores incluso como smoke test: se valida con
+    el TestClient de FastAPI/httpx dentro de pytest (sin puertos).
 - **Sin telemetría de tokens** para codegen (opencode corre en subprocess con keys BYOK del
   usuario: invisibles para LangChain). La etapa Code es externa al dashboard.
 - **Sin porcentaje de progreso** (opencode no lo reporta): el frontend usa barra indeterminada.
@@ -189,8 +200,9 @@ sequenceDiagram
   inválido para opencode → se omite `--model` (default del proveedor).
 - **Verificación del código generado sin servidores** (`templates.py::verification_rules`): el prompt
   instruye al agente a validar con `compileall` + `python -c "from app.main import app"` + `ruff` + `pytest`
-  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend). PROHIBIDO levantar uvicorn/vite dev.
-  El workspace incluye `README.md` autogenerado con esos comandos.
+  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend). PROHIBIDO TERMINANTEMENTE levantar
+  servidores de CUALQUIER tipo, incluso como smoke test (validar endpoints con el TestClient de
+  FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
 - **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);
   `manifest.json` incluye el flag `implemented` y el prompt lista los módulos ya implementados (no modificarlos).
 - **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `docker` | `cloud`) → `strategy_for()`.
