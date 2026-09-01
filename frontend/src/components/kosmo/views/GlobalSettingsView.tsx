@@ -453,7 +453,7 @@ export function Integrations({ onOpenApiKeys }: { onOpenApiKeys?: () => void }) 
             <div className="flex items-center gap-2">
               <h3 className="font-semibold">{t("globalSettings.github", "GitHub")}</h3>
               {loading ? (
-                <Badge tone="slate">Verificando…</Badge>
+                <Badge tone="slate">{t("globalSettings.verifying", "Verifying...")}</Badge>
               ) : connected ? (
                 <Badge tone="green">{t("globalSettings.connected", "Connected")}</Badge>
               ) : (
@@ -462,7 +462,8 @@ export function Integrations({ onOpenApiKeys }: { onOpenApiKeys?: () => void }) 
             </div>
             {connected && username ? (
               <p className="mt-1 text-sm text-muted-foreground">
-                Conectado como <span className="font-medium text-foreground">@{username}</span>
+                {t("globalSettings.connectedAs", "Connected as")}{" "}
+                <span className="font-medium text-foreground">@{username}</span>
               </p>
             ) : (
               <p className="mt-1 text-sm text-muted-foreground">
@@ -479,7 +480,9 @@ export function Integrations({ onOpenApiKeys }: { onOpenApiKeys?: () => void }) 
               disabled={disconnecting}
               className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
             >
-              {disconnecting ? "Desconectando…" : "Desconectar"}
+              {disconnecting
+                ? t("globalSettings.disconnecting", "Disconnecting...")
+                : t("globalSettings.disconnect", "Disconnect")}
             </button>
           ) : (
             <button
@@ -487,7 +490,9 @@ export function Integrations({ onOpenApiKeys }: { onOpenApiKeys?: () => void }) 
               disabled={loading}
               className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
             >
-              {loading ? "Verificando…" : t("globalSettings.connectToGithub", "Connect to GitHub")}
+              {loading
+                ? t("globalSettings.verifying", "Verifying...")
+                : t("globalSettings.connectToGithub", "Connect to GitHub")}
             </button>
           )}
         </div>

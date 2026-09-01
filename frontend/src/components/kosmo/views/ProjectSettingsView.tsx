@@ -198,7 +198,7 @@ export function ProjectSettings({
   ];
   const tabLabels: Record<string, string> = {
     General: t("projectSettings.tabGeneral", "General"),
-    Constitution: t("projectSettings.tabConstitution", "Constitución / Estándares"),
+    Constitution: t("projectSettings.tabConstitution", "Constitution"),
     Repository: t("projectSettings.tabRepository", "Repository"),
     "Coding Agents": t("projectSettings.tabCodingAgents", "Coding Agents"),
     Monitoring: t("projectSettings.tabMonitoring", "Monitoring"),
@@ -284,7 +284,10 @@ export function RepositoryTab({
       const res = await apiClient.get<GitRepoInfo[]>("/github/repos", session.access_token);
       setRepos(res);
     } catch (e) {
-      setError((e as Error)?.message || "Error cargando repositorios");
+      setError(
+        (e as Error)?.message ||
+          t("projectSettings.errorLoadingRepos", "Error loading repositories"),
+      );
     } finally {
       setLoading(false);
     }
@@ -297,7 +300,9 @@ export function RepositoryTab({
       await linkRepo(repoInput);
       setRepoInput("");
     } catch (e) {
-      setError((e as Error)?.message || "Error vinculando repositorio");
+      setError(
+        (e as Error)?.message || t("projectSettings.errorLinkingRepo", "Error linking repository"),
+      );
     }
   };
 
@@ -309,7 +314,10 @@ export function RepositoryTab({
       await createAndLinkRepo({ name: newRepoName.trim(), description: newRepoDesc });
       setShowCreate(false);
     } catch (e) {
-      setError((e as Error)?.message || "Error creando repositorio");
+      setError(
+        (e as Error)?.message ||
+          t("projectSettings.errorCreatingRepo", "Error creating repository"),
+      );
     } finally {
       setCreating(false);
     }
@@ -346,7 +354,7 @@ export function RepositoryTab({
           <h3 className="font-semibold">{t("projectSettings.linkedRepo", "Linked repository")}</h3>
         </div>
         {linked ? (
-          <Badge tone="green">Vinculado</Badge>
+          <Badge tone="green">{t("projectSettings.linked", "Linked")}</Badge>
         ) : (
           <Badge tone="slate">{t("globalSettings.notConnected", "Not connected")}</Badge>
         )}
@@ -370,7 +378,7 @@ export function RepositoryTab({
               rel="noreferrer"
               className="text-xs text-indigo-600 hover:text-indigo-700 font-medium"
             >
-              Abrir
+              {t("common.open", "Open")}
             </a>
           </div>
           <div className="mt-4">
@@ -392,7 +400,7 @@ export function RepositoryTab({
               onClick={() => unlinkRepo().catch((e) => setError((e as Error)?.message))}
               className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100"
             >
-              Desvincular
+              {t("projectSettings.unlinkRepository", "Unlink repository")}
             </button>
           </div>
         </div>
@@ -430,20 +438,27 @@ export function RepositoryTab({
                   className={inputCls}
                 />
               </div>
-              <p className="text-xs text-slate-400">El repositorio se creará como privado.</p>
+              <p className="text-xs text-slate-400">
+                {t(
+                  "projectSettings.privateRepository",
+                  "The repository will be created as private.",
+                )}
+              </p>
               <div className="flex justify-end gap-3">
                 <button
                   onClick={() => setShowCreate(false)}
                   className="rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  Cancelar
+                  {t("common.cancel", "Cancel")}
                 </button>
                 <button
                   onClick={handleCreate}
                   disabled={creating || !newRepoName.trim()}
                   className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  {creating ? "Creando…" : t("projectSettings.repoCreate", "Create repository")}
+                  {creating
+                    ? t("projectSettings.creatingRepository", "Creating...")
+                    : t("projectSettings.repoCreate", "Create repository")}
                 </button>
               </div>
             </div>
@@ -461,12 +476,18 @@ export function RepositoryTab({
                   }}
                   className="flex-1 rounded-md border border-border px-3 py-2 text-sm bg-card"
                 >
-                  <option value="">— Seleccionar repositorio —</option>
-                  {loading && <option disabled>Cargando…</option>}
+                  <option value="">
+                    {t("projectSettings.selectRepository", "— Select repository —")}
+                  </option>
+                  {loading && (
+                    <option disabled>
+                      {t("projectSettings.loadingRepositories", "Loading...")}
+                    </option>
+                  )}
                   {repos.map((r) => (
                     <option key={r.id} value={r.full_name}>
                       {r.full_name}
-                      {r.private ? " (privado)" : ""}
+                      {r.private ? ` (${t("projectSettings.private", "private")})` : ""}
                     </option>
                   ))}
                 </select>
@@ -480,7 +501,7 @@ export function RepositoryTab({
               </div>
               <div className="mt-4 flex items-center gap-2">
                 <div className="h-px flex-1 bg-border" />
-                <span className="text-[11px] text-slate-400">o</span>
+                <span className="text-[11px] text-slate-400">{t("common.or", "or")}</span>
                 <div className="h-px flex-1 bg-border" />
               </div>
               <button

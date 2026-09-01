@@ -116,6 +116,7 @@ import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
+import { useTranslation } from "react-i18next";
 import {
   useDeletedProjects,
   useGenerated,
@@ -169,6 +170,7 @@ import {
 } from "@/components/kosmo/agents";
 
 export function ProjectGeneralTab({ projectId }: { projectId: string }) {
+  const { t } = useTranslation();
   const project = useProjectById(projectId);
   const update = useUpdateProject(projectId);
   const [name, setName] = useState(project.name);
@@ -204,16 +206,19 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
     <div className="max-w-3xl space-y-6">
       <Card>
         <h3 className="font-semibold flex items-center gap-2">
-          <Wrench className="h-4 w-4 text-indigo-500" /> Información general
+          <Wrench className="h-4 w-4 text-indigo-500" />{" "}
+          {t("projectSettings.generalInfo", "General information")}
         </h3>
-        <p className="mt-1 text-sm text-muted-foreground">Identifica y describe el proyecto.</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t("projectSettings.generalInfoDesc", "Identify and describe the project.")}
+        </p>
         <div className="mt-5">
-          <PField label="Nombre del proyecto">
+          <PField label={t("projectSettings.projectName", "Project name")}>
             <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
           </PField>
         </div>
         <div className="mt-4">
-          <PField label="Descripción">
+          <PField label={t("projectSettings.description", "Description")}>
             <textarea
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
@@ -223,7 +228,7 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
           </PField>
         </div>
         <div className="mt-4">
-          <PField label="Tags (separados por coma)">
+          <PField label={t("projectSettings.tags", "Tags (comma-separated)")}>
             <input
               value={tagsStr}
               onChange={(e) => setTagsStr(e.target.value)}
@@ -236,7 +241,10 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
 
       <div className="flex items-center justify-between">
         <p className="text-[11px] text-slate-400">
-          Los cambios se guardan automáticamente, pero también puedes forzarlo aquí.
+          {t(
+            "projectSettings.autoSaveHint",
+            "Changes are saved automatically, but you can also save them here.",
+          )}
         </p>
         <button
           onClick={() => {
@@ -249,7 +257,10 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
           disabled={update.isPending}
           className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
         >
-          <Save className="h-4 w-4" /> {update.isPending ? "Guardando…" : "Guardar cambios"}
+          <Save className="h-4 w-4" />{" "}
+          {update.isPending
+            ? t("common.saving", "Saving...")
+            : t("common.saveChanges", "Save changes")}
         </button>
       </div>
     </div>

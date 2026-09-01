@@ -166,6 +166,7 @@ import {
   buildUsage,
 } from "@/components/kosmo/agents";
 import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 
 export function WorkspaceGeneralTab() {
   const { t } = useTranslation();
@@ -234,7 +235,16 @@ export function WorkspaceGeneralTab() {
             </select>
           </PField>
           <PField label={t("globalSettings.language", "Idioma")}>
-            <select value={lang} onChange={(e) => setLang(e.target.value)} className={inputCls}>
+            <select
+              value={lang}
+              onChange={(e) => {
+                const language = e.target.value;
+                setLang(language);
+                i18n.changeLanguage(language);
+                localStorage.setItem("kosmo_lang", language);
+              }}
+              className={inputCls}
+            >
               <option value="es">{t("common.spanish", "Español")}</option>
               <option value="en">{t("common.english", "English")}</option>
             </select>

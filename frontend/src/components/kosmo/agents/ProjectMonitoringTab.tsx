@@ -125,6 +125,8 @@ import {
 } from "@/hooks/use-project";
 import { useProjectMonitoring } from "@/hooks/use-monitoring";
 import { useProviderCatalog } from "@/hooks/use-provider-catalog";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import {
   Card,
@@ -437,7 +439,7 @@ const STAGE_BADGE_STYLE: Record<string, { bg: string; text: string; border: stri
     },
   };
 
-export function getRoleBadge(role: string) {
+export function getRoleBadge(role: string, t: TFunction) {
   const r = role.toLowerCase();
   if (r.includes("checklist")) {
     const isRemed = r.includes("remed");
@@ -447,7 +449,9 @@ export function getRoleBadge(role: string) {
       text: isRemed ? "text-teal-700" : "text-emerald-700",
       border: isRemed ? "border-teal-200" : "border-emerald-200",
       bar: isRemed ? "bg-teal-600" : "bg-emerald-500",
-      category: isRemed ? "Corrección" : "Checklist",
+      category: isRemed
+        ? t("projectMonitoring.correction", "Correction")
+        : t("projectMonitoring.checklist", "Checklist"),
     };
   }
   if (r.includes("audit") || r.includes("anal")) {
@@ -458,7 +462,9 @@ export function getRoleBadge(role: string) {
       text: isRemed ? "text-orange-700" : "text-amber-700",
       border: isRemed ? "border-orange-200" : "border-amber-200",
       bar: isRemed ? "bg-orange-600" : "bg-amber-500",
-      category: isRemed ? "Remediación" : "Auditoría",
+      category: isRemed
+        ? t("projectMonitoring.remediation", "Remediation")
+        : t("projectMonitoring.audit", "Audit"),
     };
   }
   if (r.includes("aclarar") || r.includes("clarif")) {
@@ -469,7 +475,9 @@ export function getRoleBadge(role: string) {
       text: isApply ? "text-purple-700" : "text-violet-700",
       border: isApply ? "border-purple-200" : "border-violet-200",
       bar: isApply ? "bg-purple-600" : "bg-violet-500",
-      category: isApply ? "Aplicación" : "Aclaración",
+      category: isApply
+        ? t("projectMonitoring.apply", "Apply")
+        : t("projectMonitoring.clarification", "Clarification"),
     };
   }
   if (r.includes("co-piloto") || r.includes("chat")) {
@@ -479,7 +487,7 @@ export function getRoleBadge(role: string) {
       text: "text-indigo-700",
       border: "border-indigo-200",
       bar: "bg-indigo-500",
-      category: "Co-piloto",
+      category: t("projectMonitoring.copilot", "Copilot"),
     };
   }
   if (r.includes("revisor") || r.includes("reviewer")) {
@@ -489,7 +497,7 @@ export function getRoleBadge(role: string) {
       text: "text-slate-700",
       border: "border-slate-300",
       bar: "bg-slate-500",
-      category: "Revisor",
+      category: t("projectMonitoring.reviewer", "Reviewer"),
     };
   }
   return {
@@ -498,7 +506,7 @@ export function getRoleBadge(role: string) {
     text: "text-blue-700",
     border: "border-blue-200",
     bar: "bg-blue-600",
-    category: "Creador",
+    category: t("projectMonitoring.creator", "Creator"),
   };
 }
 
@@ -509,6 +517,7 @@ export function ProjectMonitoring({
   projectId: string;
   agents: AgentsConfig;
 }) {
+  const { t } = useTranslation();
   const { data: realMonitoring, isLoading } = useProjectMonitoring(projectId);
   const catalog = useProviderCatalog();
 
@@ -623,7 +632,7 @@ export function ProjectMonitoring({
   if (isLoading) {
     return (
       <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
-        Cargando telemetría de monitoreo del proyecto...
+        {t("projectMonitoring.loading", "Loading project monitoring telemetry...")}
       </div>
     );
   }
@@ -634,34 +643,46 @@ export function ProjectMonitoring({
       <div className="grid gap-4 md:grid-cols-4">
         <KpiCard
           icon={Zap}
-          label="Tokens totales"
+          label={t("projectMonitoring.totalTokens", "Total tokens")}
           value={fmtTokens(totalIn + totalOut)}
           sub={`${fmtTokens(totalIn)} in · ${fmtTokens(totalOut)} out`}
         />
         <KpiCard
           icon={BarChart3}
-          label="Costo total"
+          label={t("projectMonitoring.totalCost", "Total cost")}
           value={fmtCost(totalCost)}
           sub={`${fmtCost(totalCostIn)} in · ${fmtCost(totalCostOut)} out`}
         />
         <KpiCard
           icon={Bot}
-          label="Agentes activos"
+          label={t("projectMonitoring.activeAgents", "Active agents")}
           value={String(activeAgentsCount)}
-          sub={hasRealData ? "Roles y etapas ejecutados" : "Sin agentes ejecutados aún"}
+          sub={
+            hasRealData
+              ? t("projectMonitoring.executedRolesStages", "Executed roles and stages")
+              : t("projectMonitoring.noAgentsYet", "No agents executed yet")
+          }
         />
         <KpiCard
           icon={Cpu}
-          label="Modelos en uso"
+          label={t("projectMonitoring.modelsInUse", "Models in use")}
           value={String(modelsInUseCount)}
-          sub={hasRealData ? "Modelos LLM invocados" : "Sin modelos invocados aún"}
+          sub={
+            hasRealData
+              ? t("projectMonitoring.invokedModels", "Invoked LLM models")
+              : t("projectMonitoring.noModelsYet", "No models invoked yet")
+          }
         />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         {/* Trend chart */}
         <Card className="lg:col-span-2">
-          <CardHeader title="Costo por día" hint="Últimos 14 días" icon={BarChart3} />
+          <CardHeader
+            title={t("projectMonitoring.costByDay", "Cost by day")}
+            hint={t("projectMonitoring.last14Days", "Last 14 days")}
+            icon={BarChart3}
+          />
           <div className="mt-4 flex items-end gap-1.5 h-40 pt-6 pb-1">
             {trend.map((v, i) => {
               const dayItem = realMonitoring?.trend14d[i];
@@ -695,14 +716,16 @@ export function ProjectMonitoring({
           </div>
           <div className="mt-2 flex justify-between text-[10px] text-slate-400 px-1">
             <span>-14d ({realMonitoring?.trend14d[0]?.label || ""})</span>
-            <span>hoy ({realMonitoring?.trend14d[13]?.label || ""})</span>
+            <span>
+              {t("projectMonitoring.today", "today")} ({realMonitoring?.trend14d[13]?.label || ""})
+            </span>
           </div>
         </Card>
 
         {/* Donut by stage */}
         <Card>
-          <CardHeader title="Costo por etapa" icon={Layers} />
-          <div className="mt-4 flex items-center gap-4">
+          <CardHeader title={t("projectMonitoring.costByStage", "Cost by stage")} icon={Layers} />
+          <div className="mt-4 flex min-h-44 items-center gap-4">
             {segments.length > 0 ? (
               <>
                 <Donut
@@ -711,19 +734,29 @@ export function ProjectMonitoring({
                   segments={segments}
                   centerLabel={fmtCost(donutTotal)}
                 />
-                <div className="flex-1 space-y-1.5">
-                  {segments.map((s) => (
-                    <div key={s.label} className="flex items-center gap-2 text-xs">
-                      <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />
-                      <span className="flex-1 truncate text-slate-600">{s.label}</span>
-                      <span className="tabular-nums text-muted-foreground">{fmtCost(s.cost)}</span>
-                    </div>
-                  ))}
+                <div
+                  className="kosmo-scroll min-w-0 flex-1 max-h-44 overflow-y-auto pr-1"
+                  aria-label={t("projectMonitoring.costByStage", "Cost by stage")}
+                >
+                  <div className="space-y-1.5">
+                    {segments.map((s) => (
+                      <div key={s.label} className="flex items-center gap-2 text-xs">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                          style={{ background: s.color }}
+                        />
+                        <span className="flex-1 truncate text-slate-600">{s.label}</span>
+                        <span className="tabular-nums text-muted-foreground">
+                          {fmtCost(s.cost)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </>
             ) : (
               <div className="py-8 text-center text-xs text-slate-400 w-full">
-                Sin consumo registrado por etapa aún.
+                {t("projectMonitoring.noStageCost", "No usage recorded by stage yet.")}
               </div>
             )}
           </div>
@@ -738,8 +771,12 @@ export function ProjectMonitoring({
               <Bot className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="font-semibold text-slate-900 leading-tight">Detalle por agente</h3>
-              <p className="text-xs text-slate-400">Tokens y costos por rol</p>
+              <h3 className="font-semibold text-slate-900 leading-tight">
+                {t("projectMonitoring.perAgent", "Per-agent detail")}
+              </h3>
+              <p className="text-xs text-slate-400">
+                {t("projectMonitoring.tokensCostByRole", "Tokens and costs by role")}
+              </p>
             </div>
           </div>
 
@@ -748,13 +785,17 @@ export function ProjectMonitoring({
             <div className="flex items-center gap-3 text-xs">
               {/* Filter Stage */}
               <div className="flex items-center gap-1.5">
-                <span className="text-slate-500 font-medium">Etapa:</span>
+                <span className="text-slate-500 font-medium">
+                  {t("projectMonitoring.stage", "Stage")}:
+                </span>
                 <select
                   value={selectedStage}
                   onChange={(e) => setSelectedStage(e.target.value)}
                   className="rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-700 text-xs shadow-sm focus:border-indigo-500 focus:outline-none"
                 >
-                  <option value="all">Todas ({availableStages.length})</option>
+                  <option value="all">
+                    {t("projectMonitoring.allStages", "All")} ({availableStages.length})
+                  </option>
                   {availableStages.map((stg) => (
                     <option key={stg} value={stg}>
                       {stg}
@@ -765,13 +806,17 @@ export function ProjectMonitoring({
 
               {/* Filter Model */}
               <div className="flex items-center gap-1.5">
-                <span className="text-slate-500 font-medium">Modelo:</span>
+                <span className="text-slate-500 font-medium">
+                  {t("projectMonitoring.model", "Model")}:
+                </span>
                 <select
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
                   className="rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-700 text-xs shadow-sm focus:border-indigo-500 focus:outline-none"
                 >
-                  <option value="all">Todos ({availableModels.length})</option>
+                  <option value="all">
+                    {t("projectMonitoring.allModels", "All")} ({availableModels.length})
+                  </option>
                   {availableModels.map((mdl) => (
                     <option key={mdl} value={mdl}>
                       {mdl}
@@ -787,50 +832,54 @@ export function ProjectMonitoring({
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-border select-none">
-                <th className="py-2 pr-3 font-medium text-slate-400">Agente</th>
+                <th className="py-2 pr-3 font-medium text-slate-400">
+                  {t("projectMonitoring.agent", "Agent")}
+                </th>
                 <th
                   onClick={() => toggleSort("stage")}
                   className="py-2 pr-3 font-medium cursor-pointer hover:text-slate-700"
                 >
-                  Etapa {renderSortIndicator("stage")}
+                  {t("projectMonitoring.stage", "Stage")} {renderSortIndicator("stage")}
                 </th>
                 <th
                   onClick={() => toggleSort("model")}
                   className="py-2 pr-3 font-medium cursor-pointer hover:text-slate-700"
                 >
-                  Modelo {renderSortIndicator("model")}
+                  {t("projectMonitoring.model", "Model")} {renderSortIndicator("model")}
                 </th>
                 <th
                   onClick={() => toggleSort("inputTokens")}
                   className="py-2 pr-3 font-medium text-right cursor-pointer hover:text-slate-700"
                 >
-                  Tokens in {renderSortIndicator("inputTokens")}
+                  {t("projectMonitoring.tokensIn", "Tokens in")}{" "}
+                  {renderSortIndicator("inputTokens")}
                 </th>
                 <th
                   onClick={() => toggleSort("outputTokens")}
                   className="py-2 pr-3 font-medium text-right cursor-pointer hover:text-slate-700"
                 >
-                  Tokens out {renderSortIndicator("outputTokens")}
+                  {t("projectMonitoring.tokensOut", "Tokens out")}{" "}
+                  {renderSortIndicator("outputTokens")}
                 </th>
                 <th
                   onClick={() => toggleSort("inputCost")}
                   className="py-2 pr-3 font-medium text-right cursor-pointer hover:text-slate-700"
                 >
-                  $ in {renderSortIndicator("inputCost")}
+                  $ {t("projectMonitoring.in", "in")} {renderSortIndicator("inputCost")}
                 </th>
                 <th
                   onClick={() => toggleSort("outputCost")}
                   className="py-2 pr-3 font-medium text-right cursor-pointer hover:text-slate-700"
                 >
-                  $ out {renderSortIndicator("outputCost")}
+                  $ {t("projectMonitoring.out", "out")} {renderSortIndicator("outputCost")}
                 </th>
                 <th
                   onClick={() => toggleSort("totalCost")}
                   className="py-2 pr-3 font-medium text-right cursor-pointer hover:text-slate-700"
                 >
-                  $ total {renderSortIndicator("totalCost")}
+                  $ {t("projectMonitoring.total", "total")} {renderSortIndicator("totalCost")}
                 </th>
-                <th className="py-2 font-medium w-32">Share</th>
+                <th className="py-2 font-medium w-32">{t("projectMonitoring.share", "Share")}</th>
               </tr>
             </thead>
             <tbody>
@@ -839,7 +888,7 @@ export function ProjectMonitoring({
                   const total = r.inputCost + r.outputCost;
                   const pct = (total / maxRowCost) * 100;
                   const providerLabel = catalog[r.provider]?.label || r.provider;
-                  const roleBadge = getRoleBadge(r.role);
+                  const roleBadge = getRoleBadge(r.role, t);
                   const stgStyle = STAGE_BADGE_STYLE[r.stage] || {
                     bg: "bg-indigo-50",
                     text: "text-indigo-600",
@@ -910,8 +959,14 @@ export function ProjectMonitoring({
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-xs text-slate-400">
                     {usage.length > 0
-                      ? "No hay agentes que coincidan con los filtros seleccionados."
-                      : "Aún no hay consumo registrado para este proyecto. El conteo de tokens comenzará automáticamente cuando ejecutes una acción de IA (chat asistido, generación de brief, especificaciones o código)."}
+                      ? t(
+                          "projectMonitoring.noMatchingAgents",
+                          "No agents match the selected filters.",
+                        )
+                      : t(
+                          "projectMonitoring.noUsage",
+                          "No usage has been recorded for this project yet. Token counting will start automatically when you run an AI action.",
+                        )}
                   </td>
                 </tr>
               )}
@@ -920,8 +975,14 @@ export function ProjectMonitoring({
         </div>
         <p className="mt-3 text-[11px] text-slate-400">
           {hasRealData
-            ? "Métricas en tiempo real registradas desde la ejecución de agentes y llamadas a modelos. Haz clic en las cabeceras de la tabla para ordenar."
-            : "Telemetría real activada. El consumo por llamada se mostrará automáticamente aquí tan pronto como interactúes con la IA."}
+            ? t(
+                "projectMonitoring.realMetricsHint",
+                "Real-time metrics from agent executions and model calls. Click table headers to sort.",
+              )
+            : t(
+                "projectMonitoring.waitMetricsHint",
+                "Real telemetry is enabled. Per-call usage will appear here as soon as you interact with AI.",
+              )}
         </p>
       </Card>
     </div>

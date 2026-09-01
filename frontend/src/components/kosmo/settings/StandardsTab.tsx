@@ -45,6 +45,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useProjectLock } from "@/hooks/use-project-lock";
 import { apiClient } from "@/lib/api/client";
 import { mdToHtml, htmlToMd } from "@/lib/markdown";
+import { useTranslation } from "react-i18next";
 
 export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (Steering)
 
@@ -88,6 +89,7 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 `;
 
 export function StandardsTab({ projectId }: { projectId?: string }) {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const { projectLocked } = useProjectLock(projectId ?? "", []);
@@ -214,7 +216,10 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
   const handleRestoreDefault = () => {
     if (
       window.confirm(
-        "¿Deseas restablecer la Constitución Técnica a la plantilla canónica recomendada por defecto?",
+        t(
+          "constitution.restoreConfirm",
+          "Restore the Technical Constitution to the recommended canonical template?",
+        ),
       )
     ) {
       if (rawMode) {
@@ -259,12 +264,12 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
         );
       }
 
-      setToastMessage("¡Constitución Técnica guardada exitosamente!");
+      setToastMessage(t("constitution.saved", "Technical Constitution saved successfully!"));
       setShowToast(true);
       setTimeout(() => setShowToast(false), 2500);
     } catch (err) {
       console.error("Error saving steering document:", err);
-      setToastMessage("Guardado localmente");
+      setToastMessage(t("constitution.savedLocally", "Saved locally"));
       setShowToast(true);
       setTimeout(() => setShowToast(false), 2500);
     } finally {
@@ -285,14 +290,16 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                   {projectId
-                    ? "Constitución Técnica (Steering) del Proyecto"
-                    : "Constitución Técnica Global (Steering)"}
+                    ? t("constitution.projectTitle", "Project Technical Constitution (Steering)")
+                    : t("constitution.globalTitle", "Global Technical Constitution (Steering)")}
                 </h2>
                 <Badge tone="purple">Markdown</Badge>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Convenciones tecnológicas, directrices de arquitectura y patrones de diseño que
-                guían a los agentes LLM y Quality Gates.
+                {t(
+                  "constitution.description",
+                  "Technology conventions, architecture guidelines, and design patterns that guide LLM agents and Quality Gates.",
+                )}
               </p>
             </div>
           </div>
@@ -306,7 +313,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
             {dirty && (
               <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
                 <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-                Cambios pendientes
+                {t("constitution.pendingChanges", "Pending changes")}
               </span>
             )}
           </div>
@@ -337,7 +344,9 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
           <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80">
             <Database className="h-4 w-4 text-amber-500 shrink-0" />
             <div className="truncate">
-              <span className="text-[10px] text-slate-400 block font-medium">Base de Datos</span>
+              <span className="text-[10px] text-slate-400 block font-medium">
+                {t("constitution.database", "Database")}
+              </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
                 SQLite · aiosqlite
               </span>
@@ -347,7 +356,9 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
           <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80">
             <Layers className="h-4 w-4 text-violet-500 shrink-0" />
             <div className="truncate">
-              <span className="text-[10px] text-slate-400 block font-medium">Arquitectura</span>
+              <span className="text-[10px] text-slate-400 block font-medium">
+                {t("constitution.architecture", "Architecture")}
+              </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
                 Monolito Modular · RBAC
               </span>
@@ -365,14 +376,14 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
             {!rawMode ? (
               <>
                 <ToolBtn
-                  title="Deshacer (Ctrl+Z)"
+                  title={t("constitution.undo", "Undo (Ctrl+Z)")}
                   onClick={() => editor?.chain().focus().undo().run()}
                   disabled={!editor?.can().undo()}
                 >
                   <Undo2 className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Rehacer (Ctrl+Y)"
+                  title={t("constitution.redo", "Redo (Ctrl+Y)")}
                   onClick={() => editor?.chain().focus().redo().run()}
                   disabled={!editor?.can().redo()}
                 >
@@ -382,21 +393,21 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 <ToolDiv />
 
                 <ToolBtn
-                  title="Título 1"
+                  title={t("constitution.heading1", "Heading 1")}
                   onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
                   active={editor?.isActive("heading", { level: 1 })}
                 >
                   <Heading1 className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Título 2"
+                  title={t("constitution.heading2", "Heading 2")}
                   onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
                   active={editor?.isActive("heading", { level: 2 })}
                 >
                   <Heading2 className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Título 3"
+                  title={t("constitution.heading3", "Heading 3")}
                   onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
                   active={editor?.isActive("heading", { level: 3 })}
                 >
@@ -406,28 +417,28 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 <ToolDiv />
 
                 <ToolBtn
-                  title="Negrita"
+                  title={t("constitution.bold", "Bold")}
                   onClick={() => editor?.chain().focus().toggleBold().run()}
                   active={editor?.isActive("bold")}
                 >
                   <Bold className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Cursiva"
+                  title={t("constitution.italic", "Italic")}
                   onClick={() => editor?.chain().focus().toggleItalic().run()}
                   active={editor?.isActive("italic")}
                 >
                   <Italic className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Tachado"
+                  title={t("constitution.strikethrough", "Strikethrough")}
                   onClick={() => editor?.chain().focus().toggleStrike().run()}
                   active={editor?.isActive("strike")}
                 >
                   <Strikethrough className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Código en línea"
+                  title={t("constitution.inlineCode", "Inline code")}
                   onClick={() => editor?.chain().focus().toggleCode().run()}
                   active={editor?.isActive("code")}
                 >
@@ -437,41 +448,41 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 <ToolDiv />
 
                 <ToolBtn
-                  title="Lista con viñetas"
+                  title={t("constitution.bulletList", "Bulleted list")}
                   onClick={() => editor?.chain().focus().toggleBulletList().run()}
                   active={editor?.isActive("bulletList")}
                 >
                   <List className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Lista numerada"
+                  title={t("constitution.orderedList", "Numbered list")}
                   onClick={() => editor?.chain().focus().toggleOrderedList().run()}
                   active={editor?.isActive("orderedList")}
                 >
                   <ListOrdered className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Cita"
+                  title={t("constitution.quote", "Quote")}
                   onClick={() => editor?.chain().focus().toggleBlockquote().run()}
                   active={editor?.isActive("blockquote")}
                 >
                   <Quote className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Bloque de código"
+                  title={t("constitution.codeBlock", "Code block")}
                   onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
                   active={editor?.isActive("codeBlock")}
                 >
                   <Code2 className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Separador horizontal"
+                  title={t("constitution.horizontalRule", "Horizontal rule")}
                   onClick={() => editor?.chain().focus().setHorizontalRule().run()}
                 >
                   <Minus className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Insertar Tabla"
+                  title={t("constitution.insertTable", "Insert table")}
                   onClick={() =>
                     editor
                       ?.chain()
@@ -484,9 +495,9 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                   <TableIcon className="h-4 w-4" />
                 </ToolBtn>
                 <ToolBtn
-                  title="Enlace"
+                  title={t("constitution.link", "Link")}
                   onClick={() => {
-                    const url = prompt("Ingresa la URL:");
+                    const url = prompt(t("constitution.enterUrl", "Enter URL:"));
                     if (url) editor?.chain().focus().setLink({ href: url }).run();
                   }}
                   active={editor?.isActive("link")}
@@ -496,7 +507,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               </>
             ) : (
               <span className="text-xs font-mono text-slate-500 py-1 px-2">
-                Modo Editor Raw Markdown activo
+                {t("constitution.rawModeActive", "Raw Markdown editor mode active")}
               </span>
             )}
           </div>
@@ -508,17 +519,20 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               type="button"
               onClick={handleToggleRawMode}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition cursor-pointer shadow-2xs"
-              title="Alternar entre edición visual Markdown y código fuente .md"
+              title={t(
+                "constitution.toggleRawMode",
+                "Toggle between visual Markdown editing and .md source code",
+              )}
             >
               {rawMode ? (
                 <>
                   <Eye className="h-3.5 w-3.5 text-violet-500" />
-                  <span>Modo Visual</span>
+                  <span>{t("constitution.visualMode", "Visual mode")}</span>
                 </>
               ) : (
                 <>
                   <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
-                  <span>Código .md</span>
+                  <span>{t("constitution.markdownSource", "Source .md")}</span>
                 </>
               )}
             </button>
@@ -537,7 +551,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Copiar .md</span>
+                  <span>{t("constitution.copyMarkdown", "Copy .md")}</span>
                 </>
               )}
             </button>
@@ -547,10 +561,10 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               type="button"
               onClick={handleRestoreDefault}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition cursor-pointer shadow-2xs"
-              title="Restablecer a la Constitución Técnica oficial"
+              title={t("constitution.restoreTitle", "Restore the official Technical Constitution")}
             >
               <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
-              <span>Restablecer</span>
+              <span>{t("common.restore", "Restore")}</span>
             </button>
 
             {/* Save Button */}
@@ -561,7 +575,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-xs font-semibold text-white shadow-xs transition cursor-pointer disabled:opacity-50"
             >
               <Save className={`h-3.5 w-3.5 ${isSaving ? "animate-spin" : ""}`} />
-              <span>{isSaving ? "Guardando..." : "Guardar"}</span>
+              <span>{isSaving ? t("common.saving", "Saving...") : t("common.save", "Save")}</span>
             </button>
           </div>
         </div>
@@ -577,7 +591,10 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
               }}
               rows={26}
               className="w-full flex-1 p-8 font-mono text-xs text-slate-800 dark:text-slate-200 bg-transparent border-0 focus:outline-none focus:ring-0 resize-y leading-relaxed"
-              placeholder="Escribe la Constitución Técnica en Markdown..."
+              placeholder={t(
+                "constitution.placeholder",
+                "Write the Technical Constitution in Markdown...",
+              )}
             />
           ) : (
             <div className="w-full flex-1 flex flex-col">

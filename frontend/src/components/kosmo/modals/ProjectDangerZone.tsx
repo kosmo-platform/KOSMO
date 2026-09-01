@@ -170,6 +170,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { deleteProject } from "@/lib/api/api";
 import { toast } from "sonner";
+import { useTranslation } from "react-i18next";
 
 export function ProjectDangerZone({
   projectId,
@@ -178,6 +179,7 @@ export function ProjectDangerZone({
   projectId: string;
   onDeleted: (projectName: string) => void;
 }) {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const project = useProjectById(projectId);
@@ -199,7 +201,7 @@ export function ProjectDangerZone({
     }
 
     setTimeout(() => {
-      const pName = project.name || "Proyecto";
+      const pName = project.name || t("projectSettings.projectFallbackName", "Project");
       setDeleted([...deleted, projectId]);
       setIsDeleting(false);
       onDeleted(pName);
@@ -216,10 +218,13 @@ export function ProjectDangerZone({
               <RefreshCw className="h-7 w-7 animate-spin text-red-600" />
             </div>
             <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100">
-              Eliminando proyecto...
+              {t("projectSettings.deletingProject", "Deleting project...")}
             </h3>
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-              Se están eliminando los documentos, especificaciones y datos de{" "}
+              {t(
+                "projectSettings.deletingProjectDesc",
+                "Deleting documents, specifications, and data for",
+              )}{" "}
               <span className="font-semibold text-slate-700 dark:text-slate-200">
                 {project.name}
               </span>
@@ -234,15 +239,19 @@ export function ProjectDangerZone({
 
       <Card className="border-red-200 bg-red-50/40">
         <h3 className="font-semibold flex items-center gap-2 text-red-700">
-          <AlertTriangle className="h-4 w-4" /> Zona peligrosa
+          <AlertTriangle className="h-4 w-4" /> {t("projectSettings.dangerZone", "Danger Zone")}
         </h3>
         <p className="mt-2 text-sm text-red-700/80">
-          Eliminar este proyecto borrará todas sus specs, documentos, configuración de agentes y
-          prompts asociados. Esta acción no se puede deshacer.
+          {t(
+            "projectSettings.deleteProjectDesc",
+            "Deleting this project will remove all its specs, documents, agent configuration, and associated prompts. This action cannot be undone.",
+          )}
         </p>
         <div className="mt-5">
           <label className="text-xs font-medium text-red-700">
-            Escribe <span className="font-mono font-semibold">{project.name}</span> para confirmar
+            {t("projectSettings.typeToConfirm", "Type")}{" "}
+            <span className="font-mono font-semibold">{project.name}</span>{" "}
+            {t("projectSettings.toConfirm", "to confirm")}
           </label>
           <input
             value={confirm}
@@ -263,7 +272,9 @@ export function ProjectDangerZone({
             ) : (
               <Trash2 className="h-4 w-4" />
             )}
-            {isDeleting ? "Eliminando..." : "Eliminar proyecto"}
+            {isDeleting
+              ? t("projectSettings.deleting", "Deleting...")
+              : t("projectSettings.deleteProject", "Delete project")}
           </button>
         </div>
       </Card>
