@@ -1,15 +1,23 @@
-"""Router del módulo deployments.
+"""Router del módulo deployments (flujo Blueprint sin API de Render).
 
-POST /projects/{project_id}/deploy — crea (o reutiliza) los servicios en Render.
-GET  /projects/{project_id}/deployment — estado persistido + poll fresco en Render.
+GET /projects/{project_id}/deployment — estado persistido + enlace 1-Click + URLs esperadas.
+PUT /projects/{project_id}/deployment — confirma el despliegue manual (estado + URLs).
 """
 from __future__ import annotations
+
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.modules.auth.dependencies import CurrentUser, get_current_user
-from app.modules.deployments.schemas import DeploymentResponse, DeployResponse
+from app.modules.deployments.schemas import (
+    DeploymentStateResponse,
+    DeploymentUpdateRequest,
+    DeploymentUpdateResponse,
+)
 from app.modules.deployments.service import DeploymentError, DeploymentService
+
+logger = logging.getLogger("deployments")
 
 router = APIRouter(prefix="/projects", tags=["deployments"])
 
@@ -22,25 +30,45 @@ def _to_http(exc: DeploymentError) -> HTTPException:
     return HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message})
 
 
-@router.post("/{project_id}/deploy", response_model=DeployResponse)
-def deploy_project(
-    project_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
-) -> DeployResponse:
-    """Dispara el despliegue a Render (creación idempotente de servicios + estado)."""
-    try:
-        deployment = DeploymentService().deploy(current_user.access_token, current_user.id, project_id)
-    except DeploymentError as exc:
-        raise _to_http(exc) from exc
-    return DeployResponse(project_id=project_id, deployment=deployment)
-
-
-@router.get("/{project_id}/deployment", response_model=DeploymentResponse)
+@router.get("/{project_id}/deployment", response_model=DeploymentStateResponse)
 def get_project_deployment(
     project_id: str,
     current_user: CurrentUser = Depends(get_current_user),
-) -> DeploymentResponse:
-    """Estado del despliegue: lectura fresca (poll de deploys en Render) + persistencia."""
-    service = DeploymentService()
-    deployment = service.refresh_status(current_user.access_token, current_user.id, project_id)
-    return DeploymentResponse(project_id=project_id, deployment=deployment)
+) -> DeploymentStateResponse:
+    """Estado del despliegue Blueprint + enlace 1-Click de Render + URLs esperadas."""
+    try:
+        deployment, deploy_url, expected = DeploymentService().get_state(
+            current_user.access_token, current_user.id, project_id
+        )
+    except DeploymentError as exc:
+        raise _to_http(exc) from exc
+    return DeploymentStateResponse(
+        project_id=project_id,
+        deployment=deployment,
+        deploy_url=deploy_url,
+        expected_urls=expected,
+    )
+
+
+@router.put("/{project_id}/deployment", response_model=DeploymentUpdateResponse)
+def put_project_deployment(
+    project_id: str,
+    payload: DeploymentUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DeploymentUpdateResponse:
+    """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""
+    try:
+        service = DeploymentService()
+        deployment = service.update(current_user.access_token, current_user.id, project_id, payload)
+        _, deploy_url, expected = service.get_state(
+            current_user.access_token, current_user.id, project_id
+        )
+    except DeploymentError as exc:
+        logger.warning("PUT /deployment rechazado (project=%s) → %s: %s", project_id, exc.code, exc.message)
+        raise _to_http(exc) from exc
+    return DeploymentUpdateResponse(
+        project_id=project_id,
+        deployment=deployment,
+        deploy_url=deploy_url,
+        expected_urls=expected,
+    )

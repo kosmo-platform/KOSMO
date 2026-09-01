@@ -1,58 +1,48 @@
-"""Schemas del módulo deployments (despliegue del código generado a Render)."""
+"""Schemas del módulo deployments (estado del despliegue Blueprint de Render).
+
+Enfoque sin API de Render: KOSMO genera el render.yaml/Dockerfile (codegen), el
+usuario crea el Blueprint UNA vez con el enlace 1-Click de Render
+(https://render.com/deploy?repo=…) y KOSMO guarda el estado (URL confirmada).
+Los pushes siguientes a GitHub re-despliegan solos en Render (autoDeployTrigger: commit).
+"""
 from __future__ import annotations
 
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-# Estados del ciclo de vida KOSMO (agregados a partir de los deploys de Render):
-# created → deploying → live | failed | suspended
-STATUS_CREATED = "created"
-STATUS_DEPLOYING = "deploying"
-STATUS_LIVE = "live"
-STATUS_FAILED = "failed"
-STATUS_SUSPENDED = "suspended"
+STATUS_CREATED = "created"              # repo vinculado, aún sin desplegar
+STATUS_AWAITING = "awaiting_blueprint"  # el usuario abrió el 1-Click; falta confirmar
+STATUS_LIVE = "live"                    # URL confirmada; Render re-despliega en cada push
 
-# Estados de deploy de la API de Render → estado KOSMO
-_RENDER_BUILDING = {"created", "queued", "build_in_progress", "update_in_progress", "pre_deploy_in_progress"}
-_RENDER_FAILED = {"build_failed", "update_failed", "pre_deploy_failed", "canceled"}
-_RENDER_LIVE = {"live"}
-
-
-def aggregate_status(render_states: list[str]) -> str:
-    """Agrega los estados de deploy de Render (uno por servicio) a un estado KOSMO."""
-    states = {s for s in render_states if s}
-    if not states:
-        return STATUS_CREATED
-    if states & _RENDER_FAILED:
-        return STATUS_FAILED
-    if states & _RENDER_BUILDING:
-        return STATUS_DEPLOYING
-    if states == {"live"} or states == {"live", "deactivated"} or states == set():
-        return STATUS_LIVE
-    if states & {"deactivated"}:
-        return STATUS_SUSPENDED
-    return STATUS_LIVE
+VALID_STATUSES = (STATUS_CREATED, STATUS_AWAITING, STATUS_LIVE)
 
 
 class DeploymentStatus(BaseModel):
-    provider: str = "render"
+    provider: str = "render_blueprint"
     status: str = STATUS_CREATED
-    error_code: str | None = None
-    error: str | None = None
-    owner_id: str | None = None
-    service_ids: dict[str, str] = Field(default_factory=dict)
-    urls: dict[str, str] = Field(default_factory=dict)
+    urls: dict[str, str] = Field(default_factory=dict)  # {web, api} confirmadas por el usuario
     slug: str | None = None
     updated_at: str | None = None
 
 
-class DeploymentResponse(BaseModel):
+class DeploymentStateResponse(BaseModel):
     project_id: str
     deployment: DeploymentStatus | None
+    # Enlace 1-Click de Render (Blueprint) y URLs esperadas (deterministas por slug).
+    deploy_url: str | None = None
+    expected_urls: dict[str, str] = Field(default_factory=dict)
 
 
-class DeployResponse(BaseModel):
+class DeploymentUpdateRequest(BaseModel):
+    """Confirmación manual del usuario tras completar el wizard de Render."""
+
+    status: str = Field(default=STATUS_LIVE, pattern="^(created|awaiting_blueprint|live)$")
+    urls: dict[str, str] = Field(default_factory=dict)  # {web?, api?}
+
+
+class DeploymentUpdateResponse(BaseModel):
     project_id: str
     deployment: DeploymentStatus
-    render_services: list[dict[str, Any]] = Field(default_factory=list)
+    deploy_url: str | None = None
+    expected_urls: dict[str, Any] = Field(default_factory=dict)

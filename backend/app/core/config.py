@@ -37,10 +37,6 @@ class Settings(BaseSettings):
     # Stack objetivo del código generado (clave del STACK_REGISTRY de templates.py):
     # define render.yaml, Dockerfile y reglas de deploy-readiness del prompt.
     codegen_stack: str = "fastapi-react"
-    # Despliegue a Render: si True, el pipeline lanza el deploy automáticamente tras el
-    # push (requiere API key de Render del usuario); si False, el usuario lo dispara
-    # con el botón "Desplegar". Los pushes posteriores auto-despliegan por autoSync de Render.
-    codegen_auto_deploy: bool = False
 
     @property
     def cors_origins(self) -> list[str]:

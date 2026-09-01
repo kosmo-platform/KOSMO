@@ -49,7 +49,6 @@ classDiagram
         +register(task)
         +start(task)  lanza _pipeline en background
         +_pipeline(task)  flujo completo inmune a desconexiones
-        +_auto_deploy(task)  best-effort tras push (Render)
         +attach(user_id, run_id, after) AsyncIterator~CodegenEvent~
         +get_run_status(user_id, run_id)
         +list_runs(user_id, project_id=None)
@@ -127,15 +126,15 @@ sequenceDiagram
   deploy-readiness del prompt (DATABASE_URL, CORS por env, VITE_API_URL, /health, dist/). Añadir
   un stack = añadir una entrada al registro; el módulo `deployments` es agnóstico al stack.
 - **Deploy-ready por diseño**: `write_workspace` escribe `render.yaml` (servicios deterministas
-  `{slug}-api`/`{slug}-web` + disco `/data` para SQLite) y `Dockerfile` (raíz, python slim +
+  `{slug}-api`/`{slug}-web`, plan Free SIN disco persistente — los free web services no lo
+  soportan — y `DATABASE_URL=sqlite:///./app.db` efímero) y `Dockerfile` (raíz, python slim +
   `pip install ./backend` + uvicorn en `$PORT`). El agente tiene regla explícita de NO
   modificarlos. La regla de `DATABASE_URL` (sqlite local por defecto, postgres si la env existe)
   deja preparada la migración futura a Postgres.
-- **Auto-deploy (Render)**: con `CODEGEN_AUTO_DEPLOY=true` y API key de Render del usuario, tras
-  el push el pipeline ejecuta `_auto_deploy` (best-effort, en executor). Emite eventos `deploy`
-  (NUNCA `error`): el resultado de la generación no cambia por un deploy fallido. El primer
-  despliegue lo dispara el usuario con el botón (crea recursos en su cuenta Render); los pushes
-  siguientes auto-despliegan por `autoDeploy` de Render.
+- **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el
+  enlace 1-Click de Render (wizard una vez por repo); el estado lo gestiona
+  `app/modules/deployments` (ver su AGENTS.md). El pipeline de codegen NO hace llamadas a
+  Render (la API exige tarjeta: 402) y no emite eventos de despliegue.
 - Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
 - **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
   compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
@@ -196,11 +195,8 @@ sequenceDiagram
 Todos los eventos llevan `seq` (monótono por run), excepto el frame inicial `event: run {run_id}`
 (sin seq: el frontend solo captura el run_id). El stream inicial es `event: run` seguido de `status{phase: queued|preparing|cloning|running|verifying|pushing|cleaning}` ·
 `text` · `tool_call{tool,args,output}` · `file_written{path}` (derivado de write/edit/apply_patch) ·
-`done{status, files_count, commit_sha?, repo_url?, duration_minutes, deployment?}` · `error{code, message}` con códigos:
+`done{status, files_count, commit_sha?, repo_url?, duration_minutes}` · `error{code, message}` con códigos:
 `timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|github_push_failed|cancelled|run_not_found`.
-
-Evento informativo adicional (NO terminal): `deploy{status: deploying|live|failed, url?, error?, error_code?}`
-— emitido por `_auto_deploy`. El frontend lo muestra como chip de estado sin cambiar el resultado del run.
 
 `duration_minutes` (minutos con 2 decimales) lo calcula el backend con `time.monotonic()` entre el
 inicio y el fin del pipeline (incluye opencode, collect, push y persistencia); viaja en `done`,
@@ -214,7 +210,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 
 ## Endpoints SSE
 
-- `GET /codegen/settings` — política pública del sistema (retention/sync_github/level/stack/auto_deploy), sin token.
+- `GET /codegen/settings` — política pública del sistema (retention/sync_github/level/stack), sin token.
 - `POST /codegen/projects/{id}/generate/stream` — registra el run (`start()`, pipeline en
   background) y emite `event: run` primero; el resto del feed es un `attach(after=0)`.
 - `GET /codegen/runs/{run_id}/stream?after=<seq>` — re-attach: replay `seq > after` + vivo.
