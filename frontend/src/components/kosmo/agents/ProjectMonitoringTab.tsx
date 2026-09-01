@@ -20,6 +20,7 @@ import {
   Github,
   Cpu,
   AlertTriangle,
+  ShieldAlert,
   Globe,
   Wrench,
   BarChart3,
@@ -240,6 +241,7 @@ const STAGE_COLOR_MAP_FRONTEND: Record<string, string> = {
   Especificaciones: "#9333ea",
   Overview: "#f97316", // Warm Orange
   Requirements: "#06b6d4", // Turquoise Cyan
+  Requisitos: "#06b6d4",
   Requerimientos: "#06b6d4",
   Design: "#10b981", // Emerald Green
   Diseño: "#10b981",
@@ -248,6 +250,17 @@ const STAGE_COLOR_MAP_FRONTEND: Record<string, string> = {
   Code: "#ec4899", // Hot Pink
   Código: "#ec4899",
   Transversal: "#8b5cf6", // Soft Violet
+  // Quality Gates & Skills specific palettes
+  Aclarar: "#8b5cf6",
+  "Aclarar (Preguntas)": "#8b5cf6",
+  "Aclarar (Aplicar)": "#7c3aed",
+  Auditar: "#f59e0b",
+  "Auditar (Análisis)": "#f59e0b",
+  "Auditar (Remediación)": "#d97706",
+  Checklist: "#10b981",
+  "Checklist (Evaluación)": "#10b981",
+  "Checklist (Remediación)": "#059669",
+  "Co-piloto Chat": "#6366f1",
 };
 
 const STAGE_BADGE_STYLE: Record<string, { bg: string; text: string; border: string; bar: string }> =
@@ -290,6 +303,12 @@ const STAGE_BADGE_STYLE: Record<string, { bg: string; text: string; border: stri
       bar: "bg-orange-500",
     },
     Requirements: {
+      bg: "bg-cyan-50",
+      text: "text-cyan-600",
+      border: "border-cyan-200",
+      bar: "bg-cyan-500",
+    },
+    Requisitos: {
       bg: "bg-cyan-50",
       text: "text-cyan-600",
       border: "border-cyan-200",
@@ -343,7 +362,145 @@ const STAGE_BADGE_STYLE: Record<string, { bg: string; text: string; border: stri
       border: "border-violet-200",
       bar: "bg-violet-500",
     },
+    // Quality Gates & Skills specific palettes
+    Aclarar: {
+      bg: "bg-violet-50",
+      text: "text-violet-700",
+      border: "border-violet-200",
+      bar: "bg-violet-600",
+    },
+    "Aclarar (Preguntas)": {
+      bg: "bg-violet-50",
+      text: "text-violet-700",
+      border: "border-violet-200",
+      bar: "bg-violet-600",
+    },
+    "Aclarar (Aplicar)": {
+      bg: "bg-purple-50",
+      text: "text-purple-700",
+      border: "border-purple-200",
+      bar: "bg-purple-600",
+    },
+    Auditar: {
+      bg: "bg-amber-50",
+      text: "text-amber-700",
+      border: "border-amber-200",
+      bar: "bg-amber-500",
+    },
+    "Auditar (Análisis)": {
+      bg: "bg-amber-50",
+      text: "text-amber-700",
+      border: "border-amber-200",
+      bar: "bg-amber-500",
+    },
+    "Auditar (Remediación)": {
+      bg: "bg-orange-50",
+      text: "text-orange-700",
+      border: "border-orange-200",
+      bar: "bg-orange-600",
+    },
+    Checklist: {
+      bg: "bg-emerald-50",
+      text: "text-emerald-700",
+      border: "border-emerald-200",
+      bar: "bg-emerald-500",
+    },
+    "Checklist (Evaluación)": {
+      bg: "bg-emerald-50",
+      text: "text-emerald-700",
+      border: "border-emerald-200",
+      bar: "bg-emerald-500",
+    },
+    "Checklist (Remediación)": {
+      bg: "bg-teal-50",
+      text: "text-teal-700",
+      border: "border-teal-200",
+      bar: "bg-teal-600",
+    },
+    "Co-piloto Chat": {
+      bg: "bg-indigo-50",
+      text: "text-indigo-700",
+      border: "border-indigo-200",
+      bar: "bg-indigo-500",
+    },
+    "Agente Creador": {
+      bg: "bg-blue-50",
+      text: "text-blue-700",
+      border: "border-blue-200",
+      bar: "bg-blue-600",
+    },
+    "Agente Revisor": {
+      bg: "bg-slate-100",
+      text: "text-slate-700",
+      border: "border-slate-300",
+      bar: "bg-slate-600",
+    },
   };
+
+export function getRoleBadge(role: string) {
+  const r = role.toLowerCase();
+  if (r.includes("checklist")) {
+    const isRemed = r.includes("remed");
+    return {
+      icon: <ListChecks className="h-3.5 w-3.5 text-emerald-600" />,
+      bg: isRemed ? "bg-teal-50" : "bg-emerald-50",
+      text: isRemed ? "text-teal-700" : "text-emerald-700",
+      border: isRemed ? "border-teal-200" : "border-emerald-200",
+      bar: isRemed ? "bg-teal-600" : "bg-emerald-500",
+      category: isRemed ? "Corrección" : "Checklist",
+    };
+  }
+  if (r.includes("audit") || r.includes("anal")) {
+    const isRemed = r.includes("remed");
+    return {
+      icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
+      bg: isRemed ? "bg-orange-50" : "bg-amber-50",
+      text: isRemed ? "text-orange-700" : "text-amber-700",
+      border: isRemed ? "border-orange-200" : "border-amber-200",
+      bar: isRemed ? "bg-orange-600" : "bg-amber-500",
+      category: isRemed ? "Remediación" : "Auditoría",
+    };
+  }
+  if (r.includes("aclarar") || r.includes("clarif")) {
+    const isApply = r.includes("aplica") || r.includes("apply");
+    return {
+      icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+      bg: isApply ? "bg-purple-50" : "bg-violet-50",
+      text: isApply ? "text-purple-700" : "text-violet-700",
+      border: isApply ? "border-purple-200" : "border-violet-200",
+      bar: isApply ? "bg-purple-600" : "bg-violet-500",
+      category: isApply ? "Aplicación" : "Aclaración",
+    };
+  }
+  if (r.includes("co-piloto") || r.includes("chat")) {
+    return {
+      icon: <MessageSquare className="h-3.5 w-3.5 text-indigo-600" />,
+      bg: "bg-indigo-50",
+      text: "text-indigo-700",
+      border: "border-indigo-200",
+      bar: "bg-indigo-500",
+      category: "Co-piloto",
+    };
+  }
+  if (r.includes("revisor") || r.includes("reviewer")) {
+    return {
+      icon: <Eye className="h-3.5 w-3.5 text-slate-600" />,
+      bg: "bg-slate-100",
+      text: "text-slate-700",
+      border: "border-slate-300",
+      bar: "bg-slate-500",
+      category: "Revisor",
+    };
+  }
+  return {
+    icon: <Bot className="h-3.5 w-3.5 text-blue-600" />,
+    bg: "bg-blue-50",
+    text: "text-blue-700",
+    border: "border-blue-200",
+    bar: "bg-blue-600",
+    category: "Creador",
+  };
+}
 
 export function ProjectMonitoring({
   projectId,
@@ -682,6 +839,7 @@ export function ProjectMonitoring({
                   const total = r.inputCost + r.outputCost;
                   const pct = (total / maxRowCost) * 100;
                   const providerLabel = catalog[r.provider]?.label || r.provider;
+                  const roleBadge = getRoleBadge(r.role);
                   const stgStyle = STAGE_BADGE_STYLE[r.stage] || {
                     bg: "bg-indigo-50",
                     text: "text-indigo-600",
@@ -689,48 +847,58 @@ export function ProjectMonitoring({
                     bar: "bg-indigo-600",
                   };
                   return (
-                    <tr key={i} className="border-b border-slate-100 hover:bg-slate-50/60">
-                      <td className="py-2 pr-3">
-                        <div className="flex items-center gap-2">
+                    <tr
+                      key={i}
+                      className="border-b border-slate-100 hover:bg-slate-50/60 transition-colors"
+                    >
+                      <td className="py-2.5 pr-3">
+                        <div className="flex items-center gap-2.5">
                           <div
-                            className={`grid h-7 w-7 place-items-center rounded-md ${stgStyle.bg} ${stgStyle.text}`}
+                            className={`grid h-7 w-7 place-items-center rounded-lg ${roleBadge.bg} ${roleBadge.border} border shadow-xs`}
                           >
-                            <Bot className="h-3.5 w-3.5" />
+                            {roleBadge.icon}
                           </div>
-                          <span className="font-medium">{r.role}</span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-semibold text-slate-800 text-xs truncate">
+                              {r.role}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-medium">
+                              {roleBadge.category}
+                            </span>
+                          </div>
                         </div>
                       </td>
-                      <td className="py-2 pr-3">
+                      <td className="py-2.5 pr-3">
                         <span
-                          className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2 py-0.5 text-xs font-medium`}
+                          className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2.5 py-0.5 text-xs font-semibold`}
                         >
                           {r.stage}
                         </span>
                       </td>
-                      <td className="py-2 pr-3">
+                      <td className="py-2.5 pr-3">
                         <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                           {providerLabel} · {r.model}
                         </span>
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-slate-700">
                         {fmtTokens(r.inputTokens)}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-slate-700">
                         {fmtTokens(r.outputTokens)}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-muted-foreground">
                         {fmtCost(r.inputCost)}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-muted-foreground">
                         {fmtCost(r.outputCost)}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums font-semibold text-foreground">
+                      <td className="py-2.5 pr-3 text-right tabular-nums font-semibold text-foreground">
                         {fmtCost(total)}
                       </td>
-                      <td className="py-2">
+                      <td className="py-2.5">
                         <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${stgStyle.bar}`}
+                            className={`h-full rounded-full ${roleBadge.bar}`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>

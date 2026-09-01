@@ -2117,6 +2117,7 @@ def _log_chat_token_usage(
     stage: str,
     prompt_text: str,
     res_ai_message: Any,
+    agent_role: str = "Co-piloto Chat",
 ):
     try:
         in_t = 0
@@ -2140,7 +2141,7 @@ def _log_chat_token_usage(
             user_id=user_id,
             feature="chat_assistant",
             stage=stage,
-            agent_role="Chat Assistant",
+            agent_role=agent_role,
             provider=provider,
             model=model_name,
             input_tokens=in_t,
