@@ -23,3 +23,7 @@ leen/escriben `projects.github_repo_name/branch` y validan contra la API de GitH
   (CODEGEN_STRICT_SPEC_ORDER, default true) bloquea escribir docs de una spec hasta que TODAS
   las specs anteriores están terminadas (orden spec-por-spec). No agregues escrituras nuevas de
   documentos/specs sin pasar por ese guard.
+- **Limpieza al borrar proyecto** (`ProjectService.delete_project` → `_cleanup_after_delete`):
+  cancela el run de codegen activo del proyecto (mata el proceso opencode), borra el workspace
+  local `{GENERATED_CODE_ROOT}/{user_id}/{project_id}` y elimina best-effort los documentos y
+  specs huérfanos en BD. El repositorio de GitHub NO se borra (activo del usuario).

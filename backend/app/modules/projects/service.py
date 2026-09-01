@@ -81,6 +81,41 @@ class ProjectService:
             .eq("owner_id", current_user.id)
             .execute()
         )
+        self._cleanup_after_delete(project_id, current_user)
+
+    @staticmethod
+    def _cleanup_after_delete(project_id: str, current_user: CurrentUser) -> None:
+        """Limpieza integral tras borrar un proyecto.
+
+        1. Cancela cualquier run de codegen activo del proyecto (mata el proceso opencode).
+        2. Borra el workspace local ({GENERATED_CODE_ROOT}/{user_id}/{project_id}).
+        3. Best-effort: elimina documentos y specs huérfanos del proyecto en la BD.
+
+        El repositorio de GitHub NO se borra (es un activo del usuario).
+        """
+        import contextlib
+        import shutil
+        from pathlib import Path
+
+        from app.core.config import settings
+        from app.modules.codegen.service import CodegenService
+
+        # 1. Run de codegen activo → cancelar (kill del árbol opencode).
+        run = CodegenService.active_run(project_id)
+        if run is not None:
+            with contextlib.suppress(Exception):
+                CodegenService().cancel(run.run_id)
+
+        # 2. Workspace local del proyecto.
+        workspace = Path(settings.generated_code_root) / current_user.id / project_id
+        if workspace.exists():
+            shutil.rmtree(workspace, ignore_errors=True)
+
+        # 3. Artefactos huérfanos en BD (best-effort; RLS manda).
+        client = get_supabase_user_client(current_user.access_token)
+        for table in ("documents", "specs"):
+            with contextlib.suppress(Exception):
+                client.table(table).delete().eq("project_id", project_id).execute()
 
     def _get_project_row(self, project_id: str, current_user: CurrentUser) -> dict:
         db = get_supabase_user_client(current_user.access_token)

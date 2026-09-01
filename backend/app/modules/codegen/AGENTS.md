@@ -144,6 +144,16 @@ sequenceDiagram
   `app/modules/deployments` (ver su AGENTS.md). El pipeline de codegen NO hace llamadas a
   Render (la API exige tarjeta: 402) y no emite eventos de despliegue.
 - Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
+- **Skills vendored** (`skills/`, ver `skills/NOTICE.md`): `minimalist-ui` y
+  `high-end-visual-design` (Leonxlnx/taste-skill, MIT, 83K estrellas) para diseño frontend;
+  `test-driven-development`, `verification-before-completion` y `systematic-debugging`
+  (obra/superpowers, MIT, 280K estrellas) para testing/calidad — archivos VERBATIM, solo la
+  carpeta renombrada al `name` del frontmatter (requisito de opencode). **Ninguna levanta
+  servidores ni hace smoke tests** (solo pytest/bun test y verificación con evidencia).
+  `write_workspace` las copia a `{workspace}/.opencode/skills/` en cada run (descubrimiento
+  automático desde el cwd → todas las instancias del codegen las tienen, determinista, sin
+  config global); `level_config` permite el tool `skill` sin prompt (`{"*": "allow"}`). El
+  prompt y el AGENTS.md del workspace instruyen al agente cuándo invocarlas.
 - **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
   compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
 - **Un commit por spec** (`feat({spec_name}): ... — spec {spec_id}`) hecho por el **backend** con **git nativo**
@@ -267,7 +277,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
 - `templates.py` — TemplateWriter + Simple Factories `level_config(level)` y `STACK_REGISTRY`/`stack_config(stack)`
   (render.yaml + Dockerfile + reglas de deploy-readiness por stack) + `verification_rules` + `project_readme` +
-  `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado.
+  `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado + copia de skills vendored.
 - `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).
 
 ## Reglas

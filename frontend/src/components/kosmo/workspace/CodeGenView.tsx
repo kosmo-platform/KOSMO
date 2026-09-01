@@ -42,7 +42,12 @@ export function CodeGenView({
     lastErrorCode,
     openWidget,
     openDetailModal,
+    projectId: runProjectId,
   } = useCodeGen();
+
+  // El estado global es un singleton: solo mostrar datos del run cuando pertenece a ESTE
+  // proyecto (evita que un proyecto nuevo muestre commit/repo/estado de uno borrado o ajeno).
+  const isThisProject = !runProjectId || runProjectId === projectId;
 
   const settings = useCodegenSettings();
   const {
@@ -103,7 +108,7 @@ export function CodeGenView({
               <h2 className="text-sm font-bold text-foreground">
                 Generación de Código (Sandbox Local)
               </h2>
-              {isGenerating && (
+              {isGenerating && isThisProject && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/80 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
                   <Loader2 className="h-3 w-3 animate-spin" /> en curso
                 </span>
@@ -118,7 +123,7 @@ export function CodeGenView({
 
       <div className="px-6 pb-6 space-y-6">
         {/* Active Generation Live Status Banner (if generating in background) */}
-        {isGenerating && (
+        {isGenerating && isThisProject && (
           <div className="rounded-2xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/60 dark:bg-violet-950/30 p-5 space-y-3 shadow-sm animate-in fade-in">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -154,7 +159,7 @@ export function CodeGenView({
         )}
 
         {/* Completed Output Card */}
-        {status === "completed" && (
+        {status === "completed" && isThisProject && (
           <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 shadow-sm space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -330,7 +335,7 @@ export function CodeGenView({
         )}
 
         {/* Error banner (preflight o fallo del agente) */}
-        {status === "error" && lastError && (
+        {status === "error" && isThisProject && lastError && (
           <div className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
             <div className="flex items-center gap-2.5">
               <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />

@@ -370,9 +370,15 @@ export function Workspace({
   // Reanudación robusta: si el estado global está idle, recuperar el run activo del servidor
   // (protege contra Ctrl+Shift+R / storage limpio; el snapshot de localStorage es vía rápida).
   useEffect(() => {
-    if (projectId) {
-      void resumeFromServer(projectId);
+    if (!projectId) return;
+    void resumeFromServer(projectId);
+    // El estado global de codegen pertenece a OTRO proyecto (p.ej. proyecto recién borrado y
+    // uno nuevo creado): limpiar el snapshot para no mostrar commit/repo viejos en este proyecto.
+    // Si hay una generación ACTIVA se conserva (el widget global debe seguir streameando ese run).
+    if (codeGen.status !== "generating" && codeGen.projectId && codeGen.projectId !== projectId) {
+      codeGen.resetState();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {

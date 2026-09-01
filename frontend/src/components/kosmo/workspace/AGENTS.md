@@ -53,6 +53,12 @@
 - **Reanudación robusta**: al montar Workspace se llama `resumeFromServer(projectId)` (consulta
   `GET /codegen/runs?project_id=`): si hay un run activo y el estado global está idle, rehidrata y
   reconecta — el widget reaparece incluso tras Ctrl+Shift+R o localStorage limpio.
+- **Estado global por proyecto**: el singleton `useCodeGen` puede traer el snapshot de OTRO
+  proyecto (p.ej. tras borrar uno y crear otro). Al montar Workspace, si el estado global no está
+  en `generating` y su `projectId` difiere del actual → `resetState()` (limpia el snapshot).
+  Además, `CodeGenView` muestra datos del run SOLO si `runProjectId === projectId`
+  (`isThisProject`): un proyecto nuevo nunca muestra commit/repo/estado de un proyecto borrado.
+  Un run ACTIVO de otro proyecto se conserva (el widget global debe seguir streameando).
 - `CodeGenerationWidget`/`CodeGenDetailModal` se montan GLOBALES en `src/routes/__root.tsx`
   (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). Muestran
   SOLO datos reales del run (fases, logs del terminal, tools, `files_count`/commit/duración,

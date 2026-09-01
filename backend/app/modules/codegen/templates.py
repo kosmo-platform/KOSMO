@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -144,6 +145,8 @@ def level_config(level: str) -> dict[str, Any]:
         "todowrite": "allow",
         "webfetch": "allow",
         "websearch": "allow",
+        # Skills (frontend/design/testing) cargan sin prompt: ver skills/NOTICE.md
+        "skill": {"*": "allow"},
     }
 
     tools: dict[str, Any] = {}
@@ -202,6 +205,15 @@ def verification_rules(level: str) -> str:
             "   plano: en Windows los procesos en segundo plano heredan los pipes del tool y"
             "   cuelgan la generación para siempre. Para validar endpoints usa el TestClient de"
             "   FastAPI/httpx DENTRO de pytest (sin abrir ningún puerto).",
+            "6. SKILLS (cárgalas con la herramienta 'skill' cuando aplique):",
+            "   - Antes de construir la UI, invoca 'minimalist-ui' o 'high-end-visual-design'"
+            "     (elige UNA estética por proyecto y sé consistente).",
+            "   - Al implementar funcionalidad, invoca 'test-driven-development' (RED-GREEN-REFACTOR:"
+            "     pytest en backend, bun test con Vitest + Testing Library en frontend).",
+            "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
+            "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build,"
+            "     mostrando la evidencia real (N passed, 0 errores).",
+            "   - Ante cualquier bug o test rojo, invoca 'systematic-debugging'.",
         ]
     else:
         rules.append("3. PROHIBIDO levantar servidores o ejecutar la aplicación.")
@@ -264,13 +276,14 @@ def project_readme(task: CodegenTask) -> str:
         "python -m compileall app\n"
         'python -c "from app.main import app"   # importa la app (valida cableado, sin HTTP)\n'
         "ruff check .\n"
-        "pytest                                  # si hay tests\n"
+        "pytest                                  # tests con TestClient/httpx (sin servidores)\n"
         "```\n\n"
         "**Frontend:**\n"
         "```bash\n"
         "bun install\n"
         "bunx tsc --noEmit                        # typecheck\n"
         "bunx eslint .\n"
+        "bun test                                # tests de componentes (Vitest + Testing Library)\n"
         "bun run build                           # build de producción (sin dev server)\n"
         "```\n\n"
         "## Ejecutar (manual, cuando quieras)\n\n"
@@ -315,11 +328,22 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                 "*.db",
                 "*.sqlite",
                 "*.sqlite3",
+                ".opencode/",
                 "",
             ]
         ),
         encoding="utf-8",
     )
+
+    # Skills vendored (frontend/design/testing) → opencode las descubre desde el cwd.
+    # Cada run regenera la copia (determinista; fuente: skills/NOTICE.md).
+    skills_src = Path(__file__).parent / "skills"
+    if skills_src.exists():
+        for skill_dir in skills_src.iterdir():
+            if not skill_dir.is_dir():
+                continue
+            dst_dir = workspace / ".opencode" / "skills" / skill_dir.name
+            shutil.copytree(skill_dir, dst_dir, dirs_exist_ok=True)
 
     # README con comandos de verificación/ejecución
     (workspace / "README.md").write_text(project_readme(task), encoding="utf-8")
@@ -381,6 +405,11 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"
         "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
+        "## Skills disponibles (invócalas con la herramienta 'skill')\n"
+        "- minimalist-ui / high-end-visual-design: elige UNA estética para la UI del proyecto y sé consistente.\n"
+        "- test-driven-development: RED-GREEN-REFACTOR antes de escribir funcionalidad (pytest / bun test).\n"
+        "- verification-before-completion: muestra evidencia real (N passed, 0 errores) antes de declarar terminado.\n"
+        "- systematic-debugging: úsala ante cualquier bug o test rojo.\n\n"
         "## Despliegue (Render)\n"
         f"{deploy_rules_for(task.stack)}\n\n"
         "## Convenciones (steering)\n"
