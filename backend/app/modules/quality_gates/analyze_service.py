@@ -110,7 +110,17 @@ def run_cross_artifact_analysis(
     ]
 
     res = resolved_model.invoke(messages)
-    _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, f"Analyze:{doc_key}", user_prompt, res)
+    _log_chat_token_usage(
+        project_id,
+        user_id,
+        access_token,
+        provider,
+        model_name,
+        f"Analyze:{doc_key}",
+        user_prompt,
+        res,
+        agent_role="Auditar (Análisis)",
+    )
 
     content_text = getattr(res, "content", "")
     if isinstance(content_text, list):
@@ -418,6 +428,7 @@ def apply_analyze_remediations(
                     f"Analyze:Apply:{real_doc_key}",
                     user_prompt,
                     res,
+                    agent_role="Auditar (Remediación)",
                 )
 
             raw_res = getattr(res, "content", "")

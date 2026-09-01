@@ -25,6 +25,7 @@ STAGE_COLOR_MAP: dict[str, str] = {
     "Especificaciones": "#9333ea",
     "Overview": "#f97316",         # Warm Orange
     "Requirements": "#06b6d4",     # Turquoise Cyan
+    "Requisitos": "#06b6d4",
     "Requerimientos": "#06b6d4",
     "Design": "#10b981",           # Emerald Green
     "Diseño": "#10b981",
@@ -33,7 +34,146 @@ STAGE_COLOR_MAP: dict[str, str] = {
     "Code": "#ec4899",             # Hot Pink
     "Código": "#ec4899",
     "Transversal": "#8b5cf6",      # Soft Violet
+    # Quality Gates & Skills specific palettes
+    "Aclarar": "#8b5cf6",             # Soft Violet
+    "Aclarar (Preguntas)": "#8b5cf6",
+    "Aclarar (Aplicar)": "#7c3aed",   # Deep Purple
+    "Auditar": "#f59e0b",             # Amber Gold
+    "Auditar (Análisis)": "#f59e0b",
+    "Auditar (Remediación)": "#d97706", # Warm Dark Amber
+    "Checklist": "#10b981",           # Emerald Green
+    "Checklist (Evaluación)": "#10b981",
+    "Checklist (Remediación)": "#059669", # Deep Emerald
+    "Co-piloto Chat": "#6366f1",      # Indigo Assistant
 }
+
+DOC_KEY_TO_STAGE: dict[str, str] = {
+    "brief": "Discovery",
+    "discovery": "Discovery",
+    "descubrimiento": "Discovery",
+    "roadmap": "Roadmap",
+    "specs": "Especificaciones",
+    "especificaciones": "Especificaciones",
+    "overview": "Overview",
+    "requirements": "Requisitos",
+    "requerimientos": "Requisitos",
+    "design": "Diseño",
+    "diseño": "Diseño",
+    "tasks": "Tareas",
+    "tareas": "Tareas",
+    "code": "Código",
+    "código": "Código",
+}
+
+
+def normalize_telemetry_item(raw_stage: str, raw_role: str) -> tuple[str, str, str, str]:
+    """Normalizes raw stage & role into: (canonical_stage, display_role, display_label, color).
+
+    Handles colon-delimited formats like 'Checklist:Remediate:overview',
+    'Analyze:roadmap', 'Clarify:brief'.
+    """
+    raw_s = (raw_stage or "Transversal").strip()
+    raw_r = (raw_role or "").strip()
+
+    # Legacy colon-delimited format (e.g. Checklist:Remediate:overview)
+    if ":" in raw_s:
+        parts = [p.strip() for p in raw_s.split(":")]
+        skill = parts[0].lower()
+        subaction = parts[1].lower() if len(parts) > 2 else ""
+        doc_k = parts[-1].lower()
+
+        canonical_stage = DOC_KEY_TO_STAGE.get(doc_k, doc_k.capitalize())
+
+        if "checklist" in skill:
+            if "remediate" in subaction or "remediar" in subaction:
+                display_role = "Checklist (Remediación)"
+                display_label = f"Checklist (Remediar) · {canonical_stage}"
+                color = "#059669"
+            else:
+                display_role = "Checklist (Evaluación)"
+                display_label = f"Checklist · {canonical_stage}"
+                color = "#10b981"
+        elif "analyze" in skill or "auditar" in skill or "audit" in skill:
+            if "apply" in subaction or "remediate" in subaction or "remediar" in subaction:
+                display_role = "Auditar (Remediación)"
+                display_label = f"Auditar (Remediar) · {canonical_stage}"
+                color = "#d97706"
+            else:
+                display_role = "Auditar (Análisis)"
+                display_label = f"Auditar · {canonical_stage}"
+                color = "#f59e0b"
+        elif "clarify" in skill or "aclarar" in skill:
+            if "apply" in subaction or "remediate" in subaction or "remediar" in subaction:
+                display_role = "Aclarar (Aplicar)"
+                display_label = f"Aclarar (Aplicar) · {canonical_stage}"
+                color = "#7c3aed"
+            else:
+                display_role = "Aclarar (Preguntas)"
+                display_label = f"Aclarar · {canonical_stage}"
+                color = "#8b5cf6"
+        else:
+            display_role = (
+                f"{parts[0].title()} ({parts[1].title()})" if len(parts) > 2 else parts[0].title()
+            )
+            display_label = f"{display_role} · {canonical_stage}"
+            color = "#6366f1"
+
+        return canonical_stage, display_role, display_label, color
+
+    # Standard format
+    canonical_stage = DOC_KEY_TO_STAGE.get(raw_s.lower(), raw_s)
+    base_color = STAGE_COLOR_MAP.get(canonical_stage, "#4f46e5")
+
+    # If role contains quality gate indicators
+    if "checklist" in raw_r.lower():
+        if "remed" in raw_r.lower():
+            display_role = "Checklist (Remediación)"
+            display_label = f"Checklist (Remediar) · {canonical_stage}"
+            color = "#059669"
+        else:
+            display_role = "Checklist (Evaluación)"
+            display_label = f"Checklist · {canonical_stage}"
+            color = "#10b981"
+        return canonical_stage, display_role, display_label, color
+    elif "audit" in raw_r.lower() or "anal" in raw_r.lower():
+        if "remed" in raw_r.lower() or "apply" in raw_r.lower():
+            display_role = "Auditar (Remediación)"
+            display_label = f"Auditar (Remediar) · {canonical_stage}"
+            color = "#d97706"
+        else:
+            display_role = "Auditar (Análisis)"
+            display_label = f"Auditar · {canonical_stage}"
+            color = "#f59e0b"
+        return canonical_stage, display_role, display_label, color
+    elif "aclarar" in raw_r.lower() or "clarif" in raw_r.lower():
+        if "aplica" in raw_r.lower() or "apply" in raw_r.lower():
+            display_role = "Aclarar (Aplicar)"
+            display_label = f"Aclarar (Aplicar) · {canonical_stage}"
+            color = "#7c3aed"
+        else:
+            display_role = "Aclarar (Preguntas)"
+            display_label = f"Aclarar · {canonical_stage}"
+            color = "#8b5cf6"
+        return canonical_stage, display_role, display_label, color
+
+    # Default creator / reviewer / chat assistant roles
+    if not raw_r or raw_r.lower() in ("agente", "agent"):
+        display_role = "Agente Creador"
+        display_label = canonical_stage
+    elif raw_r.lower() in ("chat assistant", "chat_assistant", "assistant", "co-piloto chat"):
+        display_role = "Co-piloto Chat"
+        display_label = f"Co-piloto · {canonical_stage}"
+    elif raw_r.lower() in ("creador", "creator"):
+        display_role = "Agente Creador"
+        display_label = canonical_stage
+    elif raw_r.lower() in ("revisor", "reviewer"):
+        display_role = "Agente Revisor"
+        display_label = f"{canonical_stage} (Revisor)"
+    else:
+        display_role = raw_r
+        display_label = f"{raw_r} · {canonical_stage}"
+
+    return canonical_stage, display_role, display_label, base_color
 
 
 class AgentUsageItem(BaseModel):
@@ -131,7 +271,12 @@ def get_project_monitoring_metrics(
     cost_out = sum(float(log.get("output_cost", 0.0)) for log in logs)
     total_cost = cost_in + cost_out
 
-    active_agents = len({(log.get("agent_role", "Agente"), log.get("stage", "Transversal")) for log in logs if log.get("agent_role")})
+    active_agents = len(
+        {
+            normalize_telemetry_item(log.get("stage", "Transversal"), log.get("agent_role", ""))[0:2]
+            for log in logs
+        }
+    )
     models_in_use = len({log.get("model") for log in logs if log.get("model")})
 
     # 3. Compute 14-day Trend
@@ -168,34 +313,40 @@ def get_project_monitoring_metrics(
         for d_str, c_val in sorted(daily_buckets.items())
     ]
 
-    # 4. Compute Stage Costs (Donut Chart Data)
+    # 4. Compute Stage & Skill Costs (Donut Chart Data)
     stage_totals: dict[str, float] = {}
+    stage_colors: dict[str, str] = {}
     for log in logs:
         stg_raw = log.get("stage", "Transversal")
-        stg = "Discovery" if stg_raw in ("Brief", "Descubrimiento") else stg_raw
+        role_raw = log.get("agent_role", "")
+        _, _, display_label, color = normalize_telemetry_item(stg_raw, role_raw)
+
         c_val = float(log.get("total_cost") or 0.0)
         if c_val == 0.0:
             c_val = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
-        stage_totals[stg] = stage_totals.get(stg, 0.0) + c_val
+        stage_totals[display_label] = stage_totals.get(display_label, 0.0) + c_val
+        stage_colors[display_label] = color
 
     stage_costs = [
         StageCostItem(
             stage=stg_name,
             cost=round(stg_cost, 6),
-            color=STAGE_COLOR_MAP.get(stg_name, "#4f46e5"),
+            color=stage_colors.get(stg_name, "#4f46e5"),
         )
-        for stg_name, stg_cost in stage_totals.items()
+        for stg_name, stg_cost in sorted(stage_totals.items(), key=lambda x: x[1], reverse=True)
     ]
 
     # 5. Compute Detailed Agent Breakdown (Table Data)
-    # Group logs by (agent_role, stage, provider, model)
+    # Group logs by (display_role, canonical_stage, provider, model)
     agent_grouping: dict[tuple, dict[str, Any]] = {}
     for log in logs:
         stg_raw = log.get("stage", "Transversal")
-        stg = "Discovery" if stg_raw in ("Brief", "Descubrimiento") else stg_raw
+        role_raw = log.get("agent_role", "")
+        canonical_stage, display_role, _, _ = normalize_telemetry_item(stg_raw, role_raw)
+
         key = (
-            log.get("agent_role", "Agente"),
-            stg,
+            display_role,
+            canonical_stage,
             log.get("provider", "openai"),
             log.get("model", "gpt-4o"),
         )

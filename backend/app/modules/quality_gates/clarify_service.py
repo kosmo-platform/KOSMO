@@ -203,6 +203,7 @@ def handle_clarify_turn(
         f"Clarify:{real_doc_key}",
         user_prompt,
         res,
+        agent_role="Aclarar (Preguntas)",
     )
 
     content_text = getattr(res, "content", "")
@@ -454,6 +455,7 @@ def apply_clarify_batch_proposals(
                     f"Clarify:Apply:{real_doc_key}",
                     user_prompt,
                     res,
+                    agent_role="Aclarar (Aplicar)",
                 )
 
             raw_res = getattr(res, "content", "")
