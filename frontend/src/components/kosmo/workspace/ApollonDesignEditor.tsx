@@ -484,12 +484,12 @@ export function ApollonDesignEditor({
                 title={
                   readOnly
                     ? "Solo lectura durante la generación de código"
-                    : "Regenerar diagrama de diseño con IA"
+                    : t("design.regenerateTooltip", "Regenerate design diagram with AI")
                 }
                 className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mr-1"
               >
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>Regenerar</span>
+                <span>{t("design.regenerateDesign", "Regenerate Design")}</span>
               </button>
             )}
             {readOnly && (

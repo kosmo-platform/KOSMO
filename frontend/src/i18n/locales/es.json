@@ -83,6 +83,8 @@
     "diagram": "Diagrama de Clases",
     "generate": "Generar",
     "regenerate": "Regenerar",
+    "regeneratePhaseTooltip": "Regenerar esta fase con IA",
+    "regenerateSpecsTooltip": "Regenerar especificaciones del producto con IA",
     "generateDiscovery": "Generar Descubrimiento",
     "goToRoadmap": "Ir a Hoja de Ruta",
     "generateRoadmap": "Generar Hoja de Ruta",

@@ -83,6 +83,8 @@
     "diagram": "Class Diagram",
     "generate": "Generate",
     "regenerate": "Regenerate",
+    "regeneratePhaseTooltip": "Regenerate this phase with AI",
+    "regenerateSpecsTooltip": "Regenerate product specifications with AI",
     "generateDiscovery": "Generate Discovery",
     "goToRoadmap": "Go to Roadmap",
     "generateRoadmap": "Generate Roadmap",
