@@ -1,41 +1,73 @@
-import { Cpu } from "lucide-react";
+import { Cpu, PlugZap } from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
-import { PROVIDERS } from "@/lib/constants";
+import { MODEL_PROVIDER_KEYS, INTEGRATION_PROVIDER_KEYS } from "@/lib/constants";
 import { Card } from "@/components/kosmo/common";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { ProviderKeyCard } from "@/components/kosmo/settings/ProviderKeyCard";
 import { useTranslation } from "react-i18next";
 
+function ProviderSection({
+  title,
+  description,
+  providers,
+  icon,
+}: {
+  title: string;
+  description: string;
+  providers: ProviderKey[];
+  icon: React.ReactNode;
+}) {
+  const { keys, saveKey, deleteKey, testKey, revealKey } = useApiKeys();
+  return (
+    <div>
+      <h3 className="font-semibold flex items-center gap-2">
+        {icon} {title}
+      </h3>
+      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      <div className="mt-5 space-y-4">
+        {providers.map((provider) => (
+          <ProviderKeyCard
+            key={provider}
+            provider={provider}
+            savedKey={keys[provider] ?? ""}
+            onSave={(key) => saveKey(provider, key)}
+            onDelete={() => deleteKey(provider)}
+            onTest={(key?) => testKey(provider, key)}
+            onReveal={() => revealKey(provider)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ApiKeysTab() {
   const { t } = useTranslation();
-  const { keys, saveKey, deleteKey, testKey, revealKey } = useApiKeys();
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-2xl space-y-6">
       <Card>
-        <h3 className="font-semibold flex items-center gap-2">
-          <Cpu className="h-4 w-4 text-indigo-500" />{" "}
-          {t("globalSettings.modelProviders", "Proveedores de modelos")}
-        </h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t(
+        <ProviderSection
+          title={t("globalSettings.modelProviders", "Proveedores de modelos")}
+          description={t(
             "globalSettings.modelProvidersDesc",
             "Registra las API Keys de los proveedores. Solo los proveedores con clave podrán usarse al asignar agentes.",
           )}
-        </p>
-        <div className="mt-5 space-y-4">
-          {(Object.keys(PROVIDERS) as ProviderKey[]).map((provider) => (
-            <ProviderKeyCard
-              key={provider}
-              provider={provider}
-              savedKey={keys[provider] ?? ""}
-              onSave={(key) => saveKey(provider, key)}
-              onDelete={() => deleteKey(provider)}
-              onTest={(key?) => testKey(provider, key)}
-              onReveal={() => revealKey(provider)}
-            />
-          ))}
-        </div>
+          providers={MODEL_PROVIDER_KEYS}
+          icon={<Cpu className="h-4 w-4 text-indigo-500" />}
+        />
+      </Card>
+
+      <Card>
+        <ProviderSection
+          title={t("globalSettings.integrations", "Integraciones")}
+          description={t(
+            "globalSettings.integrationsDesc",
+            "Conexiones con servicios externos: GitHub (push del código generado) y Render (despliegue automático).",
+          )}
+          providers={INTEGRATION_PROVIDER_KEYS}
+          icon={<PlugZap className="h-4 w-4 text-violet-500" />}
+        />
       </Card>
     </div>
   );

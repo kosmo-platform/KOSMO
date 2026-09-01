@@ -45,6 +45,7 @@ class CodegenTask:
     level: str
     retention: str
     sync_github: bool
+    stack: str
     prompt: str
     provider: str
     model: str

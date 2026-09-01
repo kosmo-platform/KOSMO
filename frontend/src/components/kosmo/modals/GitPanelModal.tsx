@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useProjectGithub } from "@/hooks/use-project-github";
+import { useDeployment } from "@/hooks/use-deployment";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -202,6 +203,7 @@ export function GitPanelModal({
   const qc = useQueryClient();
   const { linked, repoName, branch, linkRepo, setBranch, unlinkRepo, createAndLinkRepo } =
     useProjectGithub(projectId);
+  const { deployment, deploy, isDeploying } = useDeployment(projectId);
   const [view, setView] = useState<ViewState>("loading");
   const [githubUsername, setGithubUsername] = useState("");
 
@@ -683,18 +685,33 @@ export function GitPanelModal({
                 ))}
                 {/* Push/Pull/Deploy quick actions in tab bar */}
                 <div className="ml-auto flex items-center gap-1.5 py-1.5">
-                  {linked && (
-                    <a
-                      href={`https://render.com/deploy?repo=https://github.com/${repoName}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Desplegar en Render con 1-Click"
-                      className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors"
-                    >
-                      <Rocket className="h-3 w-3 text-indigo-600" />
-                      Render
-                    </a>
-                  )}
+                  {linked &&
+                    (deployment?.status === "live" && deployment.urls?.web ? (
+                      <a
+                        href={deployment.urls.web}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Abrir app desplegada en Render"
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                      >
+                        <Rocket className="h-3 w-3 text-emerald-600" />
+                        App
+                      </a>
+                    ) : (
+                      <button
+                        onClick={() => deploy()}
+                        disabled={isDeploying}
+                        title="Desplegar en Render"
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                      >
+                        {isDeploying ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-indigo-600" />
+                        ) : (
+                          <Rocket className="h-3 w-3 text-indigo-600" />
+                        )}
+                        Render
+                      </button>
+                    ))}
                   <button
                     onClick={doPull}
                     disabled={isPulling || isPushing}

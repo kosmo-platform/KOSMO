@@ -34,7 +34,7 @@ export type View =
       autoStartBrief?: boolean;
     };
 
-export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic" | "github";
+export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic" | "github" | "render";
 
 export type AgentSpec = { provider: ProviderKey; model: string };
 

@@ -5,6 +5,8 @@ export const DEFAULT_CODEGEN_SETTINGS: CodegenSettings = {
   retention: "keep",
   sync_github: true,
   level: "full",
+  stack: "fastapi-react",
+  auto_deploy: false,
 };
 
 /**

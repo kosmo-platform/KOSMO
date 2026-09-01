@@ -35,6 +35,10 @@ PROVIDER_TEST_CONFIG: dict[str, dict] = {
             "Accept": "application/vnd.github.v3+json",
         },
     },
+    "render": {
+        "url": "https://api.render.com/v1/owners",
+        "headers": lambda key: {"Authorization": f"Bearer {key}"},
+    },
 }
 
 VALID_PROVIDERS = frozenset(PROVIDER_TEST_CONFIG.keys())

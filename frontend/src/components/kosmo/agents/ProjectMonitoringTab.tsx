@@ -181,6 +181,7 @@ export function buildUsage(agents: AgentsConfig, seed: number): AgentUsage[] {
     deepseek: 0.27,
     anthropic: 3.0,
     github: 0,
+    render: 0,
   }; // $ / 1M
   const priceOut: Record<ProviderKey, number> = {
     openai: 10,
@@ -188,6 +189,7 @@ export function buildUsage(agents: AgentsConfig, seed: number): AgentUsage[] {
     deepseek: 1.1,
     anthropic: 15,
     github: 0,
+    render: 0,
   };
   const rows: AgentUsage[] = [];
   const push = (role: string, stage: string, spec: AgentSpec, i: number) => {

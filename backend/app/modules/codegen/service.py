@@ -45,6 +45,7 @@ from app.modules.codegen.events import (
     CodegenEvent,
     done_event,
     error_event,
+    event,
     status_event,
 )
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
@@ -145,6 +146,7 @@ class CodegenService:
             level=payload.level or settings.codegen_level,
             retention=payload.retention or settings.codegen_retention,
             sync_github=payload.sync_github if payload.sync_github is not None else settings.codegen_sync_github,
+            stack=settings.codegen_stack,
             prompt="",
             provider=provider,
             model=model,
@@ -249,6 +251,7 @@ class CodegenService:
         commit_info: dict[str, Any] = {}
         artifacts = CodegenArtifacts()
         outcome = "internal"
+        deployment: dict[str, Any] | None = None
 
         # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
         self._safe_persist(task, artifacts, {}, status="running", generated=False)
@@ -317,9 +320,15 @@ class CodegenService:
 
                 outcome = "completed"
                 duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
+
+                # Auto-deploy a Render (best-effort): solo con CODEGEN_AUTO_DEPLOY=true,
+                # repo vinculado y API key de Render. Nunca cambia el outcome del run.
+                if settings.codegen_auto_deploy and task.requires_github:
+                    deployment = await self._auto_deploy(task)
+
                 self._safe_persist(
                     task, artifacts, commit_info, status="completed", generated=True,
-                    duration_minutes=duration_minutes,
+                    duration_minutes=duration_minutes, deployment=deployment,
                 )
                 self._publish(
                     task,
@@ -330,6 +339,7 @@ class CodegenService:
                         commit_sha=commit_info.get("commit_sha"),
                         repo_url=f"https://github.com/{task.repo_name}" if task.repo_name else None,
                         duration_minutes=duration_minutes,
+                        deployment=deployment,
                     ),
                 )
         except CodegenError as exc:
@@ -358,6 +368,7 @@ class CodegenService:
                 "commit_sha": commit_info.get("commit_sha"),
                 "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
                 "duration_minutes": duration_minutes,
+                "deployment": deployment,
             })
             # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
             loop = asyncio.get_running_loop()
@@ -371,6 +382,39 @@ class CodegenService:
         if task.process is not None:
             from app.modules.codegen.engine import kill_process_tree
             kill_process_tree(task.process)
+
+    # ── Auto-deploy (Render) ──────────────────────────────────────────────
+
+    async def _auto_deploy(self, task: CodegenTask) -> dict[str, Any] | None:
+        """Best-effort: despliega en Render tras el push. Nunca tumba el run.
+
+        Emite eventos `deploy` (NO error): el frontend los muestra como chip de estado
+        sin cambiar el resultado de la generación. Los fallos quedan en el payload.
+        """
+        from app.modules.deployments.service import DeploymentError, DeploymentService
+
+        service = DeploymentService()
+        if not service.render_configured(task.access_token, task.user_id):
+            return None
+
+        self._publish(task, event("deploy", status="deploying", url=None, error=None, error_code=None))
+        loop = asyncio.get_running_loop()
+        try:
+            status = await loop.run_in_executor(
+                None, service.deploy, task.access_token, task.user_id, task.project_id
+            )
+            url = status.urls.get("web") or status.urls.get("api")
+            self._publish(task, event("deploy", status=status.status, url=url, error=None, error_code=None))
+            return {"status": status.status, "url": url}
+        except DeploymentError as exc:
+            self._publish(task, event("deploy", status="failed", url=None, error=exc.message, error_code=exc.code))
+            return {"status": "failed", "error_code": exc.code, "error": exc.message}
+        except Exception as exc:  # defensivo: el deploy fallido jamás rompe la generación
+            logger.warning("Auto-deploy falló en run %s: %s", task.run_id, exc, exc_info=True)
+            self._publish(
+                task, event("deploy", status="failed", url=None, error=str(exc)[:400], error_code="deploy_failed")
+            )
+            return {"status": "failed", "error_code": "deploy_failed", "error": str(exc)[:400]}
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────
 
@@ -418,6 +462,7 @@ class CodegenService:
             "commit_sha": fin.get("commit_sha"),
             "repo_url": fin.get("repo_url"),
             "duration_minutes": fin.get("duration_minutes"),
+            "deployment": fin.get("deployment"),
         }
 
     def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
@@ -486,12 +531,13 @@ class CodegenService:
         generated: bool,
         error: str | None = None,
         duration_minutes: float | None = None,
+        deployment: dict[str, Any] | None = None,
     ) -> None:
         """La persistencia nunca debe tumbar la generación: fallo → warning y seguir."""
         try:
             CodegenService._persist_code_doc(
                 task, artifacts, commit_info, status=status, generated=generated,
-                error=error, duration_minutes=duration_minutes,
+                error=error, duration_minutes=duration_minutes, deployment=deployment,
             )
         except Exception:
             logger.warning("No se pudo persistir doc_key=code del run %s", task.run_id, exc_info=True)
@@ -505,6 +551,7 @@ class CodegenService:
         generated: bool,
         error: str | None = None,
         duration_minutes: float | None = None,
+        deployment: dict[str, Any] | None = None,
     ) -> None:
         client = get_supabase_user_client(task.access_token)
         content = json.dumps(
@@ -518,6 +565,7 @@ class CodegenService:
                 "summary": artifacts.summary,
                 "error": error,
                 "duration_minutes": duration_minutes,
+                "deployment": deployment,
                 "generated_at": datetime.now(UTC).isoformat(),
             },
             ensure_ascii=False,

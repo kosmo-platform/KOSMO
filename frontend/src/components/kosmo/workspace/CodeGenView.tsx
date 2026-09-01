@@ -17,6 +17,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useCodeGen } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useProjectGithub } from "@/hooks/use-project-github";
+import { useDeployment } from "@/hooks/use-deployment";
 
 export function CodeGenView({
   projectId,
@@ -56,6 +57,7 @@ export function CodeGenView({
   const token = session?.access_token ?? null;
   const settings = useCodegenSettings();
   const { linked, patConfigured } = useProjectGithub(projectId);
+  const { deployment, deploy, isDeploying, deployError } = useDeployment(projectId);
 
   // GitHub es obligatorio según la política del sistema (CODEGEN_SYNC_GITHUB=true).
   const githubRequired = settings.sync_github;
@@ -191,6 +193,124 @@ export function CodeGenView({
               >
                 <Terminal className="h-3.5 w-3.5" /> Inspeccionar Terminal y Archivos
               </button>
+            </div>
+
+            {/* Despliegue (Render) */}
+            <div className="rounded-xl border border-border bg-card p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Rocket className="h-3.5 w-3.5 text-violet-500" /> Despliegue (Render)
+                </span>
+                {deployment?.status === "live" && (
+                  <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    Live
+                  </span>
+                )}
+                {(deployment?.status === "deploying" || isDeploying) && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/60 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Desplegando…
+                  </span>
+                )}
+              </div>
+
+              {deployment?.status === "live" && (
+                <div className="flex flex-wrap gap-2">
+                  {deployment.urls?.web && (
+                    <a
+                      href={deployment.urls.web}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Abrir app
+                    </a>
+                  )}
+                  {deployment.urls?.api && (
+                    <a
+                      href={deployment.urls.api}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+                    >
+                      API <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {(deployment?.status === "deploying" || isDeploying) && (
+                <p className="text-[11px] text-muted-foreground">
+                  Render está compilando los servicios. Esto puede tardar unos minutos.
+                </p>
+              )}
+
+              {deployment?.status === "failed" && (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
+                    {deployment.error || "El despliegue falló en Render."}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {deployment.error_code === "render_key_missing" && onOpenApiKeys && (
+                      <button
+                        onClick={onOpenApiKeys}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Configurar API Key de Render
+                      </button>
+                    )}
+                    {deployment.error_code === "render_github_not_connected" && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Conecta tu cuenta de GitHub en Render (Account Settings → Git Providers) y
+                        reintenta.
+                      </p>
+                    )}
+                    <button
+                      onClick={() => deploy()}
+                      disabled={isDeploying}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
+                    >
+                      {isDeploying ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Rocket className="h-3 w-3" />
+                      )}
+                      Reintentar despliegue
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(!deployment || deployment.status === "created") && commitSha && (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    El código ya está en GitHub. Crea los servicios en tu cuenta Render para
+                    desplegarlo (primer despliegue; los siguientes son automáticos en cada push).
+                  </p>
+                  <button
+                    onClick={() => deploy()}
+                    disabled={isDeploying}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                  >
+                    {isDeploying ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Rocket className="h-3.5 w-3.5" />
+                    )}
+                    Desplegar en Render
+                  </button>
+                  {deployError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
+                      {String((deployError as { message?: string })?.message || deployError)}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!commitSha && (
+                <p className="text-[11px] text-muted-foreground">
+                  Genera y sube el código antes de poder desplegar.
+                </p>
+              )}
             </div>
           </div>
         )}

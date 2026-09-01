@@ -49,6 +49,7 @@ classDiagram
         +register(task)
         +start(task)  lanza _pipeline en background
         +_pipeline(task)  flujo completo inmune a desconexiones
+        +_auto_deploy(task)  best-effort tras push (Render)
         +attach(user_id, run_id, after) AsyncIterator~CodegenEvent~
         +get_run_status(user_id, run_id)
         +list_runs(user_id, project_id=None)
@@ -121,6 +122,20 @@ sequenceDiagram
   `github_push_failed` y doc durable `status="push_failed", generated=true` — el código generado
   SIEMPRE se conserva (nunca se borra el workspace sin push exitoso).
 - **Commit**: mensaje desde `CODEGEN_COMMIT_MESSAGE_TEMPLATE` (backend, git nativo, identidad KOSMO).
+- **Stack objetivo** (`CODEGEN_STACK`, default `fastapi-react`): clave del `STACK_REGISTRY` de
+  `templates.py`. Cada entrada aporta la plantilla de `render.yaml` + `Dockerfile` + reglas de
+  deploy-readiness del prompt (DATABASE_URL, CORS por env, VITE_API_URL, /health, dist/). Añadir
+  un stack = añadir una entrada al registro; el módulo `deployments` es agnóstico al stack.
+- **Deploy-ready por diseño**: `write_workspace` escribe `render.yaml` (servicios deterministas
+  `{slug}-api`/`{slug}-web` + disco `/data` para SQLite) y `Dockerfile` (raíz, python slim +
+  `pip install ./backend` + uvicorn en `$PORT`). El agente tiene regla explícita de NO
+  modificarlos. La regla de `DATABASE_URL` (sqlite local por defecto, postgres si la env existe)
+  deja preparada la migración futura a Postgres.
+- **Auto-deploy (Render)**: con `CODEGEN_AUTO_DEPLOY=true` y API key de Render del usuario, tras
+  el push el pipeline ejecuta `_auto_deploy` (best-effort, en executor). Emite eventos `deploy`
+  (NUNCA `error`): el resultado de la generación no cambia por un deploy fallido. El primer
+  despliegue lo dispara el usuario con el botón (crea recursos en su cuenta Render); los pushes
+  siguientes auto-despliegan por `autoDeploy` de Render.
 - Niveles: `static-pure` (bash off), `static-lint` (allowlist de linters), `full` (default).
 - **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
   compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
@@ -181,8 +196,11 @@ sequenceDiagram
 Todos los eventos llevan `seq` (monótono por run), excepto el frame inicial `event: run {run_id}`
 (sin seq: el frontend solo captura el run_id). El stream inicial es `event: run` seguido de `status{phase: queued|preparing|cloning|running|verifying|pushing|cleaning}` ·
 `text` · `tool_call{tool,args,output}` · `file_written{path}` (derivado de write/edit/apply_patch) ·
-`done{status, files_count, commit_sha?, repo_url?, duration_minutes}` · `error{code, message}` con códigos:
+`done{status, files_count, commit_sha?, repo_url?, duration_minutes, deployment?}` · `error{code, message}` con códigos:
 `timeout|agent_error|internal|opencode_not_found|llm_key_missing|agent_code_not_configured|github_not_linked|github_repo_missing|github_push_failed|cancelled|run_not_found`.
+
+Evento informativo adicional (NO terminal): `deploy{status: deploying|live|failed, url?, error?, error_code?}`
+— emitido por `_auto_deploy`. El frontend lo muestra como chip de estado sin cambiar el resultado del run.
 
 `duration_minutes` (minutos con 2 decimales) lo calcula el backend con `time.monotonic()` entre el
 inicio y el fin del pipeline (incluye opencode, collect, push y persistencia); viaja en `done`,
@@ -196,7 +214,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 
 ## Endpoints SSE
 
-- `GET /codegen/settings` — política pública del sistema (retention/sync_github/level), sin token.
+- `GET /codegen/settings` — política pública del sistema (retention/sync_github/level/stack/auto_deploy), sin token.
 - `POST /codegen/projects/{id}/generate/stream` — registra el run (`start()`, pipeline en
   background) y emite `event: run` primero; el resto del feed es un `attach(after=0)`.
 - `GET /codegen/runs/{run_id}/stream?after=<seq>` — re-attach: replay `seq > after` + vivo.
@@ -218,7 +236,9 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
 - `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1, executor+queue) + firmas Docker/Cloud + `strategy_for()`.
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
-- `templates.py` — TemplateWriter + Simple Factory `level_config(level)` + `verification_rules` + `project_readme` + `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado.
+- `templates.py` — TemplateWriter + Simple Factories `level_config(level)` y `STACK_REGISTRY`/`stack_config(stack)`
+  (render.yaml + Dockerfile + reglas de deploy-readiness por stack) + `verification_rules` + `project_readme` +
+  `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado.
 - `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).
 
 ## Reglas

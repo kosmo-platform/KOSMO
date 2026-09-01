@@ -37,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(agents_router, prefix=settings.api_v1_prefix)
 
     from app.modules.codegen.router import router as codegen_router
+    from app.modules.deployments.router import router as deployments_router
     from app.modules.github.router import router as github_router
     from app.modules.projects.monitoring_router import router as monitoring_router
     from app.modules.quality_gates.router import router as quality_gates_router
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     app.include_router(monitoring_router, prefix=settings.api_v1_prefix)
     app.include_router(quality_gates_router, prefix=settings.api_v1_prefix)
     app.include_router(codegen_router, prefix=settings.api_v1_prefix)
+    app.include_router(deployments_router, prefix=settings.api_v1_prefix)
 
     # Reaper de huérfanos: mata procesos opencode de reinicios previos (`.run.pid`).
     from app.modules.codegen.service import CodegenService

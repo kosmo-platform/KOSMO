@@ -1,13 +1,18 @@
-"""Generación del workspace por proyecto: AGENTS.md, opencode.json, specs/, .gitignore, README.
+"""Generación del workspace por proyecto: AGENTS.md, opencode.json, specs/, .gitignore, README,
+render.yaml y Dockerfile.
 
-TemplateWriter + Simple Factory de configuración por VerificationLevel:
-  - static-pure: bash off (solo revisión con IA)
-  - static-lint: bash con allowlist (install + linters/typecheckers)
-  - full (default): bash libre (installs, tests, build) — SIN levantar servidores de larga duración
+TemplateWriter + Simple Factories:
+  - level_config(level): VerificationLevel → opencode.json (static-pure/static-lint/full)
+  - STACK_REGISTRY + stack_config(stack): stack objetivo → render.yaml + Dockerfile +
+    reglas de deploy-readiness para el prompt. El módulo deployments es AGNÓSTICO al
+    stack (solo sincroniza el render.yaml con la API de Render): añadir un stack nuevo
+    = añadir una entrada al registro, sin tocar deployments/frontend.
 """
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +30,108 @@ LINT_ALLOWLIST = [
 ]
 
 LEVELS = ("static-pure", "static-lint", "full")
+
+
+def _slugify(name: str) -> str:
+    """Slug determinista para nombres de servicios/URLs de Render ([a-z0-9-])."""
+    s = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    s = re.sub(r"-{2,}", "-", s)[:40]
+    return s or "app"
+
+
+DEPLOY_RULES_FASTAPI_REACT = (
+    "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
+    "1. backend/database.py: si existe la variable de entorno DATABASE_URL, úsala tal cual con "
+    "SQLAlchemy (sqlite:///... → driver sqlite; postgresql://... → psycopg2). Si NO existe, "
+    "SQLite local en ./app.db (esto deja preparado migrar a Postgres sin tocar código).\n"
+    "2. backend/main.py: orígenes CORS desde la variable BACKEND_CORS_ORIGINS (CSV) si existe; "
+    "si no, localhost (http://localhost:5173, http://localhost:3000).\n"
+    "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
+    "4. frontend/src/api/client.ts: URL base = import.meta.env.VITE_API_URL ?? '/api'.\n"
+    "5. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
+    "6. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; Render los usa tal cual).\n"
+)
+
+
+def _dockerfile_fastapi_react() -> str:
+    return (
+        "FROM python:3.12-slim\n\n"
+        "WORKDIR /app\n\n"
+        "# Dependencias del backend generado (pyproject.toml en src/backend)\n"
+        "COPY src/backend/pyproject.toml ./backend/pyproject.toml\n"
+        "COPY src/backend ./backend\n\n"
+        "RUN pip install --no-cache-dir ./backend\n\n"
+        "EXPOSE 8000\n"
+        'CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
+    )
+
+
+def _render_yaml_fastapi_react(slug: str) -> str:
+    return (
+        "# Blueprint de Render generado por KOSMO (NO modificar manualmente).\n"
+        "# Los nombres de servicio son deterministas: {slug}-api / {slug}-web\n"
+        "# -> URLs https://{slug}-api.onrender.com y https://{slug}-web.onrender.com\n"
+        "services:\n"
+        "  - type: web\n"
+        f"    name: {slug}-api\n"
+        "    runtime: docker\n"
+        "    dockerfilePath: ./Dockerfile\n"
+        "    plan: free\n"
+        "    healthCheckPath: /health\n"
+        "    disk:\n"
+        f"      name: {slug}-data\n"
+        "      mountPath: /data\n"
+        "      sizeGB: 1\n"
+        "    envVars:\n"
+        "      - key: DATABASE_URL\n"
+        "        value: sqlite:////data/app.db\n"
+        "      - key: BACKEND_CORS_ORIGINS\n"
+        f"        value: https://{slug}-web.onrender.com,http://localhost:5173,http://localhost:3000\n"
+        "      - key: PYTHON_VERSION\n"
+        "        value: 3.12.0\n"
+        "  - type: web\n"
+        f"    name: {slug}-web\n"
+        "    runtime: static\n"
+        "    rootDir: src/frontend\n"
+        "    buildCommand: bun install && bun run build\n"
+        "    staticPublishPath: ./dist\n"
+        "    envVars:\n"
+        "      - key: VITE_API_URL\n"
+        f"        value: https://{slug}-api.onrender.com\n"
+    )
+
+
+STACK_REGISTRY: dict[str, dict[str, Any]] = {
+    "fastapi-react": {
+        "label": "FastAPI + React (Vite)",
+        "deploy_rules": DEPLOY_RULES_FASTAPI_REACT,
+        "render_yaml": _render_yaml_fastapi_react,
+        "dockerfile": _dockerfile_fastapi_react,
+    },
+}
+
+
+def stack_config(stack: str) -> dict[str, Any]:
+    """Simple Factory: stack id → configuración de despliegue (render.yaml/Dockerfile/reglas).
+
+    Stack desconocido → fallback al default (fastapi-react). Añadir soporte a otro stack
+    = añadir una entrada a STACK_REGISTRY: el resto del sistema no cambia.
+    """
+    return STACK_REGISTRY.get(stack) or STACK_REGISTRY["fastapi-react"]
+
+
+def render_yaml_for(stack: str, slug: str) -> str:
+    fn: Callable[[str], str] = stack_config(stack)["render_yaml"]
+    return fn(slug)
+
+
+def dockerfile_for(stack: str) -> str:
+    fn: Callable[[], str] = stack_config(stack)["dockerfile"]
+    return fn()
+
+
+def deploy_rules_for(stack: str) -> str:
+    return str(stack_config(stack)["deploy_rules"])
 
 
 def level_config(level: str) -> dict[str, Any]:
@@ -109,7 +216,8 @@ def build_prompt(task: CodegenTask) -> str:
             "specs/project/steering.md, el roadmap y las convenciones (stack: bun/uv). "
             "Crea la estructura backend+frontend y un README con las instrucciones de "
             "verificación y ejecución.\n\n"
-            f"{verification_rules(task.level)}"
+            f"{verification_rules(task.level)}\n\n"
+            f"{deploy_rules_for(task.stack)}"
         )
 
     deps = next((s for s in task.specs if s.get("id") == task.spec_id), {})
@@ -140,6 +248,7 @@ def build_prompt(task: CodegenTask) -> str:
         "5. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
         f"6. {implemented_line}\n"
         f"7. {verification_rules(task.level)}\n"
+        f"8. {deploy_rules_for(task.stack)}\n"
         f"Al terminar, responde con un resumen de lo implementado."
     )
 
@@ -168,7 +277,11 @@ def project_readme(task: CodegenTask) -> str:
         "```bash\n"
         "uv run uvicorn app.main:app --reload --port 8000\n"
         "bun run dev\n"
-        "```\n"
+        "```\n\n"
+        "## Despliegue (Render)\n\n"
+        "El repo incluye `render.yaml` (Blueprint) y `Dockerfile` escritos por KOSMO.\n"
+        "NO los modifiques. Render los usa tal cual: API en `/health`, SQLite en el disco\n"
+        "persistente (`DATABASE_URL=sqlite:////data/app.db`) y frontend estático en `dist/`.\n"
     )
 
 
@@ -211,6 +324,12 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
     # README con comandos de verificación/ejecución
     (workspace / "README.md").write_text(project_readme(task), encoding="utf-8")
 
+    # Despliegue (determinista, lo escribe KOSMO — nunca el agente): render.yaml + Dockerfile.
+    # El módulo deployments sincroniza el render.yaml con la API de Render.
+    slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
+    (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
+    (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
+
     # specs/project/*
     project_docs = docs.get("project", {})
     for key, filename in (("brief", "brief.md"), ("roadmap", "roadmap.md"), ("steering", "steering.md")):
@@ -243,7 +362,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             if content:
                 (spec_dir / filename).write_text(content, encoding="utf-8")
 
-    # AGENTS.md del workspace (reglas + DAG + steering)
+    # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(
         f"- {s.get('name')}: {s.get('dependencies') or '—'}" for s in task.specs
     )
@@ -262,6 +381,8 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"
         "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
         "- Smoke test de servidor solo con puerto aleatorio, timeout corto y terminando el proceso.\n\n"
+        "## Despliegue (Render)\n"
+        f"{deploy_rules_for(task.stack)}\n\n"
         "## Convenciones (steering)\n"
         f"{project_docs.get('steering', '')}\n",
         encoding="utf-8",

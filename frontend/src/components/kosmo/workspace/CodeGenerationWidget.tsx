@@ -30,6 +30,7 @@ export function CodeGenerationWidget() {
     commitSha,
     filesCount,
     durationMinutes,
+    deployment,
     lastError,
   } = useCodeGen();
 
@@ -197,6 +198,16 @@ export function CodeGenerationWidget() {
                     : "El código quedó en el workspace del proyecto en el servidor."}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
+                  {deployment?.status === "live" && deployment.url && (
+                    <a
+                      href={deployment.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Abrir app desplegada
+                    </a>
+                  )}
                   {repoUrl && commitSha && (
                     <a
                       href={repoUrl}
@@ -214,6 +225,16 @@ export function CodeGenerationWidget() {
                     <FileCode className="h-3.5 w-3.5 text-violet-500" /> Ver terminal
                   </button>
                 </div>
+                {deployment?.status === "deploying" && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Desplegando en Render… (puede tardar unos minutos)
+                  </p>
+                )}
+                {deployment?.status === "failed" && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Despliegue falló: {deployment.error || "revisa el detalle en CodeGenView"}
+                  </p>
+                )}
               </div>
             )}
 

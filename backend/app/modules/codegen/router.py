@@ -45,6 +45,8 @@ def codegen_settings() -> dict:
         "retention": settings.codegen_retention,
         "sync_github": settings.codegen_sync_github,
         "level": settings.codegen_level,
+        "stack": settings.codegen_stack,
+        "auto_deploy": settings.codegen_auto_deploy,
     }
 
 

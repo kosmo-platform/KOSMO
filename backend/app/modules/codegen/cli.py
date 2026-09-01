@@ -129,6 +129,7 @@ def main() -> None:
         level=args.level,
         retention=args.retention,
         sync_github=False,
+        stack=settings.codegen_stack,
         prompt="",
         provider=provider,
         model=model,

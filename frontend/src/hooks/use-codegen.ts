@@ -17,6 +17,13 @@ export interface CodeGenStep {
   status: "completed" | "running" | "pending";
 }
 
+export interface CodegenDeployment {
+  status: string; // deploying | live | failed | ...
+  url?: string | null;
+  error?: string | null;
+  error_code?: string | null;
+}
+
 export interface CodeGenState {
   isGenerating: boolean;
   progress: number; // legado del mock: ya no se usa (barra indeterminada)
@@ -40,6 +47,7 @@ export interface CodeGenState {
   commitSha: string | null;
   filesCount: number | null;
   durationMinutes: number | null;
+  deployment: CodegenDeployment | null;
   lastError: string | null;
   lastErrorCode: string | null;
   runId: string | null;
@@ -101,6 +109,7 @@ const INITIAL_STATE: CodeGenState = {
   commitSha: null,
   filesCount: null,
   durationMinutes: null,
+  deployment: null,
   lastError: null,
   lastErrorCode: null,
   runId: null,
@@ -134,6 +143,7 @@ function persist() {
       commitSha: globalState.commitSha,
       filesCount: globalState.filesCount,
       durationMinutes: globalState.durationMinutes,
+      deployment: globalState.deployment,
       widgetOpen: globalState.widgetOpen,
       isMinimized: globalState.isMinimized,
       lastSeq,
@@ -282,6 +292,10 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
       return;
     case "done": {
       initialStreamOpen = false;
+      const deployment =
+        typeof data.deployment === "object" && data.deployment !== null
+          ? (data.deployment as CodegenDeployment)
+          : null;
       updateGlobalState((prev) => ({
         ...prev,
         isGenerating: false,
@@ -291,6 +305,7 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
         commitSha: typeof data.commit_sha === "string" ? data.commit_sha : null,
         filesCount: typeof data.files_count === "number" ? data.files_count : null,
         durationMinutes: typeof data.duration_minutes === "number" ? data.duration_minutes : null,
+        deployment: deployment ?? prev.deployment,
         steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
         activeStepTitle: "¡Código generado exitosamente!",
         logs: [
@@ -310,6 +325,27 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
       const cb = onDoneCallback;
       onDoneCallback = null;
       cb?.();
+      return;
+    }
+    case "deploy": {
+      // Evento informativo (NO terminal): el despliegue no cambia el resultado del run.
+      const deployment: CodegenDeployment = {
+        status: String(data.status ?? ""),
+        url: typeof data.url === "string" ? data.url : null,
+        error: typeof data.error === "string" ? data.error : null,
+        error_code: typeof data.error_code === "string" ? data.error_code : null,
+      };
+      updateGlobalState((prev) => {
+        const logs = [...prev.logs];
+        if (deployment.status === "live" && deployment.url) {
+          logs.push(`▲ App desplegada: ${deployment.url}`);
+        } else if (deployment.status === "failed") {
+          logs.push(`▲ Despliegue falló: ${deployment.error || "error desconocido"}`);
+        } else {
+          logs.push("▲ Desplegando en Render…");
+        }
+        return { ...prev, deployment, logs: logs.slice(-MAX_LOGS) };
+      });
       return;
     }
     case "error": {
@@ -625,6 +661,7 @@ export function useCodeGen() {
         commitSha: null,
         filesCount: null,
         durationMinutes: null,
+        deployment: null,
         lastError: null,
         lastErrorCode: null,
         runId: null, // el servidor lo entrega en el primer frame `run`

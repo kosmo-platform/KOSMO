@@ -67,7 +67,18 @@ export const PROVIDERS: Record<
     keyUrl: "https://github.com/settings/personal-access-tokens",
     keyPrefix: "ghp_",
   },
+  render: {
+    label: "Render (Deploy)",
+    keyUrl: "https://dashboard.render.com/u/settings",
+    keyPrefix: "rnd_",
+  },
 };
+
+/** Proveedores LLM (modelos): se muestran como "Proveedores de modelos" en API Keys. */
+export const MODEL_PROVIDER_KEYS: ProviderKey[] = ["deepseek", "google", "openai", "anthropic"];
+
+/** Integraciones no-LLM (claves de servicios): GitHub y Render. */
+export const INTEGRATION_PROVIDER_KEYS: ProviderKey[] = ["github", "render"];
 
 export const STAGES: { key: StageKey; label: string; sub: string; icon: LucideIcon }[] = [
   { key: "discovery", label: "Descubrimiento", sub: "Brief inicial y contexto.", icon: Compass },
@@ -203,6 +214,7 @@ export const DEFAULT_KEYS: ApiKeys = {
   openai: "",
   anthropic: "",
   github: "",
+  render: "",
 };
 
 export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {

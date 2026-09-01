@@ -27,8 +27,14 @@
 - `CodeGenerationWidget`/`CodeGenDetailModal` se montan GLOBALES en `src/routes/__root.tsx`
   (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). Muestran
   SOLO datos reales del run (fases, logs del terminal, tools, `files_count`/commit/duración,
-  errores). Prohibido reintroducir porcentajes, árboles de salida falsos, rutas del workspace o
-  tarjetas de stack hardcodeadas.
+  estado de despliegue, errores). Prohibido reintroducir porcentajes, árboles de salida falsos,
+  rutas del workspace o tarjetas de stack hardcodeadas.
+- **Despliegue (Render)**: la card de completado de `CodeGenView` muestra el estado del
+  despliegue vía `useDeployment` (chip Live/Desplegando, botón "Desplegar en Render" solo con
+  commit presente, "Reintentar" ante fallo, link "Abrir app"). El widget (estado done) muestra
+  link a la app cuando `deployment.status === "live"`. Los eventos `deploy` del SSE alimentan
+  `useCodeGen.deployment` (informativo: NUNCA cambian el status del run). Errores de despliegue
+  con CTA: `render_key_missing` → API Keys; `render_github_not_connected` → instrucciones.
 - El slot `code` (CodingAgentsTab) exige **proveedor y modelo** (AgentPickerInner + catálogo), igual
   que los agentes de fases.
 - Conserva el feedback SSE, estados de espera y cancelación/reintento; no bloquees la interfaz durante generación.

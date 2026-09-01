@@ -823,11 +823,43 @@ export type CodegenSettings = {
   retention: "keep" | "delete";
   sync_github: boolean;
   level: "static-pure" | "static-lint" | "full";
+  stack: string;
+  auto_deploy: boolean;
 };
 
 /** GET /codegen/settings – política de generación del sistema (público, sin secretos). */
 export async function fetchCodegenSettings(): Promise<CodegenSettings> {
   return apiClient.get<CodegenSettings>("/codegen/settings");
+}
+
+// ─── Deployments (Render) ────────────────────────────────────────────────
+
+export type DeploymentStatus = {
+  provider: string;
+  status: "created" | "deploying" | "live" | "failed" | "suspended";
+  error_code?: string | null;
+  error?: string | null;
+  owner_id?: string | null;
+  service_ids?: Record<string, string>;
+  urls?: Record<string, string>;
+  slug?: string | null;
+  updated_at?: string | null;
+};
+
+export type DeploymentResponse = { project_id: string; deployment: DeploymentStatus | null };
+export type DeployResponse = { project_id: string; deployment: DeploymentStatus };
+
+/** GET /projects/:id/deployment – estado del despliegue (poll fresco en Render). */
+export async function getProjectDeployment(
+  token: string,
+  projectId: string,
+): Promise<DeploymentResponse> {
+  return apiClient.get<DeploymentResponse>(`/projects/${projectId}/deployment`, token);
+}
+
+/** POST /projects/:id/deploy – dispara el despliegue (crea/reutiliza servicios en Render). */
+export async function deployProject(token: string, projectId: string): Promise<DeployResponse> {
+  return apiClient.post<DeployResponse>(`/projects/${projectId}/deploy`, {}, token);
 }
 
 export type CodegenDonePayload = {
