@@ -110,6 +110,14 @@ sequenceDiagram
 
 ## Decisiones de diseño (respetarlas)
 
+- **Integridad durante el run** (`lock.py`): ver estructura de archivos. El pipeline rechaza con
+  eventos SSE tipados antes de adquirir locks: `project_busy` (otro run activo en el proyecto) y
+  `spec_out_of_order` (generar specs en orden por `position`). Los módulos `projects`, `agents` y
+  `quality_gates` congelan las escrituras correspondientes mientras `active_run(project_id)` no
+  sea None — y además aplican `assert_phase_order` (orden spec-por-spec, flag
+  `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
+  esos guards (escribe directo en Supabase) — un run nunca se bloquea a sí mismo.
+
 - **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
   `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea
   sin ellos), `CODEGEN_LEVEL="full"`, `CODEGEN_COMMIT_MESSAGE_TEMPLATE` (placeholders
@@ -230,6 +238,19 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
+- `lock.py` — `CodegenLock` + `LockedError`: guard central de integridad durante runs activos.
+  Lo consumen `projects` (PUT documents, specs/sync), `agents` (fases de generación) y
+  `quality_gates` (applies). Reglas (SIN lock permanente — solo durante un run activo):
+  bloquea docs globales del proyecto, la tabla de specs, docs de la spec en curso y sus
+  upstreams, y docs de specs ya implementadas; permite crear/editar docs de specs NO
+  implementadas. Además: **orden spec-por-spec** (`CODEGEN_STRICT_SPEC_ORDER=true`, default) —
+  `assert_phase_order` bloquea las fases de una spec hasta que TODAS las specs anteriores
+  (por `position`) están terminadas (`doc_key=code` generado); `assert_codegen_allowed`
+  bloquea generar código fuera de orden (`spec_out_of_order`: solo la primera spec no
+  implementada; scaffold solo si no hay implementadas). Con la bandera en `false`, todo el
+  orden se relaja (comportamiento legacy). Exclusión mutua siempre: `project_busy` (rechazo
+  inmediato, no cola silenciosa). NO importa CodegenService (el estado del run activo lo
+  pasa el caller vía `CodegenService.active_run(project_id)`).
 - `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1, executor+queue) + firmas Docker/Cloud + `strategy_for()`.
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
 - `templates.py` — TemplateWriter + Simple Factories `level_config(level)` y `STACK_REGISTRY`/`stack_config(stack)`

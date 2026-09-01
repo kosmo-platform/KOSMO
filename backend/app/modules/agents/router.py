@@ -51,6 +51,30 @@ class UpdateMessageStatusRequest(BaseModel):
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 
+def _assert_phase_writable(
+    access_token: str, project_id: str, doc_key: str, spec_id: str | None
+) -> None:
+    """Guard de integridad codegen antes de arrancar una fase de generación.
+
+    Con un run de codegen activo en el proyecto: fases globales (brief/roadmap/specs/
+    steering) bloqueadas; fases de spec bloqueadas si la spec está implementada, en
+    curso o es upstream de la que se genera. Specs no generadas → permitido.
+
+    Además (CODEGEN_STRICT_SPEC_ORDER=true, default): las fases de una spec solo pueden
+    generarse cuando TODAS las specs anteriores están terminadas (spec-por-spec).
+    """
+    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.service import CodegenService
+
+    try:
+        lock = CodegenLock(access_token, project_id)
+        lock.assert_doc_writable(doc_key, spec_id, CodegenService.active_run(project_id))
+        if spec_id:
+            lock.assert_phase_order(spec_id)
+    except LockedError as exc:
+        raise HTTPException(status_code=409, detail=exc.message) from exc
+
+
 # ── SSE: Generate Discovery ─────────────────────────────────────
 
 
@@ -65,6 +89,19 @@ async def generate_discovery_stream(
     generation. Routes to discovery or specs agent based on doc_key."""
 
     doc_key = body.doc_key if body else "brief"
+
+    if doc_key == "code":
+        raise HTTPException(
+            status_code=400,
+            detail="La fase Code usa el endpoint de codegen: POST /codegen/projects/{project_id}/generate/stream",
+        )
+
+    # Guard de integridad codegen: mientras haya un run activo en el proyecto,
+    # las fases globales se bloquean; las de spec solo si está implementada/en
+    # curso/es upstream. Fases de specs no generadas siguen permitidas.
+    _assert_phase_writable(
+        current_user.access_token, project_id, doc_key, body.spec_id if body else None
+    )
 
     # Load user config
     keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
@@ -112,12 +149,6 @@ async def generate_discovery_stream(
         raise HTTPException(
             status_code=400,
             detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
-        )
-
-    if doc_key == "code":
-        raise HTTPException(
-            status_code=400,
-            detail="La fase Code usa el endpoint de codegen: POST /codegen/projects/{project_id}/generate/stream",
         )
 
     async def event_generator():

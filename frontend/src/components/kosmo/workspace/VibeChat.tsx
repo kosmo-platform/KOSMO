@@ -53,6 +53,7 @@ export function VibeChat({
   onApplyProposal,
   onOpenAuditModal,
   proposalStatusUpdate,
+  applyDisabled = false,
 }: {
   projectId: string;
   docKey?: string;
@@ -66,6 +67,7 @@ export function VibeChat({
   onApplyProposal: (prop: ProposalData | string) => void;
   onOpenAuditModal?: (alert: ArchitectureAlertData) => void;
   proposalStatusUpdate?: { id: string; status: "applied" | "discarded" } | null;
+  applyDisabled?: boolean;
 }) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
@@ -720,7 +722,11 @@ export function VibeChat({
                     <div className="flex items-center gap-1.5">
                       <button
                         onClick={() => handleApplyMessageProposal(i, m.proposal!)}
-                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-700/60 dark:text-emerald-200 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
+                        disabled={applyDisabled}
+                        title={
+                          applyDisabled ? "Solo lectura durante la generación de código" : undefined
+                        }
+                        className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-700/60 dark:text-emerald-200 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicar
                       </button>

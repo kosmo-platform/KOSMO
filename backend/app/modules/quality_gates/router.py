@@ -42,6 +42,27 @@ from app.modules.quality_gates.schemas import (
 router = APIRouter(prefix="/quality-gates", tags=["quality-gates"])
 
 
+def _assert_apply_writable(
+    access_token: str, project_id: str, doc_key: str, spec_id: str | None
+) -> None:
+    """Guard de integridad codegen para los applies que reescriben documentos.
+
+    Con un run de codegen activo en el proyecto: docs globales bloqueados; docs de
+    spec bloqueados si la spec está implementada/en curso/es upstream.
+    Además (CODEGEN_STRICT_SPEC_ORDER=true): orden spec-por-spec.
+    """
+    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.service import CodegenService
+
+    try:
+        lock = CodegenLock(access_token, project_id)
+        lock.assert_doc_writable(doc_key, spec_id, CodegenService.active_run(project_id))
+        if spec_id:
+            lock.assert_phase_order(spec_id)
+    except LockedError as exc:
+        raise HTTPException(status_code=409, detail=exc.message) from exc
+
+
 def _resolve_llm_credentials(
     access_token: str,
     user_id: str,
@@ -147,6 +168,7 @@ async def remediate_checklist_endpoint(
     body: ChecklistRemediateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
         current_user.access_token,
         current_user.id,
@@ -222,6 +244,7 @@ async def apply_clarify_batch_endpoint(
     body: ClarifyApplyRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
         current_user.access_token,
         current_user.id,
@@ -310,6 +333,7 @@ async def apply_analyze_remediations_endpoint(
     body: AnalyzeApplyRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
         current_user.access_token,
         current_user.id,

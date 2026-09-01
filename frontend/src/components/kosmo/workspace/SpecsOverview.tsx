@@ -80,6 +80,7 @@ export function SpecsOverview({
   specs,
   generated,
   generatedLoaded,
+  locked = false,
   onNavigateSpec,
   onGenerateSpecs,
   chatOpen,
@@ -89,6 +90,7 @@ export function SpecsOverview({
   specs: SpecRef[];
   generated: Record<string, boolean>;
   generatedLoaded: boolean;
+  locked?: boolean;
   onNavigateSpec: (specId: string, doc: DocKey) => void;
   onGenerateSpecs?: () => void;
   chatOpen?: boolean;
@@ -154,8 +156,13 @@ export function SpecsOverview({
             {onGenerateSpecs && (
               <button
                 onClick={onGenerateSpecs}
-                title="Regenerar especificaciones del producto con IA"
-                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer"
+                disabled={locked}
+                title={
+                  locked
+                    ? "Solo lectura durante la generación de código"
+                    : "Regenerar especificaciones del producto con IA"
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>{t("workspace.regenerate", "Regenerar")}</span>

@@ -22,6 +22,38 @@ from app.modules.projects.service import ProjectService
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
+def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_id: str | None) -> None:
+    """Guard de integridad codegen: docs congelados si hay un run activo en el proyecto
+    (globales siempre; spec-level solo si implementada/en curso/es upstream).
+
+    Además (CODEGEN_STRICT_SPEC_ORDER=true, default): escrituras de docs de una spec solo
+    si TODAS las specs anteriores están terminadas (spec-por-spec).
+    """
+    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.service import CodegenService
+
+    try:
+        lock = CodegenLock(access_token, project_id)
+        lock.assert_doc_writable(doc_key, spec_id, CodegenService.active_run(project_id))
+        if spec_id:
+            lock.assert_phase_order(spec_id)
+    except LockedError as exc:
+        raise HTTPException(status_code=409, detail=exc.message) from exc
+
+
+def _assert_specs_writable(access_token: str, project_id: str) -> None:
+    """Guard: la tabla de specs se congela mientras hay un run de codegen activo."""
+    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.service import CodegenService
+
+    try:
+        CodegenLock(access_token, project_id).assert_specs_table_writable(
+            CodegenService.active_run(project_id)
+        )
+    except LockedError as exc:
+        raise HTTPException(status_code=409, detail=exc.message) from exc
+
+
 @router.get("", response_model=ProjectListResponse)
 def list_projects(current_user: CurrentUser = Depends(get_current_user)) -> ProjectListResponse:
     return ProjectListResponse(items=ProjectService().list_projects(current_user))
@@ -159,6 +191,10 @@ def update_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content and remove duplicate rows if any exist."""
+    # Guard de integridad: docs congelados si hay un run de codegen activo en el proyecto
+    # (globales siempre; spec-level solo si está implementada/en curso/es upstream).
+    _assert_doc_writable(current_user.access_token, project_id, doc_key, payload.spec_id)
+
     content_to_save = payload.content
     if doc_key == "brief":
         from app.modules.agents.service import sanitize_brief_content
@@ -376,6 +412,9 @@ def sync_project_specs(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Sync/Upsert specs for a project with Transitive Dependency Reduction & Topological Module Sorting."""
+    # Guard: la tabla de specs se congela mientras hay un run de codegen activo.
+    _assert_specs_writable(current_user.access_token, project_id)
+
     client = get_supabase_user_client(current_user.access_token)
 
     # 1. Fetch existing specs for the project

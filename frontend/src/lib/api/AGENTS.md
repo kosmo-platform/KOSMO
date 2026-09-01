@@ -15,5 +15,6 @@
   con el mismo patrón de frames y retry 401 que `streamDiscovery`. `consumeSseFrames` avisa con
   `onError({code:"stream_closed"})` si el stream cierra sin `done`/`error` (no lo trates como éxito).
   `fetchCodegenSettings` consume `GET /codegen/settings` (público) para la política del sistema.
-- Deployments: `getProjectDeployment`/`deployProject` consumen `GET /projects/{id}/deployment`
-  y `POST /projects/{id}/deploy` (errores tipados en `detail.code`).
+- Deployments: `getProjectDeployment`/`confirmProjectDeployment` consumen
+  `GET/PUT /projects/{id}/deployment` (estado Blueprint: created/awaiting_blueprint/live,
+  `deploy_url` 1-Click y `expected_urls` deterministas; sin API de Render).

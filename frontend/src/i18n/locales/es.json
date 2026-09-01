@@ -68,12 +68,12 @@
     "roadmap": "Hoja de Ruta",
     "roadmap_sub": "Plan Maestro y módulos del sistema.",
     "overview": "Visión General",
-    "overview_sub": "Alcance y límites del módulo.",
+    "overview_sub": "visión general",
     "specs_sub": "Módulos funcionales del producto.",
-    "requirements_sub": "Requerimientos y reglas de negocio.",
-    "design_sub": "Arquitectura y diagramas UML.",
-    "tasks_sub": "Plan de ejecución y pasos técnicos.",
-    "code_sub": "Generación e implementación.",
+    "requirements_sub": "requisitos",
+    "design_sub": "diseño",
+    "tasks_sub": "tareas",
+    "code_sub": "código",
     "applyDirect": "Aplicar Directo",
     "chat": "Chat IA",
     "closeChat": "Cerrar chat IA",
@@ -521,6 +521,10 @@
     "string_too_short": "La contraseña debe tener al menos {{min_length}} caracteres.",
     "string_too_long": "El texto es muy largo (máximo {{max_length}} caracteres).",
     "value_error": "Valor inválido o formato incorrecto.",
-    "missing": "Este campo es obligatorio."
+    "missing": "Este campo es obligatorio.",
+    "project_locked_generating": "El proyecto tiene una generación de código en curso: documentos en solo lectura.",
+    "spec_locked_generating": "Esta spec está en solo lectura durante la generación de código.",
+    "project_busy": "Ya hay una generación de código en curso en este proyecto.",
+    "spec_out_of_order": "Las specs se generan en orden: genera primero la spec pendiente."
   }
 }

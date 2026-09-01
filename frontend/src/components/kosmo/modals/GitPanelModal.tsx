@@ -24,6 +24,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
+import { useProjectLock } from "@/hooks/use-project-lock";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -203,7 +204,8 @@ export function GitPanelModal({
   const qc = useQueryClient();
   const { linked, repoName, branch, linkRepo, setBranch, unlinkRepo, createAndLinkRepo } =
     useProjectGithub(projectId);
-  const { deployment, deploy, isDeploying } = useDeployment(projectId);
+  const { deployment, deployUrl, openDeploy, isOpening } = useDeployment(projectId);
+  const { projectLocked } = useProjectLock(projectId, []);
   const [view, setView] = useState<ViewState>("loading");
   const [githubUsername, setGithubUsername] = useState("");
 
@@ -697,14 +699,28 @@ export function GitPanelModal({
                         <Rocket className="h-3 w-3 text-emerald-600" />
                         App
                       </a>
+                    ) : deployment?.status === "awaiting_blueprint" ? (
+                      <button
+                        disabled
+                        title="Completa el wizard de Render y confirma la URL en la pantalla de Generación de Código"
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 opacity-70"
+                      >
+                        <Rocket className="h-3 w-3 text-amber-600" />
+                        Pendiente
+                      </button>
                     ) : (
                       <button
-                        onClick={() => deploy()}
-                        disabled={isDeploying}
-                        title="Desplegar en Render"
+                        onClick={() => {
+                          openDeploy();
+                          if (deployUrl) {
+                            window.open(deployUrl, "_blank", "noopener,noreferrer");
+                          }
+                        }}
+                        disabled={isOpening}
+                        title="Desplegar en Render (wizard 1-Click, sin API key)"
                         className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
                       >
-                        {isDeploying ? (
+                        {isOpening ? (
                           <Loader2 className="h-3 w-3 animate-spin text-indigo-600" />
                         ) : (
                           <Rocket className="h-3 w-3 text-indigo-600" />
@@ -714,8 +730,12 @@ export function GitPanelModal({
                     ))}
                   <button
                     onClick={doPull}
-                    disabled={isPulling || isPushing}
-                    title="Pull desde GitHub"
+                    disabled={isPulling || isPushing || projectLocked}
+                    title={
+                      projectLocked
+                        ? "Solo lectura durante la generación de código"
+                        : "Pull desde GitHub"
+                    }
                     className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors"
                   >
                     {isPulling ? (
@@ -742,6 +762,27 @@ export function GitPanelModal({
                   </button>
                 </div>
               </div>
+
+              {/* Despliegue pendiente en Render: instrucción corta (el wizard es 1-Click) */}
+              {deployment?.status === "awaiting_blueprint" && (
+                <div className="flex items-start gap-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-5 py-2.5">
+                  <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300 break-words">
+                    Completa el wizard de Render (conectar GitHub → elegir Free → Create) y luego
+                    confirma la URL de tu app en la pantalla de Generación de Código.{" "}
+                    {deployUrl && (
+                      <a
+                        href={deployUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold underline underline-offset-2 hover:text-amber-900"
+                      >
+                        Abrir el wizard de nuevo
+                      </a>
+                    )}
+                  </p>
+                </div>
+              )}
 
               {/* Tab content — fills remaining space */}
               <div className="flex-1 min-h-0 overflow-y-auto">

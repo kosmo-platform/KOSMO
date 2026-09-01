@@ -46,6 +46,7 @@ def codegen_settings() -> dict:
         "sync_github": settings.codegen_sync_github,
         "level": settings.codegen_level,
         "stack": settings.codegen_stack,
+        "strict_spec_order": settings.codegen_strict_spec_order,
     }
 
 

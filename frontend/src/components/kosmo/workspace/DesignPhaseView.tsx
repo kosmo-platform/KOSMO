@@ -41,6 +41,7 @@ export function DesignPhaseView({
   onToggleOutline,
   onRegenerate,
   isGenerated,
+  readOnly = false,
 }: {
   projectId: string;
   specId: string | null;
@@ -51,6 +52,7 @@ export function DesignPhaseView({
   onToggleOutline: () => void;
   onRegenerate: () => void;
   isGenerated: boolean;
+  readOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<"structure" | "uml">("uml");
@@ -125,8 +127,13 @@ export function DesignPhaseView({
         {onRegenerate && (
           <button
             onClick={onRegenerate}
-            title={t("design.regenerate", "Regenerar diseño")}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-all cursor-pointer"
+            disabled={readOnly}
+            title={
+              readOnly
+                ? "Solo lectura durante la generación de código"
+                : t("design.regenerate", "Regenerar diseño")
+            }
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>{t("design.regenerate", "Regenerar Diseño")}</span>
@@ -150,6 +157,7 @@ export function DesignPhaseView({
             outlineOpen={outlineOpen}
             onToggleOutline={onToggleOutline}
             isGenerated={isGenerated}
+            readOnly={readOnly}
           />
         )}
       </div>

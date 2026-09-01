@@ -229,6 +229,33 @@ class CodegenService:
         """Registra el run ANTES de emitir el primer frame: cierra la carrera del attach."""
         self._runs[task.run_id] = task
 
+    @classmethod
+    def active_run(cls, project_id: str) -> CodegenTask | None:
+        """Run de codegen activo del proyecto (o None). Fuente única para guards/locks."""
+        for t in cls._runs.values():
+            if t.project_id == project_id and not t.finished:
+                return t
+        return None
+
+    @staticmethod
+    def _guard_violation(task: CodegenTask) -> tuple[str, str] | None:
+        """(code, message) si el run viola orden de specs o hay otro run activo en el proyecto."""
+        from app.modules.codegen.lock import CodegenLock, LockedError
+
+        other = CodegenService.active_run(task.project_id)
+        busy = other is not None and other.run_id != task.run_id
+        try:
+            CodegenLock(task.access_token, task.project_id).assert_codegen_allowed(task.spec_id, busy)
+            return None
+        except LockedError as exc:
+            return exc.code, exc.message
+
+    @classmethod
+    def _schedule_eviction(cls, task: CodegenTask) -> None:
+        """Gracia post-fin: el run sigue consultable FINISH_GRACE_SECONDS para reconexiones."""
+        loop = asyncio.get_running_loop()
+        loop.call_later(FINISH_GRACE_SECONDS, lambda: cls._runs.pop(task.run_id, None))
+
     def start(self, task: CodegenTask) -> None:
         """Lanza el pipeline en background: la desconexión del cliente nunca lo cancela.
 
@@ -250,6 +277,15 @@ class CodegenService:
         commit_info: dict[str, Any] = {}
         artifacts = CodegenArtifacts()
         outcome = "internal"
+
+        # Guarda de integridad: rechazo inmediato (proyecto ocupado / orden de specs).
+        # Se emite como evento SSE tipado — el frontend muestra el mensaje/CTA.
+        guard = self._guard_violation(task)
+        if guard is not None:
+            self._publish(task, error_event(guard[0], guard[1]))
+            self._finish(task, "error", {})
+            self._schedule_eviction(task)
+            return
 
         # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
         self._safe_persist(task, artifacts, {}, status="running", generated=False)
@@ -361,8 +397,7 @@ class CodegenService:
                 "duration_minutes": duration_minutes,
             })
             # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
-            loop = asyncio.get_running_loop()
-            loop.call_later(FINISH_GRACE_SECONDS, lambda: self._runs.pop(task.run_id, None))
+            self._schedule_eviction(task)
 
     def cancel(self, run_id: str) -> None:
         task = self._runs.get(run_id)

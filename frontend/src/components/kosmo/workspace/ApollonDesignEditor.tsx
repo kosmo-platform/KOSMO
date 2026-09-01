@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Box,
   RefreshCw,
+  Lock,
 } from "lucide-react";
 import type { DocKey } from "@/lib/types";
 import { IconBtn, Badge } from "@/components/kosmo/common";
@@ -40,6 +41,7 @@ export function ApollonDesignEditor({
   onToggleOutline,
   onRegenerate,
   isGenerated,
+  readOnly = false,
 }: {
   projectId: string;
   specId: string | null;
@@ -50,6 +52,7 @@ export function ApollonDesignEditor({
   onToggleOutline: () => void;
   onRegenerate?: () => void;
   isGenerated: boolean;
+  readOnly?: boolean;
 }) {
   const { session } = useAuth();
   const { t } = useTranslation();
@@ -366,7 +369,7 @@ export function ApollonDesignEditor({
 
   // Manual save (explicit click — model is already auto-persisted, this is UX feedback)
   const onSave = useCallback(async () => {
-    if (isSaving || !editorRef.current) return;
+    if (isSaving || !editorRef.current || readOnly) return;
     const json = JSON.stringify(editorRef.current.model);
     try {
       localStorage.setItem(storageKey, json);
@@ -391,7 +394,7 @@ export function ApollonDesignEditor({
     } finally {
       setIsSaving(false);
     }
-  }, [isSaving, projectId, specId, token, storageKey, t]);
+  }, [isSaving, projectId, specId, token, storageKey, t, readOnly]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -477,12 +480,22 @@ export function ApollonDesignEditor({
             {onRegenerate && (
               <button
                 onClick={onRegenerate}
-                title="Regenerar diagrama de diseño con IA"
-                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer mr-1"
+                disabled={readOnly}
+                title={
+                  readOnly
+                    ? "Solo lectura durante la generación de código"
+                    : "Regenerar diagrama de diseño con IA"
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mr-1"
               >
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>Regenerar</span>
               </button>
+            )}
+            {readOnly && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-1 text-[10px] font-semibold text-amber-700 mr-1">
+                <Lock className="h-3 w-3 text-amber-600" /> Solo lectura
+              </span>
             )}
             <IconBtn title={t("common.copy")} onClick={onCopyModel}>
               <Copy className="h-4 w-4" />
@@ -500,7 +513,7 @@ export function ApollonDesignEditor({
             {dirty && (
               <button
                 onClick={onSave}
-                disabled={isSaving}
+                disabled={isSaving || readOnly}
                 className="ml-1 inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
               >
                 {isSaving ? (

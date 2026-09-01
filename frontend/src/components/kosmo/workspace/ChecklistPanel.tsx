@@ -42,6 +42,7 @@ interface ChecklistPanelProps {
   phaseLabel: string;
   onApplyRemediations?: (checklistId: string, failedItemIds: string[]) => void;
   onDocumentUpdated?: (newMarkdownContent?: string) => void;
+  applyDisabled?: boolean;
 }
 
 export function ChecklistPanel({
@@ -54,6 +55,7 @@ export function ChecklistPanel({
   phaseLabel,
   onApplyRemediations,
   onDocumentUpdated,
+  applyDisabled = false,
 }: ChecklistPanelProps) {
   const { t } = useTranslation();
   const { session } = useAuth();
@@ -621,8 +623,11 @@ export function ChecklistPanel({
           <button
             onClick={handleApplyRemediations}
             disabled={
-              remediating || Object.values(selectedForRemediation).filter(Boolean).length === 0
+              remediating ||
+              applyDisabled ||
+              Object.values(selectedForRemediation).filter(Boolean).length === 0
             }
+            title={applyDisabled ? "Solo lectura durante la generación de código" : undefined}
             className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition"
           >
             {remediating ? (

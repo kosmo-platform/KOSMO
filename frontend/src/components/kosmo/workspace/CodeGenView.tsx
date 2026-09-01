@@ -1,19 +1,13 @@
+import { useEffect, useState } from "react";
 import {
   CheckCircle2,
-  Globe,
-  Sparkles,
   Terminal,
   Cpu,
-  RefreshCw,
   Rocket,
-  Bug,
-  Send,
   FileWarning,
   Loader2,
   ExternalLink,
-  Layers,
 } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
 import { useCodeGen } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useProjectGithub } from "@/hooks/use-project-github";
@@ -23,8 +17,6 @@ export function CodeGenView({
   projectId,
   specId,
   specName,
-  projectName = "Proyecto",
-  onGenerated,
   onOpenSettings,
   onOpenAgents,
   onOpenApiKeys,
@@ -48,32 +40,54 @@ export function CodeGenView({
     commitSha,
     lastError,
     lastErrorCode,
-    startGeneration,
     openWidget,
     openDetailModal,
   } = useCodeGen();
 
-  const { session } = useAuth();
-  const token = session?.access_token ?? null;
   const settings = useCodegenSettings();
-  const { linked, patConfigured } = useProjectGithub(projectId);
-  const { deployment, deploy, isDeploying, deployError } = useDeployment(projectId);
+  const {
+    linked,
+    patConfigured,
+    isLoading: githubLoading,
+    keysLoading,
+  } = useProjectGithub(projectId);
+  const {
+    deployment,
+    deployUrl,
+    expectedUrls,
+    openDeploy,
+    confirmUrls,
+    isOpening,
+    isConfirming,
+    confirmError,
+  } = useDeployment(projectId);
+  const [deployUrlInput, setDeployUrlInput] = useState("");
+
+  useEffect(() => {
+    if (expectedUrls.web && !deployUrlInput) {
+      setDeployUrlInput(expectedUrls.web);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expectedUrls.web]);
 
   // GitHub es obligatorio según la política del sistema (CODEGEN_SYNC_GITHUB=true).
+  // El banner SOLO se muestra cuando el vínculo y las keys ya se cargaron:
+  // evita el flash de "no vinculado" mientras el front re-hidrata tras recargar.
   const githubRequired = settings.sync_github;
-  const githubMissing = githubRequired && (!patConfigured || !linked);
+  const githubChecked = !githubLoading && !keysLoading;
+  const githubMissing = githubRequired && githubChecked && (!patConfigured || !linked);
 
-  const handleStartGenerate = () => {
-    startGeneration({
-      projectId,
-      projectName,
-      specId,
-      specName,
-      token,
-      onDone: () => {
-        onGenerated?.();
-      },
-    });
+  const handleOpenDeploy = () => {
+    openDeploy();
+    if (deployUrl) {
+      window.open(deployUrl, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleConfirmDeploy = () => {
+    const web = deployUrlInput.trim();
+    if (!web) return;
+    confirmUrls({ web, api: expectedUrls.api ?? "" });
   };
 
   return (
@@ -99,22 +113,6 @@ export function CodeGenView({
               <p className="text-[11px] text-muted-foreground">Módulo activo: {specName}</p>
             )}
           </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleStartGenerate}
-            disabled={isGenerating}
-            title="Generar código en segundo plano"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-300 dark:border-violet-800 bg-violet-50/90 dark:bg-violet-950/80 px-3.5 py-2 text-xs font-semibold text-violet-700 dark:text-violet-300 shadow-2xs hover:bg-violet-100 dark:hover:bg-violet-900 transition-all cursor-pointer disabled:opacity-50"
-          >
-            {isGenerating ? (
-              <RefreshCw className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-            )}
-            <span>{isGenerating ? "Generando en segundo plano…" : "Generar Código"}</span>
-          </button>
         </div>
       </div>
 
@@ -195,7 +193,7 @@ export function CodeGenView({
               </button>
             </div>
 
-            {/* Despliegue (Render) */}
+            {/* Despliegue (Render Blueprint — sin API key ni tarjeta) */}
             <div className="rounded-xl border border-border bg-card p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
@@ -206,105 +204,121 @@ export function CodeGenView({
                     Live
                   </span>
                 )}
-                {(deployment?.status === "deploying" || isDeploying) && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/60 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Desplegando…
+                {deployment?.status === "awaiting_blueprint" && (
+                  <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    Pendiente en Render
                   </span>
                 )}
               </div>
 
               {deployment?.status === "live" && (
-                <div className="flex flex-wrap gap-2">
-                  {deployment.urls?.web && (
-                    <a
-                      href={deployment.urls.web}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" /> Abrir app
-                    </a>
-                  )}
-                  {deployment.urls?.api && (
-                    <a
-                      href={deployment.urls.api}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
-                    >
-                      API <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {deployment.urls?.web && (
+                      <a
+                        href={deployment.urls.web}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Abrir app
+                      </a>
+                    )}
+                    {deployment.urls?.api && (
+                      <a
+                        href={deployment.urls.api}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+                      >
+                        API <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Los siguientes despliegues son automáticos: cada push a GitHub re-despliega en
+                    Render (sin hacer nada más).
+                  </p>
                 </div>
               )}
 
-              {(deployment?.status === "deploying" || isDeploying) && (
-                <p className="text-[11px] text-muted-foreground">
-                  Render está compilando los servicios. Esto puede tardar unos minutos.
-                </p>
-              )}
-
-              {deployment?.status === "failed" && (
-                <div className="space-y-2">
-                  <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
-                    {deployment.error || "El despliegue falló en Render."}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {deployment.error_code === "render_key_missing" && onOpenApiKeys && (
-                      <button
-                        onClick={onOpenApiKeys}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                      >
-                        Configurar API Key de Render
-                      </button>
+              {(!deployment ||
+                deployment.status === "created" ||
+                deployment.status === "awaiting_blueprint") &&
+                commitSha && (
+                  <div className="space-y-2">
+                    {(!deployment || deployment.status === "created") && (
+                      <>
+                        <p className="text-[11px] text-muted-foreground">
+                          Primer despliegue: se abre el wizard 1-Click de Render (lee el render.yaml
+                          del repo). Sin API key ni tarjeta: solo conecta tu cuenta de GitHub en
+                          Render, elige el plan Free y crea.
+                        </p>
+                        <button
+                          onClick={handleOpenDeploy}
+                          disabled={isOpening}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                        >
+                          {isOpening ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Rocket className="h-3.5 w-3.5" />
+                          )}
+                          Desplegar en Render
+                        </button>
+                      </>
                     )}
-                    {deployment.error_code === "render_github_not_connected" && (
+
+                    {deployment?.status === "awaiting_blueprint" && (
                       <p className="text-[11px] text-muted-foreground">
-                        Conecta tu cuenta de GitHub en Render (Account Settings → Git Providers) y
-                        reintenta.
+                        Completa el wizard en Render (conectar GitHub → elegir Free → Create).{" "}
+                        {deployUrl && (
+                          <a
+                            href={deployUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2"
+                          >
+                            Abrir el wizard de nuevo
+                          </a>
+                        )}
                       </p>
                     )}
-                    <button
-                      onClick={() => deploy()}
-                      disabled={isDeploying}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
-                    >
-                      {isDeploying ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Rocket className="h-3 w-3" />
-                      )}
-                      Reintentar despliegue
-                    </button>
-                  </div>
-                </div>
-              )}
 
-              {(!deployment || deployment.status === "created") && commitSha && (
-                <div className="space-y-2">
-                  <p className="text-[11px] text-muted-foreground">
-                    El código ya está en GitHub. Crea los servicios en tu cuenta Render para
-                    desplegarlo (primer despliegue; los siguientes son automáticos en cada push).
-                  </p>
-                  <button
-                    onClick={() => deploy()}
-                    disabled={isDeploying}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
-                  >
-                    {isDeploying ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Rocket className="h-3.5 w-3.5" />
-                    )}
-                    Desplegar en Render
-                  </button>
-                  {deployError && (
-                    <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
-                      {String((deployError as { message?: string })?.message || deployError)}
-                    </p>
-                  )}
-                </div>
-              )}
+                    {/* Confirmar URL (el usuario completó el wizard en Render) */}
+                    <div className="space-y-1.5 border-t border-border pt-2">
+                      <p className="text-[11px] text-muted-foreground">
+                        ¿Terminó el deploy? Confirma la URL de tu app (se pre-llena con la
+                        esperada):
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          value={deployUrlInput}
+                          onChange={(e) => setDeployUrlInput(e.target.value)}
+                          placeholder={expectedUrls.web || "https://tu-app.onrender.com"}
+                          className="flex-1 min-w-52 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+                        />
+                        <button
+                          onClick={handleConfirmDeploy}
+                          disabled={isConfirming || !deployUrlInput.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
+                        >
+                          {isConfirming ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                          )}
+                          Guardar URL
+                        </button>
+                      </div>
+                      {confirmError && (
+                        <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
+                          {String((confirmError as { message?: string })?.message || confirmError)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
               {!commitSha && (
                 <p className="text-[11px] text-muted-foreground">
@@ -482,24 +496,6 @@ export function CodeGenView({
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Footer Actions */}
-        <div className="flex items-center justify-between pt-4 border-t border-border flex-wrap gap-3">
-          <div className="text-xs text-muted-foreground max-w-md">
-            Puedes cambiar de pestaña o editar requerimientos mientras se sintetiza el código. El
-            widget flotante te notificará cuando esté listo.
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleStartGenerate}
-              disabled={isGenerating}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>{isGenerating ? "Generando en fondo..." : "Iniciar Generación"}</span>
-            </button>
           </div>
         </div>
       </div>

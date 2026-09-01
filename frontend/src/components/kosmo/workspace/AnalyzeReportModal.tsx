@@ -44,6 +44,7 @@ interface AnalyzeReportModalProps {
     remediationsMap: Record<string, string>,
   ) => void;
   onDocumentUpdated?: (newContent?: string | null) => void;
+  applyDisabled?: boolean;
 }
 
 const SEVERITY_CONFIG: Record<
@@ -99,6 +100,7 @@ export function AnalyzeReportModal({
   phaseLabel,
   onApplyRemediations,
   onDocumentUpdated,
+  applyDisabled = false,
 }: AnalyzeReportModalProps) {
   const { t } = useTranslation();
   const { session } = useAuth();
@@ -626,7 +628,7 @@ export function AnalyzeReportModal({
 
             <button
               onClick={handleApplyBatch}
-              disabled={acceptedFindingIds.length === 0 || applying}
+              disabled={acceptedFindingIds.length === 0 || applying || applyDisabled}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer ${
                 acceptedFindingIds.length > 0
                   ? "bg-gradient-to-r from-violet-600 via-indigo-600 to-violet-700 hover:from-violet-500 hover:to-indigo-600 text-white shadow-violet-500/25 animate-pulse"

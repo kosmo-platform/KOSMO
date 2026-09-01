@@ -41,14 +41,15 @@ export function useProjectGithub(projectId: string) {
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
-  const { keys } = useApiKeys();
+  const { keys, isLoading: keysLoading } = useApiKeys();
   const key = useMemo(() => ["project_github", projectId], [projectId]);
 
-  const { data } = useQuery({
+  // Sin initialData: `data` es undefined hasta que el GET responde — los consumidores
+  // distinguen "cargando" de "confirmado sin repo" con `isLoading`.
+  const { data, isLoading } = useQuery({
     queryKey: key,
     enabled: !!token && !!projectId,
     staleTime: 60_000,
-    initialData: EMPTY,
     queryFn: async (): Promise<ProjectGithubConfig> => {
       const config = await getProjectGithub(token!, projectId);
       if (!config.linked) {
@@ -102,6 +103,8 @@ export function useProjectGithub(projectId: string) {
     repoName: config.repo_name,
     branch: config.branch,
     patConfigured,
+    isLoading,
+    keysLoading,
     linkRepo,
     unlinkRepo,
     setBranch,

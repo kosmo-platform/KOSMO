@@ -39,6 +39,7 @@ interface ClarifyModalProps {
     answersMap: Record<string, string>,
   ) => void;
   onDocumentUpdated?: (newContent?: string | null) => void;
+  applyDisabled?: boolean;
 }
 
 interface UserAnswerRecord {
@@ -57,6 +58,7 @@ export function ClarifyModal({
   phaseLabel,
   onApplyBatch,
   onDocumentUpdated,
+  applyDisabled = false,
 }: ClarifyModalProps) {
   const { t } = useTranslation();
   const { session } = useAuth();
@@ -710,7 +712,10 @@ export function ClarifyModal({
                 {answeredCount > 0 && !appliedSuccess && (
                   <button
                     onClick={handleApplyBatchChanges}
-                    disabled={applyingBatch || selectedCount === 0}
+                    disabled={applyingBatch || selectedCount === 0 || applyDisabled}
+                    title={
+                      applyDisabled ? "Solo lectura durante la generación de código" : undefined
+                    }
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 disabled:opacity-50 transition cursor-pointer"
                   >
                     {applyingBatch ? (

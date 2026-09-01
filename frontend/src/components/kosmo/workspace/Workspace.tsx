@@ -186,7 +186,10 @@ import {
 import { ChecklistPanel } from "@/components/kosmo/workspace/ChecklistPanel";
 import { ClarifyModal } from "@/components/kosmo/workspace/ClarifyModal";
 import { AnalyzeReportModal } from "@/components/kosmo/workspace/AnalyzeReportModal";
-import { useCodeGen } from "@/hooks/use-codegen";
+import { useCodeGen, resumeFromServer } from "@/hooks/use-codegen";
+import { useProjectLock, type ProjectSpecRef } from "@/hooks/use-project-lock";
+import { useCodegenSettings } from "@/hooks/use-codegen-settings";
+import { toast } from "sonner";
 import {
   applyClarifyBatch,
   applyAnalyzeRemediations,
@@ -361,6 +364,16 @@ export function Workspace({
   const [clarifyOpen, setClarifyOpen] = useState<boolean>(false);
   const [analyzeOpen, setAnalyzeOpen] = useState<boolean>(false);
   const codeGen = useCodeGen();
+  const settings = useCodegenSettings();
+  const lock = useProjectLock(projectId, specs as ProjectSpecRef[]);
+
+  // Reanudación robusta: si el estado global está idle, recuperar el run activo del servidor
+  // (protege contra Ctrl+Shift+R / storage limpio; el snapshot de localStorage es vía rápida).
+  useEffect(() => {
+    if (projectId) {
+      void resumeFromServer(projectId);
+    }
+  }, [projectId]);
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
@@ -1117,6 +1130,28 @@ export function Workspace({
     );
 
     if (target.doc === "code") {
+      // Guard de orden + busy (espejo del backend; la autoridad es el servidor).
+      const ordered = specs as ProjectSpecRef[];
+      const firstPending = ordered.find((s) => !lock.implementedSpecIds.has(s.id));
+      if (lock.projectLocked) {
+        toast.error("Ya hay una generación de código en curso en este proyecto.");
+        return;
+      }
+      if (target.specId) {
+        if (lock.implementedSpecIds.has(target.specId)) {
+          toast.info("Esta spec ya tiene código generado.");
+          return;
+        }
+        if (firstPending && firstPending.id !== target.specId) {
+          toast.error(
+            `Genera primero la spec '${firstPending.name}' (las specs se generan en orden).`,
+          );
+          return;
+        }
+      } else if (lock.implementedSpecIds.size > 0) {
+        toast.error("Ya hay specs generadas: genera la siguiente spec en lugar del scaffold.");
+        return;
+      }
       // La fase Code usa el flujo real de codegen (opencode + SSE), no el pipeline de fases.
       codeGen.startGeneration({
         projectId,
@@ -1129,6 +1164,27 @@ export function Workspace({
       return;
     }
 
+    if (lock.projectLocked && !lock.canWriteDoc(target.specId)) {
+      toast.error(
+        "Generación de código en curso: este documento está en solo lectura hasta que termine.",
+      );
+      return;
+    }
+
+    // Orden estricto spec-por-spec (CODEGEN_STRICT_SPEC_ORDER): las fases de una spec
+    // solo pueden generarse cuando TODAS las specs anteriores están terminadas.
+    if (settings.strict_spec_order && target.specId && !lock.specUnlocked(target.specId)) {
+      const ordered = specs as ProjectSpecRef[];
+      const idx = ordered.findIndex((s) => s.id === target.specId);
+      const prev = ordered.slice(0, idx).find((s) => !lock.implementedSpecIds.has(s.id));
+      if (prev) {
+        toast.error(
+          `Termina primero todas las fases de la spec '${prev.name}' (las specs se trabajan en orden).`,
+        );
+        return;
+      }
+    }
+
     const label = `${DOCS[target.doc].sub}${target.specName ? ` · ${target.specName}` : ""}`;
     setWorking({ specId: target.specId, doc: target.doc, mode, toLabel: label, navigateOnDone });
   };
@@ -1138,6 +1194,11 @@ export function Workspace({
   const isRoadmap = specId === null && doc === "roadmap";
   const isSpecsView = specId === null && doc === "specs";
   const isSpecPhase = specId !== null;
+
+  // Orden estricto spec-por-spec (espejo del guard backend CODEGEN_STRICT_SPEC_ORDER):
+  // la spec actual está bloqueada si alguna spec anterior no está terminada (code generado).
+  const phaseOrderLocked =
+    settings.strict_spec_order && !!slot.specId && !lock.specUnlocked(slot.specId);
 
   // Stepper context: 5 spec-level steps (Overview → Requirements → Design → Tasks → Code)
   const specStepDocs: DocKey[] = SPEC_DOCS;
@@ -1595,6 +1656,18 @@ export function Workspace({
         )}
       </div>
 
+      {/* Banner de solo lectura durante codegen (espejo del guard del backend) */}
+      {lock.projectLocked && (
+        <div className="border-b border-amber-200 bg-amber-50 px-8 py-2.5 flex items-center gap-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-300">
+          <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+          <span>
+            Generación de código en curso
+            {lock.runningSpecName ? ` (${lock.runningSpecName})` : ""} — documentos en solo lectura.
+            Puedes crear/editar documentos de specs no generadas.
+          </span>
+        </div>
+      )}
+
       {/* Split: outline | editor | chat */}
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col border-r border-border">
@@ -1614,6 +1687,7 @@ export function Workspace({
                   specs={specs}
                   generated={generated}
                   generatedLoaded={generatedLoaded}
+                  locked={lock.projectLocked}
                   onNavigateSpec={(sId, dk) => onNav(sId, dk)}
                   chatOpen={chatOpen}
                   onToggleChat={onToggleChat}
@@ -1650,6 +1724,9 @@ export function Workspace({
                   onToggleOutline={() => setOutlineOpen((v) => !v)}
                   onRegenerate={() => startGenerate(slot, "regenerate")}
                   isGenerated={isGenerated}
+                  readOnly={
+                    phaseOrderLocked || (lock.projectLocked && !lock.canWriteDoc(slot.specId))
+                  }
                 />
               ) : (
                 <PhaseEditor
@@ -1666,6 +1743,9 @@ export function Workspace({
                   onToggleOutline={() => setOutlineOpen((v) => !v)}
                   onRegenerate={() => startGenerate(slot, "regenerate")}
                   isGenerated={isGenerated}
+                  readOnly={
+                    phaseOrderLocked || (lock.projectLocked && !lock.canWriteDoc(slot.specId))
+                  }
                 />
               )}
             </div>
@@ -1763,13 +1843,27 @@ export function Workspace({
                 )
               ) : /* Spec phases */
               !isGenerated ? (
-                <button
-                  onClick={() => startGenerate(slot, "generate")}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-                >
-                  <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
-                  {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
-                </button>
+                <div className="flex items-center gap-2">
+                  {phaseOrderLocked && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md">
+                      <Lock className="h-3.5 w-3.5 text-amber-600" />
+                      Termina primero la spec anterior
+                    </span>
+                  )}
+                  <button
+                    onClick={() => startGenerate(slot, "generate")}
+                    disabled={phaseOrderLocked}
+                    title={
+                      phaseOrderLocked
+                        ? "Las specs se trabajan en orden: termina primero la spec anterior"
+                        : undefined
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
+                    {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
+                  </button>
+                </div>
               ) : (
                 <>
                   <span className="text-xs text-slate-400 italic mr-2">
@@ -1806,6 +1900,7 @@ export function Workspace({
             onApplyProposal={handleApplyProposal}
             onOpenAuditModal={(alert) => setAuditModalAlert(alert)}
             proposalStatusUpdate={proposalStatusUpdate}
+            applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
           />
         )}
       </div>
@@ -2013,6 +2108,7 @@ export function Workspace({
         specName={slot.specName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyChecklistRemediations}
+        applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
         onDocumentUpdated={async () => {
           const currentKey = docKey(slot.specId, slot.doc);
           const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
@@ -2050,6 +2146,7 @@ export function Workspace({
         specName={slot.specName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyBatch={handleApplyClarifyBatch}
+        applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
         onDocumentUpdated={(newMarkdownContent) => {
           const currentKey = docKey(slot.specId, slot.doc);
           const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
@@ -2078,6 +2175,7 @@ export function Workspace({
         specName={slot.specName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyAnalyzeRemediations}
+        applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
       />
     </div>
   );

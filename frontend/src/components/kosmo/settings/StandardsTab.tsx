@@ -33,6 +33,7 @@ import {
   FileCode2,
   Eye,
   ShieldCheck,
+  Lock,
   Cpu,
   Sparkles,
   Database,
@@ -41,6 +42,7 @@ import {
 import { Badge, ToolBtn, ToolDiv } from "@/components/kosmo/common";
 import { useLocal } from "@/hooks/use-local";
 import { useAuth } from "@/hooks/use-auth";
+import { useProjectLock } from "@/hooks/use-project-lock";
 import { apiClient } from "@/lib/api/client";
 import { mdToHtml, htmlToMd } from "@/lib/markdown";
 
@@ -88,6 +90,7 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 export function StandardsTab({ projectId }: { projectId?: string }) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const { projectLocked } = useProjectLock(projectId ?? "", []);
 
   const storageKey = projectId ? `kosmo.project.${projectId}.steering` : "kosmo.workspace.steering";
 
@@ -227,7 +230,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
 
   // Save changes
   const handleSave = async () => {
-    if (isSaving) return;
+    if (isSaving || projectLocked) return;
 
     let finalMd = rawText;
     let finalHtml = "";
@@ -295,6 +298,11 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-auto">
+            {projectLocked && (
+              <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
+                <Lock className="h-3 w-3" /> Solo lectura durante la generación de código
+              </span>
+            )}
             {dirty && (
               <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
                 <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />

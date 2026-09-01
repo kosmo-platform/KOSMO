@@ -68,12 +68,12 @@
     "roadmap": "Roadmap",
     "roadmap_sub": "Master Plan and system modules.",
     "overview": "Overview",
-    "overview_sub": "Module scope and boundaries.",
+    "overview_sub": "Overview",
     "specs_sub": "Functional product modules.",
-    "requirements_sub": "Requirements and business rules.",
-    "design_sub": "Architecture and UML diagrams.",
-    "tasks_sub": "Execution plan and technical tasks.",
-    "code_sub": "Code generation and delivery.",
+    "requirements_sub": "Requirements",
+    "design_sub": "Design",
+    "tasks_sub": "Tasks",
+    "code_sub": "Code",
     "applyDirect": "Apply Direct",
     "chat": "AI Chat",
     "closeChat": "Close AI Chat",
@@ -524,6 +524,10 @@
     "string_too_short": "The password must be at least {{min_length}} characters long.",
     "string_too_long": "Text is too long (maximum {{max_length}} characters).",
     "value_error": "Invalid value or incorrect format.",
-    "missing": "This field is required."
+    "missing": "This field is required.",
+    "project_locked_generating": "A code generation is in progress for this project: documents are read-only.",
+    "spec_locked_generating": "This spec is read-only while code generation is in progress.",
+    "project_busy": "A code generation is already in progress for this project.",
+    "spec_out_of_order": "Specs are generated in order: generate the pending spec first."
   }
 }

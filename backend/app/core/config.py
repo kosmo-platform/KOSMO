@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     # Stack objetivo del código generado (clave del STACK_REGISTRY de templates.py):
     # define render.yaml, Dockerfile y reglas de deploy-readiness del prompt.
     codegen_stack: str = "fastapi-react"
+    # Orden estricto spec-por-spec (default true): las fases de una spec solo pueden
+    # generarse/editarse cuando TODAS las specs anteriores (por position) están terminadas
+    # (doc_key=code generado). Aplica también al orden de generación de código. false =
+    # comportamiento libre (legacy).
+    codegen_strict_spec_order: bool = True
 
     @property
     def cors_origins(self) -> list[str]:

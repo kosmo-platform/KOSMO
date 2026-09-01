@@ -824,7 +824,7 @@ export type CodegenSettings = {
   sync_github: boolean;
   level: "static-pure" | "static-lint" | "full";
   stack: string;
-  auto_deploy: boolean;
+  strict_spec_order: boolean;
 };
 
 /** GET /codegen/settings – política de generación del sistema (público, sin secretos). */
@@ -832,34 +832,38 @@ export async function fetchCodegenSettings(): Promise<CodegenSettings> {
   return apiClient.get<CodegenSettings>("/codegen/settings");
 }
 
-// ─── Deployments (Render) ────────────────────────────────────────────────
+// ─── Deployments (Blueprint de Render, sin API key) ─────────────────────
 
 export type DeploymentStatus = {
   provider: string;
-  status: "created" | "deploying" | "live" | "failed" | "suspended";
-  error_code?: string | null;
-  error?: string | null;
-  owner_id?: string | null;
-  service_ids?: Record<string, string>;
+  status: "created" | "awaiting_blueprint" | "live";
   urls?: Record<string, string>;
   slug?: string | null;
   updated_at?: string | null;
 };
 
-export type DeploymentResponse = { project_id: string; deployment: DeploymentStatus | null };
-export type DeployResponse = { project_id: string; deployment: DeploymentStatus };
+export type DeploymentStateResponse = {
+  project_id: string;
+  deployment: DeploymentStatus | null;
+  deploy_url?: string | null;
+  expected_urls?: Record<string, string>;
+};
 
-/** GET /projects/:id/deployment – estado del despliegue (poll fresco en Render). */
+/** GET /projects/:id/deployment – estado + enlace 1-Click + URLs esperadas. */
 export async function getProjectDeployment(
   token: string,
   projectId: string,
-): Promise<DeploymentResponse> {
-  return apiClient.get<DeploymentResponse>(`/projects/${projectId}/deployment`, token);
+): Promise<DeploymentStateResponse> {
+  return apiClient.get<DeploymentStateResponse>(`/projects/${projectId}/deployment`, token);
 }
 
-/** POST /projects/:id/deploy – dispara el despliegue (crea/reutiliza servicios en Render). */
-export async function deployProject(token: string, projectId: string): Promise<DeployResponse> {
-  return apiClient.post<DeployResponse>(`/projects/${projectId}/deploy`, {}, token);
+/** PUT /projects/:id/deployment – confirma el despliegue manual (estado + URLs). */
+export async function confirmProjectDeployment(
+  token: string,
+  projectId: string,
+  body: { status: "created" | "awaiting_blueprint" | "live"; urls?: Record<string, string> },
+): Promise<{ project_id: string; deployment: DeploymentStatus; deploy_url?: string | null }> {
+  return apiClient.put(`/projects/${projectId}/deployment`, body, token);
 }
 
 export type CodegenDonePayload = {
@@ -1074,6 +1078,17 @@ export function attachCodegenStream(
 /** GET /codegen/runs/:id — estado/final del run (gracia post-fin). */
 export async function getCodegenRun(token: string, runId: string): Promise<CodegenRunStatus> {
   return apiClient.get<CodegenRunStatus>(`/codegen/runs/${runId}`, token);
+}
+
+/** GET /codegen/runs?project_id= — runs del proyecto (reanudación server-side tras reload). */
+export async function listCodegenRuns(
+  token: string,
+  projectId: string,
+): Promise<CodegenRunStatus[]> {
+  return apiClient.get<CodegenRunStatus[]>(
+    `/codegen/runs?project_id=${encodeURIComponent(projectId)}`,
+    token,
+  );
 }
 
 /** POST /codegen/projects/:id/cancel — cancela un run en curso */

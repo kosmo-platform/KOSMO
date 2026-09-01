@@ -10,6 +10,7 @@ import {
   FileCode,
 } from "lucide-react";
 import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
+import { useDeployment } from "@/hooks/use-deployment";
 
 export function CodeGenerationWidget() {
   const {
@@ -18,6 +19,7 @@ export function CodeGenerationWidget() {
     steps,
     specName,
     projectName,
+    projectId,
     status,
     widgetOpen,
     isMinimized,
@@ -30,9 +32,10 @@ export function CodeGenerationWidget() {
     commitSha,
     filesCount,
     durationMinutes,
-    deployment,
     lastError,
   } = useCodeGen();
+
+  const { deployment } = useDeployment(projectId ?? "");
 
   // If widget was closed and we are not generating, don't show floating card
   if (!widgetOpen && !isGenerating && status !== "completed") return null;
@@ -198,9 +201,9 @@ export function CodeGenerationWidget() {
                     : "El código quedó en el workspace del proyecto en el servidor."}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  {deployment?.status === "live" && deployment.url && (
+                  {deployment?.status === "live" && deployment.urls?.web && (
                     <a
-                      href={deployment.url}
+                      href={deployment.urls.web}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 transition-colors"
@@ -225,14 +228,9 @@ export function CodeGenerationWidget() {
                     <FileCode className="h-3.5 w-3.5 text-violet-500" /> Ver terminal
                   </button>
                 </div>
-                {deployment?.status === "deploying" && (
-                  <p className="text-[11px] text-muted-foreground">
-                    Desplegando en Render… (puede tardar unos minutos)
-                  </p>
-                )}
-                {deployment?.status === "failed" && (
+                {deployment?.status === "awaiting_blueprint" && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                    Despliegue falló: {deployment.error || "revisa el detalle en CodeGenView"}
+                    Pendiente en Render: completa el wizard y confirma la URL en CodeGenView.
                   </p>
                 )}
               </div>

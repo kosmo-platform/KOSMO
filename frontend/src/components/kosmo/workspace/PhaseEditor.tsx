@@ -191,6 +191,7 @@ export function PhaseEditor({
   onToggleOutline,
   onRegenerate,
   isGenerated,
+  readOnly = false,
 }: {
   projectId: string;
   specId?: string | null;
@@ -204,6 +205,7 @@ export function PhaseEditor({
   onToggleOutline: () => void;
   onRegenerate: () => void;
   isGenerated: boolean;
+  readOnly?: boolean;
 }) {
   const { session } = useAuth();
   const { t } = useTranslation();
@@ -257,7 +259,7 @@ export function PhaseEditor({
       },
     },
     content: "",
-    editable: isContentReady,
+    editable: isContentReady && !readOnly,
     onUpdate: ({ editor }) => {
       const html = editor.getHTML();
       if (html !== seedRef.current) {
@@ -278,10 +280,11 @@ export function PhaseEditor({
   });
 
   useEffect(() => {
-    if (editor && editor.isEditable !== isContentReady) {
-      editor.setEditable(isContentReady);
+    // El lock puede activarse a mitad de sesión (arranca un run): reflejar en el editor.
+    if (editor && editor.isEditable !== (isContentReady && !readOnly)) {
+      editor.setEditable(isContentReady && !readOnly);
     }
-  }, [editor, isContentReady]);
+  }, [editor, isContentReady, readOnly]);
 
   // Re-seed editor whenever the active doc/scope changes. Load saved content
   // from localStorage (per project + scope) if any, else use the template.
@@ -376,7 +379,7 @@ export function PhaseEditor({
   }, [storageKey, doc, specName, isGenerated, projectId, token, specId, editor]);
 
   const onSave = useCallback(async () => {
-    if (isSaving || !editor) return;
+    if (isSaving || !editor || readOnly) return;
     const html = editor.getHTML();
     try {
       localStorage.setItem(storageKey, html);
@@ -402,7 +405,7 @@ export function PhaseEditor({
     } finally {
       setIsSaving(false);
     }
-  }, [isSaving, projectId, doc, specId, token, storageKey, editor, t]);
+  }, [isSaving, projectId, doc, specId, token, storageKey, editor, t, readOnly]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -516,12 +519,22 @@ export function PhaseEditor({
             {onRegenerate && (
               <button
                 onClick={onRegenerate}
-                title="Regenerar esta fase con IA"
-                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer mr-1"
+                disabled={readOnly}
+                title={
+                  readOnly
+                    ? "Solo lectura durante la generación de código"
+                    : "Regenerar esta fase con IA"
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mr-1"
               >
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>Regenerar</span>
               </button>
+            )}
+            {readOnly && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-1 text-[10px] font-semibold text-amber-700 mr-1">
+                <Lock className="h-3 w-3 text-amber-600" /> Solo lectura
+              </span>
             )}
             <IconBtn title={t("common.copy")} onClick={onCopyMd}>
               <Copy className="h-4 w-4" />

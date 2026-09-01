@@ -14,11 +14,12 @@ Los hooks encapsulan React Query, Supabase y el cliente API para autenticación,
 - **Proveedores/modelos**: `useProviderCatalog` consume `GET /providers/catalog` (público) y es la
   única fuente de listas/labels de proveedores; `constants.ts` PROVIDERS es solo fallback de carga.
 - **Política de codegen**: `useCodegenSettings` consume `GET /codegen/settings` (público:
-  retention/sync_github/level/stack/auto_deploy). El front la usa SOLO para UX (banner de GitHub,
+  retention/sync_github/level/stack). El front la usa SOLO para UX (banner de GitHub,
   texto informativo); la autoridad real es el preflight del backend. No hardcodear la política en componentes.
-- **Despliegue**: `useDeployment(projectId)` consume `GET /projects/{id}/deployment` y
-  `POST /projects/{id}/deploy` con poll (refetchInterval 10 s) solo mientras el estado sea
-  `created/deploying`; se detiene en estados terminales. Nunca hagas polling infinito.
+- **Despliegue**: `useDeployment(projectId)` consume `GET /projects/{id}/deployment`
+  (`{deployment, deploy_url, expected_urls}`) y `PUT /projects/{id}/deployment`
+  (`openDeploy` → awaiting_blueprint; `confirmUrls` → live). Sin API de Render y SIN polling:
+  el estado solo cambia por acción del usuario; los pushes siguientes re-despliegan solos en Render.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
 - **Generación de código**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)

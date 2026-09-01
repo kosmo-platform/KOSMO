@@ -19,22 +19,53 @@
   (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). La política
   (retention/sync_github/level) la define el sistema (`useCodegenSettings`) — NO hay toggles de
   retención/GitHub en la UI. Si `sync_github=true` y falta PAT o repo → banner ámbar de advertencia
-  con CTAs (Conectar PAT / Vincular repositorio); el bloqueo real lo impone el preflight del
+  con CTAs (Conectar PAT / Vincular repositorio); el banner SOLO se muestra cuando `useProjectGithub`
+  ya cargó (`isLoading`/`keysLoading` en false) — nunca flashes de "no vinculado" durante la
+  re-hidratación tras recargar. El bloqueo real lo impone el preflight del
   backend. Errores con CTAs específicos (`llm_key_missing`→API Keys,
   `agent_code_not_configured`→Coding Agents, `github_repo_missing`→Repository,
   `github_not_linked`→API Keys, `github_push_failed`→Repository/PAT). No reintroduzcas URLs
   hardcodeadas de localhost ni bloques con rutas del servidor.
+- **Integridad durante codegen** (`useProjectLock`): con un run activo en el proyecto, Workspace
+  muestra banner "Solo lectura", deshabilita Generar/Regenerar por fase, save de
+  PhaseEditor/Apollon/Standards (prop `readOnly`), applies de VibeChat/Clarify/Analyze/Checklist
+  (prop `applyDisabled`), "Regenerar specs" y el Pull del panel Git. Reglas (espejo de
+  `codegen/lock.py`, autoridad = backend): globales bloqueados; spec bloqueada si es la del run,
+  upstream, o implementada; specs no generadas → crear/editar permitido. Además, `CodeGenView`
+  por spec muestra: En curso / "Código generado" / botón **"Ir a la siguiente spec"** (cuando la
+  spec está implementada y hay una siguiente; estado derivado del servidor → sobrevive recargas).
+- **Orden de generación**: solo se puede generar la PRIMERA spec no implementada por `position`
+  (`startGenerate` bloquea con toast y el backend con `spec_out_of_order`); un segundo intento con
+  run activo se rechaza con `project_busy` (nunca cola silenciosa).
+- **Orden spec-por-spec de FASES** (`CODEGEN_STRICT_SPEC_ORDER`, default true): las fases de una
+  spec (overview/requirements/design/tasks) solo se generan/editan cuando TODAS las specs
+  anteriores están terminadas (código generado). Frontend espejo: `lock.specUnlocked(specId)` →
+  editor en `readOnly`, botón "Generar" de la barra de fases deshabilitado con aviso "Termina
+  primero la spec anterior" y toast en `startGenerate`; backend: `assert_phase_order` en agents/
+  projects/quality_gates (409 `spec_out_of_order`). Con la bandera en `false`, todo el orden se
+  relaja (legacy).
+- **ÚNICO punto de generación por fase**: la barra inferior de fases. `CodeGenView` NO tiene
+  botones propios de generación (se quitaron "Generar Código"/"Iniciar Generación"): el botón de
+  la barra inferior ("Generar {fase}", p.ej. "Generar código") pasa por TODO el gating de
+  `Workspace.startGenerate` (orden + busy + lock) — no reintroducir botones de generación dentro
+  de CodeGenView (se saltarían los guards del front). Los textos de fase son cortos (i18n
+  `workspace.*_sub`: "código", "requisitos", "diseño", "tareas", "visión general").
+- **Reanudación robusta**: al montar Workspace se llama `resumeFromServer(projectId)` (consulta
+  `GET /codegen/runs?project_id=`): si hay un run activo y el estado global está idle, rehidrata y
+  reconecta — el widget reaparece incluso tras Ctrl+Shift+R o localStorage limpio.
 - `CodeGenerationWidget`/`CodeGenDetailModal` se montan GLOBALES en `src/routes/__root.tsx`
   (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). Muestran
   SOLO datos reales del run (fases, logs del terminal, tools, `files_count`/commit/duración,
   estado de despliegue, errores). Prohibido reintroducir porcentajes, árboles de salida falsos,
   rutas del workspace o tarjetas de stack hardcodeadas.
-- **Despliegue (Render)**: la card de completado de `CodeGenView` muestra el estado del
-  despliegue vía `useDeployment` (chip Live/Desplegando, botón "Desplegar en Render" solo con
-  commit presente, "Reintentar" ante fallo, link "Abrir app"). El widget (estado done) muestra
-  link a la app cuando `deployment.status === "live"`. Los eventos `deploy` del SSE alimentan
-  `useCodeGen.deployment` (informativo: NUNCA cambian el status del run). Errores de despliegue
-  con CTA: `render_key_missing` → API Keys; `render_github_not_connected` → instrucciones.
+- **Despliegue (Render Blueprint, sin API key)**: la card de completado de `CodeGenView`
+  muestra el estado vía `useDeployment` — botón "Desplegar en Render" abre el 1-Click
+  (`deploy_url`) y marca `awaiting_blueprint`; el usuario completa el wizard de Render y
+  **confirma/pega la URL** (pre-llenada con `expected_urls.web`) → estado `live` → "Abrir app"
+  y el botón desaparece. El widget (estado done) muestra link a la app si `live` y aviso si
+  `awaiting_blueprint`. El panel Git muestra "Render"/"Pendiente"/"App" con las mismas reglas.
+  Los pushes siguientes re-despliegan solos en Render (no hay polling ni eventos de deploy en
+  el SSE). Prohibido reintroducir CTAs de API key de Render.
 - El slot `code` (CodingAgentsTab) exige **proveedor y modelo** (AgentPickerInner + catálogo), igual
   que los agentes de fases.
 - Conserva el feedback SSE, estados de espera y cancelación/reintento; no bloquees la interfaz durante generación.

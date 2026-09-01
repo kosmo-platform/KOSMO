@@ -16,3 +16,10 @@ leen/escriben `projects.github_repo_name/branch` y validan contra la API de GitH
 - Los documentos de agentes se identifican por claves de fase. Diferencia las claves activas de compatibilidades históricas antes de eliminarlas o renombrarlas.
 - Cambios de métricas o consumo deben partir de datos persistidos; no introduzcas valores simulados en endpoints destinados a monitoreo.
 - Acompaña cambios de esquema con migración, RLS y actualización de tipos/hooks/UI.
+- **Integridad durante codegen**: `PUT /documents/{doc_key}` y `POST /specs/sync` pasan por
+  `app/modules/codegen/lock.py` (guard `_assert_doc_writable`/`_assert_specs_writable`): con un
+  run de codegen activo en el proyecto se rechazan con 409 (globales + specs implementadas/en
+  curso/upstream; specs no generadas siguen editables). Además, `assert_phase_order`
+  (CODEGEN_STRICT_SPEC_ORDER, default true) bloquea escribir docs de una spec hasta que TODAS
+  las specs anteriores están terminadas (orden spec-por-spec). No agregues escrituras nuevas de
+  documentos/specs sin pasar por ese guard.

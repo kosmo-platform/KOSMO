@@ -20,6 +20,13 @@ Este módulo implementa las fases asistidas por LLM y su conversación: discover
 - Los callbacks de trabajo bloqueante se puentean al event loop de forma segura. Conserva el formato SSE ya consumido por la UI.
 - Un chat no es fuente de verdad de estado aplicado: la persistencia de documentos y propuestas lo es.
 - Distingue rutas/artefactos activos de compatibilidades o referencias históricas mediante evidencia de alcance.
+- **Integridad durante codegen**: antes de arrancar cada fase, el router pasa por
+  `app/modules/codegen/lock.py` (`_assert_phase_writable`): con un run de codegen activo en el
+  proyecto se rechaza con 409 (fases globales + specs implementadas/en curso/upstream; fases de
+  specs no generadas siguen permitidas). Además, `assert_phase_order`
+  (CODEGEN_STRICT_SPEC_ORDER, default true) bloquea generar fases de una spec hasta que TODAS
+  las specs anteriores están terminadas (orden spec-por-spec). La fase `code` está vetada aquí
+  (usa el endpoint de codegen).
 
 ## Validación
 

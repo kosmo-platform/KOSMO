@@ -1,11 +1,26 @@
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./use-auth";
-import { getProjectDeployment, deployProject, type DeploymentStatus } from "@/lib/api/api";
+import {
+  getProjectDeployment,
+  confirmProjectDeployment,
+  type DeploymentStatus,
+  type DeploymentStateResponse,
+} from "@/lib/api/api";
 
-const EMPTY: DeploymentStatus | null = null;
+const EMPTY_STATE: DeploymentStateResponse = {
+  project_id: "",
+  deployment: null,
+  deploy_url: null,
+  expected_urls: {},
+};
 
-/** Estado del despliegue a Render del proyecto, con poll mientras esté en curso. */
+/**
+ * Estado del despliegue Blueprint de Render (sin API key):
+ * - `openDeploy`: marca `awaiting_blueprint` (el usuario abrió el 1-Click).
+ * - `confirmUrls`: guarda las URLs tras completar el wizard → estado `live`.
+ * Los pushes siguientes a GitHub re-despliegan solos en Render: no hay polling.
+ */
 export function useDeployment(projectId: string) {
   const qc = useQueryClient();
   const { session } = useAuth();
@@ -14,37 +29,60 @@ export function useDeployment(projectId: string) {
   const { data } = useQuery({
     queryKey: ["project_deployment", projectId],
     enabled: !!token && !!projectId,
-    initialData: EMPTY,
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "deploying" || status === "created" ? 10_000 : false;
-    },
+    staleTime: 30_000,
     refetchOnWindowFocus: true,
-    queryFn: async () => {
+    queryFn: async (): Promise<DeploymentStateResponse> => {
       const res = await getProjectDeployment(token!, projectId);
-      return res.deployment;
+      return { ...EMPTY_STATE, ...res };
     },
   });
 
-  const deployMutation = useMutation({
+  const state = data ?? EMPTY_STATE;
+
+  const openMutation = useMutation({
     mutationFn: async () => {
-      const res = await deployProject(token!, projectId);
-      return res.deployment;
+      return confirmProjectDeployment(token!, projectId, { status: "awaiting_blueprint" });
     },
-    onSuccess: (deployment) => {
-      qc.setQueryData(["project_deployment", projectId], deployment);
+    onSuccess: (res) => {
+      qc.setQueryData(
+        ["project_deployment", projectId],
+        (prev: DeploymentStateResponse | undefined) => ({
+          ...(prev ?? EMPTY_STATE),
+          deployment: res.deployment,
+        }),
+      );
     },
   });
 
-  const deploy = useCallback(() => deployMutation.mutate(), [deployMutation]);
-  const redeploy = deploy;
-  const deployment = data ?? EMPTY;
+  const confirmMutation = useMutation({
+    mutationFn: async (urls: Record<string, string>) => {
+      return confirmProjectDeployment(token!, projectId, { status: "live", urls });
+    },
+    onSuccess: (res) => {
+      qc.setQueryData(
+        ["project_deployment", projectId],
+        (prev: DeploymentStateResponse | undefined) => ({
+          ...(prev ?? EMPTY_STATE),
+          deployment: res.deployment,
+        }),
+      );
+    },
+  });
+
+  const openDeploy = useCallback(() => openMutation.mutate(), [openMutation]);
+  const confirmUrls = useCallback(
+    (urls: Record<string, string>) => confirmMutation.mutate(urls),
+    [confirmMutation],
+  );
 
   return {
-    deployment,
-    isDeploying: deployMutation.isPending,
-    deploy,
-    redeploy,
-    deployError: deployMutation.error as Error | null,
+    deployment: state.deployment,
+    deployUrl: state.deploy_url ?? null,
+    expectedUrls: state.expected_urls ?? {},
+    isOpening: openMutation.isPending,
+    isConfirming: confirmMutation.isPending,
+    openDeploy,
+    confirmUrls,
+    confirmError: confirmMutation.error as Error | null,
   } as const;
 }
