@@ -26,14 +26,22 @@
   `agent_code_not_configured`→Coding Agents, `github_repo_missing`→Repository,
   `github_not_linked`→API Keys/Integraciones, `github_push_failed`→Repository/GitHub). No reintroduzcas URLs
   hardcodeadas de localhost ni bloques con rutas del servidor.
-- **Integridad durante codegen** (`useProjectLock`): con un run activo en el proyecto, Workspace
-  muestra banner "Solo lectura", deshabilita Generar/Regenerar por fase, save de
-  PhaseEditor/Apollon/Standards (prop `readOnly`), applies de VibeChat/Clarify/Analyze/Checklist
-  (prop `applyDisabled`), "Regenerar specs" y el Pull del panel Git. Reglas (espejo de
-  `codegen/lock.py`, autoridad = backend): globales bloqueados; spec bloqueada si es la del run,
-  upstream, o implementada; specs no generadas → crear/editar permitido. Además, `CodeGenView`
-  por spec muestra: En curso / "Código generado" / botón **"Ir a la siguiente spec"** (cuando la
-  spec está implementada y hay una siguiente; estado derivado del servidor → sobrevive recargas).
+- **Integridad durante codegen y Modo Bloqueante** (`CODEGEN_LOCK_MODE`, default: `blocking`):
+  - Con `CODEGEN_LOCK_MODE=blocking`: al iniciar la generación de código (`target.doc === "code"`),
+    Workspace inicia el run y redirige de inmediato al usuario a la vista de proyectos ("Mis Proyectos" / `HomeView`).
+    El widget flotante global continúa streameando el progreso. En las vistas de proyectos y en el
+    sidebar (`SidebarProjectRow`/`ProjectTree`), el proyecto en generación muestra un badge ámbar
+    pulsante con spinner (`Loader2`), y la navegación hacia el proyecto queda deshabilitada con un
+    toast informativo. Si el usuario intenta entrar al workspace por URL o recarga la página (`F5`, `Ctrl+Shift+R`),
+    la reanudación automática (`resumeFromServer`) y el guard de ruta lo expulsan inmediatamente a
+    "Mis Proyectos", y el backend rechaza cualquier lectura o escritura de documentos con **HTTP 423 Locked**.
+  - Con `CODEGEN_LOCK_MODE=read-only`: Workspace muestra banner "Solo lectura", deshabilita
+    Generar/Regenerar por fase, save de PhaseEditor/Apollon/Standards (prop `readOnly`), applies de
+    VibeChat/Clarify/Analyze/Checklist (prop `applyDisabled`), "Regenerar specs" y el Pull del panel Git.
+    Reglas (espejo de `codegen/lock.py`, autoridad = backend): globales bloqueados; spec bloqueada si es la del run,
+    upstream, o implementada; specs no generadas → crear/editar permitido.
+  - Además, `CodeGenView` por spec muestra: En curso / "Código generado" / botón **"Ir a la siguiente spec"** (cuando la
+    spec está implementada y hay una siguiente; estado derivado del servidor → sobrevive recargas).
 - **Orden de generación**: solo se puede generar la PRIMERA spec no implementada por `position`
   (`startGenerate` bloquea con toast y el backend con `spec_out_of_order`); un segundo intento con
   run activo se rechaza con `project_busy` (nunca cola silenciosa).

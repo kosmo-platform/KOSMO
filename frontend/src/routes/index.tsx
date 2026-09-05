@@ -18,8 +18,11 @@ import {
   PanelLeftOpen,
   Folder,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import type { View } from "@/lib/types";
+import { useCodeGen, resumeFromServer } from "@/hooks/use-codegen";
+import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useVisibleProjects } from "@/hooks/use-project";
 import { useAuth } from "@/hooks/use-auth";
 import { useProfile } from "@/hooks/use-profile";
@@ -89,7 +92,27 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const visibleProjects = useVisibleProjects();
   const [agents] = useAgentPrefs();
   const [profile] = useProfile();
+  const codeGen = useCodeGen();
+  const codegenSettings = useCodegenSettings();
+  const isBlockingMode =
+    codegenSettings.lock_mode !== "read-only" && codegenSettings.lock_mode !== "free";
   const openApiKeys = () => setView({ kind: "global-settings", tab: "API Keys" });
+
+  useEffect(() => {
+    resumeFromServer();
+  }, []);
+
+  useEffect(() => {
+    if (
+      view.kind === "workspace" &&
+      codeGen.isGenerating &&
+      codeGen.projectId === view.projectId &&
+      isBlockingMode
+    ) {
+      triggerToast("El proyecto se encuentra generando código. Acceso temporalmente bloqueado.");
+      setView({ kind: "my-workspace" });
+    }
+  }, [view, codeGen.isGenerating, codeGen.projectId, isBlockingMode]);
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -249,30 +272,44 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               {visibleProjects.map((p) => {
                 const isHovered = hoveredProjectInfo?.id === p.id;
                 const isCurrentProject = view.kind === "workspace" && view.projectId === p.id;
+                const isProjectGenerating =
+                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
                 const pInitials = p.name ? p.name.substring(0, 2).toUpperCase() : "PR";
 
                 return (
                   <div
                     key={p.id}
                     className="relative group/proj flex items-center justify-center w-full"
-                    onMouseEnter={(e) => handleProjectMouseEnter(p.id, e)}
+                    onMouseEnter={(e) => !isProjectGenerating && handleProjectMouseEnter(p.id, e)}
                     onMouseLeave={handleProjectMouseLeave}
                   >
                     <button
                       onClick={() => {
+                        if (isProjectGenerating) {
+                          triggerToast(
+                            "El proyecto se encuentra generando código. Sigue el progreso en el widget.",
+                          );
+                          return;
+                        }
                         setChatOpen(false);
                         setView({ kind: "workspace", projectId: p.id, specId: null, doc: "brief" });
                       }}
                       className={`grid h-8 w-8 place-items-center rounded-lg font-bold text-[11px] transition-all shadow-2xs ${
-                        isCurrentProject
-                          ? "bg-indigo-600 text-white shadow-indigo-200 ring-2 ring-indigo-300 ring-offset-1"
-                          : isHovered
-                            ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
-                            : "bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
+                        isProjectGenerating
+                          ? "bg-amber-100 text-amber-800 border border-amber-300 ring-2 ring-amber-300 cursor-not-allowed animate-pulse"
+                          : isCurrentProject
+                            ? "bg-indigo-600 text-white shadow-indigo-200 ring-2 ring-indigo-300 ring-offset-1"
+                            : isHovered
+                              ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
+                              : "bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
                       }`}
-                      title={p.name}
+                      title={isProjectGenerating ? `Generando código: ${p.name}` : p.name}
                     >
-                      {pInitials}
+                      {isProjectGenerating ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-amber-600" />
+                      ) : (
+                        pInitials
+                      )}
                     </button>
 
                     {/* Seamless Floating Flyout Menu */}
@@ -340,14 +377,22 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
             <>
               {visibleProjects.map((p) => {
                 const isOpen = !!expanded[p.id];
+                const isGenerating =
+                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
                 return (
                   <div key={p.id} className="mb-0.5">
                     <SidebarProjectRow
                       project={p}
                       isOpen={isOpen}
+                      isGenerating={isGenerating}
+                      onBlockedClick={() =>
+                        triggerToast(
+                          "El proyecto se encuentra generando código. Sigue el progreso en el widget.",
+                        )
+                      }
                       onToggle={() => toggleProject(p.id)}
                     />
-                    {isOpen && (
+                    {isOpen && !isGenerating && (
                       <ProjectTree
                         projectId={p.id}
                         view={view}

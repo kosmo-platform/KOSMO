@@ -360,14 +360,16 @@ export function formatMinutes(minutes: number): string {
  * si el estado global está idle, busca runs activos del proyecto y rehidrata + conecta.
  * El snapshot de localStorage queda como vía rápida; la verdad es el backend.
  */
-export async function resumeFromServer(projectId: string): Promise<boolean> {
-  if (globalState.status !== "idle" || !projectId) return false;
+export async function resumeFromServer(projectId?: string): Promise<boolean> {
+  if (globalState.status !== "idle") return false;
   const token = await ensureToken();
   if (!token) return false;
   try {
     const runs = await listCodegenRuns(token, projectId);
     const active = runs.find((r) => r.active);
     if (!active) return false;
+    const targetProjectId = projectId || active.project_id;
+    if (!targetProjectId) return false;
 
     lastSeq = 0;
     lastToken = token;
@@ -378,8 +380,8 @@ export async function resumeFromServer(projectId: string): Promise<boolean> {
       widgetOpen: true,
       isMinimized: false,
       showDetailModal: false,
-      projectId,
-      projectName: globalState.projectName || projectId,
+      projectId: targetProjectId,
+      projectName: active.project_name || globalState.projectName || targetProjectId,
       specId: active.spec_id ?? null,
       specName: active.spec_name ?? null,
       runId: active.run_id,

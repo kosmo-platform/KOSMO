@@ -835,6 +835,7 @@ export type CodegenSettings = {
   level: "static-pure" | "static-lint" | "full";
   stack: string;
   strict_spec_order: boolean;
+  lock_mode?: "blocking" | "read-only" | "free";
 };
 
 /** GET /codegen/settings – política de generación del sistema (público, sin secretos). */
@@ -898,6 +899,7 @@ export type CodegenRunStatus = {
   active: boolean;
   status: string;
   project_id: string;
+  project_name?: string | null;
   spec_id?: string | null;
   spec_name?: string | null;
   started_at: string;
@@ -1093,12 +1095,10 @@ export async function getCodegenRun(token: string, runId: string): Promise<Codeg
 /** GET /codegen/runs?project_id= — runs del proyecto (reanudación server-side tras reload). */
 export async function listCodegenRuns(
   token: string,
-  projectId: string,
+  projectId?: string,
 ): Promise<CodegenRunStatus[]> {
-  return apiClient.get<CodegenRunStatus[]>(
-    `/codegen/runs?project_id=${encodeURIComponent(projectId)}`,
-    token,
-  );
+  const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+  return apiClient.get<CodegenRunStatus[]>(`/codegen/runs${query}`, token);
 }
 
 /** POST /codegen/projects/:id/cancel — cancela un run en curso */

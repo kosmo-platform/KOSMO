@@ -47,6 +47,7 @@ def codegen_settings() -> dict:
         "level": settings.codegen_level,
         "stack": settings.codegen_stack,
         "strict_spec_order": settings.codegen_strict_spec_order,
+        "lock_mode": settings.codegen_lock_mode,
     }
 
 

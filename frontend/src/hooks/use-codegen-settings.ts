@@ -7,6 +7,7 @@ export const DEFAULT_CODEGEN_SETTINGS: CodegenSettings = {
   level: "full",
   stack: "fastapi-react",
   strict_spec_order: true,
+  lock_mode: "blocking",
 };
 
 /**

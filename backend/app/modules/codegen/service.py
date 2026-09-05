@@ -602,6 +602,7 @@ class CodegenService:
             "active": not task.finished,
             "status": "running" if not task.finished else fin.get("status", "unknown"),
             "project_id": task.project_id,
+            "project_name": getattr(task, "project_name", ""),
             "spec_id": task.spec_id,
             "spec_name": task.spec_name,
             "started_at": task.started_at,

@@ -22,6 +22,19 @@ from app.modules.projects.service import ProjectService
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
+def _assert_project_accessible(project_id: str) -> None:
+    """Si CODEGEN_LOCK_MODE=blocking y hay un run de codegen activo en el proyecto,
+    bloquea cualquier acceso a los documentos con HTTP 423 Locked."""
+    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.service import CodegenService
+
+    try:
+        lock = CodegenLock("", project_id)
+        lock.assert_project_accessible(CodegenService.active_run(project_id))
+    except LockedError as exc:
+        raise HTTPException(status_code=423, detail=exc.message) from exc
+
+
 def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_id: str | None) -> None:
     """Guard de integridad codegen: docs congelados si hay un run activo en el proyecto
     (globales siempre; spec-level solo si implementada/en curso/es upstream).
@@ -38,7 +51,8 @@ def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
-        raise HTTPException(status_code=409, detail=exc.message) from exc
+        status_code = 423 if exc.code == "project_blocked_generating" else 409
+        raise HTTPException(status_code=status_code, detail=exc.message) from exc
 
 
 def _assert_specs_writable(access_token: str, project_id: str) -> None:
@@ -51,7 +65,8 @@ def _assert_specs_writable(access_token: str, project_id: str) -> None:
             CodegenService.active_run(project_id)
         )
     except LockedError as exc:
-        raise HTTPException(status_code=409, detail=exc.message) from exc
+        status_code = 423 if exc.code == "project_blocked_generating" else 409
+        raise HTTPException(status_code=status_code, detail=exc.message) from exc
 
 
 @router.get("", response_model=ProjectListResponse)
@@ -73,6 +88,7 @@ def list_documents(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get all documents for a project to check generated status."""
+    _assert_project_accessible(project_id)
     client = get_supabase_user_client(current_user.access_token)
     result = (
         client.table("documents")
@@ -163,6 +179,7 @@ def get_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get a document. If spec_id is provided, gets the spec-level document (e.g. requirements), otherwise gets project-level document (e.g. brief)."""
+    _assert_project_accessible(project_id)
     client = get_supabase_user_client(current_user.access_token)
 
     query = (
@@ -191,6 +208,7 @@ def update_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content and remove duplicate rows if any exist."""
+    _assert_project_accessible(project_id)
     # Guard de integridad: docs congelados si hay un run de codegen activo en el proyecto
     # (globales siempre; spec-level solo si está implementada/en curso/es upstream).
     _assert_doc_writable(current_user.access_token, project_id, doc_key, payload.spec_id)

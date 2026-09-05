@@ -94,12 +94,28 @@ class CodegenLock:
                     "(las specs se trabajan en orden).",
                 )
 
+    # ── Guarda de acceso completo al proyecto (blocking mode) ───────────
+
+    def assert_project_accessible(self, active_run: Any) -> None:
+        """Si CODEGEN_LOCK_MODE=blocking y hay un run de codegen activo en el proyecto,
+        bloquea cualquier lectura o escritura de sus documentos y specs."""
+        if settings.codegen_lock_mode == "blocking" and active_run is not None:
+            raise LockedError(
+                "project_blocked_generating",
+                "El proyecto se encuentra generando código. El acceso está bloqueado hasta que finalice la generación.",
+            )
+
     # ── Guardas de escritura de docs/specs (runs activos) ─────────────────
 
     def assert_doc_writable(self, doc_key: str, spec_id: str | None, active_run: Any) -> None:
         """active_run: task del run activo del proyecto (o None). Sin run activo → libre."""
-        if active_run is None:
+        if settings.codegen_lock_mode == "free" or active_run is None:
             return
+        if settings.codegen_lock_mode == "blocking":
+            raise LockedError(
+                "project_blocked_generating",
+                "El proyecto se encuentra generando código. No se pueden modificar documentos hasta que finalice.",
+            )
         if spec_id is None:
             raise LockedError(
                 "project_locked_generating",
@@ -126,6 +142,8 @@ class CodegenLock:
 
     def assert_specs_table_writable(self, active_run: Any) -> None:
         """La tabla/lista de specs (sync, creación) se congela durante el run."""
+        if settings.codegen_lock_mode == "free":
+            return
         if active_run is not None:
             raise LockedError(
                 "project_locked_generating",

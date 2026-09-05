@@ -19,6 +19,7 @@ import {
   Plus,
   CheckCircle2,
   Circle,
+  Loader2,
   Github,
   Cpu,
   AlertTriangle,
@@ -131,28 +132,52 @@ export function SidebarProjectRow({
   project,
   isOpen,
   onToggle,
+  isGenerating = false,
+  onBlockedClick,
 }: {
   project: ProjectMeta;
   isOpen: boolean;
   onToggle: () => void;
+  isGenerating?: boolean;
+  onBlockedClick?: () => void;
 }) {
   const name = useProjectDisplayName(project);
   return (
     <button
-      onClick={onToggle}
-      className="group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium text-slate-700 hover:bg-white hover:shadow-sm"
+      onClick={() => {
+        if (isGenerating) {
+          onBlockedClick?.();
+          return;
+        }
+        onToggle();
+      }}
+      className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition ${
+        isGenerating
+          ? "bg-amber-50/70 text-amber-900 border border-amber-200 shadow-2xs cursor-not-allowed"
+          : "text-slate-700 hover:bg-white hover:shadow-sm"
+      }`}
+      title={isGenerating ? `Generando código para ${name} (bloqueado)...` : name}
     >
-      {isOpen ? (
+      {isGenerating ? (
+        <Loader2 className="h-3.5 w-3.5 text-amber-600 animate-spin shrink-0" />
+      ) : isOpen ? (
         <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
       ) : (
         <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
       )}
-      {isOpen ? (
-        <FolderOpen className="h-4 w-4 text-indigo-500" />
+      {isOpen && !isGenerating ? (
+        <FolderOpen className="h-4 w-4 text-indigo-500 shrink-0" />
       ) : (
-        <Folder className="h-4 w-4 text-slate-400" />
+        <Folder
+          className={`h-4 w-4 shrink-0 ${isGenerating ? "text-amber-500" : "text-slate-400"}`}
+        />
       )}
-      <span className="truncate">{name}</span>
+      <span className="truncate flex-1 text-left">{name}</span>
+      {isGenerating && (
+        <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/90 px-1.5 py-0.5 rounded shrink-0">
+          Gen...
+        </span>
+      )}
     </button>
   );
 }

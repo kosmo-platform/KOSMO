@@ -39,6 +39,7 @@ import {
   MessageSquare,
   X,
   ArrowRight,
+  Loader2,
   Bold,
   Italic,
   Strikethrough,
@@ -155,16 +156,9 @@ import {
   MenuItem,
   ProjectTree,
 } from "@/components/kosmo/common";
-
-import {
-  CodingAgentsTab,
-  ProjectMonitoring,
-  AgentRow,
-  AgentPicker,
-  AgentPickerInner,
-  PromptEditorModal,
-  buildUsage,
-} from "@/components/kosmo/agents";
+import { useCodeGen } from "@/hooks/use-codegen";
+import { useCodegenSettings } from "@/hooks/use-codegen-settings";
+import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
 export function HomeView({
@@ -177,6 +171,10 @@ export function HomeView({
   onOpenWorkspace: () => void;
 }) {
   const { t } = useTranslation();
+  const codeGen = useCodeGen();
+  const codegenSettings = useCodegenSettings();
+  const isBlockingMode =
+    codegenSettings.lock_mode !== "read-only" && codegenSettings.lock_mode !== "free";
   const PROJECTS = useVisibleProjects();
   const totalSpend = PROJECTS.reduce((a, p) => a + p.cost, 0);
   const totalTokens = PROJECTS.reduce((a, p) => a + p.tokens, 0);
@@ -254,38 +252,77 @@ export function HomeView({
             </button>
           </div>
           <div className="mt-4 grid gap-3 md:grid-cols-2">
-            {recent.slice(0, 4).map((p) => (
-              <button
-                key={p.id}
-                onClick={() => onOpenProject(p.id)}
-                className="group rounded-lg border border-border p-4 text-left hover:border-indigo-300 hover:shadow-sm transition"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-md bg-indigo-50 text-indigo-600">
-                    <FolderOpen className="h-4 w-4" />
+            {recent.slice(0, 4).map((p) => {
+              const isGeneratingThis =
+                codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    if (isGeneratingThis) {
+                      toast.info(
+                        "El proyecto se encuentra generando código. Sigue el progreso en el widget flotante.",
+                      );
+                      return;
+                    }
+                    onOpenProject(p.id);
+                  }}
+                  className={`group rounded-lg border p-4 text-left transition ${
+                    isGeneratingThis
+                      ? "border-amber-400 bg-amber-50/30 ring-1 ring-amber-300 shadow-xs cursor-not-allowed"
+                      : "border-border hover:border-indigo-300 hover:shadow-sm"
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`grid h-10 w-10 place-items-center rounded-md ${
+                        isGeneratingThis
+                          ? "bg-amber-100 text-amber-600"
+                          : "bg-indigo-50 text-indigo-600"
+                      }`}
+                    >
+                      {isGeneratingThis ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-amber-600" />
+                      ) : (
+                        <FolderOpen className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <div
+                          className={`text-sm font-semibold truncate ${
+                            isGeneratingThis ? "text-amber-900" : ""
+                          }`}
+                        >
+                          {p.name}
+                        </div>
+                        {isGeneratingThis ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs">
+                            <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
+                            Generando...
+                          </span>
+                        ) : (
+                          <StatusBadge status={p.status} />
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground line-clamp-2">
+                        {p.description}
+                      </div>
+                      <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1">
+                          <FileText className="h-3 w-3" />
+                          {p.specsCount} specs
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Zap className="h-3 w-3" />${p.cost.toFixed(2)}
+                        </span>
+                        <span className="ml-auto">{timeAgo(p.updatedAt)}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <div className="text-sm font-semibold truncate">{p.name}</div>
-                      <StatusBadge status={p.status} />
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-muted-foreground line-clamp-2">
-                      {p.description}
-                    </div>
-                    <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <FileText className="h-3 w-3" />
-                        {p.specsCount} specs
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Zap className="h-3 w-3" />${p.cost.toFixed(2)}
-                      </span>
-                      <span className="ml-auto">{timeAgo(p.updatedAt)}</span>
-                    </div>
-                  </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </Card>
 

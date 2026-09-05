@@ -381,6 +381,15 @@ export function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
+  // Guard de modo bloqueante: si este proyecto está generando código, no permitir estar en el workspace
+  useEffect(() => {
+    const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
+    if (codeGen.isGenerating && codeGen.projectId === projectId && isBlocking) {
+      toast.info("El proyecto se encuentra generando código. Acceso temporalmente bloqueado.");
+      onHome();
+    }
+  }, [codeGen.isGenerating, codeGen.projectId, projectId, settings.lock_mode, onHome]);
+
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
   });
@@ -1167,6 +1176,13 @@ export function Workspace({
         token,
         onDone: () => setGenerated({ [docKey(target.specId, "code")]: true }),
       });
+      const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
+      if (isBlocking) {
+        toast.info(
+          "Generación de código iniciada. El proyecto se mantendrá bloqueado hasta finalizar.",
+        );
+        onHome();
+      }
       return;
     }
 

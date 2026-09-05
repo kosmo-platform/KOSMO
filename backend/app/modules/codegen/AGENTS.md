@@ -281,11 +281,18 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
 - `lock.py` — `CodegenLock` + `LockedError`: guard central de integridad durante runs activos.
-  Lo consumen `projects` (PUT documents, specs/sync), `agents` (fases de generación) y
-  `quality_gates` (applies). Reglas (SIN lock permanente — solo durante un run activo):
-  bloquea docs globales del proyecto, la tabla de specs, docs de la spec en curso y sus
-  upstreams, y docs de specs ya implementadas; permite crear/editar docs de specs NO
-  implementadas. Además: **orden spec-por-spec** (`CODEGEN_STRICT_SPEC_ORDER=true`, default) —
+  Lo consumen `projects` (GET/PUT documents, specs/sync), `agents` (fases de generación) y
+  `quality_gates` (applies).
+  **Modos de bloqueo (`CODEGEN_LOCK_MODE`, default: `blocking`):**
+  - `blocking`: cuando un proyecto tiene un run de codegen activo, se bloquea el acceso completo
+    a sus documentos (`GET /projects/{id}/documents`, `GET /projects/{id}/documents/{doc_key}`,
+    `PUT /projects/{id}/documents/{doc_key}`) respondiendo **HTTP 423 Locked**. En el frontend,
+    el usuario es redirigido a "Mis Proyectos", donde la tarjeta del proyecto y el sidebar quedan
+    bloqueados visualmente (badge con spinner, clics deshabilitados con toast explicativo).
+  - `read-only`: permite consultar los documentos del proyecto en modo lectura mientras se genera
+    el código, pero bloquea las mutaciones (HTTP 409).
+  - `free`: permite edición concurrente sin restricciones (legacy / no recomendado).
+  Además: **orden spec-por-spec** (`CODEGEN_STRICT_SPEC_ORDER=true`, default) —
   `assert_phase_order` bloquea las fases de una spec hasta que TODAS las specs anteriores
   (por `position`) están terminadas (`doc_key=code` generado); `assert_codegen_allowed`
   bloquea generar código fuera de orden (`spec_out_of_order`: solo la primera spec no

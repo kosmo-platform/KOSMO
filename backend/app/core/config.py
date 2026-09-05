@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     # (doc_key=code generado). Aplica también al orden de generación de código. false =
     # comportamiento libre (legacy).
     codegen_strict_spec_order: bool = True
+    # Modo de bloqueo durante la generación de código:
+    # "blocking": bloquea el acceso completo al proyecto (GET/PUT docs -> 423 Locked), redirige al usuario a la vista de proyectos.
+    # "read-only": permite ver el proyecto en modo solo lectura mientras se genera código.
+    # "free": permite edición concurrente sin restricciones (no recomendado).
+    codegen_lock_mode: str = "blocking"
 
     @property
     def cors_origins(self) -> list[str]:

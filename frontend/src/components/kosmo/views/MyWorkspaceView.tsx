@@ -39,6 +39,7 @@ import {
   MessageSquare,
   X,
   ArrowRight,
+  Loader2,
   Bold,
   Italic,
   Strikethrough,
@@ -156,6 +157,9 @@ import {
   ProjectTree,
 } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
+import { useCodeGen } from "@/hooks/use-codegen";
+import { useCodegenSettings } from "@/hooks/use-codegen-settings";
+import { toast } from "sonner";
 
 import {
   CodingAgentsTab,
@@ -180,6 +184,10 @@ export function MyWorkspaceView({
 }) {
   const { t } = useTranslation();
   const [agents] = useAgentPrefs();
+  const codeGen = useCodeGen();
+  const codegenSettings = useCodegenSettings();
+  const isBlockingMode =
+    codegenSettings.lock_mode !== "read-only" && codegenSettings.lock_mode !== "free";
   const PROJECTS = useVisibleProjects();
   const [q, setQ] = useState("");
   const status: ProjectStatus | "all" = "all";
@@ -296,94 +304,134 @@ export function MyWorkspaceView({
         </Card>
       ) : view === "grid" ? (
         <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {items.map((p) => (
-            <div
-              key={p.id}
-              className="group rounded-xl border border-border bg-card p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-indigo-300 hover:shadow-sm transition"
-            >
-              <div className="flex items-start gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-white">
-                  <FolderOpen className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => onOpenProject(p.id)}
-                      className="text-sm font-semibold hover:text-indigo-700 truncate text-left"
-                    >
-                      {p.name}
-                    </button>
-                    <StatusBadge status={p.status} />
-                  </div>
-                  <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
-                    {p.description}
-                  </p>
-                </div>
-                <button
-                  onClick={() => onSettings(p.id)}
-                  className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  title="Settings"
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1">
-                {p.tags.map((t) => (
-                  <span
-                    key={t}
-                    className="text-[10px] rounded-md bg-slate-100 text-slate-600 px-1.5 py-0.5"
+          {items.map((p) => {
+            const isGeneratingThis =
+              codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+            return (
+              <div
+                key={p.id}
+                className={`group rounded-xl border p-5 transition ${
+                  isGeneratingThis
+                    ? "border-amber-400 bg-amber-50/20 shadow-md ring-1 ring-amber-300"
+                    : "border-border bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-indigo-300 hover:shadow-sm"
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`grid h-10 w-10 place-items-center rounded-md ${
+                      isGeneratingThis
+                        ? "bg-gradient-to-br from-amber-500 to-amber-600 animate-pulse text-white shadow-amber-200"
+                        : "bg-gradient-to-br from-indigo-500 to-violet-600 text-white"
+                    }`}
                   >
-                    #{t}
-                  </span>
-                ))}
-              </div>
-              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <div className="text-[10px] uppercase text-slate-400 tracking-wider">
-                    {t("myWorkspace.specs", "Specs")}
+                    <FolderOpen className="h-4 w-4" />
                   </div>
-                  <div className="text-sm font-semibold tabular-nums">{p.specsCount}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase text-slate-400 tracking-wider">
-                    {t("myWorkspace.tokens", "Tokens")}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          if (isGeneratingThis) {
+                            toast.info(
+                              "El proyecto se encuentra generando código. Sigue el progreso en el widget flotante.",
+                            );
+                            return;
+                          }
+                          onOpenProject(p.id);
+                        }}
+                        className={`text-sm font-semibold truncate text-left ${
+                          isGeneratingThis
+                            ? "text-amber-900 cursor-not-allowed"
+                            : "hover:text-indigo-700"
+                        }`}
+                      >
+                        {p.name}
+                      </button>
+                      {isGeneratingThis ? (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs">
+                          <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
+                          Generando código...
+                        </span>
+                      ) : (
+                        <StatusBadge status={p.status} />
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
+                      {p.description}
+                    </p>
                   </div>
-                  <div className="text-sm font-semibold tabular-nums">{fmtTokens(p.tokens)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase text-slate-400 tracking-wider">
-                    {t("myWorkspace.cost", "Costo")}
-                  </div>
-                  <div className="text-sm font-semibold tabular-nums">${p.cost.toFixed(0)}</div>
-                </div>
-              </div>
-              {!agents.configured && (
-                <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
-                  <Bot className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  <span className="flex-1 text-[11px] text-amber-800 font-medium">
-                    {t("myWorkspace.agentsUnconfigured", "Agentes sin configurar")}
-                  </span>
                   <button
-                    onClick={() => onConfigureAgents(p.id)}
-                    className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 transition"
+                    onClick={() => onSettings(p.id)}
+                    className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    title="Settings"
                   >
-                    {t("myWorkspace.configure", "Configurar")}
+                    <Settings className="h-3.5 w-3.5" />
                   </button>
                 </div>
-              )}
-              <div className="mt-3 flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>
-                  {t("myWorkspace.updated", "Actualizado")} {timeAgo(p.updatedAt)}
-                </span>
-                <button
-                  onClick={() => onOpenProject(p.id)}
-                  className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-700"
-                >
-                  {t("myWorkspace.open", "Abrir")} <ArrowRight className="h-3 w-3" />
-                </button>
+                <div className="mt-3 flex flex-wrap gap-1">
+                  {p.tags.map((t) => (
+                    <span
+                      key={t}
+                      className="text-[10px] rounded-md bg-slate-100 text-slate-600 px-1.5 py-0.5"
+                    >
+                      #{t}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400 tracking-wider">
+                      {t("myWorkspace.specs", "Specs")}
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums">{p.specsCount}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400 tracking-wider">
+                      {t("myWorkspace.tokens", "Tokens")}
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums">{fmtTokens(p.tokens)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400 tracking-wider">
+                      {t("myWorkspace.cost", "Costo")}
+                    </div>
+                    <div className="text-sm font-semibold tabular-nums">${p.cost.toFixed(0)}</div>
+                  </div>
+                </div>
+                {!agents.configured && (
+                  <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
+                    <Bot className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    <span className="flex-1 text-[11px] text-amber-800 font-medium">
+                      {t("myWorkspace.agentsUnconfigured", "Agentes sin configurar")}
+                    </span>
+                    <button
+                      onClick={() => onConfigureAgents(p.id)}
+                      className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 transition"
+                    >
+                      {t("myWorkspace.configure", "Configurar")}
+                    </button>
+                  </div>
+                )}
+                <div className="mt-3 flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>
+                    {t("myWorkspace.updated", "Actualizado")} {timeAgo(p.updatedAt)}
+                  </span>
+                  {isGeneratingThis ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-xs text-amber-700 bg-amber-100/80 px-2 py-1 rounded-md cursor-not-allowed">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                      En generación
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => onOpenProject(p.id)}
+                      className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-700"
+                    >
+                      {t("myWorkspace.open", "Abrir")} <ArrowRight className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="mt-4 rounded-xl border border-border bg-card overflow-hidden">
@@ -408,72 +456,112 @@ export function MyWorkspaceView({
               </tr>
             </thead>
             <tbody>
-              {items.map((p) => (
-                <tr key={p.id} className="border-t border-slate-100 hover:bg-slate-50/60">
-                  <td className="px-4 py-2.5">
-                    <button
-                      onClick={() => onOpenProject(p.id)}
-                      className="flex items-center gap-2 text-left"
-                    >
-                      <div className="grid h-7 w-7 place-items-center rounded-md bg-indigo-50 text-indigo-600">
-                        <FolderOpen className="h-3.5 w-3.5" />
-                      </div>
-                      <div>
-                        <div className="font-medium">{p.name}</div>
-                        <div className="text-[11px] text-muted-foreground truncate max-w-xs">
-                          {p.description}
-                        </div>
-                      </div>
-                    </button>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <StatusBadge status={p.status} />
-                  </td>
-                  <td className="px-4 py-2.5">
-                    {agents.configured ? (
-                      <Badge tone="green">{t("myWorkspace.ready", "Listos")}</Badge>
-                    ) : (
+              {items.map((p) => {
+                const isGeneratingThis =
+                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                return (
+                  <tr
+                    key={p.id}
+                    className={`border-t transition ${
+                      isGeneratingThis
+                        ? "border-amber-200 bg-amber-50/40"
+                        : "border-slate-100 hover:bg-slate-50/60"
+                    }`}
+                  >
+                    <td className="px-4 py-2.5">
                       <button
-                        onClick={() => onConfigureAgents(p.id)}
-                        className="inline-flex items-center gap-1"
+                        onClick={() => {
+                          if (isGeneratingThis) {
+                            toast.info(
+                              "El proyecto se encuentra generando código. Sigue el progreso en el widget flotante.",
+                            );
+                            return;
+                          }
+                          onOpenProject(p.id);
+                        }}
+                        className="flex items-center gap-2 text-left"
                       >
-                        <Badge tone="amber">
-                          {t("myWorkspace.agentsUnconfigured", "Sin configurar")}
-                        </Badge>
-                      </button>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="flex flex-wrap gap-1">
-                      {p.tags.map((tItem) => (
-                        <span
-                          key={tItem}
-                          className="text-[10px] rounded-md bg-slate-100 text-slate-600 px-1.5 py-0.5"
+                        <div
+                          className={`grid h-7 w-7 place-items-center rounded-md ${
+                            isGeneratingThis
+                              ? "bg-amber-100 text-amber-600"
+                              : "bg-indigo-50 text-indigo-600"
+                          }`}
                         >
-                          #{tItem}
+                          {isGeneratingThis ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                          ) : (
+                            <FolderOpen className="h-3.5 w-3.5" />
+                          )}
+                        </div>
+                        <div>
+                          <div
+                            className={`font-medium ${isGeneratingThis ? "text-amber-900" : ""}`}
+                          >
+                            {p.name}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                            {p.description}
+                          </div>
+                        </div>
+                      </button>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {isGeneratingThis ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                          <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
+                          Generando...
                         </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{p.specsCount}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{fmtTokens(p.tokens)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums font-semibold">
-                    ${p.cost.toFixed(2)}
-                  </td>
-                  <td className="px-4 py-2.5 text-[11px] text-muted-foreground">
-                    {timeAgo(p.updatedAt)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button
-                      onClick={() => onSettings(p.id)}
-                      className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                      title="Settings"
-                    >
-                      <Settings className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                      ) : (
+                        <StatusBadge status={p.status} />
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {agents.configured ? (
+                        <Badge tone="green">{t("myWorkspace.ready", "Listos")}</Badge>
+                      ) : (
+                        <button
+                          onClick={() => onConfigureAgents(p.id)}
+                          className="inline-flex items-center gap-1"
+                        >
+                          <Badge tone="amber">
+                            {t("myWorkspace.agentsUnconfigured", "Sin configurar")}
+                          </Badge>
+                        </button>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex flex-wrap gap-1">
+                        {p.tags.map((tItem) => (
+                          <span
+                            key={tItem}
+                            className="text-[10px] rounded-md bg-slate-100 text-slate-600 px-1.5 py-0.5"
+                          >
+                            #{tItem}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{p.specsCount}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{fmtTokens(p.tokens)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums font-semibold">
+                      ${p.cost.toFixed(2)}
+                    </td>
+                    <td className="px-4 py-2.5 text-[11px] text-muted-foreground">
+                      {timeAgo(p.updatedAt)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        onClick={() => onSettings(p.id)}
+                        className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        title="Settings"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
