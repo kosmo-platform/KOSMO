@@ -63,9 +63,9 @@ export const PROVIDERS: Record<
     keyPrefix: "sk-ant-",
   },
   github: {
-    label: "GitHub (PAT)",
-    keyUrl: "https://github.com/settings/personal-access-tokens",
-    keyPrefix: "ghp_",
+    label: "GitHub",
+    keyUrl: "https://github.com",
+    keyPrefix: "gh",
   },
 };
 

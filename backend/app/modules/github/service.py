@@ -1,13 +1,17 @@
 import base64
+import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import HTTPException
 
+from app.core.config import settings
+from app.core.crypto import _fernet
 from app.core.errors import http_error
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.github.schemas import GitHubStatusResponse, GitPushRequest, GitRepoInfo
@@ -386,6 +390,114 @@ class GitHubService:
             "commit_sha": sha,
             "commit_url": f"https://github.com/{repo_name}/commit/{sha}",
         }
+
+    # ── OAuth ─────────────────────────────────────────────────────────────
+
+    def get_oauth_authorize_url(self, user_id: str, access_token: str) -> str:
+        if not settings.github_client_id or not settings.github_client_secret:
+            raise http_error(
+                "github_oauth_not_configured: GITHUB_CLIENT_ID o GITHUB_CLIENT_SECRET no están configurados en backend/.env",
+                status_code=400,
+            )
+        state_payload = {"user_id": user_id, "access_token": access_token, "ts": time.time()}
+        state = _fernet().encrypt(json.dumps(state_payload).encode()).decode()
+        params = {
+            "client_id": settings.github_client_id,
+            "scope": "repo,read:user",
+            "state": state,
+        }
+        return f"https://github.com/login/oauth/authorize?{urlencode(params)}"
+
+    def handle_oauth_callback(self, code: str, state: str) -> str:
+        try:
+            payload = json.loads(_fernet().decrypt(state.encode(), ttl=900).decode())
+            user_id = payload.get("user_id")
+            user_access_token = payload.get("access_token")
+            if not user_id or not user_access_token:
+                raise ValueError("State no contiene credenciales válidas")
+
+            token_url = "https://github.com/login/oauth/access_token"
+            data = {
+                "client_id": settings.github_client_id,
+                "client_secret": settings.github_client_secret,
+                "code": code,
+            }
+            headers = {"Accept": "application/json"}
+            resp = httpx.post(token_url, data=data, headers=headers, timeout=15.0)
+            resp.raise_for_status()
+            token_data = resp.json()
+            gh_token = token_data.get("access_token")
+            if not gh_token:
+                err_msg = token_data.get(
+                    "error_description", token_data.get("error", "No se recibió access_token de GitHub")
+                )
+                raise ValueError(err_msg)
+
+            # Guardar el token obtenido por OAuth en api_keys
+            self.api_keys_service.save_key(user_access_token, user_id, "github", gh_token)
+
+            return """<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>GitHub Conectado - KOSMO</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f8fafc; }
+    .card { background: white; padding: 2rem; border-radius: 0.75rem; border: 1px solid #e2e8f0; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 380px; width: 90%; }
+    .check { color: #16a34a; font-size: 2.5rem; line-height: 1; margin-bottom: 0.75rem; }
+    h2 { margin: 0 0 0.5rem; font-size: 1.15rem; color: #0f172a; }
+    p { margin: 0; font-size: 0.875rem; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="check">✓</div>
+    <h2>¡Conexión Exitosa con GitHub!</h2>
+    <p>Tu cuenta ha sido vinculada correctamente. Cerrando ventana...</p>
+  </div>
+  <script>
+    try {
+      if (window.opener) {
+        window.opener.postMessage({ type: "KOSMO_GITHUB_OAUTH_SUCCESS" }, "*");
+      }
+    } catch (e) {}
+    setTimeout(function() { window.close(); }, 800);
+  </script>
+</body>
+</html>"""
+        except Exception as e:
+            err_text = str(e).replace('"', '\\"')
+            return f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Error de Conexión - KOSMO</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #fef2f2; }}
+    .card {{ background: white; padding: 2rem; border-radius: 0.75rem; border: 1px solid #fecaca; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 380px; width: 90%; }}
+    .cross {{ color: #dc2626; font-size: 2.5rem; line-height: 1; margin-bottom: 0.75rem; }}
+    h2 {{ margin: 0 0 0.5rem; font-size: 1.15rem; color: #991b1b; }}
+    p {{ margin: 0; font-size: 0.875rem; color: #b91c1c; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="cross">✕</div>
+    <h2>Error al vincular con GitHub</h2>
+    <p>{err_text}</p>
+  </div>
+  <script>
+    try {{
+      if (window.opener) {{
+        window.opener.postMessage({{ type: "KOSMO_GITHUB_OAUTH_ERROR", error: "{err_text}" }}, "*");
+      }}
+    }} catch (e) {{}}
+  </script>
+</body>
+</html>"""
+
+    def disconnect(self, access_token: str, user_id: str) -> None:
+        self.api_keys_service.delete_key(access_token, user_id, "github")
 
     # ── Internal ──────────────────────────────────────────────────────────
 

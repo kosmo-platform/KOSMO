@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   Circle,
   Github,
+  Loader2,
   Cpu,
   AlertTriangle,
   Globe,
@@ -116,6 +117,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import type { GitRepoInfo } from "@/lib/api/api";
 import { useProjectGithub } from "@/hooks/use-project-github";
+import { useGithubOAuth } from "@/hooks/use-github-oauth";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
@@ -266,6 +268,11 @@ export function RepositoryTab({
     setBranch,
     createAndLinkRepo,
   } = useProjectGithub(projectId);
+  const {
+    connect: connectGithub,
+    connecting: connectingGithub,
+    error: oauthError,
+  } = useGithubOAuth(projectId);
   const projectName = useProjectById(projectId).name;
   const [repos, setRepos] = useState<GitRepoInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -330,17 +337,48 @@ export function RepositoryTab({
           <GitBranch className="h-4 w-4 text-muted-foreground" />
           <h3 className="font-semibold">{t("projectSettings.linkedRepo", "Linked repository")}</h3>
         </div>
-        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-          <div className="flex items-center gap-1.5 text-amber-800 text-sm font-medium">
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/40 p-4">
+          <div className="flex items-center gap-1.5 text-amber-800 dark:text-amber-200 text-sm font-medium">
             <AlertTriangle className="h-4 w-4" />
-            {t("projectSettings.patWarning", "Conecta tu GitHub PAT para vincular repositorios")}
+            {t(
+              "projectSettings.patWarning",
+              "Conecta tu cuenta de GitHub para vincular repositorios",
+            )}
           </div>
-          <button
-            onClick={onOpenApiKeys}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-          >
-            {t("projectSettings.goToApiKeys", "Ir a API Keys")}
-          </button>
+          <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+            {t(
+              "projectSettings.oauthConnectDesc",
+              "Vincula tu cuenta mediante GitHub OAuth con un clic para seleccionar repositorios o crear uno nuevo.",
+            )}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              onClick={connectGithub}
+              disabled={connectingGithub}
+              className="inline-flex items-center gap-2 rounded-md bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-sm font-semibold text-white dark:text-slate-900 shadow-sm hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 transition"
+            >
+              {connectingGithub ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Conectando...</span>
+                </>
+              ) : (
+                <>
+                  <Github className="h-4 w-4" />
+                  <span>Conectar con GitHub</span>
+                </>
+              )}
+            </button>
+            <button
+              onClick={onOpenApiKeys}
+              className="text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 underline"
+            >
+              {t("projectSettings.goToApiKeys", "Ir a Integraciones")}
+            </button>
+          </div>
+          {oauthError && (
+            <p className="mt-2 text-xs text-red-600 dark:text-red-400">{oauthError}</p>
+          )}
         </div>
       </Card>
     );

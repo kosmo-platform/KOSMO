@@ -376,7 +376,7 @@ export function CodeGenView({
                   onClick={onOpenApiKeys}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
-                  Conectar GitHub PAT
+                  Conectar GitHub
                 </button>
               )}
               {lastErrorCode === "github_push_failed" && (
@@ -386,7 +386,7 @@ export function CodeGenView({
                       onClick={onOpenApiKeys}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                     >
-                      Conectar GitHub PAT
+                      Conectar GitHub
                     </button>
                   )}
                   {onOpenRepository && (
@@ -434,7 +434,7 @@ export function CodeGenView({
               </div>
               <p className="text-[11px] text-amber-800 dark:text-amber-300">
                 {!patConfigured
-                  ? "No tienes un GitHub PAT conectado."
+                  ? "No has conectado tu cuenta de GitHub."
                   : "El proyecto no tiene repositorio vinculado."}{" "}
                 La generación será rechazada por el servidor hasta configurarlo.
               </p>
@@ -444,7 +444,7 @@ export function CodeGenView({
                     onClick={onOpenApiKeys}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                   >
-                    Conectar GitHub PAT
+                    Conectar GitHub
                   </button>
                 )}
                 {!linked && onOpenRepository && (

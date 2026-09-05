@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import HTMLResponse
 
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.schemas import (
+    GitHubDisconnectResponse,
+    GitHubOAuthAuthorizeResponse,
     GitHubStatusResponse,
     GitPullRequest,
     GitPushRequest,
@@ -56,3 +59,24 @@ def pull_from_github(
     return service.pull_files(
         current_user.access_token, current_user.id, payload.repo_name, payload.branch
     )
+
+
+# ── OAuth 2.0 ─────────────────────────────────────────────────────────────────
+
+
+@router.get("/oauth/authorize", response_model=GitHubOAuthAuthorizeResponse)
+def get_oauth_authorize(current_user: CurrentUser = Depends(get_current_user)):
+    url = service.get_oauth_authorize_url(current_user.id, current_user.access_token)
+    return GitHubOAuthAuthorizeResponse(url=url)
+
+
+@router.get("/oauth/callback", response_class=HTMLResponse)
+def oauth_callback(code: str, state: str):
+    html_content = service.handle_oauth_callback(code, state)
+    return HTMLResponse(content=html_content)
+
+
+@router.delete("/disconnect", response_model=GitHubDisconnectResponse)
+def disconnect_github(current_user: CurrentUser = Depends(get_current_user)):
+    service.disconnect(current_user.access_token, current_user.id)
+    return GitHubDisconnectResponse(status="disconnected")

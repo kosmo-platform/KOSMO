@@ -1,9 +1,10 @@
 import { Cpu, PlugZap } from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
-import { MODEL_PROVIDER_KEYS, INTEGRATION_PROVIDER_KEYS } from "@/lib/constants";
+import { MODEL_PROVIDER_KEYS } from "@/lib/constants";
 import { Card } from "@/components/kosmo/common";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { ProviderKeyCard } from "@/components/kosmo/settings/ProviderKeyCard";
+import { GitHubOAuthCard } from "@/components/kosmo/settings/GitHubOAuthCard";
 import { useTranslation } from "react-i18next";
 
 function ProviderSection({
@@ -59,15 +60,21 @@ export function ApiKeysTab() {
       </Card>
 
       <Card>
-        <ProviderSection
-          title={t("globalSettings.integrations", "Integraciones")}
-          description={t(
-            "globalSettings.integrationsDesc",
-            "Conexiones con servicios externos: GitHub (push del código generado) y Render (despliegue automático).",
-          )}
-          providers={INTEGRATION_PROVIDER_KEYS}
-          icon={<PlugZap className="h-4 w-4 text-violet-500" />}
-        />
+        <div>
+          <h3 className="font-semibold flex items-center gap-2">
+            <PlugZap className="h-4 w-4 text-violet-500" />{" "}
+            {t("globalSettings.integrations", "Integraciones")}
+          </h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t(
+              "globalSettings.integrationsDesc",
+              "Conexión con GitHub para sincronización de especificaciones y subida automática del código generado.",
+            )}
+          </p>
+          <div className="mt-5">
+            <GitHubOAuthCard />
+          </div>
+        </div>
       </Card>
     </div>
   );

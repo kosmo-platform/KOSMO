@@ -18,13 +18,13 @@
 - `CodeGenView` genera código real vía `useCodeGen` → `streamCodegenEvents`/`attachCodegenStream`
   (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). La política
   (retention/sync_github/level) la define el sistema (`useCodegenSettings`) — NO hay toggles de
-  retención/GitHub en la UI. Si `sync_github=true` y falta PAT o repo → banner ámbar de advertencia
-  con CTAs (Conectar PAT / Vincular repositorio); el banner SOLO se muestra cuando `useProjectGithub`
+  retención/GitHub en la UI. Si `sync_github=true` y falta cuenta de GitHub o repo → banner ámbar de advertencia
+  con CTAs (Conectar GitHub / Vincular repositorio); el banner SOLO se muestra cuando `useProjectGithub`
   ya cargó (`isLoading`/`keysLoading` en false) — nunca flashes de "no vinculado" durante la
   re-hidratación tras recargar. El bloqueo real lo impone el preflight del
   backend. Errores con CTAs específicos (`llm_key_missing`→API Keys,
   `agent_code_not_configured`→Coding Agents, `github_repo_missing`→Repository,
-  `github_not_linked`→API Keys, `github_push_failed`→Repository/PAT). No reintroduzcas URLs
+  `github_not_linked`→API Keys/Integraciones, `github_push_failed`→Repository/GitHub). No reintroduzcas URLs
   hardcodeadas de localhost ni bloques con rutas del servidor.
 - **Integridad durante codegen** (`useProjectLock`): con un run activo en el proyecto, Workspace
   muestra banner "Solo lectura", deshabilita Generar/Regenerar por fase, save de

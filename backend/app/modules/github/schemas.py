@@ -39,3 +39,11 @@ class GitHubStatusResponse(BaseModel):
     username: str | None = None
     avatar_url: str | None = None
     error: str | None = None
+
+
+class GitHubOAuthAuthorizeResponse(BaseModel):
+    url: str
+
+
+class GitHubDisconnectResponse(BaseModel):
+    status: str

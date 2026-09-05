@@ -169,6 +169,7 @@ import {
   buildUsage,
 } from "@/components/kosmo/agents";
 import { ApiKeysTab } from "@/components/kosmo/settings/ApiKeysTab";
+import { GitHubOAuthCard } from "@/components/kosmo/settings/GitHubOAuthCard";
 import { WorkspaceGeneralTab } from "@/components/kosmo/settings/WorkspaceGeneralTab";
 import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";
 
@@ -217,7 +218,7 @@ export function GlobalSettings({
         </p>
         <div className="mt-8">
           {tab === "Global Monitoring" && <GlobalMonitoring />}
-          {tab === "Integrations" && <Integrations onOpenApiKeys={onOpenApiKeys} />}
+          {tab === "Integrations" && <Integrations />}
           {tab === "API Keys" && <ApiKeysTab />}
           {tab === "Coding Agents" && (
             <CodingAgentsTab
@@ -396,107 +397,10 @@ export function GlobalMonitoring() {
   );
 }
 
-export function Integrations({ onOpenApiKeys }: { onOpenApiKeys?: () => void }) {
-  const { t } = useTranslation();
-  const { session } = useAuth();
-  const [connected, setConnected] = useState(false);
-  const [username, setUsername] = useState("");
-  const [avatarUrl, setAvatarUrl] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [disconnecting, setDisconnecting] = useState(false);
-
-  useEffect(() => {
-    if (!session) return;
-    setLoading(true);
-    apiClient
-      .get<{ connected: boolean; username?: string; avatar_url?: string }>(
-        "/github/status",
-        session.access_token,
-      )
-      .then((res) => {
-        setConnected(res.connected);
-        setUsername(res.username ?? "");
-        setAvatarUrl(res.avatar_url ?? "");
-      })
-      .catch(() => setConnected(false))
-      .finally(() => setLoading(false));
-  }, [session]);
-
-  const handleDisconnect = async () => {
-    if (!session) return;
-    setDisconnecting(true);
-    try {
-      await apiClient.delete("/auth/me/api-keys/github", session.access_token);
-      setConnected(false);
-      setUsername("");
-      setAvatarUrl("");
-    } catch {}
-    setDisconnecting(false);
-  };
-
+export function Integrations() {
   return (
-    <div className="space-y-4">
-      <Card>
-        <div className="flex items-start gap-4">
-          {connected && avatarUrl ? (
-            <img
-              src={avatarUrl}
-              alt={username}
-              className="h-12 w-12 rounded-lg border border-border object-cover"
-            />
-          ) : (
-            <div className="grid h-12 w-12 place-items-center rounded-lg bg-slate-900 text-white">
-              <Github className="h-6 w-6" />
-            </div>
-          )}
-          <div className="flex-1">
-            <div className="flex items-center gap-2">
-              <h3 className="font-semibold">{t("globalSettings.github", "GitHub")}</h3>
-              {loading ? (
-                <Badge tone="slate">{t("globalSettings.verifying", "Verifying...")}</Badge>
-              ) : connected ? (
-                <Badge tone="green">{t("globalSettings.connected", "Connected")}</Badge>
-              ) : (
-                <Badge tone="slate">{t("globalSettings.notConnected", "Not connected")}</Badge>
-              )}
-            </div>
-            {connected && username ? (
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t("globalSettings.connectedAs", "Connected as")}{" "}
-                <span className="font-medium text-foreground">@{username}</span>
-              </p>
-            ) : (
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t(
-                  "globalSettings.githubDesc",
-                  "Link your workspace to GitHub to enable repository syncing, PR generation, and CI hooks across all projects.",
-                )}
-              </p>
-            )}
-          </div>
-          {connected ? (
-            <button
-              onClick={handleDisconnect}
-              disabled={disconnecting}
-              className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
-            >
-              {disconnecting
-                ? t("globalSettings.disconnecting", "Disconnecting...")
-                : t("globalSettings.disconnect", "Disconnect")}
-            </button>
-          ) : (
-            <button
-              onClick={onOpenApiKeys}
-              disabled={loading}
-              className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
-            >
-              {loading
-                ? t("globalSettings.verifying", "Verifying...")
-                : t("globalSettings.connectToGithub", "Connect to GitHub")}
-            </button>
-          )}
-        </div>
-      </Card>
+    <div className="max-w-2xl space-y-4">
+      <GitHubOAuthCard />
     </div>
   );
 }

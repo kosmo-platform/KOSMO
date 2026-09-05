@@ -728,9 +728,19 @@ export type GitPushPayload = {
 
 export type GitPulledFile = { path: string; content: string; sha: string };
 
-/** GET /github/status – check GitHub PAT connection */
+/** GET /github/status – check GitHub connection */
 export async function getGithubStatus(token: string): Promise<GithubStatus> {
   return apiClient.get<GithubStatus>("/github/status", token);
+}
+
+/** GET /github/oauth/authorize – get GitHub OAuth authorize URL */
+export async function getGithubOAuthUrl(token: string): Promise<{ url: string }> {
+  return apiClient.get<{ url: string }>("/github/oauth/authorize", token);
+}
+
+/** DELETE /github/disconnect – disconnect GitHub account */
+export async function disconnectGithub(token: string): Promise<{ status: string }> {
+  return apiClient.delete<{ status: string }>("/github/disconnect", token);
 }
 
 /** GET /github/repos – list user repositories (paginated server-side) */

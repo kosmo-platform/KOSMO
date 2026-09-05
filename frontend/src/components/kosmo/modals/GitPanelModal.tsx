@@ -31,6 +31,7 @@ import {
   fetchDocuments,
   fetchSpecs,
   getGithubStatus,
+  getGithubOAuthUrl,
   listGithubRepos,
   listGithubCommits,
   createGithubRepo,
@@ -178,9 +179,9 @@ function pathToDoc(path: string): { docKey: string; specId: string | null } | nu
 function statusErrorToMessage(error: string | null | undefined): string {
   switch (error) {
     case "not_configured":
-      return "No tienes un GitHub PAT configurado.";
+      return "No tienes una cuenta de GitHub vinculada.";
     case "pat_invalid":
-      return "Tu GitHub PAT no es válido.";
+      return "Tu conexión con GitHub expiró o no es válida. Vuelve a conectar.";
     case "network_error":
       return "No se pudo conectar con GitHub. Revisa tu conexión.";
     default:
@@ -208,6 +209,7 @@ export function GitPanelModal({
   const { projectLocked } = useProjectLock(projectId, []);
   const [view, setView] = useState<ViewState>("loading");
   const [githubUsername, setGithubUsername] = useState("");
+  const [connectingOAuth, setConnectingOAuth] = useState(false);
 
   const [repos, setRepos] = useState<GitRepoInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -268,6 +270,65 @@ export function GitPanelModal({
   useEffect(() => {
     checkGithubStatus();
   }, [checkGithubStatus]);
+
+  // Listen for OAuth completion message from popup
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === "KOSMO_GITHUB_OAUTH_SUCCESS") {
+        setConnectingOAuth(false);
+        setError(null);
+        qc.invalidateQueries({ queryKey: ["github_status"] });
+        qc.invalidateQueries({ queryKey: ["api_keys"] });
+        qc.invalidateQueries({ queryKey: ["project_github", projectId] });
+        checkGithubStatus();
+      } else if (event.data?.type === "KOSMO_GITHUB_OAUTH_ERROR") {
+        setConnectingOAuth(false);
+        setError(event.data.error || "Error al autorizar con GitHub");
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [checkGithubStatus, projectId, qc]);
+
+  const handleConnectOAuth = async () => {
+    if (!session) return;
+    setConnectingOAuth(true);
+    setError(null);
+    try {
+      const res = await getGithubOAuthUrl(session.access_token);
+      const width = 600;
+      const height = 700;
+      const left = window.screenX + (window.outerWidth - width) / 2;
+      const top = window.screenY + (window.outerHeight - height) / 2;
+      const popup = window.open(
+        res.url,
+        "github_oauth",
+        `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,status=yes`,
+      );
+      if (!popup) {
+        setConnectingOAuth(false);
+        setError("El navegador bloqueó la ventana emergente. Por favor permítela.");
+        return;
+      }
+      const timer = setInterval(() => {
+        if (popup.closed) {
+          clearInterval(timer);
+          setConnectingOAuth(false);
+          checkGithubStatus();
+        }
+      }, 800);
+    } catch (err: unknown) {
+      setConnectingOAuth(false);
+      const msg = (err as Error)?.message || "Error al conectar con GitHub";
+      if (msg.includes("github_oauth_not_configured")) {
+        setError(
+          "GitHub OAuth no está configurado en el servidor (faltan credenciales en backend/.env).",
+        );
+      } else {
+        setError(msg);
+      }
+    }
+  };
 
   /* ─── Fetch repos ─── */
   const fetchRepos = async () => {
@@ -502,20 +563,40 @@ export function GitPanelModal({
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground mb-6 max-w-sm">
-                  Configura tu Personal Access Token (PAT) en Ajustes para comenzar a sincronizar.
+                  Conecta tu cuenta de GitHub con un clic para sincronizar tus especificaciones y
+                  repositorios.
                 </p>
               )}
-              {!error && (
+              <div className="flex flex-col items-center gap-3">
                 <button
-                  onClick={() => {
-                    onClose();
-                    onOpenSettings?.();
-                  }}
-                  className={primaryBtn}
+                  onClick={handleConnectOAuth}
+                  disabled={connectingOAuth}
+                  className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 text-white font-medium text-sm hover:bg-slate-800 disabled:opacity-50 transition-colors shadow-sm"
                 >
-                  Ir a Configuración
+                  {connectingOAuth ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Conectando con GitHub…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Github className="h-4 w-4" />
+                      <span>Conectar con GitHub</span>
+                    </>
+                  )}
                 </button>
-              )}
+                {onOpenSettings && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onOpenSettings();
+                    }}
+                    className="text-xs text-slate-500 hover:text-slate-800 underline transition-colors"
+                  >
+                    Ver Ajustes
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
