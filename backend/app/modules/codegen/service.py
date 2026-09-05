@@ -48,6 +48,7 @@ from app.modules.codegen.events import (
     CodegenEvent,
     done_event,
     error_event,
+    event,
     status_event,
 )
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
@@ -454,35 +455,30 @@ class CodegenService:
         return True, ""
 
     @staticmethod
-    def _deploy_contract_violations(workspace: Path) -> list[str]:
-        """Invariantes del contrato de despliegue (greps deterministas, sin LLM)."""
+    def _backend_py_files(workspace: Path) -> list[Path]:
+        pkg = workspace / "src" / "backend" / "backend"
+        if not pkg.exists():
+            return []
+        return [p for p in pkg.rglob("*.py") if "tests" not in p.parts]
+
+    @classmethod
+    def _deploy_contract_fatal(cls, workspace: Path) -> list[str]:
+        """Violaciones ESTRUCTURALES (la app no desplegaría): bloquean el push."""
         violations: list[str] = []
         backend_root = workspace / "src" / "backend"
         frontend = workspace / "src" / "frontend"
 
-        # 1. Paquete canónico backend.main (el Dockerfile hace `uvicorn backend.main:app`).
         if not (backend_root / "backend" / "__init__.py").exists():
             violations.append(
                 "Falta src/backend/backend/__init__.py (el paquete Python DEBE llamarse 'backend')"
             )
         main_file = backend_root / "backend" / "main.py"
         if main_file.exists():
-            main_txt = main_file.read_text(encoding="utf-8", errors="replace")
-            if "/health" not in main_txt:
-                violations.append("main.py no expone GET /health")
-            if "BACKEND_CORS_ORIGINS" not in main_txt:
-                violations.append("main.py no configura CORS desde BACKEND_CORS_ORIGINS")
+            if "/health" not in main_file.read_text(encoding="utf-8", errors="replace"):
+                violations.append("main.py no expone GET /health (health check de Render)")
         else:
             violations.append("No existe src/backend/backend/main.py")
 
-        db_file = backend_root / "backend" / "database.py"
-        if db_file.exists():
-            if "DATABASE_URL" not in db_file.read_text(encoding="utf-8", errors="replace"):
-                violations.append("database.py no lee la variable DATABASE_URL")
-        else:
-            violations.append("No existe src/backend/backend/database.py")
-
-        # 2. Api client del frontend con el patrón VITE_API_URL.
         api_dir = frontend / "src" / "api"
         if api_dir.exists():
             found = any(
@@ -496,6 +492,27 @@ class CodegenService:
         else:
             violations.append("No existe src/frontend/src/api/ (cliente API)")
         return violations
+
+    @classmethod
+    def _deploy_contract_warnings(cls, workspace: Path) -> list[str]:
+        """Advertencias de CONFIGURACIÓN (no bloquean): se avisan y el push continúa."""
+        warnings: list[str] = []
+        py_files = cls._backend_py_files(workspace)
+        if py_files:
+            all_text = "\n".join(p.read_text(encoding="utf-8", errors="replace").lower() for p in py_files)
+            # Tolerante: pydantic-settings (backend_cors_origins), os.environ o getenv,
+            # cualquier caso del nombre — render.yaml expone BACKEND_CORS_ORIGINS.
+            if "cors_origins" not in all_text:
+                warnings.append(
+                    "CORS no proviene de variable de entorno (usa settings/os.environ: BACKEND_CORS_ORIGINS)"
+                )
+            if "database_url" not in all_text:
+                warnings.append(
+                    "La BD no lee DATABASE_URL del entorno (sin ella Render usará SQLite efímero)"
+                )
+        else:
+            warnings.append("No hay paquete Python que revisar (src/backend/backend/)")
+        return warnings
 
     @classmethod
     def _verification_checks(cls, workspace: Path, level: str) -> list[tuple[str, str, list[str]]]:
@@ -518,17 +535,25 @@ class CodegenService:
         return checks
 
     async def _verify_artifact_contract(self, task: CodegenTask) -> None:
-        """Hard gates post-agente: si algo falla, el run NO pushea (archivos conservados).
+        """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push.
 
-        Levanta CodegenError con código `deploy_check_failed` (contrato) o
-        `verification_failed` (toolchain): 100% determinista, sin LLM.
+        - Fatales (sin push, `deploy_check_failed`): paquete `backend`, `main.py` con
+          `/health`, y api client con el snippet VITE_API_URL — sin ellos la app no
+          despliega o el frontend rompe en producción.
+        - Advertencias (NO bloquean): CORS/env y DATABASE_URL/env — se avisan en la
+          terminal del widget y el push continúa (configurable en el futuro).
         """
         ws = task.workspace_dir
-        violations = self._deploy_contract_violations(ws)
-        if violations:
+        fatal = self._deploy_contract_fatal(ws)
+        if fatal:
             raise CodegenError(
                 "deploy_check_failed",
-                "Contrato de despliegue violado: " + " | ".join(violations[:6]),
+                "Contrato de despliegue violado: " + " | ".join(fatal[:6]),
+            )
+
+        for warning in self._deploy_contract_warnings(ws):
+            self._publish(
+                task, event("text", text=f"▲ Advertencia de despliegue: {warning}")
             )
 
         loop = asyncio.get_running_loop()

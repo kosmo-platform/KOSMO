@@ -142,15 +142,23 @@ sequenceDiagram
   postgres si la env existe) deja preparada la migración futura a Postgres.
 - **Verificación determinista post-agente (hard gates)**: tras `collect()` y ANTES del push, el
   pipeline: (1) re-escribe `render.yaml`/`Dockerfile` canónicos (`write_deploy_files`), y
-  (2) ejecuta `_verify_artifact_contract`: greps de contrato (paquete `src/backend/backend/`,
-  `main.py` con `/health` + `BACKEND_CORS_ORIGINS`, `database.py` con `DATABASE_URL`, api client
-  con `import.meta.env.VITE_API_URL ?? '/api'`) y la toolchain (`ruff`, import `backend.main`,
-  `pytest -p no:cacheprovider`, `bunx tsc --noEmit`, `bunx eslint`, y `bun run build` con
-  level=full) con timeout de 10 min por check. Si algo falla → run termina
-  `deploy_check_failed`/`verification_failed`, archivos conservados, SIN push. Garantía
-  determinista: nunca se despliega config rota ni código que no pase su propia batería de checks.
-  (Los bugs lógicos no cubiertos por tests siguen siendo imposibles de garantizar en general;
-  Playwright queda como fase futura on-demand.)
+  (2) ejecuta `_verify_artifact_contract` en DOS niveles:
+  - **Fatales** (bloquean, `deploy_check_failed`, sin push): paquete `src/backend/backend/`,
+    `main.py` con `/health`, api client con `import.meta.env.VITE_API_URL ?? '/api'` — sin
+    ellos la app no despliega o el frontend rompe en producción.
+  - **Advertencias** (NO bloquean; se publican como `▲ Advertencia de despliegue: …` en la
+    terminal del widget): CORS/env y DATABASE_URL/env — chequeo TOLERANTE: busca
+    `cors_origins`/`database_url` en minúsculas en todo el paquete (cubre pydantic-settings,
+    `os.environ` y `getenv` con cualquier caso). Evita falsos positivos (incidente
+    documentado: el agente usó `settings.backend_cors_origins` y el grep literal en main.py
+    bloqueó un run correcto).
+  - Toolchain (`ruff`, import `backend.main`, `pytest -p no:cacheprovider`, `bunx tsc
+    --noEmit`, `bunx eslint`, y `bun run build` con level=full) con timeout de 10 min por
+    check; fallo → `verification_failed`, sin push. Los bugs lógicos no cubiertos por tests
+    siguen siendo imposibles de garantizar en general; Playwright queda como fase futura on-demand.
+  - **Reutilización**: el prompt instruye al agente a reutilizar `src/` si ya contiene una
+    implementación previa de la misma spec (ejecuciones interrumpidas): corrige solo lo que
+    falte/falle, no reescribe desde cero.
 - **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el
   enlace 1-Click de Render (wizard una vez por repo); el estado lo gestiona
   `app/modules/deployments` (ver su AGENTS.md). El pipeline de codegen NO hace llamadas a

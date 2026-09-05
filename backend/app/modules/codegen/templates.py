@@ -243,7 +243,10 @@ def build_prompt(task: CodegenTask) -> str:
             "Genera el scaffold base del proyecto en src/ siguiendo el steering de "
             "specs/project/steering.md, el roadmap y las convenciones (stack: bun/uv). "
             "Crea la estructura backend+frontend y un README con las instrucciones de "
-            "verificación y ejecución.\n\n"
+            "verificación y ejecución.\n"
+            "REUTILIZACIÓN: si src/ ya contiene archivos de una ejecución anterior de este "
+            "scaffold (p.ej. una ejecución interrumpida), reutilízalos y corrige SOLO lo que "
+            "falte o falle — no reescribas todo desde cero.\n\n"
             f"{verification_rules(task.level)}\n\n"
             f"{deploy_rules_for(task.stack)}"
         )
@@ -277,8 +280,11 @@ def build_prompt(task: CodegenTask) -> str:
         "4. No modifiques archivos de otros módulos del proyecto.\n"
         "5. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
         f"6. {implemented_line}\n"
-        f"7. {verification_rules(task.level)}\n"
-        f"8. {deploy_rules_for(task.stack)}\n"
+        f"7. REUTILIZACIÓN: si src/ ya contiene una implementación previa de ESTA spec "
+        "(p.ej. una ejecución interrumpida), reutilízala y corrige SOLO lo que falte o "
+        "falle según la verificación — no reescribas el módulo desde cero.\n"
+        f"8. {verification_rules(task.level)}\n"
+        f"9. {deploy_rules_for(task.stack)}\n"
         f"Al terminar, responde con un resumen de lo implementado."
     )
 
