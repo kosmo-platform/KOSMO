@@ -1,165 +1,10 @@
-import { useState, useEffect, useRef } from "react";
-import type { ReactNode } from "react";
-import {
-  Home,
-  Briefcase,
-  ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
-  FileText,
-  Layers,
-  ListChecks,
-  Compass,
-  Send,
-  Sparkles,
-  Plus,
-  CheckCircle2,
-  Circle,
-  Github,
-  Cpu,
-  AlertTriangle,
-  Globe,
-  Wrench,
-  BarChart3,
-  Box,
-  GitBranch,
-  Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
-  MessageSquare,
-  X,
-  ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
-  Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
-} from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
-import {
-  AGENT_SLOT_LABELS,
-  ALL_AGENT_SLOTS,
-  DEFAULT_AGENTS,
-  DEFAULT_KEYS,
-  DEFAULT_PROMPTS,
-  DEFAULT_SPECS,
-  DOCS,
-  MAX_PROJECTS,
-  PROJECTS,
-  PROVIDERS,
-  SPEC_DOCS,
-  STAGE_COLORS,
-  STAGES,
-} from "@/lib/constants";
-import {
-  DELETED_KEY,
-  KEYS_KEY,
-  PREFS_KEY,
-  docKey,
-  generatedKey,
-  openSpecsKey,
-  projectAgentsKey,
-  projectNameKey,
-  promptKey,
-  specsKey,
-} from "@/lib/storage";
-import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
-import { useLocal } from "@/hooks/use-local";
+import { useState } from "react";
+import { GitBranch, ChevronRight } from "lucide-react";
+import type { AgentSlotKey, AgentsConfig } from "@/lib/types";
 import { useApiKeys } from "@/hooks/use-api-keys";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-} from "@/hooks/use-project";
-
-import {
-  Card,
-  CardHeader,
-  Badge,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  MissingKeyHint,
-  PromptEditButton,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Section,
-  Tree,
-  DiagramBox,
-  Arrow,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  PlaceholderCard,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-  ProjectTree,
-} from "@/components/kosmo/common";
-
-import { AgentRow } from "@/components/kosmo/agents/AgentRow";
-import { AgentPickerInner, buildProviderOptions } from "@/components/kosmo/agents/AgentPicker";
 import { PromptEditorModal } from "@/components/kosmo/agents/PromptEditorModal";
-import { useTranslation } from "react-i18next";
+import { FlowCanvas, type FlowPhaseKey } from "./FlowCanvas";
+import { PhaseInspector } from "./PhaseInspector";
 
 export function CodingAgentsTab({
   agents,
@@ -174,182 +19,108 @@ export function CodingAgentsTab({
   scopeId: string;
   onOpenApiKeys: () => void;
 }) {
-  const { t } = useTranslation();
   const { keys } = useApiKeys();
   const promptScope: "global" | string = scope === "global" ? "global" : scopeId;
-  const [editing, setEditing] = useState<AgentSlotKey | null>(null);
-  const updateClarifier = (patch: Partial<AgentSpec>) => {
-    setAgents({ ...agents, clarifier: { ...agents.clarifier, ...patch }, configured: true });
+
+  // Selected phase in the interactive visual flow canvas
+  const [selectedPhase, setSelectedPhase] = useState<FlowPhaseKey>("code");
+
+  // State to toggle the right-side inspector panel
+  const [isPanelOpen, setIsPanelOpen] = useState(true);
+
+  // Modals state
+  const [editingSlot, setEditingSlot] = useState<AgentSlotKey | null>(null);
+
+  const handleSelectPhase = (phase: FlowPhaseKey) => {
+    setSelectedPhase(phase);
+    setIsPanelOpen(true); // Open panel when a phase is clicked
   };
-  const updateCode = (patch: Partial<AgentSpec>) => {
-    setAgents({ ...agents, code: { ...agents.code, ...patch }, configured: true });
-  };
-  const updateStage = (
-    stage: StageKey,
-    which: "creator" | "reviewer",
-    patch: Partial<AgentSpec>,
-  ) => {
-    setAgents({
-      ...agents,
-      [stage]: { ...agents[stage], [which]: { ...agents[stage][which], ...patch } },
-      configured: true,
-    });
-  };
+
   return (
     <div className="space-y-6">
-      <Card>
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="font-semibold flex items-center gap-2">
-              <Bot className="h-4 w-4 text-indigo-500" />{" "}
-              {t("globalSettings.agentArchitecture", "Arquitectura de agentes")}
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {scope === "global"
-                ? t(
-                    "globalSettings.agentGlobalDesc",
-                    "Preferencias por defecto del workspace. Se aplican como base al crear nuevos proyectos.",
-                  )
-                : t(
-                    "globalSettings.agentProjectDesc",
-                    "Configuración específica de este proyecto. Sobreescribe las preferencias globales.",
-                  )}
-            </p>
+      {/* Top Header matching media_1788660152099.png */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+            <GitBranch className="h-3.5 w-3.5" />
+            <span>ARQUITECTURA DE AGENTES</span>
           </div>
-          {agents.configured ? (
-            <Badge tone="green">{t("globalSettings.configured", "Configurados")}</Badge>
-          ) : (
-            <Badge tone="amber">{t("globalSettings.unconfigured", "Sin configurar")}</Badge>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground mt-1">
+            Agentes por fase
+          </h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+            Selecciona una fase del flujo SDD para configurar sus agentes y modelos de IA.
+          </p>
+        </div>
+
+        {/* Legend on the right */}
+        <div className="flex items-center gap-4 text-xs shrink-0 self-start sm:self-center">
+          <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span>Configurado</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            <span>En configuración</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-slate-600" />
+            <span>Pendiente</span>
+          </span>
+
+          {/* Reopen button if panel was closed */}
+          {!isPanelOpen && (
+            <button
+              type="button"
+              onClick={() => setIsPanelOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 dark:border-violet-800 dark:bg-violet-950/60 px-3 py-1 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-100 transition-colors cursor-pointer shadow-2xs ml-2"
+            >
+              <span>Ver configuración</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
-      </Card>
-
-      <div>
-        <div className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          {t("globalSettings.transversal", "Transversal")}
-        </div>
-        <Card>
-          <div className="flex items-center gap-3 mb-3">
-            <div className="grid h-9 w-9 place-items-center rounded-md bg-violet-50 text-violet-600">
-              <Wand2 className="h-4 w-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="font-medium text-sm">
-                {t("globalSettings.clarifierAgent", "Agente Clarificador")}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t(
-                  "globalSettings.clarifierDesc",
-                  "Refina el prompt inicial del usuario antes de pasarlo a cada etapa.",
-                )}
-              </div>
-            </div>
-            <button
-              onClick={() => setEditing("clarifier")}
-              title={t("globalSettings.editPrompt", "Editar prompt del agente")}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <FileCode2 className="h-3 w-3" /> {t("globalSettings.prompt", "Prompt")}
-            </button>
-          </div>
-          <AgentPickerInner
-            spec={agents.clarifier}
-            keys={keys}
-            onChange={updateClarifier}
-            onOpenApiKeys={onOpenApiKeys}
-          />
-        </Card>
       </div>
 
-      <div>
-        <div className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          {t("globalSettings.codeGen", "Generación de Código")}
-        </div>
-        <Card>
-          <div className="flex items-center gap-3 mb-3">
-            <div className="grid h-9 w-9 place-items-center rounded-md bg-emerald-50 text-emerald-600">
-              <Terminal className="h-4 w-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="font-medium text-sm">
-                {t("globalSettings.codeAgent", "Agente de Código")}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t(
-                  "globalSettings.codeAgentDesc",
-                  "Genera el código full-stack del proyecto con opencode.",
-                )}
-              </div>
-            </div>
-            <button
-              onClick={() => setEditing("code")}
-              title={t("globalSettings.editPrompt", "Editar prompt del agente")}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <FileCode2 className="h-3 w-3" /> {t("globalSettings.prompt", "Prompt")}
-            </button>
-          </div>
-          <AgentPickerInner
-            spec={agents.code}
+      {/* Main Container: Flow Canvas + Right Inspector */}
+      <div
+        className={`grid gap-6 items-stretch w-full ${
+          isPanelOpen ? "grid-cols-1 xl:grid-cols-[1fr_390px]" : "grid-cols-1"
+        }`}
+      >
+        {/* Left / Main: Flow Canvas */}
+        <div className="w-full min-w-0 flex xl:h-[620px]">
+          <FlowCanvas
+            selectedPhase={selectedPhase}
+            onSelectPhase={handleSelectPhase}
+            agents={agents}
             keys={keys}
-            onChange={updateCode}
-            onOpenApiKeys={onOpenApiKeys}
-            hideMissingKey
           />
-        </Card>
+        </div>
+
+        {/* Right: Inspector Panel (closable, isolated internal scroll) */}
+        {isPanelOpen && (
+          <div className="w-full min-w-0 flex xl:h-[620px] xl:max-h-[620px]">
+            <PhaseInspector
+              selectedPhase={selectedPhase}
+              agents={agents}
+              setAgents={setAgents}
+              keys={keys}
+              onOpenApiKeys={onOpenApiKeys}
+              onEditPrompt={(slot) => setEditingSlot(slot)}
+              onClose={() => setIsPanelOpen(false)}
+            />
+          </div>
+        )}
       </div>
 
-      {STAGES.map((s, idx) => {
-        const c = STAGE_COLORS[s.key];
-        return (
-          <div key={s.key}>
-            <div
-              className={`mb-2 flex items-center gap-2 rounded-lg border ${c.border} ${c.bg} px-3 py-2`}
-            >
-              <div className={`grid h-7 w-7 place-items-center rounded-md ${c.iconBg}`}>
-                <s.icon className="h-3.5 w-3.5" />
-              </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`text-[10px] font-bold tabular-nums rounded-full px-1.5 py-0.5 bg-white/70 ${c.text}`}
-                >
-                  {t("globalSettings.stage", "Etapa")} {idx + 1}
-                </span>
-                <span className={`text-[12px] font-semibold ${c.text}`}>
-                  {t(`stages.${s.key}.label`, s.label)}
-                </span>
-                <span className="text-[11px] text-muted-foreground">
-                  · {t(`stages.${s.key}.sub`, s.sub)}
-                </span>
-              </div>
-            </div>
-            <Card className={`border-l-4 ${c.border}`}>
-              <div className="grid gap-4 md:grid-cols-2">
-                <AgentRow
-                  label={t("globalSettings.creator", "Creador")}
-                  desc={t("globalSettings.creatorDesc", "Genera el contenido de la etapa.")}
-                  spec={agents[s.key].creator}
-                  keys={keys}
-                  onChange={(p) => updateStage(s.key, "creator", p)}
-                  onOpenApiKeys={onOpenApiKeys}
-                  onEditPrompt={() => setEditing(`${s.key}.creator` as AgentSlotKey)}
-                />
-                <AgentRow
-                  label={t("globalSettings.reviewer", "Revisor")}
-                  desc={t("globalSettings.reviewerDesc", "Valida y refina el output.")}
-                  spec={agents[s.key].reviewer}
-                  keys={keys}
-                  onChange={(p) => updateStage(s.key, "reviewer", p)}
-                  onOpenApiKeys={onOpenApiKeys}
-                  onEditPrompt={() => setEditing(`${s.key}.reviewer` as AgentSlotKey)}
-                />
-              </div>
-            </Card>
-          </div>
-        );
-      })}
-      {editing && (
-        <PromptEditorModal scope={promptScope} slot={editing} onClose={() => setEditing(null)} />
+      {/* Prompt Editor Modal */}
+      {editingSlot && (
+        <PromptEditorModal
+          scope={promptScope}
+          slot={editingSlot}
+          onClose={() => setEditingSlot(null)}
+        />
       )}
     </div>
   );

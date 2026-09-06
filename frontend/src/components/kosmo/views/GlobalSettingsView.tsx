@@ -212,11 +212,15 @@ export function GlobalSettings({
         tabLabels={tabLabels}
       />
       <div className="flex-1 overflow-y-auto px-10 py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">{tabLabels[tab] || tab}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t("globalSettings.subtitle", "Manage settings across your entire KOSMO workspace.")}
-        </p>
-        <div className="mt-8">
+        {tab !== "Coding Agents" && (
+          <>
+            <h1 className="text-2xl font-semibold tracking-tight">{tabLabels[tab] || tab}</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t("globalSettings.subtitle", "Manage settings across your entire KOSMO workspace.")}
+            </p>
+          </>
+        )}
+        <div className={tab === "Coding Agents" ? "" : "mt-8"}>
           {tab === "Global Monitoring" && <GlobalMonitoring />}
           {tab === "Integrations" && <Integrations />}
           {tab === "API Keys" && <ApiKeysTab />}
