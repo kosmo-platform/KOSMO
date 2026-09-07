@@ -366,6 +366,7 @@ export function Workspace({
   const codeGen = useCodeGen();
   const settings = useCodegenSettings();
   const lock = useProjectLock(projectId, specs as ProjectSpecRef[]);
+  const autoStartedRef = useRef<string | null>(null);
 
   // Reanudación robusta: si el estado global está idle, recuperar el run activo del servidor
   // (protege contra Ctrl+Shift+R / storage limpio; el snapshot de localStorage es vía rápida).
@@ -1171,6 +1172,7 @@ export function Workspace({
       codeGen.startGeneration({
         projectId,
         projectName: project.name,
+        userId: session?.user?.id ?? null,
         specId: target.specId ?? null,
         specName: target.specName ?? null,
         token,

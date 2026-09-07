@@ -30,6 +30,7 @@ export interface CodeGenState {
   specId: string | null;
   specName: string | null;
   projectId: string | null;
+  userId?: string | null;
   projectName: string;
   status: "idle" | "generating" | "completed" | "cancelled" | "error";
   widgetOpen: boolean;
@@ -91,6 +92,7 @@ const INITIAL_STATE: CodeGenState = {
   specId: null,
   specName: null,
   projectId: null,
+  userId: null,
   projectName: "",
   status: "idle",
   widgetOpen: false,
@@ -123,6 +125,7 @@ let startedAtRef: number | null = null;
 function persist() {
   try {
     const snapshot = {
+      userId: globalState.userId,
       runId: globalState.runId,
       projectId: globalState.projectId,
       projectName: globalState.projectName,
@@ -148,7 +151,7 @@ function persist() {
   }
 }
 
-function clearPersisted() {
+export function clearPersisted() {
   try {
     localStorage.removeItem(SNAPSHOT_KEY);
   } catch {
@@ -156,15 +159,25 @@ function clearPersisted() {
   }
 }
 
-function hydrate() {
+export function hydrate(currentUserId?: string | null) {
   try {
     const raw = localStorage.getItem(SNAPSHOT_KEY);
     if (!raw) return;
     const snap = JSON.parse(raw) as Partial<CodeGenState> & {
       lastSeq?: number;
       startedAt?: number | null;
+      userId?: string | null;
     };
     if (!snap.runId || !snap.projectId) return;
+
+    // Si se pasa currentUserId y el snapshot pertenece a otro usuario, limpiar y arrancar limpios
+    if (currentUserId && snap.userId && snap.userId !== currentUserId) {
+      clearPersisted();
+      globalState = INITIAL_STATE;
+      emitChange();
+      return;
+    }
+
     const status = snap.status ?? "idle";
     if (status === "generating") {
       globalState = {
@@ -177,6 +190,7 @@ function hydrate() {
       };
       lastSeq = snap.lastSeq ?? 0;
       startedAtRef = snap.startedAt ?? null;
+      emitChange();
     } else if (status === "completed") {
       globalState = {
         ...INITIAL_STATE,
@@ -186,6 +200,7 @@ function hydrate() {
         progress: 100,
         widgetOpen: snap.widgetOpen ?? true,
       };
+      emitChange();
     } else {
       return;
     }
@@ -571,6 +586,18 @@ function connect() {
   });
 }
 
+export function resetCodeGenState() {
+  activeAbort?.abort();
+  stopReconnect();
+  lastSeq = 0;
+  startedAtRef = null;
+  onDoneCallback = null;
+  initialStreamOpen = false;
+  lastToken = null;
+  clearPersisted();
+  updateGlobalState(INITIAL_STATE);
+}
+
 export function useCodeGen() {
   const [state, setState] = useState<CodeGenState>(globalState);
 
@@ -614,6 +641,7 @@ export function useCodeGen() {
     (opts: {
       projectId: string;
       projectName: string;
+      userId?: string | null;
       specId?: string | null;
       specName?: string | null;
       token?: string | null;
@@ -660,6 +688,7 @@ export function useCodeGen() {
         ],
         projectId: opts.projectId,
         projectName: opts.projectName,
+        userId: opts.userId ?? null,
         specId: opts.specId ?? null,
         specName: opts.specName ?? null,
         status: "generating",
@@ -747,14 +776,7 @@ export function useCodeGen() {
   }, []);
 
   const resetState = useCallback(() => {
-    activeAbort?.abort();
-    stopReconnect();
-    lastSeq = 0;
-    startedAtRef = null;
-    onDoneCallback = null;
-    initialStreamOpen = false;
-    clearPersisted();
-    updateGlobalState(INITIAL_STATE);
+    resetCodeGenState();
   }, []);
 
   return {

@@ -16,15 +16,22 @@ Los hooks encapsulan React Query, Supabase y el cliente API para autenticación,
 - **Política de codegen**: `useCodegenSettings` consume `GET /codegen/settings` (público:
   retention/sync_github/level/stack). El front la usa SOLO para UX (banner de GitHub,
   texto informativo); la autoridad real es el preflight del backend. No hardcodear la política en componentes.
-- **Despliegue**: `useDeployment(projectId)` consume `GET /projects/{id}/deployment`
+- **Despliegue**: `useDeployment(projectId, options?)` consume `GET /projects/{id}/deployment`
   (`{deployment, deploy_url, expected_urls}`) y `PUT /projects/{id}/deployment`
   (`openDeploy` → awaiting_blueprint; `confirmUrls` → live). Sin API de Render y SIN polling:
   el estado solo cambia por acción del usuario; los pushes siguientes re-despliegan solos en Render.
+  Se configura con `refetchOnWindowFocus: false`, `staleTime: 60_000`, ignora reintentos ante 404/401/403
+  y soporta prop `enabled` para no consultar cuando el widget o vista consumidora esté inactiva.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
-- **Generación de código**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)
+- **Generación de código y ciclo de sesión**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)
   y se re-conecta tras reload con `attachCodegenStream` (replay por `seq` desde un snapshot en localStorage);
-  sin porcentaje de progreso (barra indeterminada). El token de sesión se pasa por `startGeneration`.
+  sin porcentaje de progreso (barra indeterminada). El snapshot incluye `userId` para aislar runs entre usuarios.
+  El token de sesión se pasa por `startGeneration`.
+  Al cerrar sesión (`signOut`) o cambiar de cuenta en `useAuth`, se ejecuta `cleanupSession`: purga selectiva de
+  `localStorage` (`clearUserSessionStorage` preservando solo `kosmo_lang` y `kosmo_sidebar_collapsed`),
+  reseteo del singleton en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query
+  (`queryClient.clear()`).
   Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
   (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
   y backoff; `run_not_found` (404 HTTP o frame error) → fallback al documento durable

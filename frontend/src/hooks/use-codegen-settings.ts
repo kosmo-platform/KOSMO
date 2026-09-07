@@ -3,7 +3,7 @@ import { fetchCodegenSettings, type CodegenSettings } from "@/lib/api/api";
 
 export const DEFAULT_CODEGEN_SETTINGS: CodegenSettings = {
   retention: "keep",
-  sync_github: true,
+  sync_github: false,
   level: "full",
   stack: "fastapi-react",
   strict_spec_order: true,
@@ -18,10 +18,10 @@ export const DEFAULT_CODEGEN_SETTINGS: CodegenSettings = {
 export function useCodegenSettings(): CodegenSettings {
   const { data } = useQuery({
     queryKey: ["codegen_settings"],
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30_000,
     refetchOnWindowFocus: true,
     queryFn: fetchCodegenSettings,
-    initialData: DEFAULT_CODEGEN_SETTINGS,
+    placeholderData: DEFAULT_CODEGEN_SETTINGS,
   });
 
   return data ?? DEFAULT_CODEGEN_SETTINGS;

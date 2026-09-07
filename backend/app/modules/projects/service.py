@@ -127,7 +127,7 @@ class ProjectService:
             .maybe_single()
             .execute()
         )
-        if result.data is None:
+        if not result or result.data is None:
             raise http_error("Project not found", status_code=404)
         return result.data
 

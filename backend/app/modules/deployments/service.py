@@ -79,7 +79,7 @@ class DeploymentService:
                 "deployment_storage_error",
                 f"No se pudo leer el estado de despliegue (¿migración pendiente?): {exc}",
             ) from exc
-        if not row.data:
+        if not row or not getattr(row, "data", None):
             raise DeploymentError("project_not_found", "Proyecto no encontrado")
         return row.data
 

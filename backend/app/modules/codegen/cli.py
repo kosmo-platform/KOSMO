@@ -64,7 +64,8 @@ def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
         admin.table("api_keys").select("encrypted_keys").eq("user_id", user_id)
         .maybe_single().execute()
     )
-    keys = decrypt_keys((row.data or {}).get("encrypted_keys", ""))
+    row_data = row.data if row else None
+    keys = decrypt_keys((row_data or {}).get("encrypted_keys", ""))
     configs = (
         admin.table("agent_configs").select("slot_key,provider,model")
         .eq("user_id", user_id).execute()

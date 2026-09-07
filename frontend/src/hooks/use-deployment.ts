@@ -21,16 +21,23 @@ const EMPTY_STATE: DeploymentStateResponse = {
  * - `confirmUrls`: guarda las URLs tras completar el wizard → estado `live`.
  * Los pushes siguientes a GitHub re-despliegan solos en Render: no hay polling.
  */
-export function useDeployment(projectId: string) {
+export function useDeployment(projectId: string, options?: { enabled?: boolean }) {
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
+  const isEnabled = (options?.enabled ?? true) && !!token && !!projectId;
+
   const { data } = useQuery({
     queryKey: ["project_deployment", projectId],
-    enabled: !!token && !!projectId,
-    staleTime: 30_000,
-    refetchOnWindowFocus: true,
+    enabled: isEnabled,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: (failureCount, error: any) => {
+      const status = error?.status ?? error?.statusCode ?? error?.response?.status;
+      if (status === 404 || status === 401 || status === 403) return false;
+      return failureCount < 2;
+    },
     queryFn: async (): Promise<DeploymentStateResponse> => {
       const res = await getProjectDeployment(token!, projectId);
       return { ...EMPTY_STATE, ...res };

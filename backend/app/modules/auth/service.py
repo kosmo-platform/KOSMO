@@ -77,7 +77,7 @@ class AuthService:
             .maybe_single()
             .execute()
         )
-        if result.data is None:
+        if not result or result.data is None:
             return self._upsert_profile(
                 access_token=current_user.access_token,
                 user_id=current_user.id,

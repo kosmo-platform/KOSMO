@@ -97,7 +97,7 @@ class CodegenService:
             .maybe_single()
             .execute()
         )
-        if not project_row.data:
+        if not project_row or not getattr(project_row, "data", None):
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
         project_name = project_row.data.get("name", "Proyecto")
 

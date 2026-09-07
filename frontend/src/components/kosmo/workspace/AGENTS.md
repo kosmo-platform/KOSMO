@@ -19,7 +19,8 @@
   (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). La política
   (retention/sync_github/level) la define el sistema (`useCodegenSettings`) — NO hay toggles de
   retención/GitHub en la UI. Si `sync_github=true` y falta cuenta de GitHub o repo → banner ámbar de advertencia
-  con CTAs (Conectar GitHub / Vincular repositorio); el banner SOLO se muestra cuando `useProjectGithub`
+  con CTAs (Conectar GitHub / Vincular repositorio); si `sync_github=false` (modo local), el banner se omite por completo
+  y se suprimen errores obsoletos de repositorio. El banner SOLO se muestra cuando `useProjectGithub`
   ya cargó (`isLoading`/`keysLoading` en false) — nunca flashes de "no vinculado" durante la
   re-hidratación tras recargar. El bloqueo real lo impone el preflight del
   backend. Errores con CTAs específicos (`llm_key_missing`→API Keys,
@@ -70,7 +71,9 @@
 - `CodeGenerationWidget`/`CodeGenDetailModal` se montan GLOBALES en `src/routes/__root.tsx`
   (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). Muestran
   SOLO datos reales del run (fases, logs del terminal, tools, `files_count`/commit/duración,
-  estado de despliegue, errores). Prohibido reintroducir porcentajes, árboles de salida falsos,
+  estado de despliegue, errores). El hook `useDeployment` se activa condicionalmente solo si el
+  widget está abierto o en ejecución (`enabled: isWidgetActive`), evitando consultas de red en segundo plano cuando está cerrado.
+  Prohibido reintroducir porcentajes, árboles de salida falsos,
   rutas del workspace o tarjetas de stack hardcodeadas.
 - **Despliegue (Render Blueprint, sin API key)**: la card de completado de `CodeGenView`
   muestra el estado vía `useDeployment` — botón "Desplegar en Render" abre el 1-Click

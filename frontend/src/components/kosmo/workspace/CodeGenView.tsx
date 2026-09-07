@@ -42,6 +42,7 @@ export function CodeGenView({
     lastErrorCode,
     openWidget,
     openDetailModal,
+    resetState,
     projectId: runProjectId,
   } = useCodeGen();
 
@@ -335,13 +336,25 @@ export function CodeGenView({
         )}
 
         {/* Error banner (preflight o fallo del agente) */}
-        {status === "error" && isThisProject && lastError && (
+        {status === "error" && isThisProject && lastError && !(
+          !settings.sync_github &&
+          (lastErrorCode === "github_repo_missing" || lastErrorCode === "github_not_linked")
+        ) && (
           <div className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />
-              <span className="text-xs font-bold text-red-900 dark:text-red-200">
-                La generación no pudo ejecutarse
-              </span>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />
+                <span className="text-xs font-bold text-red-900 dark:text-red-200">
+                  La generación no pudo ejecutarse
+                </span>
+              </div>
+              <button
+                onClick={resetState}
+                className="text-xs text-muted-foreground hover:text-foreground cursor-pointer px-2 py-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/30"
+                title="Descartar mensaje de error"
+              >
+                Cerrar
+              </button>
             </div>
             <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
               {lastError}
@@ -416,7 +429,9 @@ export function CodeGenView({
           <p className="text-xs text-slate-700">
             Al terminar: los archivos{" "}
             <span className="font-semibold">
-              {settings.retention === "delete"
+              {!settings.sync_github
+                ? "se conservan en el servidor local (modo local, sin GitHub)"
+                : settings.retention === "delete"
                 ? "se suben a GitHub y el workspace se limpia (restaura con clone en la siguiente spec)"
                 : "se conservan en el servidor y se sube un commit a GitHub"}
             </span>

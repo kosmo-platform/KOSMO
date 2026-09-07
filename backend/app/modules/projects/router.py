@@ -138,7 +138,7 @@ def update_project_github_config(
         .maybe_single()
         .execute()
     )
-    if existing.data is None:
+    if not existing or existing.data is None:
         raise http_error("Project not found", status_code=404)
 
     current_repo = existing.data.get("github_repo_name")
