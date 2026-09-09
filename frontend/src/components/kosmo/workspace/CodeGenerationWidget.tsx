@@ -239,8 +239,22 @@ export function CodeGenerationWidget() {
 
             {/* Error state */}
             {isError && (
-              <div className="text-xs text-red-600 dark:text-red-400 leading-relaxed break-words">
-                {lastError}
+              <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300 leading-relaxed space-y-1.5">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span>
+                    {lastError?.toLowerCase().includes("saldo") ||
+                    lastError?.toLowerCase().includes("balance") ||
+                    lastError?.includes("402")
+                      ? "Créditos Insuficientes en el Proveedor de IA"
+                      : "Error en la Generación"}
+                  </span>
+                </div>
+                <p>
+                  {lastError?.toLowerCase().includes("balance") || lastError?.includes("402")
+                    ? "El proveedor de inteligencia artificial (DeepSeek) agotó su saldo disponible. Por favor recarga créditos en la consola del proveedor para continuar la generación."
+                    : lastError}
+                </p>
               </div>
             )}
 

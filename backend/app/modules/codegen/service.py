@@ -434,6 +434,10 @@ class CodegenService:
     @staticmethod
     def _run_check(workspace: Path, cwd_rel: str, cmd: list[str], check_name: str) -> tuple[bool, str]:
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        # Aislar de variables de entorno del host que contaminan subprocesos Python de diferente versión
+        env.pop("PYTHONHOME", None)
+        env.pop("PYTHONPATH", None)
+        env.pop("VIRTUAL_ENV", None)
         try:
             proc = subprocess.run(
                 cmd,
@@ -722,7 +726,6 @@ class CodegenService:
         error: str | None = None,
         duration_minutes: float | None = None,
     ) -> None:
-        client = get_supabase_user_client(task.access_token)
         content = json.dumps(
             {
                 "status": status,
@@ -744,19 +747,55 @@ class CodegenService:
             "content": content,
             "generated": generated,
         }
-        if task.spec_id:
-            row["spec_id"] = task.spec_id
-            client.table("documents").upsert(row, on_conflict="project_id,spec_id,doc_key").execute()
+        try:
+            client = get_supabase_user_client(task.access_token)
+            if task.spec_id:
+                row["spec_id"] = task.spec_id
+                client.table("documents").upsert(row, on_conflict="project_id,spec_id,doc_key").execute()
+                return
+            existing = (
+                client.table("documents")
+                .select("id")
+                .eq("project_id", task.project_id)
+                .eq("doc_key", "code")
+                .is_("spec_id", "null")
+                .execute()
+            ).data
+            if existing:
+                client.table("documents").update(row).eq("id", existing[0]["id"]).execute()
+            else:
+                client.table("documents").insert(row).execute()
             return
-        existing = (
-            client.table("documents")
-            .select("id")
-            .eq("project_id", task.project_id)
-            .eq("doc_key", "code")
-            .is_("spec_id", "null")
-            .execute()
-        ).data
-        if existing:
-            client.table("documents").update(row).eq("id", existing[0]["id"]).execute()
-        else:
-            client.table("documents").insert(row).execute()
+        except Exception as exc:
+            logger.warning(
+                "Fallo al persistir doc_key=code via PostgREST user client (%s). Intentando respaldo vía BD directa...",
+                exc,
+            )
+            if settings.database_url:
+                try:
+                    import psycopg
+                    with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+                        if task.spec_id:
+                            cur.execute(
+                                """
+                                INSERT INTO documents (project_id, spec_id, doc_key, content, generated, updated_at)
+                                VALUES (%s, %s, %s, %s, %s, NOW())
+                                ON CONFLICT (project_id, spec_id, doc_key)
+                                DO UPDATE SET content = EXCLUDED.content, generated = EXCLUDED.generated, updated_at = NOW()
+                                """,
+                                (task.project_id, task.spec_id, "code", content, generated),
+                            )
+                        else:
+                            cur.execute(
+                                """
+                                UPDATE documents SET content = %s, generated = %s, updated_at = NOW()
+                                WHERE project_id = %s AND doc_key = 'code' AND spec_id IS NULL
+                                """,
+                                (content, generated, task.project_id),
+                            )
+                        conn.commit()
+                    logger.info("Persistencia de respaldo directa a BD exitosa para run %s", task.run_id)
+                    return
+                except Exception as db_exc:
+                    logger.error("Fallo tambien persistencia de respaldo directa a BD: %s", db_exc)
+            raise

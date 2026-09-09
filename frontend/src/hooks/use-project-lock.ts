@@ -23,8 +23,9 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
   const { data } = useQuery({
     queryKey: ["project_documents_lock", projectId],
     enabled: !!token && !!projectId,
-    staleTime: 15_000,
-    refetchInterval: codeGen.isGenerating && codeGen.projectId === projectId ? 15_000 : false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: codeGen.isGenerating && codeGen.projectId === projectId ? 10_000 : false,
     queryFn: async () => apiClient.get<DocRow[]>(`/projects/${projectId}/documents`, token),
   });
 

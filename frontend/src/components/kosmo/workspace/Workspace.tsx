@@ -524,7 +524,7 @@ export function Workspace({
       }
 
       if (token) {
-        const realDocKey = slot.doc === "discovery" ? "brief" : slot.doc;
+        const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
         await apiClient.put(
           `/projects/${projectId}/documents/${realDocKey}`,
           { content: primaryContent, spec_id: slot.specId || null },
@@ -1069,6 +1069,20 @@ export function Workspace({
   const isGenerated = generatedLoaded && !!generated[currentKey];
   const nextGenerated =
     generatedLoaded && next ? !!generated[docKey(next.specId, next.doc)] : false;
+
+  // Si la fase es 'code' pero el servidor no tiene código generado y no hay generación en curso,
+  // resetear el estado para limpiar banners/completados viejos y permitir generar de inmediato.
+  useEffect(() => {
+    if (
+      slot.doc === "code" &&
+      generatedLoaded &&
+      !isGenerated &&
+      codeGen.status !== "generating" &&
+      codeGen.status !== "idle"
+    ) {
+      codeGen.resetState();
+    }
+  }, [slot.doc, generatedLoaded, isGenerated, codeGen.status]);
 
   const handleApplyProposalContent = async (proposedContent: string) => {
     try {

@@ -60,6 +60,7 @@ export type ProposalData = {
     detail: string;
   }>;
   proposed_content: string;
+  original_content?: string;
   status?: "pending" | "applied" | "discarded";
   downstream_impacts?: DownstreamImpact[];
 };

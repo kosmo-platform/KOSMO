@@ -10,7 +10,7 @@
  *   - Re-enable by uncommenting the relevant sections and wiring to the backend.
  */
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "./use-auth";
 import { useLocal } from "./use-local";
 import type { ProjectMeta, SpecRef, ProjectStatus } from "@/lib/types";
@@ -169,6 +169,8 @@ export function useProjectSpecs(_projectId: string) {
   return [specs, updateSpecs] as const;
 }
 
+import { resetCodeGenState } from "./use-codegen";
+
 // ─── Generated phases (mock data persistido localmente) ──
 
 export function useGenerated(_projectId: string) {
@@ -176,6 +178,7 @@ export function useGenerated(_projectId: string) {
     `kosmo.mock.generated.${_projectId}`,
     {},
   );
+  const [isLoaded, setIsLoaded] = useState<boolean>(false);
   const { session } = useAuth();
 
   useEffect(() => {
@@ -184,30 +187,56 @@ export function useGenerated(_projectId: string) {
     // Fetch all documents for this project to accurately reflect the 'generated' status in the UI
     fetchDocuments(session.access_token, _projectId)
       .then((docs) => {
+        const next: Record<string, boolean> = {};
+        let hasCode = false;
         if (docs && docs.length > 0) {
-          const next: Record<string, boolean> = {};
           docs.forEach((doc) => {
             if (doc.generated) {
               const key = doc.spec_id ? `${doc.spec_id}.${doc.doc_key}` : doc.doc_key;
               next[key] = true;
+              if (doc.doc_key === "code") {
+                hasCode = true;
+              }
             }
           });
+        }
+        setGenerated(next);
+        setIsLoaded(true);
 
-          if (Object.keys(next).length > 0) {
-            setGenerated((prev) => ({ ...prev, ...next }));
-          }
+        // Solo reiniciar si el usuario ya cerró el widget explícitamente (widgetOpen === false)
+        if (!hasCode) {
+          try {
+            const rawRun = localStorage.getItem("kosmo.codegen.run");
+            if (rawRun) {
+              const snap = JSON.parse(rawRun);
+              if (
+                snap.projectId === _projectId &&
+                snap.status !== "generating" &&
+                snap.widgetOpen === false
+              ) {
+                localStorage.removeItem("kosmo.codegen.run");
+                resetCodeGenState();
+              }
+            }
+          } catch {}
         }
       })
-      .catch((err) => console.error("Failed to fetch documents:", err));
+      .catch((err) => {
+        console.error("Failed to fetch documents:", err);
+        setIsLoaded(true);
+      });
   }, [_projectId, session?.access_token, setGenerated]);
 
   const updateGenerated = useCallback(
-    async (next: Record<string, boolean>) => {
-      // Cuando actualizamos, hacemos merge para no perder el estado anterior
-      setGenerated((prev) => ({ ...prev, ...next }));
+    (
+      next:
+        | Record<string, boolean>
+        | ((prev: Record<string, boolean>) => Record<string, boolean>),
+    ) => {
+      setGenerated(next);
     },
     [setGenerated],
   );
 
-  return [generated, updateGenerated, { isLoaded: true }] as const;
+  return [generated, updateGenerated, { isLoaded }] as const;
 }

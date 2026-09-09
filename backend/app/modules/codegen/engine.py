@@ -93,6 +93,53 @@ class OpenCodeEngine:
     def prepare(self, workspace: Path, task: CodegenTask) -> None:
         write_workspace(workspace, task, task.documents)
 
+    @staticmethod
+    def _inspect_opencode_diagnostic(workspace: Path, returncode: int, stderr_tail: list[str]) -> tuple[str, str]:
+        """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
+        err_text = "; ".join(stderr_tail[-20:]).strip()
+        try:
+            db_path = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
+            if db_path.exists():
+                import sqlite3
+                with sqlite3.connect(str(db_path)) as conn:
+                    cur = conn.cursor()
+                    folder_pattern = f"%{workspace.name}%"
+                    cur.execute(
+                        "SELECT id FROM session WHERE directory LIKE ? ORDER BY time_updated DESC LIMIT 1",
+                        (folder_pattern,),
+                    )
+                    row = cur.fetchone()
+                    if row:
+                        cur.execute(
+                            "SELECT data FROM message WHERE session_id = ? ORDER BY time_created DESC LIMIT 1",
+                            (row[0],),
+                        )
+                        msg_row = cur.fetchone()
+                        if msg_row and msg_row[0]:
+                            msg_data = json.loads(msg_row[0])
+                            err_obj = msg_data.get("error")
+                            if isinstance(err_obj, dict):
+                                err_data = err_obj.get("data") or {}
+                                raw_msg = str(err_data.get("message") or err_obj.get("message") or "")
+                                status_code = err_data.get("statusCode")
+                                if "Insufficient Balance" in raw_msg or status_code == 402:
+                                    return (
+                                        "insufficient_balance",
+                                        "Saldo o créditos insuficientes en el proveedor de IA (DeepSeek). Por favor recargue créditos en platform.deepseek.com para continuar.",
+                                    )
+                                if raw_msg:
+                                    return ("provider_error", f"Proveedor de IA: {raw_msg}")
+        except Exception:
+            pass
+
+        if "Insufficient Balance" in err_text or "402" in err_text:
+            return (
+                "insufficient_balance",
+                "Saldo o créditos insuficientes en el proveedor de IA (DeepSeek). Por favor recargue créditos en platform.deepseek.com para continuar.",
+            )
+        fallback_msg = f"opencode terminó con código {returncode}." + (f" {err_text}" if err_text else "")
+        return ("agent_error", fallback_msg)
+
     def run(self, task: CodegenTask, emit: EmitFn) -> None:
         args = [
             "run",
@@ -111,6 +158,10 @@ class OpenCodeEngine:
             cmd = [self.binary, *args]
 
         env = {**os.environ, **task.env_extra}
+        # Prevenir contaminación de entornos virtuales en workspaces de proyectos generados
+        env.pop("PYTHONHOME", None)
+        env.pop("PYTHONPATH", None)
+        env.pop("VIRTUAL_ENV", None)
         if settings.codegen_skills_path:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [settings.codegen_skills_path]})
         # Anti-cuelgues: ningún tool call bash puede superar este timeout (ms).
@@ -148,12 +199,8 @@ class OpenCodeEngine:
                     emit(ev)
             proc.wait()
             if proc.returncode != 0:
-                emit(
-                    error_event(
-                        "agent_error",
-                        f"opencode terminó con código {proc.returncode}. {'; '.join(stderr_tail[-20:])}",
-                    )
-                )
+                err_code, err_msg = self._inspect_opencode_diagnostic(task.workspace_dir, proc.returncode, stderr_tail)
+                emit(error_event(err_code, err_msg))
         finally:
             task.process = None
             if pid_file is not None:

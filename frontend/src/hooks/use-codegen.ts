@@ -179,30 +179,18 @@ export function hydrate(currentUserId?: string | null) {
     }
 
     const status = snap.status ?? "idle";
-    if (status === "generating") {
+    if (status !== "idle" && snap.widgetOpen !== false) {
       globalState = {
         ...INITIAL_STATE,
         ...snap,
-        status: "generating",
-        isGenerating: true,
+        status: status,
+        isGenerating: status === "generating",
         widgetOpen: true,
         steps: snap.steps?.length ? snap.steps : INITIAL_STATE.steps,
       };
       lastSeq = snap.lastSeq ?? 0;
       startedAtRef = snap.startedAt ?? null;
       emitChange();
-    } else if (status === "completed") {
-      globalState = {
-        ...INITIAL_STATE,
-        ...snap,
-        status: "completed",
-        isGenerating: false,
-        progress: 100,
-        widgetOpen: snap.widgetOpen ?? true,
-      };
-      emitChange();
-    } else {
-      return;
     }
   } catch {
     /* snapshot corrupto: arranque limpio */

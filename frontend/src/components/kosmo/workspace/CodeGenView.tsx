@@ -197,6 +197,13 @@ export function CodeGenView({
               >
                 <Terminal className="h-3.5 w-3.5" /> Inspeccionar Terminal y Archivos
               </button>
+              <button
+                onClick={resetState}
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-100/60 dark:bg-emerald-950/60 px-4 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/60 transition-colors cursor-pointer"
+                title="Limpiar estado completado para permitir volver a generar código"
+              >
+                Volver a generar
+              </button>
             </div>
 
             {/* Despliegue (Render Blueprint — sin API key ni tarjeta) */}
