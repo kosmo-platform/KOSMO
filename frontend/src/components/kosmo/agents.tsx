@@ -9,4 +9,5 @@ export * from "./agents/PhaseNodeCard";
 export * from "./agents/FlowCanvas";
 export * from "./agents/AgentConfigCard";
 export * from "./agents/PhaseInspector";
+export * from "./agents/PhaseConfigModal";
 export * from "./agents/AgentArchitectureModal";
