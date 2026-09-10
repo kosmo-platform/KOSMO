@@ -9,8 +9,6 @@ import {
 import { apiClient } from "@/lib/api/client";
 import { supabase } from "@/integrations/supabase/client";
 
-export const MOCK_GENERATION_DURATION_SECONDS = 15; // solo por compatibilidad con llamadores legacy
-
 export interface CodeGenStep {
   id: string;
   label: string;

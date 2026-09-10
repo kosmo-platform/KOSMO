@@ -98,34 +98,8 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import {
-  AGENT_SLOT_LABELS,
-  ALL_AGENT_SLOTS,
-  DEFAULT_AGENTS,
-  DEFAULT_KEYS,
-  DEFAULT_PROMPTS,
-  DEFAULT_SPECS,
-  DOCS,
-  MAX_PROJECTS,
-  PROJECTS,
-  PROVIDERS,
-  SPEC_DOCS,
-  STAGE_COLORS,
-  STAGES,
-} from "@/lib/constants";
-import {
-  DELETED_KEY,
-  KEYS_KEY,
-  PREFS_KEY,
-  docKey,
-  generatedKey,
-  openSpecsKey,
-  projectAgentsKey,
-  projectNameKey,
-  promptKey,
-  specsKey,
-} from "@/lib/storage";
-import { escapeHtml, htmlToMd, mdInline, mdToHtml } from "@/lib/markdown";
+import { DOCS, SPEC_DOCS } from "@/lib/constants";
+import { mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAuth } from "@/hooks/use-auth";

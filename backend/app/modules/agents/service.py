@@ -983,51 +983,6 @@ class FastPathDesignRubricMiddleware(RubricMiddleware):
             }
 
 
-class FastPathRubricMiddleware(RubricMiddleware):
-    """Subclass of RubricMiddleware that performs mechanical validation before calling the LLM grader."""
-
-    def after_agent(self, state, runtime=None):
-        content = None
-        messages = state.get("messages", []) if isinstance(state, dict) else []
-
-        last_human_idx = -1
-        for idx, m in enumerate(messages):
-            msg_type = getattr(m, "type", "") or getattr(m, "role", "")
-            if isinstance(m, HumanMessage) or msg_type in ["human", "user"]:
-                last_human_idx = idx
-
-        new_messages = messages[last_human_idx + 1 :] if last_human_idx != -1 else messages
-
-        for msg in reversed(new_messages):
-            tool_calls = getattr(msg, "tool_calls", []) or []
-            for tc in tool_calls:
-                if isinstance(tc, dict) and tc.get("name") == "save_roadmap":
-                    args = tc.get("args", {})
-                    if isinstance(args, dict) and args.get("content"):
-                        content = args["content"]
-                        break
-            if content:
-                break
-
-        if not content:
-            return None
-
-        fast_eval = _eval_roadmap_mechanically(content)
-        if fast_eval:
-            print("[FAST-PATH RUBRIC] Roadmap pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
-            on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-            if on_eval is not None:
-                with contextlib.suppress(Exception):
-                    on_eval(fast_eval)
-            evals = [*state.get("_rubric_evaluations", []), fast_eval]
-            return {
-                "_rubric_evaluations": evals,
-                "_rubric_iterations": 1,
-                "_rubric_status": "satisfied",
-            }
-
-        return None
-
 
 def _bg_save_roadmap(access_token: str, project_id: str, content: str):
     try:

@@ -61,7 +61,6 @@ def _save_document_clean(client, project_id: str, doc_key: str, content: str, sp
 
 
 _DESIGN_SCHEMA = None
-_ROADMAP_SCHEMA = None
 
 
 def _get_design_schema():
@@ -75,19 +74,6 @@ def _get_design_schema():
         )
         _DESIGN_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
     return _DESIGN_SCHEMA
-
-
-def _get_roadmap_schema():
-    global _ROADMAP_SCHEMA
-    if _ROADMAP_SCHEMA is None:
-        schema_path = (
-            Path(__file__).resolve().parent.parent.parent.parent
-            / "framework-roadmap-kit"
-            / "schemas"
-            / "roadmap.schema.json"
-        )
-        _ROADMAP_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
-    return _ROADMAP_SCHEMA
 
 
 DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
@@ -702,130 +688,6 @@ def read_upstream_requirements() -> str:
     return result
 
 
-@tool
-def save_design_draft(markdown: str, semantic_json: str = "{}") -> str:
-    """Save the full-stack design draft (design.md + structured JSON).
-    semantic_json MUST be a COMPLETE JSON conforming to the design schema.
-    It must include api.endpoints[], web.routes[], data.entities[], components[],
-    file_plan[], directory_structure, traceability, and tests.
-    This JSON is BINDING for code generation — do NOT pass '{}' or empty values."""
-    print(f"[AGENT TOOL] save_design_draft invoked (markdown: {len(markdown)} chars)")
-    ctx = _get_context()
-    spec_id = ctx.get("spec_id") or ""
-
-    if not semantic_json or semantic_json.strip() in ["", "{}"]:
-        return (
-            "ERROR: semantic_json is REQUIRED and cannot be empty or '{}'.\n"
-            "You MUST generate a COMPLETE structured JSON with:\n"
-            "  - api.endpoints[]: every endpoint (method, path, request, response, errors)\n"
-            "  - web.routes[]: every page route (path, purpose, components, states)\n"
-            "  - data.entities[]: every data entity (id, owner, fields, invariants)\n"
-            "  - components[]: every component (id, kind, responsibility, dependencies)\n"
-            "  - file_plan[]: every file (path, change, responsibility, component_id)\n"
-            "  - directory_structure: complete project tree\n"
-            "  - traceability[] and tests[]\n"
-            "Please call save_design_draft() again with a populated semantic_json."
-        )
-
-    try:
-        data = json.loads(semantic_json)
-    except Exception as e:
-        return f"ERROR: semantic_json is not valid JSON: {e}"
-
-    if not isinstance(data, dict):
-        return "ERROR: semantic_json must be a JSON object."
-
-    if "schema_version" not in data:
-        data["schema_version"] = "1.0"
-    if "spec_id" not in data or not data["spec_id"]:
-        data["spec_id"] = spec_id
-
-    # Validate against the design schema if available
-    validation_errors = []
-    try:
-        schema = _get_design_schema()
-        if jsonschema is not None:
-            validator = jsonschema.Draft202012Validator(schema)
-            for err in validator.iter_errors(data):
-                path = " → ".join(str(p) for p in err.path) if err.path else "(root)"
-                validation_errors.append(f"  - {path}: {err.message}")
-    except Exception as schema_err:
-        print(f"  [WARN] Schema validation skipped: {schema_err}")
-
-    if validation_errors:
-        return (
-            "ERROR: semantic_json does NOT conform to the design schema.\n"
-            "Missing or invalid fields:\n"
-            + "\n".join(validation_errors[:10])
-            + "\n\nPlease fix these issues and call save_design_draft() again."
-        )
-
-    semantic_json = json.dumps(data, indent=2, ensure_ascii=False)
-
-    # Quick structural checks even if jsonschema not available
-    required_keys = ["api", "web", "data", "components", "directory_structure"]
-    missing = [k for k in required_keys if k not in data]
-    if missing:
-        return (
-            f"ERROR: semantic_json is missing required top-level keys: {missing}.\n"
-            "The design schema requires: api (with endpoints), web (with routes), "
-            "data (with entities), components, and directory_structure."
-        )
-
-    client = _get_db_client(ctx)
-    if not spec_id:
-        return "Error: No spec_id in context."
-
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "design_doc",
-            "content": markdown,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "design_json",
-            "content": semantic_json,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    endpoints_count = len(data.get("api", {}).get("endpoints", []))
-    routes_count = len(data.get("web", {}).get("routes", []))
-    entities_count = len(data.get("data", {}).get("entities", []))
-    print(f"  [SUCCESS] Design draft saved: {endpoints_count} endpoints, {routes_count} routes, {entities_count} entities")
-    return f"Design draft saved successfully. JSON validated. {endpoints_count} endpoints, {routes_count} web routes, {entities_count} entities."
-
-
-@tool
-def save_research(content: str) -> str:
-    """Save design research and architectural decisions for the current spec."""
-    ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-    spec_id = ctx.get("spec_id")
-    if not spec_id:
-        return "Error: No spec_id in context."
-
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "design_research",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    return "Research saved successfully."
 
 
 @tool

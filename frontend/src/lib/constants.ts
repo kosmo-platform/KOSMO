@@ -398,21 +398,6 @@ export const ALL_AGENT_SLOTS: AgentSlotKey[] = [
   "code",
 ];
 
-/** Plantillas base. Cada proyecto recibe N specs según la variante asignada. */
-export { MOCK_VARIANTS, pickVariantForNewProject, variantIndexFromSpecNames } from "./mock-data";
-
-import { MOCK_VARIANTS, pickVariantForNewProject } from "./mock-data";
-
-/** Devuelve los nombres de specs a sembrar para un nuevo proyecto, según la variante libre. */
-export function pickSeedSpecs(_projectId?: string, usedNames: string[] = []): { name: string }[] {
-  const idx = pickVariantForNewProject(usedNames);
-  return MOCK_VARIANTS[idx].specNames.map((name) => ({ name }));
-}
-
-/** Templates legacy (vacíos, ya no se siembran datos en frontend). */
-export const DEFAULT_SPECS: Record<string, SpecRef[]> = {};
-export const PROJECTS: ProjectMeta[] = [];
-
 export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: LucideIcon }> =
   {
     brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },

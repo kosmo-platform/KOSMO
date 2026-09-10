@@ -14,15 +14,6 @@ class GenerateRequest(BaseModel):
     )
 
 
-class GenerateResponse(BaseModel):
-    phase: str | None = None
-    doc_key: str | None = None
-    content: str | None = None
-    specs: list[dict] | None = None
-    evaluations: list[dict] | None = None
-    error: str | None = None
-
-
 class AgentConfigRequest(BaseModel):
     provider: str = Field(min_length=0, max_length=50)
     model: str = Field(min_length=0, max_length=100)
@@ -31,14 +22,6 @@ class AgentConfigRequest(BaseModel):
 
 class PromptUpdateRequest(BaseModel):
     system_prompt: str = Field(default="", max_length=10000)
-
-
-class AgentConfigResponse(BaseModel):
-    slot_key: str
-    provider: str
-    model: str
-    system_prompt: str
-    is_default: bool = False
 
 
 class AgentConfigsResponse(BaseModel):
