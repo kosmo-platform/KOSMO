@@ -48,7 +48,8 @@ class GitHubService:
                     avatar_url=data.get("avatar_url"),
                 )
             if response.status_code in (401, 403):
-                return GitHubStatusResponse(connected=False, error="pat_invalid")
+                self.api_keys_service.delete_key(access_token, user_id, "github")
+                return GitHubStatusResponse(connected=False, error="not_configured")
             return GitHubStatusResponse(connected=False, error="unknown")
         except Exception:
             return GitHubStatusResponse(connected=False, error="network_error")
@@ -72,6 +73,9 @@ class GitHubService:
                 url = response.links.get("next", {}).get("url", "") if response.links else ""
             return repos
         except httpx.HTTPStatusError as e:
+            if e.response.status_code in (401, 403):
+                self.api_keys_service.delete_key(access_token, user_id, "github")
+                raise http_error("github_unauthorized: Tu sesión de GitHub OAuth no es válida o expiró. Conéctate nuevamente con OAuth.", status_code=401) from e
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
         except Exception as e:
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
@@ -115,14 +119,15 @@ class GitHubService:
 
         user_resp = httpx.get(f"{GITHUB_API}/user", headers=headers, timeout=10.0)
         if user_resp.status_code in (401, 403):
-            raise http_error("pat_invalid: Tu GitHub PAT no es válido", status_code=401)
+            self.api_keys_service.delete_key(access_token, user_id, "github")
+            raise http_error("github_unauthorized: Tu sesión de GitHub OAuth no es válida o expiró", status_code=401)
         if user_resp.status_code != 200:
-            raise http_error("pat_invalid: No se pudo validar tu GitHub PAT", status_code=502)
+            raise http_error("github_unauthorized: No se pudo validar tu cuenta de GitHub", status_code=502)
 
         scopes = (user_resp.headers.get("x-oauth-scopes") or "").lower()
         if scopes and "repo" not in scopes and "write" not in scopes:
             raise http_error(
-                "pat_scopes_missing: Tu PAT necesita el permiso repo (contents:write)",
+                "github_scopes_missing: La conexión de GitHub necesita permisos de repositorio (repo / contents:write)",
                 status_code=403,
             )
 

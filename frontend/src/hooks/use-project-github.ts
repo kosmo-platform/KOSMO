@@ -4,7 +4,7 @@ import { useAuth } from "./use-auth";
 import { useApiKeys } from "./use-api-keys";
 import { apiClient } from "@/lib/api/client";
 import type { GitRepoInfo, ProjectGithubConfig } from "@/lib/api/api";
-import { getProjectGithub, saveProjectGithub } from "@/lib/api/api";
+import { getProjectGithub, saveProjectGithub, getGithubStatus } from "@/lib/api/api";
 
 const LEGACY_REPO_KEY = (projectId: string) => `kosmo.project.${projectId}.git.repo`;
 const LEGACY_BRANCH_KEY = (projectId: string) => `kosmo.project.${projectId}.git.branch`;
@@ -61,7 +61,16 @@ export function useProjectGithub(projectId: string) {
   });
 
   const config = data ?? EMPTY;
-  const patConfigured = useMemo(() => Boolean(keys.github), [keys]);
+
+  const { data: githubStatus, isLoading: githubStatusLoading } = useQuery({
+    queryKey: ["github_status"],
+    enabled: !!token,
+    staleTime: 30_000,
+    queryFn: () => getGithubStatus(token!),
+  });
+
+  const githubConnected = Boolean(githubStatus?.connected);
+  const patConfigured = githubConnected;
 
   const linkRepo = useCallback(
     async (repoName: string): Promise<void> => {
@@ -102,8 +111,9 @@ export function useProjectGithub(projectId: string) {
     linked: config.linked,
     repoName: config.repo_name,
     branch: config.branch,
+    githubConnected,
     patConfigured,
-    isLoading,
+    isLoading: isLoading || githubStatusLoading,
     keysLoading,
     linkRepo,
     unlinkRepo,

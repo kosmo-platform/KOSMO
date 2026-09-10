@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Home,
   Briefcase,
@@ -260,12 +261,14 @@ export function RepositoryTab({
   projectId: string;
   onOpenApiKeys: () => void;
 }) {
+  const qc = useQueryClient();
   const { t } = useTranslation();
   const { session } = useAuth();
   const {
     linked,
     repoName,
     branch,
+    githubConnected,
     patConfigured,
     linkRepo,
     unlinkRepo,
@@ -295,10 +298,15 @@ export function RepositoryTab({
       const res = await apiClient.get<GitRepoInfo[]>("/github/repos", session.access_token);
       setRepos(res);
     } catch (e) {
-      setError(
-        (e as Error)?.message ||
-          t("projectSettings.errorLoadingRepos", "Error loading repositories"),
-      );
+      const msg = (e as Error)?.message || "";
+      if (msg.includes("401") || msg.includes("unauthorized") || msg.includes("Unauthorized")) {
+        qc.invalidateQueries({ queryKey: ["github_status"] });
+        qc.invalidateQueries({ queryKey: ["api_keys"] });
+      } else {
+        setError(
+          msg || t("projectSettings.errorLoadingRepos", "Error loading repositories"),
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -334,7 +342,7 @@ export function RepositoryTab({
     }
   };
 
-  if (!patConfigured) {
+  if (!githubConnected) {
     return (
       <Card>
         <div className="flex items-center gap-2">

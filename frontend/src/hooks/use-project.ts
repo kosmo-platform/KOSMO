@@ -229,9 +229,7 @@ export function useGenerated(_projectId: string) {
 
   const updateGenerated = useCallback(
     (
-      next:
-        | Record<string, boolean>
-        | ((prev: Record<string, boolean>) => Record<string, boolean>),
+      next: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>),
     ) => {
       setGenerated(next);
     },

@@ -57,12 +57,12 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "key_prefix": "sk-",
     },
     "github": {
-        "label": "GitHub (PAT)",
+        "label": "GitHub (OAuth)",
         "models": [],
         "default_model": "",
         "small_model": "",
-        "key_url": "https://github.com/settings/personal-access-tokens",
-        "key_prefix": "ghp_",
+        "key_url": "https://github.com",
+        "key_prefix": "gh",
     },
 }
 

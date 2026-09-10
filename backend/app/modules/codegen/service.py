@@ -200,9 +200,9 @@ class CodegenService:
 
         if task.requires_github:
             if not task.api_keys.get("github"):
-                raise CodegenError("github_not_linked", "Conecta tu GitHub PAT en Ajustes → API Keys")
+                raise CodegenError("github_not_linked", "Conecta tu cuenta de GitHub con OAuth en Ajustes → Integraciones")
             if not task.repo_name:
-                raise CodegenError("github_repo_missing", "Vincula un repositorio en Configuración → Repository")
+                raise CodegenError("github_repo_missing", "Vincula un repositorio en Configuración → Repositorio")
 
     # ── Publicación / broadcast ──────────────────────────────────────────
 
