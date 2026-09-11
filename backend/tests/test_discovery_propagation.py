@@ -126,30 +126,29 @@ class TestDiscoveryPropagation(unittest.TestCase):
         self.assertIn("Módulo 3", result.proposed_content)
         self.assertEqual(len(result.changes), 1)
 
-    @patch("app.modules.projects.router.get_supabase_user_client")
-    def test_update_document_existing_row(self, mock_get_client):
-        mock_client = MagicMock()
-        mock_get_client.return_value = mock_client
+    @patch("app.modules.projects.router.get_sync_session")
+    @patch("app.modules.projects.router._assert_doc_writable")
+    @patch("app.modules.projects.router._assert_project_accessible")
+    def test_update_document_existing_row(self, mock_acc, mock_writ, mock_sync_session):
+        mock_session = MagicMock()
+        mock_sync_session.return_value.__enter__.return_value = mock_session
 
-        mock_existing = MagicMock()
-        mock_existing.data = [{"id": "doc_uuid_123", "generated": True}]
-        mock_client.table.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.order.return_value.execute.return_value = mock_existing
+        mock_doc = MagicMock()
+        mock_session.execute.return_value.scalar_one_or_none.return_value = mock_doc
 
         user_mock = MagicMock()
         user_mock.access_token = "fake_jwt"
 
         res = update_document(
-            project_id="proj_1",
+            project_id="00000000-0000-0000-0000-000000000001",
             doc_key="roadmap",
             payload=DocumentUpdateRequest(content="# Updated Roadmap Content", spec_id=None),
             current_user=user_mock,
         )
 
         self.assertEqual(res, {"status": "success"})
-        self.assertTrue(mock_client.table.return_value.update.called)
-        args, _kwargs = mock_client.table.return_value.update.call_args
-        self.assertEqual(args[0]["content"], "# Updated Roadmap Content")
-        self.assertTrue(args[0]["generated"])
+        self.assertEqual(mock_doc.content, "# Updated Roadmap Content")
+        self.assertTrue(mock_doc.generated)
 
 
 if __name__ == "__main__":

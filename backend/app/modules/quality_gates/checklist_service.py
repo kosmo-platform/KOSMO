@@ -1,16 +1,23 @@
 """
 Checklist Service for Quality Gates in KOSMO.
 Generates, persists, and updates reviewer-owned quality checklists per phase.
+Backed by SQLAlchemy ORM.
 """
+from __future__ import annotations
 
 import contextlib
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from sqlalchemy import desc, select
 
-from app.db.supabase import get_supabase_user_client
+from app.db.session import get_sync_session
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
+from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
+from app.modules.quality_gates.models import Checklist
 from app.modules.quality_gates.schemas import ChecklistItem, ChecklistResponse
 from app.modules.quality_gates.utils import (
     clean_integrated_document,
@@ -63,10 +70,10 @@ def generate_phase_checklist(
         access_token,
         provider,
         model_name,
-        f"Checklist:{doc_key}",
+        f"Checklist:Generate:{doc_key}",
         user_prompt,
         res,
-        agent_role="Checklist (Evaluación)",
+        agent_role="Auditor de Calidad (Checklist)",
     )
 
     content_text = getattr(res, "content", "")
@@ -118,34 +125,36 @@ def generate_phase_checklist(
             ),
         ]
 
-    # Save to Supabase
-    client = get_supabase_user_client(access_token)
-    payload = {
-        "project_id": project_id,
-        "spec_id": spec_id if spec_id else None,
-        "doc_key": doc_key,
-        "focus": focus,
-        "items": [it.model_dump() for it in items_data],
-    }
+    # Save to Database via SQLAlchemy
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
 
-    res_db = client.table("checklists").insert(payload).execute()
-    created_row = res_db.data[0] if res_db and res_db.data else payload
-    checklist_id = created_row.get("id", "chk-temp")
+    with get_sync_session() as session:
+        chk = Checklist(
+            project_id=p_uuid,
+            spec_id=s_uuid,
+            doc_key=doc_key,
+            focus=focus,
+            items=[it.model_dump() for it in items_data],
+        )
+        session.add(chk)
+        session.flush()
+        session.refresh(chk)
 
-    satisfied_count = sum(1 for it in items_data if it.status == "satisfied")
+        satisfied_count = sum(1 for it in items_data if it.status == "satisfied")
 
-    return ChecklistResponse(
-        id=str(checklist_id),
-        project_id=project_id,
-        spec_id=spec_id,
-        doc_key=doc_key,
-        focus=focus,
-        items=items_data,
-        total_items=len(items_data),
-        satisfied_items=satisfied_count,
-        created_at=str(created_row.get("created_at", "")),
-        updated_at=str(created_row.get("updated_at", "")),
-    )
+        return ChecklistResponse(
+            id=str(chk.id),
+            project_id=project_id,
+            spec_id=spec_id,
+            doc_key=doc_key,
+            focus=focus,
+            items=items_data,
+            total_items=len(items_data),
+            satisfied_items=satisfied_count,
+            created_at=str(chk.created_at or ""),
+            updated_at=str(chk.updated_at or ""),
+        )
 
 
 def get_latest_checklist(
@@ -155,36 +164,45 @@ def get_latest_checklist(
     spec_id: str | None = None,
 ) -> ChecklistResponse | None:
     """Retrieves the most recent checklist for the specified phase / spec."""
-    client = get_supabase_user_client(access_token)
-    query = client.table("checklists").select("*").eq("project_id", project_id).eq("doc_key", doc_key)
-    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
 
-    res = query.order("updated_at", desc=True).limit(1).execute()
-    if not (res and res.data and len(res.data) > 0):
-        return None
+    with get_sync_session() as session:
+        stmt = (
+            select(Checklist)
+            .where(Checklist.project_id == p_uuid, Checklist.doc_key == doc_key)
+        )
+        if s_uuid:
+            stmt = stmt.where(Checklist.spec_id == s_uuid)
+        else:
+            stmt = stmt.where(Checklist.spec_id.is_(None))
 
-    row = res.data[0]
-    raw_items = row.get("items", [])
-    items = []
-    if isinstance(raw_items, list):
-        for raw in raw_items:
-            with contextlib.suppress(Exception):
-                items.append(ChecklistItem(**raw))
+        stmt = stmt.order_by(desc(Checklist.created_at)).limit(1)
+        chk = session.execute(stmt).scalar_one_or_none()
+        if not chk:
+            return None
 
-    satisfied_count = sum(1 for it in items if it.status == "satisfied")
+        raw_items = chk.items or []
+        items = []
+        if isinstance(raw_items, list):
+            for raw in raw_items:
+                with contextlib.suppress(Exception):
+                    items.append(ChecklistItem(**raw))
 
-    return ChecklistResponse(
-        id=str(row["id"]),
-        project_id=project_id,
-        spec_id=row.get("spec_id"),
-        doc_key=row.get("doc_key", doc_key),
-        focus=row.get("focus", "general"),
-        items=items,
-        total_items=len(items),
-        satisfied_items=satisfied_count,
-        created_at=str(row.get("created_at", "")),
-        updated_at=str(row.get("updated_at", "")),
-    )
+        satisfied_count = sum(1 for it in items if it.status == "satisfied")
+
+        return ChecklistResponse(
+            id=str(chk.id),
+            project_id=project_id,
+            spec_id=str(chk.spec_id) if chk.spec_id else None,
+            doc_key=chk.doc_key or doc_key,
+            focus=chk.focus or "general",
+            items=items,
+            total_items=len(items),
+            satisfied_items=satisfied_count,
+            created_at=str(chk.created_at or ""),
+            updated_at=str(chk.updated_at or ""),
+        )
 
 
 def update_checklist_items(
@@ -193,29 +211,32 @@ def update_checklist_items(
     items: list[ChecklistItem],
 ) -> ChecklistResponse | None:
     """Updates the status and reviewer notes of items in an existing checklist."""
-    client = get_supabase_user_client(access_token)
-    payload = {
-        "items": [it.model_dump() for it in items],
-    }
-    res = client.table("checklists").update(payload).eq("id", checklist_id).execute()
-    if not (res and res.data and len(res.data) > 0):
-        return None
+    c_uuid = uuid.UUID(checklist_id)
 
-    row = res.data[0]
-    satisfied_count = sum(1 for it in items if it.status == "satisfied")
+    with get_sync_session() as session:
+        chk = session.get(Checklist, c_uuid)
+        if not chk:
+            return None
 
-    return ChecklistResponse(
-        id=str(row["id"]),
-        project_id=str(row["project_id"]),
-        spec_id=row.get("spec_id"),
-        doc_key=str(row.get("doc_key", "")),
-        focus=str(row.get("focus", "general")),
-        items=items,
-        total_items=len(items),
-        satisfied_items=satisfied_count,
-        created_at=str(row.get("created_at", "")),
-        updated_at=str(row.get("updated_at", "")),
-    )
+        chk.items = [it.model_dump() for it in items]
+        chk.updated_at = datetime.now(UTC)
+        session.flush()
+        session.refresh(chk)
+
+        satisfied_count = sum(1 for it in items if it.status == "satisfied")
+
+        return ChecklistResponse(
+            id=str(chk.id),
+            project_id=str(chk.project_id),
+            spec_id=str(chk.spec_id) if chk.spec_id else None,
+            doc_key=chk.doc_key or "",
+            focus=chk.focus or "general",
+            items=items,
+            total_items=len(items),
+            satisfied_items=satisfied_count,
+            created_at=str(chk.created_at or ""),
+            updated_at=str(chk.updated_at or ""),
+        )
 
 
 def apply_checklist_remediations(
@@ -234,55 +255,52 @@ def apply_checklist_remediations(
     Applies batch remediations for failed checklist items in a single LLM execution,
     updating the document inline and marking resolved items as 'satisfied'.
     """
-    client = get_supabase_user_client(access_token)
     real_doc_key = "brief" if doc_key == "discovery" else doc_key
+    c_uuid = uuid.UUID(checklist_id)
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
 
     # 1. Fetch current checklist
-    chk_res = client.table("checklists").select("*").eq("id", checklist_id).execute()
-    if not chk_res or not chk_res.data:
-        raise ValueError(f"Checklist with ID {checklist_id} not found.")
+    with get_sync_session() as session:
+        chk = session.get(Checklist, c_uuid)
+        if not chk:
+            raise ValueError(f"Checklist with ID {checklist_id} not found.")
 
-    chk_row = chk_res.data[0]
-    raw_items = chk_row.get("items", []) or []
+        raw_items = chk.items or []
+        failed_items_to_remediate = []
+        updated_items = []
 
-    failed_items_to_remediate = []
-    updated_items = []
+        for it_dict in raw_items:
+            it = ChecklistItem(**it_dict)
+            if it.id in failed_item_ids:
+                failed_items_to_remediate.append(it)
+                it.status = "satisfied"
+                if not it.reviewer_note:
+                    it.reviewer_note = "Remediado automáticamente mediante IA."
+            updated_items.append(it)
 
-    for it_dict in raw_items:
-        it = ChecklistItem(**it_dict)
-        if it.id in failed_item_ids:
-            failed_items_to_remediate.append(it)
-            it.status = "satisfied"
-            if not it.reviewer_note:
-                it.reviewer_note = "Remediado automáticamente mediante IA."
-        updated_items.append(it)
+        if not failed_items_to_remediate:
+            return ChecklistResponse(
+                id=str(chk.id),
+                project_id=project_id,
+                spec_id=spec_id,
+                doc_key=real_doc_key,
+                focus=chk.focus or "general",
+                items=updated_items,
+                total_items=len(updated_items),
+                satisfied_items=sum(1 for x in updated_items if x.status == "satisfied"),
+                created_at=str(chk.created_at or ""),
+                updated_at=str(chk.updated_at or ""),
+            )
 
-    if not failed_items_to_remediate:
-        return ChecklistResponse(
-            id=str(chk_row["id"]),
-            project_id=project_id,
-            spec_id=spec_id,
-            doc_key=real_doc_key,
-            focus=str(chk_row.get("focus", "general")),
-            items=updated_items,
-            total_items=len(updated_items),
-            satisfied_items=sum(1 for x in updated_items if x.status == "satisfied"),
-            created_at=str(chk_row.get("created_at", "")),
-            updated_at=str(chk_row.get("updated_at", "")),
-        )
-
-    # 2. Read current document content
-    query = (
-        client.table("documents")
-        .select("id,content")
-        .eq("project_id", project_id)
-        .eq("doc_key", real_doc_key)
-    )
-    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
-    doc_res = query.order("created_at", desc=True).limit(1).execute()
-
-    existing_doc = doc_res.data[0] if doc_res and doc_res.data else None
-    current_content = existing_doc.get("content", "") if existing_doc else ""
+        # 2. Read current document content
+        stmt = select(Document).where(Document.project_id == p_uuid, Document.doc_key == real_doc_key)
+        if s_uuid:
+            stmt = stmt.where(Document.spec_id == s_uuid)
+        else:
+            stmt = stmt.where(Document.spec_id.is_(None))
+        existing_doc = session.execute(stmt).scalar_one_or_none()
+        current_content = existing_doc.content if existing_doc else ""
 
     # 3. Single LLM batch rewrite
     remediations_summary = "\n\n".join(
@@ -294,7 +312,6 @@ def apply_checklist_remediations(
     )
 
     integration_system_prompt = get_canonical_integration_prompt("checklist", real_doc_key)
-
     user_prompt = (
         f"## ESPECIFICACIÓN ACTUAL ({real_doc_key.upper()}):\n"
         f"{current_content}\n\n"
@@ -329,41 +346,56 @@ def apply_checklist_remediations(
 
     updated_content = clean_integrated_document(raw_res, real_doc_key, current_content)
 
-    # 4. Save updated document to Supabase
-    if updated_content and len(updated_content) > 50:
-        if existing_doc and "id" in existing_doc:
-            client.table("documents").update({
-                "content": updated_content,
-                "generated": True,
-            }).eq("id", existing_doc["id"]).execute()
-        else:
-            new_doc_payload = {
-                "project_id": project_id,
-                "doc_key": real_doc_key,
-                "content": updated_content,
-                "generated": True,
-            }
-            if spec_id:
-                new_doc_payload["spec_id"] = spec_id
-            client.table("documents").insert(new_doc_payload).execute()
+    # 4. Save updated document and checklist to DB via SQLAlchemy
+    with get_sync_session() as session:
+        if updated_content and len(updated_content) > 50:
+            doc_stmt = select(Document).where(Document.project_id == p_uuid, Document.doc_key == real_doc_key)
+            if s_uuid:
+                doc_stmt = doc_stmt.where(Document.spec_id == s_uuid)
+            else:
+                doc_stmt = doc_stmt.where(Document.spec_id.is_(None))
+            target_doc = session.execute(doc_stmt).scalar_one_or_none()
+            if target_doc:
+                target_doc.content = updated_content
+                target_doc.generated = True
+                target_doc.updated_at = datetime.now(UTC)
+            else:
+                session.add(
+                    Document(
+                        project_id=p_uuid,
+                        spec_id=s_uuid,
+                        doc_key=real_doc_key,
+                        content=updated_content,
+                        generated=True,
+                    )
+                )
 
-    # 5. Update checklist items status in DB
-    client.table("checklists").update({
-        "items": [it.model_dump() for it in updated_items],
-    }).eq("id", checklist_id).execute()
+        target_chk = session.get(Checklist, c_uuid)
+        if target_chk:
+            target_chk.items = [it.model_dump() for it in updated_items]
+            target_chk.updated_at = datetime.now(UTC)
+            session.flush()
+            session.refresh(target_chk)
+            created_at_val = str(target_chk.created_at or "")
+            updated_at_val = str(target_chk.updated_at or "")
+            focus_val = target_chk.focus or "general"
+        else:
+            created_at_val = ""
+            updated_at_val = ""
+            focus_val = "general"
 
     satisfied_count = sum(1 for it in updated_items if it.status == "satisfied")
 
     return ChecklistResponse(
-        id=str(chk_row["id"]),
+        id=checklist_id,
         project_id=project_id,
         spec_id=spec_id,
         doc_key=real_doc_key,
-        focus=str(chk_row.get("focus", "general")),
+        focus=focus_val,
         items=updated_items,
         total_items=len(updated_items),
         satisfied_items=satisfied_count,
-        created_at=str(chk_row.get("created_at", "")),
-        updated_at=str(chk_row.get("updated_at", "")),
+        created_at=created_at_val,
+        updated_at=updated_at_val,
         updated_content=updated_content if updated_content and len(updated_content) > 50 else None,
     )

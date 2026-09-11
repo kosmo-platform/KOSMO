@@ -30,16 +30,18 @@ import subprocess
 import sys
 import time
 import traceback
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
-from app.db.supabase import get_supabase_user_client
+from app.db.session import get_sync_session
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
@@ -55,6 +57,7 @@ from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, Codege
 from app.modules.codegen.strategies import strategy_for
 from app.modules.codegen.templates import write_deploy_files
 from app.modules.github.service import GitHubService
+from app.modules.projects.models import Document, Project, Spec
 
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
 SPEC_DOC_KEYS = (
@@ -88,54 +91,52 @@ class CodegenService:
     def build_task(self, current_user: CurrentUser, project_id: str, payload: CodegenRequest) -> CodegenTask:
         token = current_user.access_token
         user_id = current_user.id
-        client = get_supabase_user_client(token)
+        p_uuid = uuid.UUID(project_id)
 
-        project_row = (
-            client.table("projects")
-            .select("name,github_repo_name,github_branch")
-            .eq("id", project_id)
-            .maybe_single()
-            .execute()
-        )
-        if not project_row or not getattr(project_row, "data", None):
-            raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
-        project_name = project_row.data.get("name", "Proyecto")
+        with get_sync_session() as session:
+            project = session.get(Project, p_uuid)
+            if not project or project.deleted_at is not None:
+                raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
+            project_name = project.name or "Proyecto"
+            github_repo_name = project.github_repo_name
+            github_branch = project.github_branch or "main"
 
-        specs = (
-            client.table("specs")
-            .select("id,name,position,dependencies")
-            .eq("project_id", project_id)
-            .order("position")
-            .execute()
-        ).data or []
+            spec_stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+            spec_entities = list(session.execute(spec_stmt).scalars().all())
+            specs = [
+                {
+                    "id": str(s.id),
+                    "name": s.name,
+                    "position": s.position,
+                    "dependencies": [str(d.id) for d in (s.dependencies or [])],
+                }
+                for s in spec_entities
+            ]
 
-        spec_name = None
-        if payload.spec_id:
-            spec_name = next((s.get("name") for s in specs if s.get("id") == payload.spec_id), None)
+            spec_name = None
+            if payload.spec_id:
+                spec_name = next((s.get("name") for s in specs if s.get("id") == payload.spec_id), None)
 
-        docs_rows = (
-            client.table("documents")
-            .select("doc_key,spec_id,content,generated")
-            .eq("project_id", project_id)
-            .execute()
-        ).data or []
+            doc_stmt = select(Document.doc_key, Document.spec_id, Document.content, Document.generated).where(
+                Document.project_id == p_uuid
+            )
+            docs_rows = session.execute(doc_stmt).all()
 
         documents: dict[str, Any] = {"project": {}, "specs": {}}
         implemented_spec_ids: set[str] = set()
-        for row in docs_rows:
-            doc_key = row.get("doc_key")
-            content = row.get("content")
-            if doc_key == "code" and row.get("generated"):
-                if row.get("spec_id"):
-                    implemented_spec_ids.add(row["spec_id"])
+        for doc_key, spec_id_uuid, content, generated in docs_rows:
+            spec_id_str = str(spec_id_uuid) if spec_id_uuid else None
+            if doc_key == "code" and generated:
+                if spec_id_str:
+                    implemented_spec_ids.add(spec_id_str)
                 continue
             if not content:
                 continue
-            if row.get("spec_id") is None:
+            if spec_id_str is None:
                 if doc_key in PROJECT_DOC_KEYS:
                     documents["project"][doc_key] = content
             else:
-                documents["specs"].setdefault(row["spec_id"], {})[doc_key] = content
+                documents["specs"].setdefault(spec_id_str, {})[doc_key] = content
 
         api_keys = ApiKeysService().get_keys(token, user_id)
         provider, model = self._resolve_slot(token, user_id, project_id, api_keys)
@@ -155,8 +156,8 @@ class CodegenService:
             provider=provider,
             model=model,
             api_keys=api_keys,
-            repo_name=project_row.data.get("github_repo_name"),
-            branch=project_row.data.get("github_branch") or "main",
+            repo_name=github_repo_name,
+            branch=github_branch,
             workspace_dir=Path(settings.generated_code_root) / user_id / project_id,
             documents=documents,
             specs=specs,
@@ -741,61 +742,35 @@ class CodegenService:
             },
             ensure_ascii=False,
         )
-        row = {
-            "project_id": task.project_id,
-            "doc_key": "code",
-            "content": content,
-            "generated": generated,
-        }
         try:
-            client = get_supabase_user_client(task.access_token)
-            if task.spec_id:
-                row["spec_id"] = task.spec_id
-                client.table("documents").upsert(row, on_conflict="project_id,spec_id,doc_key").execute()
-                return
-            existing = (
-                client.table("documents")
-                .select("id")
-                .eq("project_id", task.project_id)
-                .eq("doc_key", "code")
-                .is_("spec_id", "null")
-                .execute()
-            ).data
-            if existing:
-                client.table("documents").update(row).eq("id", existing[0]["id"]).execute()
-            else:
-                client.table("documents").insert(row).execute()
-            return
+            p_uuid = uuid.UUID(str(task.project_id))
+            s_uuid = uuid.UUID(str(task.spec_id)) if task.spec_id else None
+
+            with get_sync_session() as session:
+                stmt = select(Document).where(
+                    Document.project_id == p_uuid,
+                    Document.doc_key == "code",
+                )
+                if s_uuid:
+                    stmt = stmt.where(Document.spec_id == s_uuid)
+                else:
+                    stmt = stmt.where(Document.spec_id.is_(None))
+
+                doc = session.execute(stmt).scalar_one_or_none()
+                if doc:
+                    doc.content = content
+                    doc.generated = generated
+                    doc.updated_at = datetime.now(UTC)
+                else:
+                    doc = Document(
+                        project_id=p_uuid,
+                        spec_id=s_uuid,
+                        doc_key="code",
+                        content=content,
+                        generated=generated,
+                    )
+                    session.add(doc)
+            logger.info("Artefacto doc_key=code persistido exitosamente via ORM para run %s", task.run_id)
         except Exception as exc:
-            logger.warning(
-                "Fallo al persistir doc_key=code via PostgREST user client (%s). Intentando respaldo vía BD directa...",
-                exc,
-            )
-            if settings.database_url:
-                try:
-                    import psycopg
-                    with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
-                        if task.spec_id:
-                            cur.execute(
-                                """
-                                INSERT INTO documents (project_id, spec_id, doc_key, content, generated, updated_at)
-                                VALUES (%s, %s, %s, %s, %s, NOW())
-                                ON CONFLICT (project_id, spec_id, doc_key)
-                                DO UPDATE SET content = EXCLUDED.content, generated = EXCLUDED.generated, updated_at = NOW()
-                                """,
-                                (task.project_id, task.spec_id, "code", content, generated),
-                            )
-                        else:
-                            cur.execute(
-                                """
-                                UPDATE documents SET content = %s, generated = %s, updated_at = NOW()
-                                WHERE project_id = %s AND doc_key = 'code' AND spec_id IS NULL
-                                """,
-                                (content, generated, task.project_id),
-                            )
-                        conn.commit()
-                    logger.info("Persistencia de respaldo directa a BD exitosa para run %s", task.run_id)
-                    return
-                except Exception as db_exc:
-                    logger.error("Fallo tambien persistencia de respaldo directa a BD: %s", db_exc)
+            logger.error("Error al persistir doc_key=code via ORM para run %s: %s", task.run_id, exc)
             raise

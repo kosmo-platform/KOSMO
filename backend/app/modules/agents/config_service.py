@@ -1,6 +1,13 @@
-"""CRUD operations for agent_configs table."""
+"""CRUD operations for agent_configs table using SQLAlchemy."""
+from __future__ import annotations
 
-from app.db.supabase import get_supabase_user_client
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from app.db.session import get_sync_session
+from app.modules.agents.models import AgentConfig
 from app.modules.agents.prompts import (
     DESIGN_CREATOR_TEMPLATE,
     DESIGN_RUBRIC,
@@ -113,40 +120,37 @@ class AgentConfigService:
     def get_or_default(
         self, access_token: str, user_id: str, project_id: str | None = None
     ) -> dict:
-        client = get_supabase_user_client(access_token)
-        result = (
-            client.table("agent_configs")
-            .select("slot_key,provider,model,system_prompt")
-            .eq("user_id", user_id)
-            .execute()
-        )
+        user_uuid = uuid.UUID(user_id)
+        with get_sync_session() as session:
+            stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+            rows = list(session.execute(stmt).scalars().all())
 
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
         local_overrides = []
 
-        for row in result.data or []:
-            sk = row["slot_key"]
+        for row in rows:
+            sk = row.slot_key
             if sk.startswith("project_"):
                 if project_id and sk.startswith(f"project_{project_id}."):
                     local_overrides.append(row)
                 continue
 
             if sk in merged:
-                merged[sk]["provider"] = row["provider"]
-                merged[sk]["model"] = row["model"]
-                merged[sk]["system_prompt"] = row["system_prompt"] or DEFAULT_CONFIGS.get(
+                merged[sk]["provider"] = row.provider
+                merged[sk]["model"] = row.model
+                merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
                     sk, {}
                 ).get("system_prompt", "")
 
         if project_id:
             prefix = f"project_{project_id}."
             for row in local_overrides:
-                base_sk = row["slot_key"].replace(prefix, "")
+                base_sk = row.slot_key.replace(prefix, "")
                 if base_sk in merged:
-                    merged[base_sk]["provider"] = row["provider"]
-                    merged[base_sk]["model"] = row["model"]
-                    if row["system_prompt"]:
-                        merged[base_sk]["system_prompt"] = row["system_prompt"]
+                    merged[base_sk]["provider"] = row.provider
+                    merged[base_sk]["model"] = row.model
+                    if row.system_prompt:
+                        merged[base_sk]["system_prompt"] = row.system_prompt
 
         return merged
 
@@ -159,17 +163,29 @@ class AgentConfigService:
         model: str,
         system_prompt: str,
     ) -> dict:
-        client = get_supabase_user_client(access_token)
-        client.table("agent_configs").upsert(
-            {
-                "user_id": user_id,
-                "slot_key": slot_key,
-                "provider": provider,
-                "model": model,
-                "system_prompt": system_prompt.strip() if system_prompt else "",
-            },
-            on_conflict="user_id,slot_key",
-        ).execute()
+        user_uuid = uuid.UUID(user_id)
+        clean_prompt = system_prompt.strip() if system_prompt else ""
+
+        with get_sync_session() as session:
+            stmt = select(AgentConfig).where(
+                AgentConfig.user_id == user_uuid,
+                AgentConfig.slot_key == slot_key,
+            )
+            cfg = session.execute(stmt).scalar_one_or_none()
+            if cfg:
+                cfg.provider = provider
+                cfg.model = model
+                cfg.system_prompt = clean_prompt
+                cfg.updated_at = datetime.now(UTC)
+            else:
+                cfg = AgentConfig(
+                    user_id=user_uuid,
+                    slot_key=slot_key,
+                    provider=provider,
+                    model=model,
+                    system_prompt=clean_prompt,
+                )
+                session.add(cfg)
 
         return {"slot_key": slot_key, "status": "saved"}
 

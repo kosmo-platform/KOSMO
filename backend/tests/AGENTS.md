@@ -1,6 +1,6 @@
-# `backend/tests` — pruebas de comportamiento de agentes
+# `backend/tests` — pruebas de comportamiento y calidad
 
-Las pruebas actuales cubren propagación de descubrimiento y cascadas entre specs. Son contratos del efecto observable, no solo detalles internos.
+La suite de pruebas automatizadas con `pytest` cubre la propagación en cascada, calidad de artefactos (Quality Gates), sesiones de clarificación, reglas de integridad de CodegenLock, OAuth de GitHub y chat de subfases.
 
 ## Reglas
 

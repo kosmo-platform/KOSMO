@@ -1,0 +1,192 @@
+"""
+ORM models for the projects module (Project, Spec, SpecDependency, Document).
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.modules.agents.models import ChatMessage, TokenUsageLog
+    from app.modules.deployments.models import Deployment
+    from app.modules.quality_gates.models import AnalysisReport, Checklist, ClarifySession
+
+
+class SpecDependency(Base):
+    """Junction table for N:M spec dependencies with full FK integrity and cascade."""
+
+    __tablename__ = "spec_dependencies"
+
+    spec_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("specs.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    depends_on_spec_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("specs.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+    )
+
+    __table_args__ = (
+        CheckConstraint("spec_id <> depends_on_spec_id", name="spec_dependencies_no_self_ref"),
+        Index("idx_spec_dependencies_depends_on", "depends_on_spec_id"),
+    )
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(Text, default="active")
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    cost: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal("0"))
+    tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    github_repo_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    github_branch: Mapped[str] = mapped_column(Text, default="main")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # 1:N Relaciones dentro del módulo
+    specs: Mapped[list[Spec]] = relationship(
+        "Spec", back_populates="project", cascade="all, delete-orphan", order_by="Spec.position"
+    )
+    documents: Mapped[list[Document]] = relationship(
+        "Document", back_populates="project", cascade="all, delete-orphan"
+    )
+
+    # Relaciones inter-módulo
+    deployment: Mapped[Deployment | None] = relationship(
+        "Deployment", back_populates="project", uselist=False, cascade="all, delete-orphan"
+    )
+    token_usage_logs: Mapped[list[TokenUsageLog]] = relationship(
+        "TokenUsageLog", back_populates="project", cascade="all, delete-orphan"
+    )
+    chat_messages: Mapped[list[ChatMessage]] = relationship(
+        "ChatMessage", back_populates="project", cascade="all, delete-orphan"
+    )
+    checklists: Mapped[list[Checklist]] = relationship(
+        "Checklist", back_populates="project", cascade="all, delete-orphan"
+    )
+    analysis_reports: Mapped[list[AnalysisReport]] = relationship(
+        "AnalysisReport", back_populates="project", cascade="all, delete-orphan"
+    )
+    clarify_sessions: Mapped[list[ClarifySession]] = relationship(
+        "ClarifySession", back_populates="project", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'paused', 'archived')", name="projects_status_check"),
+        Index("projects_owner_active_idx", "owner_id", "updated_at", postgresql_where="deleted_at IS NULL"),
+    )
+
+
+class Spec(Base):
+    __tablename__ = "specs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+    # Relaciones
+    project: Mapped[Project] = relationship("Project", back_populates="specs")
+    documents: Mapped[list[Document]] = relationship(
+        "Document", back_populates="spec", cascade="all, delete-orphan"
+    )
+
+    # Dependencias relacionales N:M
+    dependencies: Mapped[list[Spec]] = relationship(
+        "Spec",
+        secondary="spec_dependencies",
+        primaryjoin="Spec.id == SpecDependency.spec_id",
+        secondaryjoin="Spec.id == SpecDependency.depends_on_spec_id",
+        backref="dependents",
+    )
+
+    __table_args__ = (
+        Index("specs_project_position_idx", "project_id", "position"),
+    )
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("specs.id", ondelete="CASCADE"), nullable=True
+    )
+    doc_key: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, default="")
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)
+    tokens_used: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+    # Relaciones
+    project: Mapped[Project] = relationship("Project", back_populates="documents")
+    spec: Mapped[Spec | None] = relationship("Spec", back_populates="documents")
+
+    __table_args__ = (
+        Index("documents_project_dockey_idx", "project_id", "doc_key"),
+        Index("idx_documents_project_root_unique", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL"),
+        Index("idx_documents_project_spec_unique", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL"),
+    )

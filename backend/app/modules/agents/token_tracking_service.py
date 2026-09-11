@@ -12,8 +12,6 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
-from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
-
 logger = logging.getLogger(__name__)
 
 # Prices per 1 Million (1,000,000) tokens in USD (current catalog only)
@@ -117,26 +115,49 @@ def record_token_usage(
     }
 
     try:
-        if access_token:
-            client = get_supabase_user_client(access_token)
-        else:
-            client = get_supabase_admin_client()
+        import uuid
 
-        res = client.table("token_usage_logs").insert(log_entry).execute()
-        if res and res.data:
-            return res.data[0]
+        from app.db.session import get_sync_session
+        from app.modules.agents.models import TokenUsageLog
+
+        with get_sync_session() as session:
+            p_uuid = uuid.UUID(project_id)
+            u_uuid = uuid.UUID(user_id)
+            log = TokenUsageLog(
+                project_id=p_uuid,
+                user_id=u_uuid,
+                feature=feature,
+                stage=stage,
+                agent_role=agent_role,
+                provider=provider.lower(),
+                model=model,
+                input_tokens=max(0, int(input_tokens)),
+                output_tokens=max(0, int(output_tokens)),
+                input_cost=costs["input_cost"],
+                output_cost=costs["output_cost"],
+                total_cost=costs["total_cost"],
+            )
+            session.add(log)
+            session.flush()
+            session.refresh(log)
+            return {
+                "id": str(log.id),
+                "project_id": str(log.project_id),
+                "user_id": str(log.user_id),
+                "feature": log.feature,
+                "stage": log.stage,
+                "agent_role": log.agent_role,
+                "provider": log.provider,
+                "model": log.model,
+                "input_tokens": log.input_tokens,
+                "output_tokens": log.output_tokens,
+                "input_cost": float(log.input_cost),
+                "output_cost": float(log.output_cost),
+                "total_cost": float(log.total_cost),
+            }
     except Exception as e:
-        logger.error(f"Failed to record token usage to Supabase: {e}")
-        # Try fallback using admin client if user client fails
-        try:
-            admin_client = get_supabase_admin_client()
-            res = admin_client.table("token_usage_logs").insert(log_entry).execute()
-            if res and res.data:
-                return res.data[0]
-        except Exception as err:
-            logger.error(f"Admin fallback log record failed: {err}")
-
-    return log_entry
+        logger.error(f"Failed to record token usage to database: {e}")
+        return log_entry
 
 
 class TokenUsageLoggerCallback(BaseCallbackHandler):

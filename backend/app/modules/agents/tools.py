@@ -3,62 +3,127 @@
 These tools are called by the LLM agent via LangChain tool calling.
 User identity (user_id, project_id, access_token) is injected via
 LangGraph's config.configurable, not passed by the agent itself.
+Persistence is backed by SQLAlchemy ORM with direct connection to the database.
 """
+from __future__ import annotations
 
-import contextlib
 import difflib
 import json
+import logging
+import re
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+from langchain_core.tools import tool
+from langgraph.config import get_config
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+
+from app.db.session import get_sync_session
+from app.modules.projects.models import Document, Project, Spec, SpecDependency
 
 try:
     import jsonschema
 except ImportError:
     jsonschema = None
 
-from langchain_core.tools import tool
-from langgraph.config import get_config
-from pydantic import BaseModel, Field
 
-from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
+# ── Context & DB Helpers ──────────────────────────────────────────────────────
+
+def _get_context() -> dict[str, Any]:
+    """Extract authenticated context from LangGraph config."""
+    config = get_config()
+    return config["configurable"]
 
 
-def _get_db_client(ctx: dict):
+logger = logging.getLogger(__name__)
+
+
+def _save_document(
+    project_id: str,
+    doc_key: str,
+    content: str,
+    spec_id: str | None = None,
+) -> None:
+    """Atomic save/update of a document using SQLAlchemy sync session."""
     try:
-        return get_supabase_admin_client()
-    except Exception:
-        return get_supabase_user_client(ctx.get("access_token", ""))
+        p_uuid = uuid.UUID(str(project_id))
+        s_uuid = uuid.UUID(str(spec_id)) if spec_id else None
+    except (ValueError, TypeError):
+        return
+
+    try:
+        with get_sync_session() as session:
+            stmt = select(Document).where(
+                Document.project_id == p_uuid,
+                Document.doc_key == doc_key,
+            )
+            if s_uuid:
+                stmt = stmt.where(Document.spec_id == s_uuid)
+            else:
+                stmt = stmt.where(Document.spec_id.is_(None))
+
+            doc = session.execute(stmt).scalar_one_or_none()
+            if doc:
+                doc.content = content
+                doc.generated = True
+                doc.updated_at = datetime.now(UTC)
+            else:
+                doc = Document(
+                    project_id=p_uuid,
+                    spec_id=s_uuid,
+                    doc_key=doc_key,
+                    content=content,
+                    generated=True,
+                )
+                session.add(doc)
+    except Exception as exc:
+        logger.warning("Could not save document via ORM: %s", exc)
 
 
-def _save_document_clean(client, project_id: str, doc_key: str, content: str, spec_id: str | None = None):
-    query = client.table("documents").select("id").eq("project_id", project_id).eq("doc_key", doc_key)
-    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
+def _save_document_clean(
+    client_or_none: Any,
+    project_id: str,
+    doc_key: str,
+    content: str,
+    spec_id: str | None = None,
+) -> None:
+    """Backwards compatibility alias for _save_document using SQLAlchemy sync session."""
+    _save_document(project_id, doc_key, content, spec_id)
 
-    existing = query.order("created_at", desc=True).execute()
 
-    if existing and existing.data and len(existing.data) > 0:
-        doc_id = existing.data[0]["id"]
-        client.table("documents").update({
-            "content": content,
-            "generated": True,
-        }).eq("id", doc_id).execute()
+def _read_document(
+    project_id: str,
+    doc_key: str,
+    spec_id: str | None = None,
+) -> str | None:
+    """Reads document content using SQLAlchemy sync session."""
+    try:
+        p_uuid = uuid.UUID(str(project_id))
+        s_uuid = uuid.UUID(str(spec_id)) if spec_id else None
+    except (ValueError, TypeError):
+        return None
 
-        if len(existing.data) > 1:
-            for dup in existing.data[1:]:
-                dup_id = dup.get("id")
-                if dup_id:
-                    with contextlib.suppress(Exception):
-                        client.table("documents").delete().eq("id", dup_id).execute()
-    else:
-        data = {
-            "project_id": project_id,
-            "doc_key": doc_key,
-            "content": content,
-            "generated": True,
-        }
-        if spec_id:
-            data["spec_id"] = spec_id
-        client.table("documents").insert(data).execute()
+    try:
+        with get_sync_session() as session:
+            stmt = select(Document.content).where(
+                Document.project_id == p_uuid,
+                Document.doc_key == doc_key,
+            )
+            if s_uuid:
+                stmt = stmt.where(Document.spec_id == s_uuid)
+            else:
+                stmt = stmt.where(Document.spec_id.is_(None))
 
+            return session.execute(stmt).scalar_one_or_none()
+    except Exception as exc:
+        logger.debug("Could not read document via ORM: %s", exc)
+        return None
+
+
+# ── Schema & Constants ────────────────────────────────────────────────────────
 
 _DESIGN_SCHEMA = None
 
@@ -109,36 +174,27 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 """
 
 
-def _get_context():
-    """Extract authenticated context from LangGraph config."""
-    config = get_config()
-    return config["configurable"]
-
+# ── Tools ─────────────────────────────────────────────────────────────────────
 
 @tool
 def get_project_info() -> str:
     """Get the current project's name and description. Use this first to understand
     what the user wants to build."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    result = (
-        client.table("projects")
-        .select("name,description")
-        .eq("id", ctx["project_id"])
-        .maybe_single()
-        .execute()
-    )
-    if not result or not result.data:
-        return "Error: project not found."
-    p = result.data
-    return f"Project: {p['name']}\nDescription: {p['description']}"
+    try:
+        p_uuid = uuid.UUID(ctx["project_id"])
+        with get_sync_session() as session:
+            proj = session.get(Project, p_uuid)
+            if not proj:
+                return "Error: project not found."
+            return f"Project: {proj.name}\nDescription: {proj.description}"
+    except Exception as e:
+        return f"Error retrieving project: {e!s}"
 
 
 def _sanitize_brief(content: str | None) -> str | None:
     if not content:
         return content
-    import re
     cleaned = re.sub(
         r"##\s*Especificaciones\s+del\s+Producto\s+por\s+Módulo[\s\S]*?(?=\n##\s|\Z)",
         "",
@@ -158,49 +214,34 @@ def _sanitize_brief(content: str | None) -> str | None:
 @tool
 def save_brief(content: str) -> str:
     """Save the product discovery document (brief). Pass the FULL markdown content
-    including all sections. This creates or updates the brief for the current project."""
+    generated in the prompt. Always include all sections."""
     if len(content) > 100_000:
         return "Error: content too large (max 100,000 characters)."
 
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    _save_document_clean(client, ctx["project_id"], "brief", _sanitize_brief(content), None)
+    sanitized = _sanitize_brief(content) or ""
+    _save_document(ctx["project_id"], "brief", sanitized, spec_id=None)
     return "Brief saved successfully."
 
 
 @tool
 def read_full_brief() -> str:
-    """Read the FULL saved brief content directly from the database.
-    Use this when you need to verify that all sections are present and complete.
-    This bypasses the transcript truncation limits."""
+    """Read the FULL saved brief document directly from the database.
+    Use this when you need to review the entire brief to extract requirements or specs."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .is_("spec_id", "null")
-            .eq("doc_key", "brief")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            c = result.data[0].get("content", "")
-            return _sanitize_brief(c) or ""
-    except Exception as e:
-        return f"Error reading brief: {e}"
-    return "Error: could not read brief from database."
+    content = _read_document(ctx["project_id"], "brief", spec_id=None)
+    if content:
+        return content
+    return "Error: brief not found or empty."
 
 
 @tool
 def create_specs(specs_json: str) -> str:
-    """Create multiple specs from a JSON array. Each spec must have 'name' and 'description'.
+    """Create or update all functional specifications for the project.
+    Pass a JSON array of specs with name, description, and optional dependencies.
     Example: [{"name":"Gestión de Inventario","description":"Los usuarios registran..."}]
     Saves all specs with auto-incremented positions."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
 
     try:
         specs = json.loads(specs_json)
@@ -210,93 +251,79 @@ def create_specs(specs_json: str) -> str:
     if not isinstance(specs, list):
         return "Error: expected a JSON array"
 
-    # Fetch existing specs for in-place matching
-    existing_res = (
-        client.table("specs")
-        .select("*")
-        .eq("project_id", ctx["project_id"])
-        .order("position")
-        .execute()
-    )
-    existing_specs = existing_res.data if existing_res and existing_res.data else []
-    existing_by_name = {str(s.get("name", "")).strip().lower(): s for s in existing_specs if s.get("name")}
-    existing_by_pos = {s.get("position"): s for s in existing_specs if "position" in s}
+    p_uuid = uuid.UUID(ctx["project_id"])
 
-    # Pass 1: Upsert all specs
-    created_map = {}
-    created_list = []
-    processed_ids = set()
+    with get_sync_session() as session:
+        # Fetch existing specs for in-place matching
+        stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+        existing_specs = list(session.scalars(stmt).all())
+        existing_by_name = {s.name.strip().lower(): s for s in existing_specs if s.name}
+        existing_by_pos = {s.position: s for s in existing_specs}
 
-    for i, spec in enumerate(specs):
-        if not isinstance(spec, dict) or "name" not in spec:
-            continue
-        spec_name = str(spec["name"]).strip()
-        deps_val = spec.get("dependencies", "Ninguna")
-        if isinstance(deps_val, list):
-            deps_str = ", ".join(deps_val) if deps_val else "Ninguna"
-        else:
-            deps_str = str(deps_val) if deps_val else "Ninguna"
+        created_map: dict[str, uuid.UUID] = {}
+        created_list = []
+        processed_ids: set[uuid.UUID] = set()
 
-        match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
+        for i, spec in enumerate(specs):
+            if not isinstance(spec, dict) or "name" not in spec:
+                continue
+            spec_name = str(spec["name"]).strip()
+            deps_val = spec.get("dependencies", "Ninguna")
+            deps_str = ", ".join(deps_val) if isinstance(deps_val, list) else str(deps_val or "Ninguna")
 
-        spec_data = {
-            "project_id": ctx["project_id"],
-            "name": spec_name,
-            "description": spec.get("description", ""),
-            "position": i,
-            "dependencies": deps_str,
-        }
+            match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
+            if match:
+                match.name = spec_name
+                match.description = spec.get("description", "")
+                match.position = i
+                match.updated_at = datetime.now(UTC)
+                spec_obj = match
+            else:
+                spec_obj = Spec(
+                    project_id=p_uuid,
+                    name=spec_name,
+                    description=spec.get("description", ""),
+                    position=i,
+                )
+                session.add(spec_obj)
+                session.flush()
 
-        if match and "id" in match:
-            spec_id = match["id"]
-            processed_ids.add(spec_id)
-            try:
-                result = client.table("specs").update(spec_data).eq("id", spec_id).execute()
-            except Exception:
-                spec_data.pop("dependencies", None)
-                result = client.table("specs").update(spec_data).eq("id", spec_id).execute()
-        else:
-            try:
-                result = client.table("specs").insert(spec_data).execute()
-            except Exception:
-                spec_data.pop("dependencies", None)
-                result = client.table("specs").insert(spec_data).execute()
+            processed_ids.add(spec_obj.id)
+            created_map[spec_name] = spec_obj.id
+            created_list.append({"id": str(spec_obj.id), "name": spec_name, "dependencies": deps_str})
 
-        if result and result.data:
-            spec_id = result.data[0]["id"]
-            created_map[spec_name] = spec_id
-            created_list.append({"id": spec_id, "name": spec_name, "dependencies": deps_str})
+        # Cleanup unreferenced specs
+        for old_spec in existing_specs:
+            if old_spec.id not in processed_ids:
+                session.delete(old_spec)
 
-    # Cleanup unreferenced old specs if any
-    for old_spec in existing_specs:
-        old_id = old_spec.get("id")
-        if old_id and old_id not in processed_ids:
-            with contextlib.suppress(Exception):
-                client.table("specs").delete().eq("id", old_id).execute()
+        session.flush()
 
-    # Pass 2: Update dependencies
-    for spec in specs:
-        if not isinstance(spec, dict) or "name" not in spec:
-            continue
-        deps = spec.get("dependencies", [])
-        if not isinstance(deps, list) or not deps:
-            continue
+        # Pass 2: Synchronize dependencies in spec_dependencies junction table
+        for spec in specs:
+            if not isinstance(spec, dict) or "name" not in spec:
+                continue
+            deps = spec.get("dependencies", [])
+            if not isinstance(deps, list) or not deps:
+                continue
 
-        spec_id = created_map.get(str(spec["name"]).strip())
-        if not spec_id:
-            continue
+            spec_id = created_map.get(str(spec["name"]).strip())
+            if not spec_id:
+                continue
 
-        dep_ids = []
-        for dep_name in deps:
-            matches = difflib.get_close_matches(dep_name, list(created_map.keys()), n=1, cutoff=0.7)
-            if matches:
-                matched_name = matches[0]
-                dep_ids.append(created_map[matched_name])
+            dep_ids = []
+            for dep_name in deps:
+                matches = difflib.get_close_matches(dep_name, list(created_map.keys()), n=1, cutoff=0.7)
+                if matches:
+                    dep_ids.append(created_map[matches[0]])
 
-        if dep_ids:
-            client.table("specs").update({"dependencies": dep_ids}).eq("id", spec_id).execute()
+            if dep_ids:
+                session.execute(delete(SpecDependency).where(SpecDependency.spec_id == spec_id))
+                for did in dep_ids:
+                    if did != spec_id:
+                        session.add(SpecDependency(spec_id=spec_id, depends_on_spec_id=did))
 
-    return f"Created {len(created_list)} specs: {json.dumps(created_list)}"
+        return f"Created {len(created_list)} specs: {json.dumps(created_list)}"
 
 
 @tool
@@ -305,61 +332,44 @@ def read_all_specs() -> str:
     Returns name, description, and position for each spec.
     Use this to verify which specs exist and what they contain."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
+    p_uuid = uuid.UUID(ctx["project_id"])
 
-    try:
-        result = (
-            client.table("specs")
-            .select("id,name,description,position")
-            .eq("project_id", ctx["project_id"])
-            .order("position")
-            .execute()
-        )
-        if not result or not result.data:
+    with get_sync_session() as session:
+        stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+        specs = session.scalars(stmt).all()
+        if not specs:
             return "No specs found for this project."
 
-        lines = []
-        for s in result.data:
-            lines.append(f"## {s['name']} (position {s['position']})\n{s.get('description', '')}")
-        return "\n\n".join(lines)
-    except Exception:
-        pass
-    return "Error: could not read specs from database."
+        formatted = []
+        for s in specs:
+            formatted.append(f"Position {s.position}: {s.name}\nDescription: {s.description}")
+
+        return f"Found {len(specs)} specs in project:\n\n" + "\n---\n".join(formatted)
 
 
 @tool
 def read_spec_info() -> str:
-    """Read the current spec's name and description. Use this to focus the requirements
-    ONLY on the interaction described for this specific module."""
+    """Read the current spec's name, user description, and its upstream dependencies.
+    Use this to understand what this specific module should build and what it depends on."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    result = (
-        client.table("specs")
-        .select("name,description,dependencies")
-        .eq("id", spec_id)
-        .maybe_single()
-        .execute()
-    )
-    if not result or not result.data:
-        return "Error: spec not found."
+    s_uuid = uuid.UUID(spec_id)
+    with get_sync_session() as session:
+        s = session.get(Spec, s_uuid)
+        if not s:
+            return "Error: Spec not found."
 
-    s = result.data
+        dep_names = session.scalars(
+            select(Spec.name)
+            .join(SpecDependency, Spec.id == SpecDependency.depends_on_spec_id)
+            .where(SpecDependency.spec_id == s.id)
+        ).all()
 
-    dep_text = "Ninguna."
-    deps_uuids = s.get("dependencies")
-    if deps_uuids and isinstance(deps_uuids, list) and len(deps_uuids) > 0:
-        # Resolve UUIDs to names
-        dep_res = client.table("specs").select("name").in_("id", deps_uuids).execute()
-        if dep_res and dep_res.data:
-            dep_names = [d["name"] for d in dep_res.data]
-            dep_text = f"[{', '.join(dep_names)}]"
-
-    return f"Módulo: {s['name']}\nInteracción del usuario: {s['description']}\nDependencias Upstream: {dep_text}"
+        dep_text = f"[{', '.join(dep_names)}]" if dep_names else "Ninguna"
+        return f"Módulo: {s.name}\nInteracción del usuario: {s.description}\nDependencias Upstream: {dep_text}"
 
 
 @tool
@@ -369,23 +379,11 @@ def save_overview(content: str) -> str:
         return "Error: content too large (max 100,000 characters)."
 
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "overview",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
+    _save_document(ctx["project_id"], "overview", content, spec_id=spec_id)
     return "Overview saved successfully."
 
 
@@ -394,27 +392,14 @@ def read_overview() -> str:
     """Read the FULL saved overview document directly from the database for the current spec.
     Use this to understand the specific boundaries (In-Scope and Out-of-Scope) of the module."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    try:
-        res = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "overview")
-            .maybe_single()
-            .execute()
-        )
-        if res and res.data and res.data.get("content"):
-            return res.data["content"]
-        return "Error: Overview document not found or empty."
-    except Exception as e:
-        return f"Error reading overview: {e!s}"
+    content = _read_document(ctx["project_id"], "overview", spec_id=spec_id)
+    if content:
+        return content
+    return "Error: Overview document not found or empty."
 
 
 @tool
@@ -424,23 +409,11 @@ def save_requirements(content: str) -> str:
         return "Error: content too large (max 100,000 characters)."
 
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "requirements",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
+    _save_document(ctx["project_id"], "requirements", content, spec_id=spec_id)
     return "Requirements saved successfully."
 
 
@@ -449,68 +422,41 @@ def read_full_requirements() -> str:
     """Read the FULL saved requirements content directly from the database.
     Use this when you need to verify that all sections are present and complete."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "requirements")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
-    return "Error: could not read requirements from database."
+    content = _read_document(ctx["project_id"], "requirements", spec_id=spec_id)
+    if content:
+        return content
+    return "Error: requirements not found or empty."
 
 
-class SemanticRelationship(BaseModel):
-    source: str = Field(..., description="Nombre exacto de la clase origen")
-    target: str = Field(..., description="Nombre exacto de la clase destino")
-    type: str = Field(
-        ...,
-        description="Tipo de relación (ej. ClassInheritance, ClassAggregation, ClassComposition, ClassDependency, ClassUnidirectional, ClassBidirectional)",
-    )
+class SemanticAttribute(BaseModel):
+    name: str = Field(description="Nombre del atributo en camelCase (ej: 'userId', 'status', 'totalPrice')")
+    type: str = Field(description="Tipo de dato ('String', 'Integer', 'Float', 'Boolean', 'DateTime', 'UUID')")
+    description: str = Field(default="", description="Explicación del propósito del atributo")
 
 
 class SemanticClass(BaseModel):
-    name: str = Field(..., description="Nombre de la clase de dominio (ej. Usuario, Producto, Rol)")
-    stereotype: str = Field(
-        "entity",
-        description="Estereotipo: 'entity' para entidades de negocio, 'enum' para enumeraciones. NUNCA usar controller, service, repository, handler u otras clases técnicas.",
-    )
-    owner: str = Field(
-        "",
-        description="Spec/modulo propietario de esta entidad (ej. 'Control de Usuarios')",
-    )
-    attributes: list[str] = Field(
-        default_factory=list,
-        description="Atributos con sintaxis Python: 'nombre_completo: str', 'email: str (unique)', 'activo: bool = True', 'precio: float'. Usar tipos Python nativos: str, int, float, bool, datetime. Anotar constraints entre parentesis: (unique), (PK), (FK -> OtraClase), (optional). NO usar prefijos UML (+, -, #).",
-    )
-    methods: list[str] = Field(
-        default_factory=list,
-        description="Metodos de dominio (rara vez necesarios en modelo de negocio). Dejar vacio si no hay logica de dominio.",
-    )
-    invariants: list[str] = Field(
-        default_factory=list,
-        description="Reglas de negocio inviolables: ['email unico en el sistema', 'stock >= 0', 'password_hash no puede ser nulo']",
-    )
+    name: str = Field(description="Nombre de la entidad de dominio en PascalCase (ej: 'User', 'Project', 'Document')")
+    description: str = Field(description="Responsabilidad del concepto en el dominio")
+    attributes: list[SemanticAttribute] = Field(default_factory=list, description="Lista de atributos")
+    invariants: list[str] = Field(default_factory=list, description="Reglas de negocio inviolables")
+
+
+class SemanticRelationship(BaseModel):
+    source: str = Field(description="Clase origen")
+    target: str = Field(description="Clase destino")
+    type: str = Field(description="Tipo: 'Association', 'Aggregation', 'Composition', 'Inheritance'")
+    multiplicity_source: str = Field(default="1", description="Multiplicidad origen ('1', '0..1', '*')")
+    multiplicity_target: str = Field(default="*", description="Multiplicidad destino ('1', '0..1', '*')")
+    description: str = Field(default="", description="Semántica de la relación")
 
 
 @tool
 def save_design(classes: list[SemanticClass], relationships: list[SemanticRelationship]) -> str:
     """Save the design document for the current spec. Pass the lists of classes and relationships."""
-    print(
-        f"[AGENT TOOL] save_design invoked with {len(classes)} classes, {len(relationships)} relationships"
-    )
-
     content = json.dumps(
         {
             "classes": [c.model_dump() if hasattr(c, "model_dump") else c.dict() for c in classes],
@@ -524,204 +470,112 @@ def save_design(classes: list[SemanticClass], relationships: list[SemanticRelati
         return "Error: content too large (max 100,000 characters)."
 
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "design",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
+    _save_document(ctx["project_id"], "design", content, spec_id=spec_id)
     return "Design saved successfully."
 
 
 def _save_design_doc_key(markdown: str, doc_key: str, label: str) -> str:
-    """Helper to save a design sub-document with a specific doc_key."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return f"Error: No spec_id in context for {label}."
     if not markdown or len(markdown.strip()) < 50:
         return f"Error: {label} content is too short. Generate a COMPLETE document."
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": doc_key,
-            "content": markdown,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-    print(f"  [SUCCESS] {label} saved ({len(markdown)} chars)")
+
+    _save_document(ctx["project_id"], doc_key, markdown, spec_id=spec_id)
     return f"{label} saved successfully ({len(markdown)} chars)."
-
-
-
 
 
 @tool
 def save_design_files(markdown: str) -> str:
-    """Save the Project Structure design document.
-    Must include ONLY the complete directory tree using ├── └── │ syntax with
-    [Existente] and [Nuevo] markers. Do not include Markdown tables or a file plan.
-    Root of the tree MUST be `src/`; backend layout MUST be src/backend/pyproject.toml +
-    src/backend/backend/ (package `backend` with __init__.py/main.py/database.py).
-    Paths must match the real repo exactly (no invented roots like `proyecto/`).
-    This determines what files get created during code generation."""
+    """Save the Project Structure design document."""
     return _save_design_doc_key(markdown, "design_files", "Design Project Structure")
+
 
 @tool
 def read_full_design() -> str:
-    """Read the four required design artifacts for the current spec.
-
-    Code and task generation must consume project structure and domain UML together.
-    """
+    """Read the FULL saved design content directly from the database for the current spec."""
     ctx = _get_context()
-    client = _get_db_client(ctx)
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    try:
-        result = (
-            client.table("documents")
-            .select("doc_key, content")
-            .eq("project_id", ctx["project_id"])
-            .eq("spec_id", spec_id)
-            .in_("doc_key", ["design_files", "design"])
-            .execute()
-        )
-        if result and result.data:
-            doc_map = {row["doc_key"]: row["content"] for row in result.data}
-            required = ["design_files", "design"]
-            missing = [key for key in required if not doc_map.get(key, "").strip()]
-            if missing:
-                return "Error: incomplete design artifacts: " + ", ".join(missing)
-            out = "=== PROJECT STRUCTURE ===\n\n" + doc_map["design_files"]
-            out += "\n\n=== SOFTWARE CLASS DIAGRAM ===\n\n" + doc_map["design"]
-            return out
-    except Exception as e:
-        print(f"Error reading full design: {e}")
-    return "Error: could not read design document from database."
+    content = _read_document(ctx["project_id"], "design", spec_id=spec_id)
+    if content:
+        return content
+    return "Error: design not found or empty."
 
 
 @tool
 def save_roadmap(content: str) -> str:
-    """Save the roadmap to the database. Use this after generating the global project roadmap."""
+    """Save the roadmap and sequence plan document. Pass the FULL markdown content."""
     if len(content) > 100_000:
         return "Error: content too large (max 100,000 characters)."
 
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    _save_document_clean(client, ctx["project_id"], "roadmap", content, None)
+    _save_document(ctx["project_id"], "roadmap", content, spec_id=None)
     return "Roadmap saved successfully."
 
 
 @tool
 def read_full_roadmap() -> str:
-    """Read the full global roadmap of the project.
-    Use this to understand the planned modules and their dependencies."""
+    """Read the FULL saved roadmap document directly from the database."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .is_("spec_id", "null")
-            .eq("doc_key", "roadmap")
-            .order("created_at", desc=True)
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
+    content = _read_document(ctx["project_id"], "roadmap", spec_id=None)
+    if content:
+        return content
     return "Error: could not read roadmap from database."
 
 
 @tool
 def read_upstream_requirements() -> str:
-    """Read the requirements of the specs that this spec depends on.
-    Use this to understand the existing business rules and terminology so you can extend them."""
+    """Read the requirements of the specs that this spec depends on."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    spec_res = client.table("specs").select("dependencies").eq("id", spec_id).execute()
-    if not spec_res or not spec_res.data:
-        return "Error: Spec not found."
+    s_uuid = uuid.UUID(spec_id)
+    with get_sync_session() as session:
+        dep_ids = session.scalars(
+            select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
+        ).all()
+        if not dep_ids:
+            return "No upstream dependencies. You are a foundational spec. Define rules and terminology from scratch."
 
-    deps = spec_res.data[0].get("dependencies", [])
-    if not deps:
-        return "No upstream dependencies. You are a foundational spec. Define rules and terminology from scratch."
+        reqs = session.scalars(
+            select(Document.content).where(
+                Document.spec_id.in_(dep_ids),
+                Document.doc_key == "requirements",
+            )
+        ).all()
 
-    reqs = (
-        client.table("documents")
-        .select("spec_id, content")
-        .in_("spec_id", deps)
-        .eq("doc_key", "requirements")
-        .execute()
-    )
-    if not reqs or not reqs.data:
-        return "Upstream dependencies found, but they have no requirements yet. You may proceed."
+        if not reqs:
+            return "Upstream dependencies found, but they have no requirements yet. You may proceed."
 
-    result = "=== UPSTREAM REQUIREMENTS ===\n\n"
-    for r in reqs.data:
-        result += f"{r['content']}\n\n---\n\n"
-    return result
-
-
+        return "=== UPSTREAM REQUIREMENTS ===\n\n" + "\n\n---\n\n".join(reqs)
 
 
 @tool
 def save_design_review(review_json: str) -> str:
-    """Save the design rubric evaluation result for the current spec.
-    review_json should contain: status, score, blocking_gaps, repair_instructions."""
+    """Save the design review evaluation report."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "design_review",
-            "content": review_json,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    return "Design review saved."
+    _save_document(ctx["project_id"], "design_review", review_json, spec_id=spec_id)
+    return "Design review saved successfully."
 
 
 @tool
 def record_design_gap(gap_description: str, requirement_refs: str) -> str:
-    """Record a blocking design gap when ambiguity or contradiction in requirements
-    prevents the agent from making a design decision without human input.
-    gap_description: concrete question for the human.
-    requirement_refs: comma-separated requirement IDs that originate the gap."""
+    """Record a blocking design gap when ambiguity or contradiction in requirements prevents design."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
@@ -733,217 +587,153 @@ def record_design_gap(gap_description: str, requirement_refs: str) -> str:
             "status": "blocked",
         }
     )
-
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "design_review",
-            "content": gap_data,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    return "Design gap recorded. The design is BLOCKED pending human decision."
+    _save_document(ctx["project_id"], "design_review", gap_data, spec_id=spec_id)
+    return f"Design gap recorded: {gap_description}"
 
 
 @tool
 def read_steering() -> str:
-    """Read the project's technology conventions and architectural standards.
-    Returns steering document if configured, otherwise returns platform defaults."""
+    """Read the steering conventions document for this project."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
-
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .is_("spec_id", "null")
-            .eq("doc_key", "steering")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            content = result.data[0].get("content", "")
-            if content.strip():
-                return content
-    except Exception:
-        pass
-
+    content = _read_document(ctx["project_id"], "steering", spec_id=None)
+    if content:
+        return content
     return DEFAULT_STEERING
 
 
 @tool
 def read_full_design_doc() -> str:
-    """Read the full-stack design Markdown document from the database."""
+    """Read the legacy full-stack design document."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
-
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "design_doc")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
-    return "Error: could not read design document from database."
+    content = _read_document(ctx["project_id"], "design_doc", spec_id=spec_id)
+    if content:
+        return content
+    return "Error: design_doc not found or empty."
 
 
 @tool
 def read_full_design_json() -> str:
-    """Read the validated full-stack design JSON from the database."""
+    """Read the legacy semantic JSON design document."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
-
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "design_json")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
-    return "Error: could not read design JSON from database."
+    content = _read_document(ctx["project_id"], "design_json", spec_id=spec_id)
+    if content:
+        return content
+    return "Error: design_json not found or empty."
 
 
 @tool
 def read_upstream_architecture() -> str:
-    """Read the design artifacts of upstream specs.
-    Returns full-stack design JSON and class diagrams from dependent specs."""
+    """Read the design artifacts of upstream specs."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    spec_res = client.table("specs").select("dependencies").eq("id", spec_id).execute()
-    if not spec_res or not spec_res.data:
-        return "Error: Spec not found."
+    s_uuid = uuid.UUID(spec_id)
+    with get_sync_session() as session:
+        dep_ids = session.scalars(
+            select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
+        ).all()
+        if not dep_ids:
+            return "No upstream dependencies. You are a foundational spec. Create all necessary architecture from scratch."
 
-    deps = spec_res.data[0].get("dependencies", [])
-    if not deps:
-        return "No upstream dependencies. You are a foundational spec. Create all necessary architecture from scratch."
+        designs = session.execute(
+            select(Document.doc_key, Document.content).where(
+                Document.spec_id.in_(dep_ids),
+                Document.doc_key.in_(["design_json", "design"]),
+            )
+        ).all()
 
-    designs = (
-        client.table("documents")
-        .select("spec_id, doc_key, content")
-        .in_("spec_id", deps)
-        .in_("doc_key", ["design_json", "design"])
-        .execute()
-    )
-    if not designs or not designs.data:
-        return "Upstream dependencies found, but they have no design architecture yet. You may proceed."
+        if not designs:
+            return "Upstream dependencies found, but they have no design architecture yet. You may proceed."
 
-    result = "=== UPSTREAM ARCHITECTURE ===\n\n"
-    for d in designs.data:
-        result += f"[{d['doc_key'].upper()}]\n{d['content']}\n\n---\n\n"
-    return result
+        result = "=== UPSTREAM ARCHITECTURE ===\n\n"
+        for doc_key, content in designs:
+            result += f"[{doc_key.upper()}]\n{content}\n\n---\n\n"
+        return result
 
 
-def fetch_accumulated_project_context(client, project_id: str, current_spec_id: str | None = None) -> str:
+def fetch_accumulated_project_context(client_unused: Any, project_id: str, current_spec_id: str | None = None) -> str:
     """Fetch accumulated context of all completed specs in the project (having a design_doc or design)."""
     try:
-        specs_res = (
-            client.table("specs")
-            .select("id, name, description, position, dependencies")
-            .eq("project_id", project_id)
-            .order("position")
-            .execute()
-        )
-        if not specs_res or not specs_res.data:
-            return ""
+        p_uuid = uuid.UUID(project_id)
+        cur_s_uuid = uuid.UUID(current_spec_id) if current_spec_id else None
 
-        docs_res = (
-            client.table("documents")
-            .select("spec_id, doc_key, content")
-            .eq("project_id", project_id)
-            .in_("doc_key", ["overview", "requirements", "design_doc", "design"])
-            .execute()
-        )
+        with get_sync_session() as session:
+            stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+            specs = session.scalars(stmt).all()
+            if not specs:
+                return ""
 
-        doc_map = {}
-        if docs_res and docs_res.data:
-            for d in docs_res.data:
-                sid = d.get("spec_id")
-                if sid:
-                    if sid not in doc_map:
-                        doc_map[sid] = {}
-                    doc_map[sid][d["doc_key"]] = d.get("content", "")
+            docs = session.scalars(
+                select(Document).where(
+                    Document.project_id == p_uuid,
+                    Document.doc_key.in_(["overview", "requirements", "design_doc", "design"]),
+                )
+            ).all()
 
-        completed_specs_blocks = []
-        for spec in specs_res.data:
-            sid = spec["id"]
-            if current_spec_id and sid == current_spec_id:
-                continue
+            doc_map: dict[uuid.UUID, dict[str, str]] = {}
+            for d in docs:
+                if d.spec_id:
+                    doc_map.setdefault(d.spec_id, {})[d.doc_key] = d.content or ""
 
-            s_docs = doc_map.get(sid, {})
-            design_doc = s_docs.get("design_doc", "").strip()
-            design_uml = s_docs.get("design", "").strip()
+            completed_specs_blocks = []
+            for spec in specs:
+                if cur_s_uuid and spec.id == cur_s_uuid:
+                    continue
 
-            # Include ONLY specs with finished design (as explicitly requested by user)
-            if not design_doc and not design_uml:
-                continue
+                s_docs = doc_map.get(spec.id, {})
+                design_doc = s_docs.get("design_doc", "").strip()
+                design_uml = s_docs.get("design", "").strip()
 
-            spec_name = spec.get("name", "Unnamed Spec")
-            spec_desc = spec.get("description", "")
-            overview = s_docs.get("overview", "")
-            reqs = s_docs.get("requirements", "")
+                if not design_doc and not design_uml:
+                    continue
 
-            block = f"### SPEC: {spec_name} (ID: {sid})\n"
-            if spec_desc:
-                block += f"**Description**: {spec_desc}\n"
-            if overview:
-                block += f"**Overview**: {overview[:800]}\n"
-            if reqs:
-                block += f"**Requirements (EARS)**:\n{reqs[:1000]}\n"
-            if design_doc:
-                block += f"**Architecture & Directory (design.md)**:\n{design_doc[:2500]}\n"
-            if design_uml:
-                block += f"**Domain Model (UML)**:\n{design_uml[:1500]}\n"
+                spec_name = spec.name or "Unnamed Spec"
+                spec_desc = spec.description or ""
+                overview = s_docs.get("overview", "")
+                reqs = s_docs.get("requirements", "")
 
-            completed_specs_blocks.append(block)
+                block = f"### SPEC: {spec_name} (ID: {spec.id})\n"
+                if spec_desc:
+                    block += f"**Description**: {spec_desc}\n"
+                if overview:
+                    block += f"**Overview**: {overview[:800]}\n"
+                if reqs:
+                    block += f"**Requirements (EARS)**:\n{reqs[:1000]}\n"
+                if design_doc:
+                    block += f"**Architecture & Directory (design.md)**:\n{design_doc[:2500]}\n"
+                if design_uml:
+                    block += f"**Domain Model (UML)**:\n{design_uml[:1500]}\n"
 
-        if not completed_specs_blocks:
-            return ""
+                completed_specs_blocks.append(block)
 
-        return "=== ACCUMULATED PROJECT ARCHITECTURE & COMPLETED SPECS ===\n\n" + "\n---\n\n".join(completed_specs_blocks)
+            if not completed_specs_blocks:
+                return ""
+
+            return "=== ACCUMULATED PROJECT ARCHITECTURE & COMPLETED SPECS ===\n\n" + "\n---\n\n".join(completed_specs_blocks)
     except Exception as e:
-        print(f"Error fetching accumulated project context: {e}")
+        logger.error("Error fetching accumulated project context: %s", e)
         return ""
 
 
 @tool
 def read_project_architecture() -> str:
     """Read the accumulated full-stack architecture, design documents, directory structures,
-    and domain class models of ALL previously completed specs in the project.
-    Use this to ensure your design extends, integrates with, and reuses existing modules,
-    APIs, directory paths, and business domain entities without duplicating them."""
+    and domain class models of ALL previously completed specs in the project."""
     ctx = _get_context()
-    client = get_supabase_user_client(ctx["access_token"])
     spec_id = ctx.get("spec_id")
     project_id = ctx.get("project_id")
     if not project_id:
         return "Error: No project_id in context."
 
-    accumulated = fetch_accumulated_project_context(client, project_id, current_spec_id=spec_id)
+    accumulated = fetch_accumulated_project_context(None, project_id, current_spec_id=spec_id)
     if not accumulated:
         return "No previously completed spec designs found in this project. You are designing the initial spec architecture."
     return accumulated
@@ -952,54 +742,27 @@ def read_project_architecture() -> str:
 @tool
 def save_tasks(content: str) -> str:
     """Save the tasks document to the database. Use this after generating the implementation tasks."""
-    print(f"[AGENT TOOL] save_tasks invoked ({len(content)} chars)")
     if len(content) > 200_000:
         return "Error: content too large (max 200,000 characters)."
 
     ctx = _get_context()
-    client = _get_db_client(ctx)
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    client.table("documents").upsert(
-        {
-            "project_id": ctx["project_id"],
-            "spec_id": spec_id,
-            "doc_key": "tasks",
-            "content": content,
-            "generated": True,
-        },
-        on_conflict="project_id,spec_id,doc_key",
-    ).execute()
-
-    print("  [SUCCESS] Tasks document saved successfully to database!")
+    _save_document(ctx["project_id"], "tasks", content, spec_id=spec_id)
     return "Tasks saved successfully."
 
 
 @tool
 def read_full_tasks() -> str:
-    """Read the full tasks markdown document directly from the database.
-    Use this when you need to review the existing tasks before modifying them."""
+    """Read the full tasks markdown document directly from the database."""
     ctx = _get_context()
-    client = _get_db_client(ctx)
-
     spec_id = ctx.get("spec_id")
     if not spec_id:
         return "Error: No spec_id in context."
 
-    try:
-        result = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", ctx["project_id"])
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "tasks")
-            .execute()
-        )
-        if result and result.data and len(result.data) > 0:
-            return result.data[0].get("content", "")
-    except Exception:
-        pass
+    content = _read_document(ctx["project_id"], "tasks", spec_id=spec_id)
+    if content:
+        return content
     return "Error: could not read tasks from database."

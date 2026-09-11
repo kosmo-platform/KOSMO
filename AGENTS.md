@@ -2,12 +2,12 @@
 
 ## Propósito
 
-SDD-PIIF-24-01 es una plataforma web para conducir un flujo de diseño guiado por especificaciones. El usuario se autentica con Supabase, crea proyectos y trabaja las fases de descubrimiento, roadmap, especificaciones, overview, requisitos, diseño y tareas mediante agentes LLM. La aplicación está dividida en `backend/` (API y lógica) y `frontend/` (interfaz TanStack Start/React).
+SDD-PIIF-24-01 es una plataforma web para conducir un flujo de diseño guiado por especificaciones (Spec-Driven Development). El usuario se autentica mediante Supabase Auth, crea proyectos y trabaja las fases de descubrimiento, roadmap, especificaciones, overview, requisitos, diseño y tareas asistido por agentes LLM, culminando en la generación de código. La aplicación está dividida en `backend/` (API FastAPI, persistencia SQLAlchemy 2.0 ORM y agentes) y `frontend/` (interfaz TanStack Start/React).
 
 ## Mapa y contexto progresivo
 
-- `backend/`: FastAPI, Supabase, autenticación, persistencia, endpoints y agentes.
-- `frontend/`: aplicación TanStack Start/React, Supabase de cliente y la experiencia del workspace.
+- `backend/`: API FastAPI, persistencia directa en PostgreSQL mediante SQLAlchemy 2.0 ORM y Patrón Repositorio (`app/db/` y `app/modules/*/repository.py`), autenticación JWT con Supabase GoTrue, orquestación de agentes y generación de código.
+- `frontend/`: aplicación TanStack Start/React, cliente de autenticación Supabase y experiencia de workspace guiado por fases.
 - Cada subárbol relevante contiene su propio `AGENTS.md`. Las instrucciones del archivo más cercano complementan y especializan estas; no las contradigas.
 
 ## Reglas de trabajo

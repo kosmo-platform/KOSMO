@@ -6,29 +6,29 @@ Flujo (estilo BESSER / 1-Click de Render):
      https://render.com/deploy?repo=https://github.com/{repo} (el wizard de Render lee
      el render.yaml, pide conectar GitHub si hace falta y crear los servicios — sin API
      key y sin tarjeta para instancias Free).
-  3. El usuario confirma/pega la URL de la app → KOSMO la guarda en projects.deployment.
+  3. El usuario confirma/pega la URL de la app → KOSMO la guarda en la tabla deployments.
   4. Pushes siguientes: Render re-despliega automáticamente (autoDeployTrigger: commit).
      KOSMO no necesita poll: las URLs son deterministas ({slug}-api/-web.onrender.com).
-
-Decisión de arquitectura: la API de Render se descartó porque su creación programática
-de servicios exige tarjeta (402 PaymentRequired documentado en el OpenAPI). Este módulo
-es SOLO gestor de estado: sin cliente HTTP a Render.
 """
 from __future__ import annotations
 
-import json
 import logging
 import re
-from datetime import UTC, datetime
+import uuid
 from typing import Any
 
-from app.db.supabase import get_supabase_user_client
+from sqlalchemy import select
+
+from app.db.session import get_sync_session
+from app.modules.deployments.models import Deployment
+from app.modules.deployments.repository import DeploymentRepository
 from app.modules.deployments.schemas import (
     STATUS_AWAITING,
     STATUS_LIVE,
     DeploymentStatus,
     DeploymentUpdateRequest,
 )
+from app.modules.projects.models import Project
 
 logger = logging.getLogger("deployments")
 
@@ -65,31 +65,49 @@ class DeploymentService:
 
     @staticmethod
     def _project_row(access_token: str, project_id: str) -> dict[str, Any]:
-        client = get_supabase_user_client(access_token)
         try:
-            row = (
-                client.table("projects")
-                .select("github_repo_name,github_branch,deployment")
-                .eq("id", project_id)
-                .maybe_single()
-                .execute()
-            )
+            p_uuid = uuid.UUID(project_id)
+            with get_sync_session() as session:
+                proj = session.get(Project, p_uuid)
+                if not proj or proj.deleted_at is not None:
+                    raise DeploymentError("project_not_found", "Proyecto no encontrado")
+                dep = session.scalar(select(Deployment).where(Deployment.project_id == p_uuid))
+                dep_dict = None
+                if dep:
+                    dep_dict = {
+                        "provider": dep.provider,
+                        "status": dep.status,
+                        "urls": {"web": dep.web_url, "api": dep.api_url} if (dep.web_url or dep.api_url) else {},
+                        "slug": dep.slug,
+                        "updated_at": dep.updated_at.isoformat() if dep.updated_at else None,
+                    }
+                return {
+                    "github_repo_name": proj.github_repo_name,
+                    "github_branch": proj.github_branch,
+                    "deployment": dep_dict,
+                }
+        except DeploymentError:
+            raise
         except Exception as exc:
             raise DeploymentError(
                 "deployment_storage_error",
-                f"No se pudo leer el estado de despliegue (¿migración pendiente?): {exc}",
+                f"No se pudo leer el estado de despliegue: {exc}",
             ) from exc
-        if not row or not getattr(row, "data", None):
-            raise DeploymentError("project_not_found", "Proyecto no encontrado")
-        return row.data
 
     @staticmethod
     def _save(access_token: str, project_id: str, deployment: DeploymentStatus) -> None:
-        deployment.updated_at = datetime.now(UTC).isoformat()
-        client = get_supabase_user_client(access_token)
-        client.table("projects").update(
-            {"deployment": json.loads(deployment.model_dump_json())}
-        ).eq("id", project_id).execute()
+        p_uuid = uuid.UUID(project_id)
+        with get_sync_session() as session:
+            repo = DeploymentRepository(session)
+            urls = deployment.urls or {}
+            repo.upsert(
+                project_id=p_uuid,
+                status=deployment.status,
+                provider=deployment.provider,
+                web_url=urls.get("web"),
+                api_url=urls.get("api"),
+                slug=deployment.slug,
+            )
 
     @staticmethod
     def get_deployment(access_token: str, user_id: str, project_id: str) -> DeploymentStatus | None:
@@ -108,63 +126,62 @@ class DeploymentService:
     ) -> tuple[DeploymentStatus | None, str | None, dict[str, str]]:
         row = self._project_row(access_token, project_id)
         repo = (row.get("github_repo_name") or "").strip()
-        deployment = self.get_deployment(access_token, user_id, project_id)
+        deploy_url = deploy_url_for(repo) if repo else None
 
+        current = DeploymentService.get_deployment(access_token, user_id, project_id)
+        slug = (current.slug if current and current.slug else None) or slugify(repo.split("/")[-1] if repo else "")
+        expected = expected_urls_for(slug) if slug else {}
+
+        return current, deploy_url, expected
+
+    def mark_awaiting_blueprint(
+        self, access_token: str, user_id: str, project_id: str
+    ) -> tuple[DeploymentStatus, str | None, dict[str, str]]:
+        row = self._project_row(access_token, project_id)
+        repo = (row.get("github_repo_name") or "").strip()
         if not repo:
-            return deployment, None, {}
+            raise DeploymentError(
+                "repo_not_linked",
+                "El proyecto no tiene repositorio de GitHub vinculado.",
+            )
 
-        slug = slugify(repo.split("/")[-1])
-        return deployment, deploy_url_for(repo), expected_urls_for(slug)
+        current = DeploymentService.get_deployment(access_token, user_id, project_id)
+        slug = (current.slug if current and current.slug else None) or slugify(repo.split("/")[-1])
+        expected = expected_urls_for(slug)
 
-    # ── Confirmación manual del wizard ────────────────────────────────────
+        updated = DeploymentStatus(
+            provider="render_blueprint",
+            status=STATUS_AWAITING,
+            urls=current.urls if current else {},
+            slug=slug,
+        )
+        self._save(access_token, project_id, updated)
+        return updated, deploy_url_for(repo), expected
 
-    def update(
+    def update_status(
         self,
         access_token: str,
         user_id: str,
         project_id: str,
         payload: DeploymentUpdateRequest,
-    ) -> DeploymentStatus:
-        row = self._project_row(access_token, project_id)
-        repo = (row.get("github_repo_name") or "").strip()
-        if not repo:
-            raise DeploymentError(
-                "github_repo_missing", "Vincula un repositorio antes de desplegar"
-            )
+    ) -> tuple[DeploymentStatus, str | None, dict[str, str]]:
+        current, deploy_url, expected = self.get_state(access_token, user_id, project_id)
+        slug = (current.slug if current and current.slug else None) or (
+            slugify(self._project_row(access_token, project_id).get("github_repo_name", "").split("/")[-1])
+        )
 
-        current = self.get_deployment(access_token, user_id, project_id)
-        slug = slugify(repo.split("/")[-1])
+        merged_urls: dict[str, str] = dict(current.urls) if current and current.urls else {}
+        for key, val in (payload.urls or {}).items():
+            if val:
+                merged_urls[key] = val.strip()
 
-        urls = {k: v for k, v in (payload.urls or {}).items() if k in ("web", "api")}
-        if not urls and payload.status == STATUS_LIVE:
-            # Sin URLs confirmadas: se asumen las deterministas del blueprint generado.
-            urls = expected_urls_for(slug)
+        status = payload.status or (current.status if current else STATUS_LIVE)
 
-        deployment = DeploymentStatus(
+        updated = DeploymentStatus(
             provider="render_blueprint",
-            status=payload.status,
-            urls=urls,
+            status=status,
+            urls=merged_urls,
             slug=slug,
         )
-        self._save(access_token, project_id, deployment)
-
-        verb = "Confirmado despliegue" if payload.status == STATUS_LIVE else "Estado de despliegue"
-        logger.info(
-            "%s: project=%s status=%s urls=%s (prev=%s)",
-            verb,
-            project_id,
-            deployment.status,
-            deployment.urls,
-            current.status if current else None,
-        )
-        return deployment
-
-
-def mark_awaiting(access_token: str, user_id: str, project_id: str) -> DeploymentStatus:
-    """Marca el estado `awaiting_blueprint` cuando el usuario abre el 1-Click."""
-    return DeploymentService().update(
-        access_token,
-        user_id,
-        project_id,
-        DeploymentUpdateRequest(status=STATUS_AWAITING, urls={}),
-    )
+        self._save(access_token, project_id, updated)
+        return updated, deploy_url, expected

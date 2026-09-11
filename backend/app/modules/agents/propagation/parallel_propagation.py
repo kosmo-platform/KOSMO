@@ -5,16 +5,25 @@ Orchestrates multi-phase downstream change analysis with full parallelism and sm
 
 import asyncio
 import contextlib
+import logging
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.db.session import get_sync_session
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
 from app.modules.agents.propagation.downstream_fetcher import (
     _get_db,
     fetch_downstream_generated_artifacts,
 )
 from app.modules.agents.propagation.schemas import DownstreamImpact
+from app.modules.projects.models import Document
+
+logger = logging.getLogger(__name__)
 
 
 async def _run_in_thread(func: Callable, *args: Any, **kwargs: Any) -> Any:
@@ -130,11 +139,24 @@ async def propagate_cascade(
         # Fetch brief for immutable business context
         brief_content = ""
         try:
-            b_res = db.table("documents").select("content").eq("project_id", project_id).eq("doc_key", "brief").execute()
-            if b_res and b_res.data:
-                brief_content = b_res.data[0].get("content", "")
-        except Exception:
-            pass
+            p_uuid = uuid.UUID(project_id)
+            with get_sync_session() as session:
+                b_stmt = select(Document.content).where(
+                    Document.project_id == p_uuid,
+                    Document.doc_key == "brief",
+                    Document.spec_id.is_(None),
+                )
+                b_val = session.execute(b_stmt).scalar_one_or_none()
+                if b_val:
+                    brief_content = b_val
+        except (SQLAlchemyError, ValueError) as exc:
+            logger.warning("[propagate_cascade] ORM fetch of brief failed, falling back to PostgREST: %s", exc)
+            try:
+                b_res = db.table("documents").select("content").eq("project_id", project_id).eq("doc_key", "brief").execute()
+                if b_res and b_res.data:
+                    brief_content = b_res.data[0].get("content", "")
+            except Exception as postgrest_exc:
+                logger.warning("[propagate_cascade] PostgREST fetch of brief failed: %s", postgrest_exc)
 
         # Wave 1: Specs Globales
         for s_art in specs_arts:
@@ -529,5 +551,5 @@ def propagate_cascade_sync(
                 )
             )
     except Exception as e:
-        print(f"[propagate_cascade_sync] Error: {e}")
+        logger.error("[propagate_cascade_sync] Error: %s", e)
         return []

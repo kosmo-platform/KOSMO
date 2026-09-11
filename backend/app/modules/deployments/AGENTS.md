@@ -36,9 +36,7 @@ pushes siguientes: Render re-despliega solo (autoDeployTrigger: commit). KOSMO n
 
 ## Decisiones de diseño (respetarlas)
 
-- **Sin tablas nuevas**: estado en `projects.deployment` (jsonb) — migración
-  `20260831_add_project_deployment.sql` (aplicar con `python scripts/apply_migrations.py`).
-  Si el endpoint responde `deployment_storage_error` (500), la migración está pendiente.
+- **Persistencia normalizada y modelo ORM**: El estado del despliegue reside en la tabla relacional `public.deployments`, modelada por `Deployment` (`models.py`) con clave foránea 1:1 `project_id REFERENCES projects(id) ON DELETE CASCADE`. Las operaciones se realizan a través de `DeploymentRepository` (`repository.py`), conservando sincronización bidireccional en segundo plano con el campo `projects.deployment` (jsonb) para preservar compatibilidad con clientes legacy.
 - **Sin secretos**: este flujo no guarda ninguna credencial de Render. El único requisito
   previo es GitHub (PAT, ya usado por codegen) + repo vinculado.
 - **Free tier (render.yaml de `codegen/templates.py`)**: SIN disco persistente (los free

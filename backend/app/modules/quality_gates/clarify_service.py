@@ -1,15 +1,21 @@
 """
 Clarify Service — Resolves specification ambiguities through interactive Q&A
-and applies refined decisions directly into Supabase documents.
+and applies refined decisions directly into documents via SQLAlchemy.
 """
+from __future__ import annotations
 
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from sqlalchemy import desc, select
 
-from app.db.supabase import get_supabase_user_client
+from app.db.session import get_sync_session
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
+from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
+from app.modules.quality_gates.models import ClarifySession
 from app.modules.quality_gates.schemas import (
     ClarifyOption,
     ClarifyProposedChange,
@@ -72,60 +78,55 @@ def handle_clarify_turn(
     Generates all clarification questions in a SINGLE LLM invocation so the user
     can answer/omit/navigate instantly with zero latency.
     """
-    client = get_supabase_user_client(access_token)
     real_doc_key = _normalize_doc_key(doc_key)
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
 
     # 1. Fetch or initialize active session
-    q_session = (
-        client.table("clarify_sessions")
-        .select("*")
-        .eq("project_id", project_id)
-        .in_("doc_key", [doc_key, real_doc_key])
-    )
-    q_session = q_session.eq("spec_id", spec_id) if spec_id else q_session.is_("spec_id", "null")
-
-    session_res = (
-        q_session.eq("status", "active")
-        .order("updated_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-
-    session_row = (
-        session_res.data[0]
-        if session_res and session_res.data and len(session_res.data) > 0
-        else None
-    )
-
-    if not session_row:
-        # Create new active session
-        init_payload = {
-            "project_id": project_id,
-            "spec_id": spec_id if spec_id else None,
-            "doc_key": real_doc_key,
-            "status": "active",
-            "questions_asked": 0,
-            "max_questions": 5,
-            "coverage_map": {},
-            "history": [],
-            "current_question": None,
-        }
-        create_res = client.table("clarify_sessions").insert(init_payload).execute()
-        session_row = (
-            create_res.data[0] if create_res and create_res.data else init_payload
+    with get_sync_session() as session:
+        stmt = (
+            select(ClarifySession)
+            .where(
+                ClarifySession.project_id == p_uuid,
+                ClarifySession.doc_key.in_([doc_key, real_doc_key]),
+                ClarifySession.status == "active",
+            )
         )
-        session_id = session_row.get("id", "clar-temp")
-    else:
-        session_id = session_row["id"]
+        if s_uuid:
+            stmt = stmt.where(ClarifySession.spec_id == s_uuid)
+        else:
+            stmt = stmt.where(ClarifySession.spec_id.is_(None))
 
-    history_data = session_row.get("history", []) or []
-    coverage_map = session_row.get("coverage_map", {}) or {}
+        stmt = stmt.order_by(desc(ClarifySession.updated_at)).limit(1)
+        session_row = session.execute(stmt).scalar_one_or_none()
+
+        if not session_row:
+            # Create new active session
+            session_row = ClarifySession(
+                project_id=p_uuid,
+                spec_id=s_uuid,
+                doc_key=real_doc_key,
+                status="active",
+                questions_asked=0,
+                max_questions=5,
+                coverage_map={},
+                history=[],
+                current_question=None,
+            )
+            session.add(session_row)
+            session.flush()
+
+        session_id = str(session_row.id)
+        history_data = session_row.history or []
+        coverage_map = session_row.coverage_map or {}
+        session_created_at = str(session_row.created_at)
+        session_updated_at = str(session_row.updated_at)
 
     # If questions have already been generated in this session, return them immediately (0ms latency!)
     if history_data and len(history_data) > 0:
         parsed_history = [ClarifyQuestion(**h) for h in history_data]
         return ClarifySessionResponse(
-            id=str(session_id),
+            id=session_id,
             project_id=project_id,
             spec_id=spec_id,
             doc_key=doc_key,
@@ -137,8 +138,8 @@ def handle_clarify_turn(
             questions=parsed_history,
             history=parsed_history,
             is_finished=len(parsed_history) == 0,
-            created_at=str(session_row.get("created_at", "")),
-            updated_at=str(session_row.get("updated_at", "")),
+            created_at=session_created_at,
+            updated_at=session_updated_at,
         )
 
     # 2. Generate all clarification questions in a single LLM call
@@ -146,26 +147,28 @@ def handle_clarify_turn(
     formatted_context = ctx.to_formatted_context(skill_type="clarify")
 
     # Fetch previously answered questions from past sessions in this project and doc_key
-    past_sessions_res = (
-        client.table("clarify_sessions")
-        .select("history")
-        .eq("project_id", project_id)
-        .in_("doc_key", [doc_key, real_doc_key])
-        .order("updated_at", desc=True)
-        .limit(5)
-        .execute()
-    )
+    with get_sync_session() as session:
+        past_stmt = (
+            select(ClarifySession.history)
+            .where(
+                ClarifySession.project_id == p_uuid,
+                ClarifySession.doc_key.in_([doc_key, real_doc_key]),
+            )
+            .order_by(desc(ClarifySession.updated_at))
+            .limit(5)
+        )
+        past_rows = list(session.execute(past_stmt).scalars().all())
+
     previously_resolved = []
-    if past_sessions_res and past_sessions_res.data:
-        for ps in past_sessions_res.data:
-            for h in ps.get("history", []) or []:
-                if h.get("status") == "answered" and h.get("user_answer"):
-                    q_text = h.get("question", "")
-                    ans_text = h.get("user_answer", "")
-                    cat = h.get("category", "General")
-                    previously_resolved.append(
-                        f"- [{cat}] {q_text} -> Decisión adoptada: {ans_text}"
-                    )
+    for h_list in past_rows:
+        for h in h_list or []:
+            if isinstance(h, dict) and h.get("status") == "answered" and h.get("user_answer"):
+                q_text = h.get("question", "")
+                ans_text = h.get("user_answer", "")
+                cat = h.get("category", "General")
+                previously_resolved.append(
+                    f"- [{cat}] {q_text} -> Decisión adoptada: {ans_text}"
+                )
 
     past_decisions_block = ""
     if previously_resolved:
@@ -275,18 +278,23 @@ def handle_clarify_turn(
                         )
                     )
 
-    # 3. Save questions into session row in Supabase
+    # 3. Save questions into session row in database via SQLAlchemy
     saved_history = [q.model_dump() for q in generated_questions]
-    client.table("clarify_sessions").update({
-        "status": "completed" if len(generated_questions) == 0 else "active",
-        "questions_asked": 0,
-        "max_questions": max(len(generated_questions), 1),
-        "history": saved_history,
-        "current_question": generated_questions[0].model_dump()
-        if generated_questions
-        else None,
-        "coverage_map": coverage_map,
-    }).eq("id", session_id).execute()
+    with get_sync_session() as session:
+        session_entity = session.get(ClarifySession, uuid.UUID(session_id))
+        if session_entity:
+            session_entity.status = "completed" if len(generated_questions) == 0 else "active"
+            session_entity.questions_asked = 0
+            session_entity.max_questions = max(len(generated_questions), 1)
+            session_entity.history = saved_history
+            session_entity.current_question = (
+                generated_questions[0].model_dump() if generated_questions else None
+            )
+            session_entity.coverage_map = coverage_map
+            session_entity.updated_at = datetime.now(UTC)
+            session.flush()
+            session_created_at = str(session_entity.created_at)
+            session_updated_at = str(session_entity.updated_at)
 
     return ClarifySessionResponse(
         id=str(session_id),
@@ -301,8 +309,8 @@ def handle_clarify_turn(
         questions=generated_questions,
         history=generated_questions,
         is_finished=len(generated_questions) == 0,
-        created_at=str(session_row.get("created_at", "")),
-        updated_at=str(session_row.get("updated_at", "")),
+        created_at=session_created_at,
+        updated_at=session_updated_at,
     )
 
 
@@ -313,16 +321,26 @@ def reset_clarify_session(
     spec_id: str | None = None,
 ) -> bool:
     """Cancels any active or completed clarification session so a new one can be started."""
-    client = get_supabase_user_client(access_token)
     real_doc_key = _normalize_doc_key(doc_key)
-    query = (
-        client.table("clarify_sessions")
-        .update({"status": "cancelled"})
-        .eq("project_id", project_id)
-        .in_("doc_key", [doc_key, real_doc_key])
-    )
-    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
-    query.in_("status", ["active", "completed"]).execute()
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
+
+    with get_sync_session() as session:
+        stmt = select(ClarifySession).where(
+            ClarifySession.project_id == p_uuid,
+            ClarifySession.doc_key.in_([doc_key, real_doc_key]),
+            ClarifySession.status.in_(["active", "completed"]),
+        )
+        if s_uuid:
+            stmt = stmt.where(ClarifySession.spec_id == s_uuid)
+        else:
+            stmt = stmt.where(ClarifySession.spec_id.is_(None))
+
+        rows = list(session.execute(stmt).scalars().all())
+        for r in rows:
+            r.status = "cancelled"
+            r.updated_at = datetime.now(UTC)
+
     return True
 
 
@@ -343,119 +361,96 @@ def apply_clarify_batch_proposals(
     Applies all selected clarification decisions directly into the body of the document
     using an intelligent LLM rewrite, ensuring seamless cohesion without awkward footer blocks.
     """
-    client = get_supabase_user_client(access_token)
     real_doc_key = _normalize_doc_key(doc_key)
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    sess_uuid = uuid.UUID(session_id)
 
-    session_res = (
-        client.table("clarify_sessions")
-        .select("*")
-        .eq("id", session_id)
-        .limit(1)
-        .execute()
-    )
-    session_data = (
-        session_res.data[0]
-        if session_res and session_res.data and len(session_res.data) > 0
-        else None
-    )
-    if not session_data:
-        raise ValueError("Sesión de Clarify no encontrada")
+    with get_sync_session() as session:
+        session_entity = session.get(ClarifySession, sess_uuid)
+        if not session_entity:
+            raise ValueError("Sesión de Clarify no encontrada")
 
-    history_raw = session_data.get("history", []) or []
+        history_raw = session_entity.history or []
+        session_coverage_map = session_entity.coverage_map or {}
+        session_created_at = str(session_entity.created_at)
 
-    # Read current doc content
-    query = (
-        client.table("documents")
-        .select("id,content")
-        .eq("project_id", project_id)
-        .eq("doc_key", real_doc_key)
-    )
-    query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
+        # Read current doc content
+        stmt = select(Document).where(
+            Document.project_id == p_uuid,
+            Document.doc_key == real_doc_key,
+        )
+        if s_uuid:
+            stmt = stmt.where(Document.spec_id == s_uuid)
+        else:
+            stmt = stmt.where(Document.spec_id.is_(None))
 
-    doc_res = query.order("created_at", desc=True).limit(1).execute()
-    existing_doc = (
-        doc_res.data[0]
-        if doc_res and doc_res.data and len(doc_res.data) > 0
-        else None
-    )
-    current_content = existing_doc.get("content", "") if existing_doc else ""
+        doc_obj = session.execute(stmt).scalar_one_or_none()
+        current_content = doc_obj.content if doc_obj and doc_obj.content else ""
 
     allowed_ids = set(question_ids) if question_ids else None
     answers_map = answers or {}
 
-    updated_history = []
+    applied_changes_summary: list[str] = []
+    updated_history: list[dict] = []
     applied_count = 0
-    approved_decisions_list = []
 
-    for h in history_raw:
-        try:
-            q_obj = ClarifyQuestion(**h)
-            q_id = q_obj.question_id
+    for item in history_raw:
+        item_copy = dict(item)
+        q_id = item_copy.get("question_id")
+        should_apply = allowed_ids is None or q_id in allowed_ids
 
-            if answers_map.get(q_id):
-                q_obj.user_answer = answers_map[q_id]
-                q_obj.status = "answered"
+        if should_apply:
+            user_choice = answers_map.get(q_id)
+            if not user_choice:
+                user_choice = item_copy.get("recommended_option") or item_copy.get("answer") or "Sí, aplicar cambio sugerido"
 
-            should_apply = (
-                allowed_ids is None or q_id in allowed_ids
-            ) and q_obj.status == "answered"
+            item_copy["status"] = "answered"
+            item_copy["user_answer"] = user_choice
+            applied_count += 1
 
-            if should_apply:
-                ans_text = q_obj.user_answer or "Aclaración aprobada"
-                cat = q_obj.category or "General"
-                approved_decisions_list.append({
-                    "id": q_id,
-                    "category": cat,
-                    "question": q_obj.question,
-                    "answer": ans_text,
-                    "why_it_matters": q_obj.why_it_matters,
-                })
-                q_obj.change_applied = True
-                applied_count += 1
+            q_text = item_copy.get("question", "")
+            cat = item_copy.get("category", "General")
+            applied_changes_summary.append(
+                f"- [Decisión {cat}] Pregunta: {q_text} -> Decisión adoptada por el usuario: {user_choice}"
+            )
 
-            updated_history.append(q_obj.model_dump())
-        except Exception:
-            updated_history.append(h)
+        updated_history.append(item_copy)
 
-    # ── INTELLIGENT INLINE REWRITE VIA LLM ──────────────────────────────────
-    if applied_count > 0 and approved_decisions_list:
-        decisions_summary_text = "\n\n".join(
-            f"### Decisión {i} ({d['category']} - {d['id']}):\n"
-            f"- **Pregunta o Dilema:** {d['question']}\n"
-            f"- **Resolución Acordada por el Usuario:** {d['answer']}\n"
-            f"- **Justificación y Motivo:** {d['why_it_matters']}"
-            for i, d in enumerate(approved_decisions_list, start=1)
-        )
+    # ── CANONICAL LLM INLINE INTEGRATION ─────────────────────────────────────
+    if applied_count > 0 and current_content and real_doc_key != "specs":
+        ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
+        system_instruction = get_canonical_integration_prompt(real_doc_key)
 
-        integration_system_prompt = get_canonical_integration_prompt("clarify", real_doc_key)
-
-        user_prompt = (
-            f"## ESPECIFICACIÓN ACTUAL ({real_doc_key.upper()}):\n"
-            f"{current_content}\n\n"
-            f"## DECISIONES TOMADAS QUE DEBES INTEGRAR EXCLUSIVAMENTE EN LAS SECCIONES EXISTENTES:\n"
-            f"{decisions_summary_text}\n\n"
-            f"Reescribe la especificación COMPLETA integrando estas decisiones dentro de sus secciones existentes. "
-            f"ESTÁ ESTRICTAMENTE PROHIBIDO crear nuevas secciones '##'. Devuelve exactamente UNA copia completa del documento."
+        decisions_block = "\n".join(applied_changes_summary)
+        user_integration_prompt = (
+            f"Tienes el siguiente documento actual de la fase '{ctx.target_doc_label}':\n\n"
+            f"```markdown\n{current_content}\n```\n\n"
+            f"A continuación se detallan las aclaraciones y decisiones tomadas por el usuario:\n"
+            f"{decisions_block}\n\n"
+            "INTEGRA estas decisiones de manera precisa y orgánica en el cuerpo del documento. "
+            "Devuelve únicamente el documento markdown completo resultante."
         )
 
         try:
-            resolved_model = _resolve_model(provider, model_name, api_key)
-            res = resolved_model.invoke([
-                SystemMessage(content=integration_system_prompt),
-                HumanMessage(content=user_prompt),
-            ])
+            model = _resolve_model(provider, model_name, api_key)
+            messages = [
+                SystemMessage(content=system_instruction),
+                HumanMessage(content=user_integration_prompt),
+            ]
+            res = model.invoke(messages)
 
-            if user_id and access_token:
+            if user_id:
                 _log_chat_token_usage(
                     project_id,
                     user_id,
                     access_token,
                     provider,
                     model_name,
-                    f"Clarify:Apply:{real_doc_key}",
-                    user_prompt,
+                    f"Clarify-Integration:{real_doc_key}",
+                    user_integration_prompt,
                     res,
-                    agent_role="Aclarar (Aplicar)",
+                    agent_role="Aclarar (Integración)",
                 )
 
             raw_res = getattr(res, "content", "")
@@ -474,27 +469,43 @@ def apply_clarify_batch_proposals(
                 flush=True,
             )
 
-    # ── PERSISTENCE IN SUPABASE ──────────────────────────────────────────────
-    if applied_count > 0 and real_doc_key != "specs":
-        if existing_doc and existing_doc.get("id"):
-            client.table("documents").update({
-                "content": current_content,
-                "generated": True,
-            }).eq("id", existing_doc["id"]).execute()
-        else:
-            client.table("documents").insert({
-                "project_id": project_id,
-                "spec_id": spec_id if spec_id else None,
-                "doc_key": real_doc_key,
-                "content": current_content,
-                "generated": True,
-            }).execute()
+    # ── PERSISTENCE VIA SQLALCHEMY ───────────────────────────────────────────
+    with get_sync_session() as session:
+        if applied_count > 0 and real_doc_key != "specs":
+            stmt = select(Document).where(
+                Document.project_id == p_uuid,
+                Document.doc_key == real_doc_key,
+            )
+            if s_uuid:
+                stmt = stmt.where(Document.spec_id == s_uuid)
+            else:
+                stmt = stmt.where(Document.spec_id.is_(None))
 
-    # Update session in Supabase
-    client.table("clarify_sessions").update({
-        "status": "completed",
-        "history": updated_history,
-    }).eq("id", session_id).execute()
+            doc_entity = session.execute(stmt).scalar_one_or_none()
+            if doc_entity:
+                doc_entity.content = current_content
+                doc_entity.generated = True
+                doc_entity.updated_at = datetime.now(UTC)
+            else:
+                doc_entity = Document(
+                    project_id=p_uuid,
+                    spec_id=s_uuid,
+                    doc_key=real_doc_key,
+                    content=current_content,
+                    generated=True,
+                )
+                session.add(doc_entity)
+
+        # Update session
+        session_entity = session.get(ClarifySession, sess_uuid)
+        if session_entity:
+            session_entity.status = "completed"
+            session_entity.history = updated_history
+            session_entity.updated_at = datetime.now(UTC)
+            session.flush()
+            session_updated_at = str(session_entity.updated_at)
+        else:
+            session_updated_at = str(datetime.now(UTC))
 
     parsed_history = [ClarifyQuestion(**h) for h in updated_history]
     return ClarifySessionResponse(
@@ -505,12 +516,12 @@ def apply_clarify_batch_proposals(
         status="completed",
         questions_asked=len(parsed_history),
         max_questions=max(len(parsed_history), 1),
-        coverage_map=session_data.get("coverage_map", {}),
+        coverage_map=session_coverage_map,
         current_question=None,
         questions=parsed_history,
         history=parsed_history,
         is_finished=True,
         updated_content=current_content,
-        created_at=str(session_data.get("created_at", "")),
-        updated_at=str(session_data.get("updated_at", "")),
+        created_at=session_created_at,
+        updated_at=session_updated_at,
     )

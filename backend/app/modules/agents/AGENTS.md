@@ -4,6 +4,21 @@
 
 Este módulo implementa las fases asistidas por LLM y su conversación: discovery, roadmap, specs, overview, requirements, design y tasks. El router SSE `POST /agents/projects/{project_id}/generate/stream` selecciona la fase mediante `doc_key`, carga claves y preferencias del usuario y transmite progreso/evaluaciones de rúbrica.
 
+## Arquitectura de Persistencia y Modelos (`models.py` y `repository.py`)
+
+- **`models.py`**:
+  - `AgentConfig`: configuraciones de agentes y prompts por usuario y proyecto (`agent_configs`).
+  - `ChatMessage`: mensajes del asistente conversacional por fase y especificación (`chat_messages`).
+  - `TokenUsageLog`: registro de consumo de tokens y costes asociados (`token_usage_logs`).
+- **`repository.py`**:
+  - `AgentConfigRepository`: lectura jerárquica y guardado de configuraciones de agentes.
+  - `ChatRepository`: persistencia y recuperación del historial conversacional por fase y módulo.
+  - `TelemetryRepository`: registro y agregaciones analíticas de tokens consumidos.
+- **Herramientas de Agentes (`tools.py`)**:
+  - Las herramientas de LangChain invocadas por los agentes se ejecutan en hilos síncronos y gestionan la persistencia mediante sesiones síncronas de SQLAlchemy (`get_sync_session()`), operando directamente sobre las entidades `Document`, `Spec` y `SpecDependency`.
+- **Logging**:
+  - Toda la orquestación y streaming utiliza logging estructurado mediante `logger = logging.getLogger(__name__)` en lugar de `print()`.
+
 ## Artefactos y configuración
 
 - El contenido de fase se persiste como documentos del proyecto/spec; conserva las claves de documento activas y valida cualquier cambio contra sus lectores.

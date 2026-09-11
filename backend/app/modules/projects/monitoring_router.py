@@ -5,13 +5,16 @@ Provides endpoints to query real token consumption, cost metrics,
 14-day daily trend analysis, cost share per stage, and detailed agent breakdown.
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import desc, select
 
-from app.db.supabase import get_supabase_user_client
+from app.db.session import get_sync_session
+from app.modules.agents.models import TokenUsageLog
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 
 router = APIRouter(tags=["monitoring"])
@@ -223,18 +226,32 @@ def get_project_monitoring_metrics(
     Fetch real-time monitoring telemetry, token metrics, 14-day cost trend,
     and agent usage breakdown for a specific project.
     """
-    client = get_supabase_user_client(current_user.access_token)
+    p_uuid = uuid.UUID(project_id)
 
-    # 1. Fetch raw token usage logs for this project
-    result = (
-        client.table("token_usage_logs")
-        .select("*")
-        .eq("project_id", project_id)
-        .order("created_at", desc=True)
-        .execute()
-    )
+    # 1. Fetch raw token usage logs for this project via SQLAlchemy
+    with get_sync_session() as session:
+        stmt = (
+            select(TokenUsageLog)
+            .where(TokenUsageLog.project_id == p_uuid)
+            .order_by(desc(TokenUsageLog.created_at))
+        )
+        entities = list(session.execute(stmt).scalars().all())
 
-    logs: list[dict[str, Any]] = result.data if (result and result.data) else []
+    logs: list[dict[str, Any]] = [
+        {
+            "input_tokens": e.input_tokens,
+            "output_tokens": e.output_tokens,
+            "input_cost": float(e.input_cost or 0),
+            "output_cost": float(e.output_cost or 0),
+            "total_cost": float(e.total_cost or 0),
+            "stage": e.stage,
+            "agent_role": e.agent_role,
+            "provider": e.provider,
+            "model": e.model,
+            "created_at": e.created_at,
+        }
+        for e in entities
+    ]
 
     if not logs:
         # Return structured zero state if project has no LLM usage logs yet

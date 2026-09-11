@@ -1,6 +1,15 @@
 # `backend/migrations` — esquema y RLS de Supabase
 
-Las migraciones SQL ordenadas cronológicamente crean perfiles, proyectos, specs, documentos, claves cifradas, configuraciones de agentes, dependencias y registros de uso.
+Las migraciones SQL ordenadas cronológicamente definen la estructura relacional de la base de datos en PostgreSQL/Supabase:
+- `profiles`: perfiles vinculados a `auth.users(id)`.
+- `projects`: proyectos con `owner_id`, soft-delete y campos de vinculación de repositorio GitHub.
+- `specs`: módulos del sistema ordenados por `position`.
+- `spec_dependencies`: tabla de unión normalizada (N:M) con clave compuesta `(spec_id, depends_on_spec_id)` e integridad en cascada.
+- `documents`: artefactos de fase; incluye índice único parcial `(project_id, doc_key WHERE spec_id IS NULL)` para evitar duplicados globales.
+- `deployments`: tabla normalizada 1:1 con `projects(id)` para el ciclo de vida de despliegues.
+- `checklists`, `analysis_reports`, `clarify_sessions`: tablas de control de calidad, incluyendo índice único parcial en `clarify_sessions` para garantizar máximo 1 sesión activa por documento/módulo.
+- `api_keys`: almacén de credenciales cifradas por usuario.
+- `agent_configs`, `chat_messages`, `token_usage_logs`: persistencia de agentes, historial de chat y telemetría de tokens.
 
 ## Reglas no negociables
 

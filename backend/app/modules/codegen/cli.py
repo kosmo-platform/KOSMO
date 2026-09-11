@@ -11,13 +11,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import uuid
 from pathlib import Path
+
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.crypto import decrypt_keys
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
-from app.db.supabase import get_supabase_admin_client
+from app.db.session import get_sync_session
+from app.modules.agents.models import AgentConfig
+from app.modules.api_keys.models import ApiKey
 from app.modules.codegen.schemas import CodegenTask
+from app.modules.projects.models import Document, Spec
 
 COLORS = {
     "status": "\033[96m",
@@ -31,51 +37,64 @@ COLORS = {
 
 
 def _read_docs(project_id: str, spec_id: str | None) -> tuple[dict, list[dict], str | None, set[str]]:
-    admin = get_supabase_admin_client()
-    specs = (
-        admin.table("specs").select("id,name,position,dependencies")
-        .eq("project_id", project_id).order("position").execute()
-    ).data or []
-    spec_name = next((s.get("name") for s in specs if s.get("id") == spec_id), None) if spec_id else None
-    rows = (
-        admin.table("documents").select("doc_key,spec_id,content,generated")
-        .eq("project_id", project_id).execute()
-    ).data or []
-    docs: dict = {"project": {}, "specs": {}}
-    implemented: set[str] = set()
-    for row in rows:
-        content = row.get("content")
-        if row.get("doc_key") == "code" and row.get("generated"):
-            if row.get("spec_id"):
-                implemented.add(row["spec_id"])
-            continue
-        if not content:
-            continue
-        if row.get("spec_id") is None:
-            docs["project"][row["doc_key"]] = content
-        else:
-            docs["specs"].setdefault(row["spec_id"], {})[row["doc_key"]] = content
-    return docs, specs, spec_name, implemented
+    p_uuid = uuid.UUID(project_id)
+    with get_sync_session() as session:
+        specs_db = session.execute(
+            select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+        ).scalars().all()
+        specs = [
+            {
+                "id": str(s.id),
+                "name": s.name,
+                "position": s.position,
+                "dependencies": [str(d.id) for d in s.dependencies] if s.dependencies else [],
+            }
+            for s in specs_db
+        ]
+        spec_name = next((s["name"] for s in specs if s["id"] == spec_id), None) if spec_id else None
+
+        docs_db = session.execute(
+            select(Document).where(Document.project_id == p_uuid)
+        ).scalars().all()
+        docs: dict = {"project": {}, "specs": {}}
+        implemented: set[str] = set()
+        for row in docs_db:
+            content = row.content
+            spec_id_str = str(row.spec_id) if row.spec_id else None
+            if row.doc_key == "code" and row.generated:
+                if spec_id_str:
+                    implemented.add(spec_id_str)
+                continue
+            if not content:
+                continue
+            if spec_id_str is None:
+                docs["project"][row.doc_key] = content
+            else:
+                docs["specs"].setdefault(spec_id_str, {})[row.doc_key] = content
+        return docs, specs, spec_name, implemented
 
 
 def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
-    admin = get_supabase_admin_client()
-    row = (
-        admin.table("api_keys").select("encrypted_keys").eq("user_id", user_id)
-        .maybe_single().execute()
-    )
-    row_data = row.data if row else None
-    keys = decrypt_keys((row_data or {}).get("encrypted_keys", ""))
-    configs = (
-        admin.table("agent_configs").select("slot_key,provider,model")
-        .eq("user_id", user_id).execute()
-    ).data or []
-    slot = next((c for c in configs if c.get("slot_key") == "code"), {}) or {}
-    provider = slot.get("provider") or next((p for p in LLM_PROVIDERS if keys.get(p)), "")
-    model = slot.get("model") or default_model_for(provider)
-    if model not in models_for(provider):
-        model = ""
-    return keys, provider, model
+    u_uuid = uuid.UUID(user_id)
+    with get_sync_session() as session:
+        api_key_record = session.execute(
+            select(ApiKey).where(ApiKey.user_id == u_uuid)
+        ).scalar_one_or_none()
+        keys = decrypt_keys(api_key_record.encrypted_keys if api_key_record else "")
+
+        configs_db = session.execute(
+            select(AgentConfig).where(AgentConfig.user_id == u_uuid)
+        ).scalars().all()
+        configs = [
+            {"slot_key": c.slot_key, "provider": c.provider, "model": c.model}
+            for c in configs_db
+        ]
+        slot = next((c for c in configs if c.get("slot_key") == "code"), {}) or {}
+        provider = slot.get("provider") or next((p for p in LLM_PROVIDERS if keys.get(p)), "")
+        model = slot.get("model") or default_model_for(provider)
+        if model not in models_for(provider):
+            model = ""
+        return keys, provider, model
 
 
 async def _run(task: CodegenTask, user_id: str) -> None:

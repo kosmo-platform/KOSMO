@@ -4,6 +4,7 @@ Invokes LLM to evaluate downstream change impact and generate updated proposed_c
 """
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,8 @@ import json_repair
 from langchain_core.messages import HumanMessage
 
 from app.modules.agents.propagation.schemas import DownstreamImpact
+
+logger = logging.getLogger(__name__)
 
 _BASE_DIR = Path(__file__).resolve().parents[4]
 _DISCOVERY_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-discovery-assistant-kit" / "prompts" / "discovery-propagation-system.md"
@@ -36,7 +39,7 @@ def _load_propagation_system(source_doc_key: str = "discovery") -> str:
         if path.exists():
             return path.read_text(encoding="utf-8")
     except Exception as e:
-        print(f"[_load_propagation_system] Warning: Could not read prompt file for {source_doc_key}: {e}")
+        logger.warning("[_load_propagation_system] Warning: Could not read prompt file for %s: %s", source_doc_key, e)
 
     return (
         "Eres un Senior Product Architect & Change Impact Analyst. "
@@ -288,7 +291,7 @@ def analyze_downstream_impact(
                 proposed_content=p_content,
             )
     except Exception as e:
-        print(f"[analyze_downstream_impact] Error evaluating {art_name}: {e}")
+        logger.error("[analyze_downstream_impact] Error evaluating %s: %s", art_name, e)
 
     # Fallback if evaluation fails
     return DownstreamImpact(

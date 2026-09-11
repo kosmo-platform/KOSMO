@@ -3,7 +3,6 @@ Context builder for Quality Gates (Clarify, Checklist, Analyze).
 Extracts and formats relevant upstream and target documents from Supabase.
 """
 
-from app.db.supabase import get_supabase_user_client
 from app.modules.agents.tools import DEFAULT_STEERING
 
 DOC_LABELS = {
@@ -160,107 +159,78 @@ def build_quality_gates_context(
     doc_key: str,
     spec_id: str | None = None,
 ) -> QualityGatesContext:
-    """Fetches all needed documents from Supabase and returns a structured QualityGatesContext."""
-    client = get_supabase_user_client(access_token)
+    """Fetches all needed documents using SQLAlchemy and returns a structured QualityGatesContext."""
+    import uuid
 
-    # 1. Project info
-    project_name = "Proyecto"
-    project_description = ""
-    try:
-        p_res = client.table("projects").select("name,description").eq("id", project_id).limit(1).execute()
-        if p_res and p_res.data and len(p_res.data) > 0:
-            project_name = p_res.data[0].get("name", "Proyecto")
-            project_description = p_res.data[0].get("description", "")
-    except Exception:
-        pass
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
 
-    # 2. Steering (Constitution)
-    steering_content = ""
-    try:
-        st_res = client.table("documents").select("content").eq("project_id", project_id).is_("spec_id", "null").eq("doc_key", "steering").execute()
-        if st_res and st_res.data and st_res.data[0].get("content"):
-            steering_content = st_res.data[0].get("content")
-    except Exception:
-        pass
+    from app.db.session import get_sync_session
+    from app.modules.projects.models import Document, Project, Spec
 
-    # 3. Discovery / Brief
-    discovery_content = ""
-    try:
-        br_res = client.table("documents").select("content").eq("project_id", project_id).is_("spec_id", "null").eq("doc_key", "brief").execute()
-        if br_res and br_res.data and br_res.data[0].get("content"):
-            discovery_content = br_res.data[0].get("content")
-    except Exception:
-        pass
+    p_uuid = uuid.UUID(project_id)
+    s_uuid = uuid.UUID(spec_id) if spec_id else None
 
-    # 4. Roadmap
-    roadmap_content = ""
-    try:
-        rd_res = client.table("documents").select("content").eq("project_id", project_id).is_("spec_id", "null").eq("doc_key", "roadmap").execute()
-        if rd_res and rd_res.data and rd_res.data[0].get("content"):
-            roadmap_content = rd_res.data[0].get("content")
-    except Exception:
-        pass
+    with get_sync_session() as session:
+        proj = session.get(Project, p_uuid)
+        project_name = proj.name if proj else "Proyecto"
+        project_description = proj.description or "" if proj else ""
 
-    # 5. Specs catalog
-    specs_catalog = []
-    try:
-        sp_res = client.table("specs").select("id,name,description,dependencies,position").eq("project_id", project_id).order("position").execute()
-        if sp_res and sp_res.data:
-            specs_catalog = sp_res.data
-    except Exception:
-        pass
+        # Fetch all documents for this project
+        docs = session.scalars(
+            select(Document).where(Document.project_id == p_uuid)
+        ).all()
 
-    # 6. Spec info if spec_id
-    spec_info = {}
-    if spec_id:
-        try:
-            si_res = client.table("specs").select("id,name,description,dependencies").eq("id", spec_id).limit(1).execute()
-            if si_res and si_res.data and len(si_res.data) > 0:
-                spec_info = si_res.data[0]
-        except Exception:
-            pass
+        root_docs = {d.doc_key: d.content for d in docs if d.spec_id is None}
+        spec_docs = {d.doc_key: d.content for d in docs if s_uuid and d.spec_id == s_uuid}
 
-    # 7. Subphase docs if spec_id
-    overview_content = ""
-    requirements_content = ""
-    design_content = ""
-    design_files_content = ""
-    tasks_content = ""
+        steering_content = root_docs.get("steering", "")
+        discovery_content = root_docs.get("brief", "")
+        roadmap_content = root_docs.get("roadmap", "")
 
-    if spec_id:
-        try:
-            sub_res = client.table("documents").select("doc_key,content").eq("project_id", project_id).eq("spec_id", spec_id).execute()
-            if sub_res and sub_res.data:
-                for row in sub_res.data:
-                    k = row.get("doc_key")
-                    c = row.get("content", "")
-                    if k == "overview":
-                        overview_content = c
-                    elif k == "requirements":
-                        requirements_content = c
-                    elif k == "design":
-                        design_content = c
-                    elif k == "design_files":
-                        design_files_content = c
-                    elif k == "tasks":
-                        tasks_content = c
-        except Exception:
-            pass
+        specs = session.scalars(
+            select(Spec)
+            .where(Spec.project_id == p_uuid)
+            .options(selectinload(Spec.dependencies))
+            .order_by(Spec.position)
+        ).all()
 
-    return QualityGatesContext(
-        project_id=project_id,
-        doc_key=doc_key,
-        spec_id=spec_id,
-        project_name=project_name,
-        project_description=project_description,
-        steering=steering_content or DEFAULT_STEERING,
-        discovery=discovery_content,
-        roadmap=roadmap_content,
-        specs_catalog=specs_catalog,
-        spec_info=spec_info,
-        overview=overview_content,
-        requirements=requirements_content,
-        design=design_content,
-        design_files=design_files_content,
-        tasks=tasks_content,
-    )
+        specs_catalog = [
+            {
+                "id": str(s.id),
+                "name": s.name,
+                "description": s.description,
+                "position": s.position,
+                "dependencies": [str(d.id) for d in s.dependencies],
+            }
+            for s in specs
+        ]
+
+        spec_info = {}
+        if s_uuid:
+            curr_spec = next((s for s in specs if s.id == s_uuid), None)
+            if curr_spec:
+                spec_info = {
+                    "id": str(curr_spec.id),
+                    "name": curr_spec.name,
+                    "description": curr_spec.description,
+                    "dependencies": [str(d.id) for d in curr_spec.dependencies],
+                }
+
+        return QualityGatesContext(
+            project_id=project_id,
+            doc_key=doc_key,
+            spec_id=spec_id,
+            project_name=project_name,
+            project_description=project_description,
+            steering=steering_content or DEFAULT_STEERING,
+            discovery=discovery_content,
+            roadmap=roadmap_content,
+            specs_catalog=specs_catalog,
+            spec_info=spec_info,
+            overview=spec_docs.get("overview", ""),
+            requirements=spec_docs.get("requirements", ""),
+            design=spec_docs.get("design", ""),
+            design_files=spec_docs.get("design_files", ""),
+            tasks=spec_docs.get("tasks", ""),
+        )

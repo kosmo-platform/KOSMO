@@ -1,11 +1,18 @@
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
 from typing import ClassVar
 
 import httpx
+from sqlalchemy import select
 
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
 from app.core.provider_catalog import small_model_for
-from app.db.supabase import get_supabase_user_client
+from app.db.session import get_sync_session
+from app.modules.agents.models import AgentConfig
+from app.modules.api_keys.models import ApiKey
 
 PROVIDER_TEST_CONFIG: dict[str, dict] = {
     "openai": {
@@ -85,18 +92,12 @@ class ApiKeysService:
     ]
 
     def get_keys(self, access_token: str, user_id: str) -> dict[str, str]:
-        client = get_supabase_user_client(access_token)
-        result = (
-            client.table("api_keys")
-            .select("encrypted_keys")
-            .eq("user_id", user_id)
-            .maybe_single()
-            .execute()
-        )
-        if result is None or result.data is None:
-            return {}
-        ciphertext = result.data.get("encrypted_keys", "")
-        return decrypt_keys(ciphertext)
+        user_uuid = uuid.UUID(user_id)
+        with get_sync_session() as session:
+            record = session.get(ApiKey, user_uuid)
+            if not record or not record.encrypted_keys:
+                return {}
+            return decrypt_keys(record.encrypted_keys)
 
     def save_key(self, access_token: str, user_id: str, provider: str, key: str) -> dict[str, str]:
         if provider not in VALID_PROVIDERS:
@@ -110,59 +111,40 @@ class ApiKeysService:
         current[provider] = key
         ciphertext = encrypt_keys(current)
 
-        client = get_supabase_user_client(access_token)
-        client.table("api_keys").upsert(
-            {"user_id": user_id, "encrypted_keys": ciphertext},
-            on_conflict="user_id",
-        ).execute()
+        user_uuid = uuid.UUID(user_id)
+        with get_sync_session() as session:
+            record = session.get(ApiKey, user_uuid)
+            if record:
+                record.encrypted_keys = ciphertext
+                record.updated_at = datetime.now(UTC)
+            else:
+                record = ApiKey(user_id=user_uuid, encrypted_keys=ciphertext)
+                session.add(record)
+            session.flush()
 
-        # Hook: Auto-complete if it's the first key
-        active_providers = [p for p, v in current.items() if v]
-        if len(active_providers) == 1:
-            # It's the first key! Update global configs
-            model = small_model_for(provider)
-            if model:
-                # We need to upsert all global slots
-                updates = []
-                for slot in self.SLOTS:
-                    updates.append(
-                        {
-                            "user_id": user_id,
-                            "slot_key": slot,
-                            "provider": provider,
-                            "model": model,
-                            "system_prompt": "",  # we don't want to override prompts if they exist, but upsert might.
-                            # Actually, better to just let AgentConfigService handle the defaults, or we just insert it explicitly.
-                        }
-                    )
-                # Supabase upsert accepts lists!
-                # Wait, if we upsert with empty system_prompt, we overwrite user's prompts!
-                # Let's do a SELECT first to preserve system_prompts.
-                existing = (
-                    client.table("agent_configs")
-                    .select("slot_key,system_prompt")
-                    .eq("user_id", user_id)
-                    .execute()
-                )
-                prompts = {
-                    row["slot_key"]: row.get("system_prompt", "") for row in existing.data or []
-                }
+            # Hook: Auto-complete if it's the first key
+            active_providers = [p for p, v in current.items() if v]
+            if len(active_providers) == 1:
+                model = small_model_for(provider)
+                if model:
+                    stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+                    existing_configs = {c.slot_key: c for c in session.execute(stmt).scalars().all()}
 
-                final_updates = []
-                for slot in self.SLOTS:
-                    final_updates.append(
-                        {
-                            "user_id": user_id,
-                            "slot_key": slot,
-                            "provider": provider,
-                            "model": model,
-                            "system_prompt": prompts.get(slot, ""),
-                        }
-                    )
-                if final_updates:
-                    client.table("agent_configs").upsert(
-                        final_updates, on_conflict="user_id,slot_key"
-                    ).execute()
+                    for slot in self.SLOTS:
+                        if slot in existing_configs:
+                            cfg = existing_configs[slot]
+                            cfg.provider = provider
+                            cfg.model = model
+                            cfg.updated_at = datetime.now(UTC)
+                        else:
+                            cfg = AgentConfig(
+                                user_id=user_uuid,
+                                slot_key=slot,
+                                provider=provider,
+                                model=model,
+                                system_prompt="",
+                            )
+                            session.add(cfg)
 
         return {p: mask_key(v) for p, v in current.items()}
 
@@ -171,50 +153,37 @@ class ApiKeysService:
         current[provider] = ""
 
         ciphertext = encrypt_keys(current) if any(current.values()) else ""
+        user_uuid = uuid.UUID(user_id)
 
-        client = get_supabase_user_client(access_token)
-        client.table("api_keys").upsert(
-            {"user_id": user_id, "encrypted_keys": ciphertext},
-            on_conflict="user_id",
-        ).execute()
-
-        # Hook: Handle deleted key dependencies
-        active_providers = [p for p, v in current.items() if v]
-        fallback_provider = active_providers[0] if active_providers else None
-        fallback_model = small_model_for(fallback_provider) if fallback_provider else ""
-
-        # Find all agent_configs (global and local) that relied on the deleted provider
-        affected = (
-            client.table("agent_configs")
-            .select("slot_key,system_prompt")
-            .eq("user_id", user_id)
-            .eq("provider", provider)
-            .execute()
-        )
-
-        if affected.data:
-            if fallback_provider:
-                # Update them to the fallback provider
-                updates = []
-                for row in affected.data:
-                    updates.append(
-                        {
-                            "user_id": user_id,
-                            "slot_key": row["slot_key"],
-                            "provider": fallback_provider,
-                            "model": fallback_model,
-                            "system_prompt": row.get("system_prompt", ""),
-                        }
-                    )
-                client.table("agent_configs").upsert(
-                    updates, on_conflict="user_id,slot_key"
-                ).execute()
+        with get_sync_session() as session:
+            record = session.get(ApiKey, user_uuid)
+            if record:
+                record.encrypted_keys = ciphertext
+                record.updated_at = datetime.now(UTC)
             else:
-                # Delete them so they fall back to empty/Seleccionar
-                for row in affected.data:
-                    client.table("agent_configs").delete().eq("user_id", user_id).eq(
-                        "slot_key", row["slot_key"]
-                    ).execute()
+                record = ApiKey(user_id=user_uuid, encrypted_keys=ciphertext)
+                session.add(record)
+            session.flush()
+
+            # Hook: Handle deleted key dependencies
+            active_providers = [p for p, v in current.items() if v]
+            fallback_provider = active_providers[0] if active_providers else None
+            fallback_model = small_model_for(fallback_provider) if fallback_provider else ""
+
+            stmt = select(AgentConfig).where(
+                AgentConfig.user_id == user_uuid,
+                AgentConfig.provider == provider,
+            )
+            affected = list(session.execute(stmt).scalars().all())
+
+            if fallback_provider:
+                for cfg in affected:
+                    cfg.provider = fallback_provider
+                    cfg.model = fallback_model
+                    cfg.updated_at = datetime.now(UTC)
+            else:
+                for cfg in affected:
+                    session.delete(cfg)
 
         return {p: mask_key(v) for p, v in current.items()}
 

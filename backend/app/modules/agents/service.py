@@ -7,8 +7,10 @@ Executed synchronously in a background thread for SSE streaming support.
 import asyncio
 import contextlib
 import json
+import logging
 import re
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -18,16 +20,15 @@ from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from sqlalchemy import select
 
-from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
+from app.db.session import get_sync_session
+from app.db.supabase import get_supabase_user_client
+from app.modules.agents.models import ChatMessage
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
+from app.modules.projects.models import Project, Spec
 
-
-def _get_db_client(access_token: str):
-    try:
-        return get_supabase_admin_client()
-    except Exception:
-        return get_supabase_user_client(access_token)
+logger = logging.getLogger(__name__)
 
 
 from app.modules.agents.prompts import (
@@ -54,7 +55,8 @@ from app.modules.agents.system_prompts import (
 )
 from app.modules.agents.tools import (
     DEFAULT_STEERING,
-    _save_document_clean,
+    _read_document,
+    _save_document,
     create_specs,
     fetch_accumulated_project_context,
     read_all_specs,
@@ -272,12 +274,13 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
 
 def _read_project_info_from_db(access_token: str, project_id: str) -> dict | None:
     try:
-        client = _get_db_client(access_token)
-        r = client.table("projects").select("name,description,tags").eq("id", project_id).maybe_single().execute()
-        if r and r.data:
-            return r.data
+        p_uuid = uuid.UUID(project_id)
+        with get_sync_session() as session:
+            p = session.get(Project, p_uuid)
+            if p:
+                return {"name": p.name, "description": p.description, "tags": p.tags}
     except Exception as e:
-        print(f"[_read_project_info_from_db] Error reading project {project_id}: {e}", flush=True)
+        logger.error("[_read_project_info_from_db] Error reading project %s: %s", project_id, e)
     return None
 
 
@@ -311,10 +314,9 @@ def _eval_brief_mechanically(content: str) -> dict | None:
 
 def _bg_save_brief(access_token: str, project_id: str, content: str):
     try:
-        client = _get_db_client(access_token)
-        _save_document_clean(client, project_id, "brief", content, None)
+        _save_document(project_id, "brief", content, None)
     except Exception as e:
-        print(f"[_bg_save_brief] Error saving brief in background: {e}", flush=True)
+        logger.error("[_bg_save_brief] Error saving brief in background: %s", e)
 
 
 def run_discovery_agent(
@@ -380,7 +382,7 @@ def run_discovery_agent(
                 str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content
             )
     except Exception as e:
-        print(f"[run_discovery_agent] LLM invocation error: {e}", flush=True)
+        logger.error("[run_discovery_agent] LLM invocation error: %s", e)
         raw_content = ""
 
     # Clean markdown fences if model wrapped entire document in ```markdown ... ```
@@ -460,48 +462,32 @@ def sanitize_brief_content(content: str | None) -> str | None:
 
 def _read_brief_from_db(access_token: str, project_id: str) -> str | None:
     """Read brief from DB. Falls back to extracting from agent messages on error."""
-    try:
-        client = get_supabase_user_client(access_token)
-        r = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .is_("spec_id", "null")
-            .eq("doc_key", "brief")
-            .order("created_at", desc=True)
-            .execute()
-        )
-        if r and r.data and len(r.data) > 0:
-            c = r.data[0].get("content")
-            return sanitize_brief_content(c) if c else c
-    except Exception:
-        pass
-    return None
+    content = _read_document(project_id, "brief", None)
+    return sanitize_brief_content(content) if content else content
 
 
 def _read_specs_from_db(access_token: str, project_id: str) -> list[dict]:
     """Read all specs from DB and resolve dependency UUIDs into module names."""
     try:
-        client = get_supabase_user_client(access_token)
-        r = (
-            client.table("specs")
-            .select("*")
-            .eq("project_id", project_id)
-            .order("position")
-            .execute()
-        )
-        if r and r.data:
-            id_name_map = {s["id"]: s["name"] for s in r.data if "id" in s and "name" in s}
-            for s in r.data:
-                deps = s.get("dependencies")
-                if isinstance(deps, list) and deps:
-                    s["dependencies"] = [id_name_map.get(d, d) for d in deps]
-                elif isinstance(deps, str) and deps:
-                    parts = [p.strip() for p in deps.split(",")]
-                    s["dependencies"] = ", ".join(id_name_map.get(p, p) for p in parts)
-            return r.data
-    except Exception:
-        pass
+        p_uuid = uuid.UUID(project_id)
+        with get_sync_session() as session:
+            stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+            specs = list(session.execute(stmt).scalars().all())
+            id_name_map = {str(s.id): s.name for s in specs if s.name}
+            result = []
+            for s in specs:
+                deps = [str(d.id) for d in (s.dependencies or [])]
+                human_deps = [id_name_map.get(d, d) for d in deps]
+                result.append({
+                    "id": str(s.id),
+                    "name": s.name,
+                    "description": s.description,
+                    "position": s.position,
+                    "dependencies": human_deps,
+                })
+            return result
+    except Exception as e:
+        logger.error("[_read_specs_from_db] Error reading specs: %s", e)
     return []
 
 
@@ -545,67 +531,36 @@ def _eval_roadmap_mechanically(content: str) -> dict | None:
 
 
 def _read_roadmap_from_db(access_token: str, project_id: str) -> str | None:
-    try:
-        client = get_supabase_user_client(access_token)
-        r = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .is_("spec_id", "null")
-            .eq("doc_key", "roadmap")
-            .order("created_at", desc=True)
-            .execute()
-        )
-        if r and r.data and len(r.data) > 0:
-            return r.data[0].get("content")
-    except Exception:
-        pass
-    return None
+    return _read_document(project_id, "roadmap", None)
 
 
 def _read_overview_from_db(access_token: str, project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
-    try:
-        client = get_supabase_user_client(access_token)
-        r = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "overview")
-            .execute()
-        )
-        if r and r.data and len(r.data) > 0:
-            return r.data[0].get("content")
-    except Exception:
-        pass
-    return None
+    return _read_document(project_id, "overview", spec_id)
 
 
 def _read_spec_info_from_db(access_token: str, project_id: str, spec_id: str | None) -> dict | None:
     if not spec_id:
         return None
     try:
-        client = get_supabase_user_client(access_token)
-        r = (
-            client.table("specs")
-            .select("name,description,dependencies")
-            .eq("id", spec_id)
-            .maybe_single()
-            .execute()
-        )
-        if r and r.data:
-            s = dict(r.data)
-            deps_uuids = s.get("dependencies")
-            if deps_uuids and isinstance(deps_uuids, list) and len(deps_uuids) > 0:
-                dep_res = client.table("specs").select("name").in_("id", deps_uuids).execute()
-                if dep_res and dep_res.data:
-                    dep_names = [d["name"] for d in dep_res.data]
-                    s["dependencies"] = ", ".join(dep_names)
-            return s
-    except Exception:
-        pass
+        s_uuid = uuid.UUID(spec_id)
+        with get_sync_session() as session:
+            s = session.get(Spec, s_uuid)
+            if s:
+                dep_ids = [d.id for d in (s.dependencies or [])]
+                dep_names = []
+                if dep_ids:
+                    stmt = select(Spec.name).where(Spec.id.in_(dep_ids))
+                    dep_names = list(session.execute(stmt).scalars().all())
+                return {
+                    "id": str(s.id),
+                    "name": s.name,
+                    "description": s.description,
+                    "dependencies": ", ".join(dep_names),
+                }
+    except Exception as e:
+        logger.error("[_read_spec_info_from_db] Error: %s", e)
     return None
 
 
@@ -673,7 +628,7 @@ class FastPathOverviewRubricMiddleware(RubricMiddleware):
         if content:
             fast_eval = _eval_overview_mechanically(content)
             if fast_eval:
-                print("[FAST-PATH RUBRIC] Overview pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+                logger.info("[FAST-PATH RUBRIC] Overview pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
                     with contextlib.suppress(Exception):
@@ -688,7 +643,7 @@ class FastPathOverviewRubricMiddleware(RubricMiddleware):
         try:
             return super().after_agent(state, runtime)
         except Exception as exc:
-            print(f"Rubric grader warning (suppressed for overview): {exc}")
+            logger.warning("Rubric grader warning (suppressed for overview): %s", exc)
             if content:
                 fallback_eval = {
                     "iteration": 0,
@@ -711,29 +666,18 @@ class FastPathOverviewRubricMiddleware(RubricMiddleware):
 def _read_requirements_from_db(access_token: str, project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
-    try:
-        client = get_supabase_user_client(access_token)
-        r = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "requirements")
-            .execute()
-        )
-        if r and r.data and len(r.data) > 0:
-            return r.data[0].get("content")
-    except Exception:
-        pass
-    return None
+    return _read_document(project_id, "requirements", spec_id)
 
 
 def _read_design_from_db(access_token: str, project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
+    res = _read_document(project_id, "design", spec_id)
+    if res is not None:
+        return res
     try:
         client = get_supabase_user_client(access_token)
-        r = (
+        resp = (
             client.table("documents")
             .select("content")
             .eq("project_id", project_id)
@@ -741,8 +685,8 @@ def _read_design_from_db(access_token: str, project_id: str, spec_id: str | None
             .eq("doc_key", "design")
             .execute()
         )
-        if r and r.data and len(r.data) > 0:
-            return r.data[0].get("content")
+        if resp.data and len(resp.data) > 0:
+            return resp.data[0].get("content")
     except Exception:
         pass
     return None
@@ -831,7 +775,7 @@ class FastPathRequirementsRubricMiddleware(RubricMiddleware):
         if content:
             fast_eval = _eval_requirements_mechanically(content)
             if fast_eval:
-                print("[FAST-PATH RUBRIC] Requisitos pasaron comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+                logger.info("[FAST-PATH RUBRIC] Requisitos pasaron comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
                     with contextlib.suppress(Exception):
@@ -846,7 +790,7 @@ class FastPathRequirementsRubricMiddleware(RubricMiddleware):
         try:
             return super().after_agent(state, runtime)
         except Exception as exc:
-            print(f"Rubric grader warning (suppressed for requirements): {exc}")
+            logger.warning("Rubric grader warning (suppressed for requirements): %s", exc)
             if content:
                 fallback_eval = {
                     "iteration": 0,
@@ -905,52 +849,30 @@ class FastPathDesignRubricMiddleware(RubricMiddleware):
                     elif name == "save_design_files" and not design_files:
                         design_files = args.get("markdown", "")
 
-        token = None
         project_id = None
         spec_id = None
         try:
             from langchain_core.runnables.config import get_config
             cfg = get_config()
             ctx = cfg.get("configurable", {}) if cfg else {}
-            token = ctx.get("access_token")
             project_id = ctx.get("project_id")
             spec_id = ctx.get("spec_id")
         except Exception:
             pass
 
-        if (not content or not design_files) and token and project_id and spec_id:
+        if (not content or not design_files) and project_id and spec_id:
             try:
-                client = get_supabase_user_client(token)
                 if not content:
-                    r_design = (
-                        client.table("documents")
-                        .select("content")
-                        .eq("project_id", project_id)
-                        .eq("spec_id", spec_id)
-                        .eq("doc_key", "design")
-                        .execute()
-                    )
-                    if r_design and r_design.data and len(r_design.data) > 0:
-                        content = r_design.data[0].get("content", "")
-
+                    content = _read_document(project_id, "design", spec_id) or ""
                 if not design_files:
-                    r_files = (
-                        client.table("documents")
-                        .select("content")
-                        .eq("project_id", project_id)
-                        .eq("spec_id", spec_id)
-                        .eq("doc_key", "design_files")
-                        .execute()
-                    )
-                    if r_files and r_files.data and len(r_files.data) > 0:
-                        design_files = r_files.data[0].get("content", "")
+                    design_files = _read_document(project_id, "design_files", spec_id) or ""
             except Exception:
                 pass
 
         if content or design_files:
             fast_eval = _eval_design_mechanically(content or "{}", design_files or "├── backend")
             if fast_eval:
-                print("[FAST-PATH RUBRIC] Diseño pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
+                logger.info("[FAST-PATH RUBRIC] Diseño pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
                     with contextlib.suppress(Exception):
@@ -965,7 +887,7 @@ class FastPathDesignRubricMiddleware(RubricMiddleware):
         try:
             return super().after_agent(state, runtime)
         except Exception as exc:
-            print(f"Rubric grader warning (suppressed for design): {exc}")
+            logger.warning("Rubric grader warning (suppressed for design): %s", exc)
             fallback_eval = {
                 "iteration": 0,
                 "result": "satisfied",
@@ -983,13 +905,11 @@ class FastPathDesignRubricMiddleware(RubricMiddleware):
             }
 
 
-
 def _bg_save_roadmap(access_token: str, project_id: str, content: str):
     try:
-        client = _get_db_client(access_token)
-        _save_document_clean(client, project_id, "roadmap", content, None)
+        _save_document(project_id, "roadmap", content, None)
     except Exception as e:
-        print(f"[_bg_save_roadmap] Error saving roadmap in background: {e}", flush=True)
+        logger.error("[_bg_save_roadmap] Error saving roadmap in background: %s", e)
 
 
 def _serialize_evaluation(evaluation: dict) -> dict:
@@ -1079,7 +999,7 @@ def run_roadmap_agent(
                 str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content
             )
     except Exception as e:
-        print(f"[run_roadmap_agent] LLM invocation error: {e}", flush=True)
+        logger.error("[run_roadmap_agent] LLM invocation error: %s", e)
         raw_content = ""
 
     # Clean markdown fences if model wrapped entire document in ```markdown ... ```
@@ -1185,7 +1105,7 @@ class FastPathSpecsRubricMiddleware(RubricMiddleware):
         if token and project_id:
             fast_eval = _eval_specs_mechanically(token, project_id)
             if fast_eval:
-                print("[FAST-PATH RUBRIC] Specs pasaron comprobación mecánica post-create_specs.")
+                logger.info("[FAST-PATH RUBRIC] Specs pasaron comprobación mecánica post-create_specs.")
                 on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
                 if on_eval is not None:
                     with contextlib.suppress(Exception):
@@ -1386,7 +1306,7 @@ def run_overview_agent(
                                 tool_saved_emitted = True
                                 on_status(f"Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
     except Exception as e:
-        print(f"Overview agent stream error: {e}")
+        logger.error("Overview agent stream error: %s", e)
 
     final_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
     if not final_content:
@@ -1526,7 +1446,7 @@ def run_requirements_agent(
                                 tool_saved_emitted = True
                                 on_status(f"Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
     except Exception as e:
-        print(f"Requirements agent stream error: {e}")
+        logger.error("Requirements agent stream error: %s", e)
 
     final_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
     if not final_content:
@@ -1585,8 +1505,11 @@ def run_design_agent(
         or getattr(resolved_model, "model", None)
         or model_name
     )
-    print(
-        f"[run_design_agent] Running for spec_id={spec_id} with resolved_model={actual_model} (requested={model_name})..."
+    logger.info(
+        "[run_design_agent] Running for spec_id=%s with resolved_model=%s (requested=%s)...",
+        spec_id,
+        actual_model,
+        model_name,
     )
 
     if on_status:
@@ -1599,43 +1522,22 @@ def run_design_agent(
     spec_name = ""
     accumulated_context = ""
     try:
-        client = _get_db_client(access_token)
         if spec_id:
-            s_res = client.table("specs").select("name").eq("id", spec_id).execute()
-            if s_res and s_res.data:
-                spec_name = s_res.data[0].get("name", "")
+            s_info = _read_spec_info_from_db(access_token, project_id, spec_id)
+            if s_info:
+                spec_name = s_info.get("name", "")
+            reqs_text = _read_document(project_id, "requirements", spec_id) or ""
+            overview_text = _read_document(project_id, "overview", spec_id) or ""
 
-            d_res = (
-                client.table("documents")
-                .select("doc_key, content")
-                .eq("project_id", project_id)
-                .eq("spec_id", spec_id)
-                .in_("doc_key", ["requirements", "overview"])
-                .execute()
-            )
-            if d_res and d_res.data:
-                for row in d_res.data:
-                    if row.get("doc_key") == "requirements":
-                        reqs_text = row.get("content", "")
-                    elif row.get("doc_key") == "overview":
-                        overview_text = row.get("content", "")
-
-        st_res = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .is_("spec_id", "null")
-            .eq("doc_key", "steering")
-            .execute()
-        )
-        if st_res and st_res.data and st_res.data[0].get("content"):
-            steering_text = st_res.data[0].get("content")
+        st_val = _read_document(project_id, "steering", None)
+        if st_val:
+            steering_text = st_val
 
         accumulated_context = fetch_accumulated_project_context(
-            client, project_id, current_spec_id=spec_id
+            None, project_id, current_spec_id=spec_id
         )
     except Exception as e:
-        print(f"Pre-fetch context error: {e}")
+        logger.error("Pre-fetch context error: %s", e)
 
     context_prompt = f"""MODULE NAME: {spec_name or "Current Module"}
 
@@ -1749,40 +1651,16 @@ def run_design_agent(
                                 tool_saved_emitted = True
                                 on_status(f"Paso 3: Persistiendo artefactos de diseño ({tc_name})...")
     except Exception as e:
-        print(f"Design agent stream error: {e}")
+        logger.error("Design agent stream error: %s", e)
 
     final_content = ""
     design_files = ""
 
     try:
-        client = get_supabase_user_client(access_token)
-
-        # Software Class Diagram (Apollon editor)
-        r = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "design")
-            .execute()
-        )
-        if r and r.data and len(r.data) > 0:
-            final_content = r.data[0].get("content", "")
-
-        # Directory Tree / Project Structure
-        r_files = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "design_files")
-            .execute()
-        )
-        if r_files and r_files.data and len(r_files.data) > 0:
-            design_files = r_files.data[0].get("content", "")
-
+        final_content = _read_document(project_id, "design", spec_id) or ""
+        design_files = _read_document(project_id, "design_files", spec_id) or ""
     except Exception as e:
-        print(f"Error fetching final design artifacts: {e}")
+        logger.error("Error fetching final design artifacts: %s", e)
 
     evaluations = []
     fast_eval = _eval_design_mechanically(final_content, design_files)
@@ -1817,8 +1695,10 @@ def run_tasks_agent(
     """
 
     resolved_model = _resolve_model(provider, model_name, api_key)
-    print(
-        f"[run_tasks_agent] Running for spec_id={spec_id} with resolved_model={resolved_model}..."
+    logger.info(
+        "[run_tasks_agent] Running for spec_id=%s with resolved_model=%s...",
+        spec_id,
+        resolved_model,
     )
 
     # Fast pre-fetching of context from DB in 1 pass
@@ -1827,34 +1707,16 @@ def run_tasks_agent(
     design_artifacts: dict[str, str] = {}
     spec_name = ""
     try:
-        client = _get_db_client(access_token)
         if spec_id:
-            s_res = client.table("specs").select("name").eq("id", spec_id).execute()
-            if s_res and s_res.data:
-                spec_name = s_res.data[0].get("name", "")
-
-            d_res = (
-                client.table("documents")
-                .select("doc_key, content")
-                .eq("project_id", project_id)
-                .eq("spec_id", spec_id)
-                .in_(
-                    "doc_key",
-                    ["requirements", "overview", "design_files", "design"],
-                )
-                .execute()
-            )
-            if d_res and d_res.data:
-                for row in d_res.data:
-                    k = row.get("doc_key")
-                    if k == "requirements":
-                        reqs_text = row.get("content", "")
-                    elif k == "overview":
-                        overview_text = row.get("content", "")
-                    elif k in {"design_files", "design"}:
-                        design_artifacts[k] = row.get("content", "")
+            s_info = _read_spec_info_from_db(access_token, project_id, spec_id)
+            if s_info:
+                spec_name = s_info.get("name", "")
+            reqs_text = _read_document(project_id, "requirements", spec_id) or ""
+            overview_text = _read_document(project_id, "overview", spec_id) or ""
+            design_artifacts["design"] = _read_document(project_id, "design", spec_id) or ""
+            design_artifacts["design_files"] = _read_document(project_id, "design_files", spec_id) or ""
     except Exception as e:
-        print(f"Pre-fetch tasks context error: {e}")
+        logger.error("Pre-fetch tasks context error: %s", e)
 
     required_design_keys = {"design_files", "design"}
     missing_design = sorted(
@@ -1941,19 +1803,9 @@ def run_tasks_agent(
 
     final_content = ""
     try:
-        client = _get_db_client(access_token)
-        r = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "tasks")
-            .execute()
-        )
-        if r and r.data and len(r.data) > 0:
-            final_content = r.data[0].get("content", "")
+        final_content = _read_document(project_id, "tasks", spec_id) or ""
     except Exception as e:
-        print(f"Error fetching final tasks: {e}")
+        logger.error("Error fetching final tasks: %s", e)
 
     return {
         "content": final_content,
@@ -2104,7 +1956,7 @@ def _log_chat_token_usage(
             access_token=access_token,
         )
     except Exception as e:
-        print(f"[_log_chat_token_usage] Error: {e}", flush=True)
+        logger.error("[_log_chat_token_usage] Error: %s", e)
 
 
 def _get_conversation_history_messages(
@@ -2212,11 +2064,11 @@ def run_discovery_chat_agent(
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
-                    print(f"[run_discovery_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    logger.error("[run_discovery_chat_agent] Error during downstream propagation: %s", prop_err)
                     parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
-        print(f"[run_discovery_chat_agent] Error: {e}", flush=True)
+        logger.error("[run_discovery_chat_agent] Error: %s", e)
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en las secciones del Discovery Brief?",
@@ -2236,7 +2088,7 @@ def _load_roadmap_chat_system() -> str:
         pass
     return (
         "Eres un asistente de IA experto en refinar el Roadmap y la Arquitectura de Módulos de un proyecto. "
-        "Analiza la solicitud del usuario y responde en JSON respetando el esquema RoadmapProposal."
+        "Analiza la solicitud del usuario y responde in JSON respetando el esquema RoadmapProposal."
     )
 
 
@@ -2310,12 +2162,12 @@ def run_roadmap_chat_agent(
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
-                    print(f"[run_roadmap_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    logger.error("[run_roadmap_chat_agent] Error during downstream propagation: %s", prop_err)
                     parsed["downstream_impacts"] = []
 
             return parsed
     except Exception as e:
-        print(f"[run_roadmap_chat_agent] Error: {e}", flush=True)
+        logger.error("[run_roadmap_chat_agent] Error: %s", e)
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en los módulos o dependencias del Roadmap?",
@@ -2334,7 +2186,7 @@ def _load_specs_chat_system() -> str:
     except Exception:
         pass
     return (
-        "Eres un asistente de IA experto en refinar las Especificaciones y Módulos de un proyecto. "
+        "Eres un asistente de IA experto in refinar las Especificaciones y Módulos de un proyecto. "
         "Analiza la solicitud del usuario y responde en JSON respetando el esquema SpecsProposal."
     )
 
@@ -2438,11 +2290,11 @@ def run_specs_chat_agent(
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
-                    print(f"[run_specs_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    logger.error("[run_specs_chat_agent] Error during downstream propagation: %s", prop_err)
                     parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
-        print(f"[run_specs_chat_agent] Error: {e}", flush=True)
+        logger.error("[run_specs_chat_agent] Error: %s", e)
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en los módulos de las especificaciones?",
@@ -2555,11 +2407,11 @@ def run_overview_chat_agent(
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
-                    print(f"[run_overview_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    logger.error("[run_overview_chat_agent] Error during downstream propagation: %s", prop_err)
                     parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
-        print(f"[run_overview_chat_agent] Error: {e}", flush=True)
+        logger.error("[run_overview_chat_agent] Error: %s", e)
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en el Overview de este módulo?",
@@ -2664,11 +2516,11 @@ def run_requirements_chat_agent(
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
-                    print(f"[run_requirements_chat_agent] Error during downstream propagation: {prop_err}", flush=True)
+                    logger.error("[run_requirements_chat_agent] Error during downstream propagation: %s", prop_err)
                     parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
-        print(f"[run_requirements_chat_agent] Error: {e}", flush=True)
+        logger.error("[run_requirements_chat_agent] Error: %s", e)
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas agregar o modificar algún requisito específico o criterio EARS?",
@@ -2712,22 +2564,7 @@ def run_design_chat_agent(
     spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
     requirements_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
-    steering_content = ""
-    try:
-        client = get_supabase_user_client(access_token)
-        st_res = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .is_("spec_id", "null")
-            .eq("doc_key", "steering")
-            .execute()
-        )
-        if st_res and st_res.data and st_res.data[0].get("content"):
-            steering_content = st_res.data[0].get("content")
-    except Exception:
-        pass
-    steering_content = steering_content or DEFAULT_STEERING
+    steering_content = _read_document(project_id, "steering", None) or DEFAULT_STEERING
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
@@ -2784,7 +2621,7 @@ def run_design_chat_agent(
                 parsed["downstream_impacts"] = []
             return parsed
     except Exception as e:
-        print(f"[run_design_chat_agent] Error: {e}", flush=True)
+        logger.error("[run_design_chat_agent] Error: %s", e)
 
     return {
         "reply_text": "He analizado tu mensaje. ¿Deseas hacer algún cambio específico en el diseño de clases o componentes de este módulo?",
@@ -2882,22 +2719,7 @@ async def stream_chat_agent(
         spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
         overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
         requirements_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
-        steering_content = ""
-        try:
-            client = get_supabase_user_client(access_token)
-            st_res = (
-                client.table("documents")
-                .select("content")
-                .eq("project_id", project_id)
-                .is_("spec_id", "null")
-                .eq("doc_key", "steering")
-                .execute()
-            )
-            if st_res and st_res.data and st_res.data[0].get("content"):
-                steering_content = st_res.data[0].get("content")
-        except Exception:
-            pass
-        steering_content = steering_content or DEFAULT_STEERING
+        steering_content = _read_document(project_id, "steering", None) or DEFAULT_STEERING
         spec_name = spec_info.get("name", "Módulo Actual")
 
         brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
@@ -2973,7 +2795,7 @@ async def stream_chat_agent(
                 yield {"event": "log", "data": {"text": "Mapeando acciones por sección (ADD / EDIT / DEL)..."}}
 
     except Exception as e:
-        print(f"[stream_chat_agent] Error during streaming: {e}", flush=True)
+        logger.error("[stream_chat_agent] Error during streaming: %s", e)
         yield {"event": "log", "data": {"text": f"Error en generación: {e}"}}
 
     yield {"event": "log", "data": {"text": "Validando estructura de la respuesta JSON..."}}
@@ -3037,7 +2859,7 @@ async def stream_chat_agent(
                     impacts = await cascade_task
                     parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
                 except Exception as p_err:
-                    print(f"[stream_chat_agent] Propagation error: {p_err}", flush=True)
+                    logger.error("[stream_chat_agent] Propagation error: %s", p_err)
                     yield {"event": "log", "data": {"text": f"Nota: Propagación completada con observaciones ({p_err})"}}
 
     yield {"event": "log", "data": {"text": "Guardando propuesta y finalizando respuesta..."}}
@@ -3072,8 +2894,8 @@ async def stream_chat_agent(
 
 def save_chat_message_to_db(
     access_token: str,
-    user_id: str,
     project_id: str,
+    user_id: str,
     doc_key: str,
     spec_id: str | None,
     role: str,
@@ -3082,22 +2904,36 @@ def save_chat_message_to_db(
     proposal_json: dict | None = None,
 ) -> dict | None:
     try:
-        client = get_supabase_user_client(access_token)
-        payload = {
-            "project_id": project_id,
-            "user_id": user_id,
-            "doc_key": doc_key or "brief",
-            "spec_id": spec_id if spec_id else None,
-            "role": role,
-            "agent_name": agent_name,
-            "message_text": message_text,
-            "proposal_json": proposal_json,
-        }
-        res = client.table("chat_messages").insert(payload).execute()
-        if res and res.data and len(res.data) > 0:
-            return res.data[0]
+        p_uuid = uuid.UUID(project_id)
+        u_uuid = uuid.UUID(user_id)
+        s_uuid = uuid.UUID(spec_id) if spec_id else None
+        with get_sync_session() as session:
+            msg = ChatMessage(
+                project_id=p_uuid,
+                user_id=u_uuid,
+                doc_key=doc_key or "brief",
+                spec_id=s_uuid,
+                role=role,
+                agent_name=agent_name,
+                message_text=message_text,
+                proposal_json=proposal_json,
+            )
+            session.add(msg)
+            session.flush()
+            return {
+                "id": str(msg.id),
+                "project_id": str(msg.project_id),
+                "user_id": str(msg.user_id),
+                "doc_key": msg.doc_key,
+                "spec_id": str(msg.spec_id) if msg.spec_id else None,
+                "role": msg.role,
+                "agent_name": msg.agent_name,
+                "message_text": msg.message_text,
+                "proposal_json": msg.proposal_json,
+                "created_at": str(msg.created_at),
+            }
     except Exception as e:
-        print(f"[save_chat_message_to_db] Error saving message: {e}", flush=True)
+        logger.error("[save_chat_message_to_db] Error saving message: %s", e)
     return None
 
 
@@ -3108,15 +2944,36 @@ def get_chat_history_from_db(
     spec_id: str | None = None,
 ) -> list[dict]:
     try:
-        client = get_supabase_user_client(access_token)
-        query = client.table("chat_messages").select("*").eq("project_id", project_id).eq("doc_key", doc_key)
-        query = query.eq("spec_id", spec_id) if spec_id else query.is_("spec_id", "null")
-
-        res = query.order("created_at", desc=False).execute()
-        if res and res.data:
-            return res.data
+        p_uuid = uuid.UUID(project_id)
+        s_uuid = uuid.UUID(spec_id) if spec_id else None
+        with get_sync_session() as session:
+            stmt = select(ChatMessage).where(
+                ChatMessage.project_id == p_uuid,
+                ChatMessage.doc_key == doc_key,
+            )
+            if s_uuid:
+                stmt = stmt.where(ChatMessage.spec_id == s_uuid)
+            else:
+                stmt = stmt.where(ChatMessage.spec_id.is_(None))
+            stmt = stmt.order_by(ChatMessage.created_at.asc())
+            rows = list(session.execute(stmt).scalars().all())
+            return [
+                {
+                    "id": str(r.id),
+                    "project_id": str(r.project_id),
+                    "user_id": str(r.user_id),
+                    "doc_key": r.doc_key,
+                    "spec_id": str(r.spec_id) if r.spec_id else None,
+                    "role": r.role,
+                    "agent_name": r.agent_name,
+                    "message_text": r.message_text,
+                    "proposal_json": r.proposal_json,
+                    "created_at": str(r.created_at),
+                }
+                for r in rows
+            ]
     except Exception as e:
-        print(f"[get_chat_history_from_db] Error fetching chat history: {e}", flush=True)
+        logger.error("[get_chat_history_from_db] Error fetching chat history: %s", e)
     return []
 
 
@@ -3127,14 +2984,26 @@ def update_chat_message_proposal_status(
 ) -> dict | None:
     """Updates the status inside proposal_json of a specific chat message."""
     try:
-        client = get_supabase_user_client(access_token)
-        res = client.table("chat_messages").select("proposal_json").eq("id", message_id).execute()
-        if res and res.data and len(res.data) > 0:
-            proposal_json = res.data[0].get("proposal_json") or {}
-            proposal_json["status"] = status
-            update_res = client.table("chat_messages").update({"proposal_json": proposal_json}).eq("id", message_id).execute()
-            if update_res and update_res.data and len(update_res.data) > 0:
-                return update_res.data[0]
+        m_uuid = uuid.UUID(message_id)
+        with get_sync_session() as session:
+            msg = session.get(ChatMessage, m_uuid)
+            if msg:
+                prop = dict(msg.proposal_json or {})
+                prop["status"] = status
+                msg.proposal_json = prop
+                session.flush()
+                return {
+                    "id": str(msg.id),
+                    "project_id": str(msg.project_id),
+                    "user_id": str(msg.user_id),
+                    "doc_key": msg.doc_key,
+                    "spec_id": str(msg.spec_id) if msg.spec_id else None,
+                    "role": msg.role,
+                    "agent_name": msg.agent_name,
+                    "message_text": msg.message_text,
+                    "proposal_json": msg.proposal_json,
+                    "created_at": str(msg.created_at),
+                }
     except Exception as e:
-        print(f"[update_chat_message_proposal_status] Error updating status: {e}", flush=True)
+        logger.error("[update_chat_message_proposal_status] Error updating status: %s", e)
     return None

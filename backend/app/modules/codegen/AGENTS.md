@@ -89,7 +89,7 @@ sequenceDiagram
     participant S as CodegenService
     participant E as OpenCodeEngine (subprocess)
     participant G as GitHubService
-    participant DB as Supabase
+    participant DB as PostgreSQL (SQLAlchemy ORM)
 
     R->>S: build_task (keys + slot code + artefactos + specs implementadas)
     R->>S: start() → register en _runs + create_task(_pipeline)
@@ -102,7 +102,7 @@ sequenceDiagram
     end
     S->>E: execute → NDJSON → CodegenEvent (publicados vía _publish)
     S->>S: collect → commit_and_push_workspace (git add -A + commit + push)
-    S->>DB: upsert doc_key="code" (JSON status + duration_minutes)
+    S->>DB: upsert Document doc_key="code" (JSON status + duration_minutes)
     S->>E: cleanup(retain_files = NOT (delete y push OK))
     Note over R,S: el streaming (POST inicial y reconexiones) lee de attach():
     Note over R,S: replay del event_log + vivo por colas de suscriptores
@@ -116,7 +116,7 @@ sequenceDiagram
   `quality_gates` congelan las escrituras correspondientes mientras `active_run(project_id)` no
   sea None — y además aplican `assert_phase_order` (orden spec-por-spec, flag
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
-  esos guards (escribe directo en Supabase) — un run nunca se bloquea a sí mismo.
+  esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
 - **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
   `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea

@@ -15,10 +15,19 @@ runs activos lo pasa el caller) para evitar ciclos de importación.
 """
 from __future__ import annotations
 
+import logging
+import uuid
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.core.config import settings
+from app.db.session import get_sync_session
 from app.db.supabase import get_supabase_user_client
+from app.modules.projects.models import Document, Spec
+
+logger = logging.getLogger(__name__)
 
 
 class LockedError(Exception):
@@ -41,28 +50,56 @@ class CodegenLock:
 
     def specs(self) -> list[dict[str, Any]]:
         if self._specs is None:
-            client = get_supabase_user_client(self.access_token)
-            self._specs = (
-                client.table("specs")
-                .select("id,name,position,dependencies")
-                .eq("project_id", self.project_id)
-                .order("position")
-                .execute()
-            ).data or []
+            try:
+                p_uuid = uuid.UUID(self.project_id)
+                with get_sync_session() as session:
+                    stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+                    spec_rows = list(session.execute(stmt).scalars().all())
+                    self._specs = [
+                        {
+                            "id": str(s.id),
+                            "name": s.name,
+                            "position": s.position,
+                            "dependencies": [str(d.id) for d in (s.dependencies or [])],
+                        }
+                        for s in spec_rows
+                    ]
+            except (SQLAlchemyError, ValueError) as exc:
+                logger.warning("CodegenLock.specs: ORM fetch failed, falling back to PostgREST: %s", exc)
+                client = get_supabase_user_client(self.access_token)
+                self._specs = (
+                    client.table("specs")
+                    .select("id,name,position,dependencies")
+                    .eq("project_id", self.project_id)
+                    .order("position")
+                    .execute()
+                ).data or []
         return self._specs
 
     def implemented(self) -> set[str]:
         if self._implemented is None:
-            client = get_supabase_user_client(self.access_token)
-            rows = (
-                client.table("documents")
-                .select("spec_id")
-                .eq("project_id", self.project_id)
-                .eq("doc_key", "code")
-                .eq("generated", True)
-                .execute()
-            ).data or []
-            self._implemented = {r["spec_id"] for r in rows if r.get("spec_id")}
+            try:
+                p_uuid = uuid.UUID(self.project_id)
+                with get_sync_session() as session:
+                    stmt = select(Document.spec_id).where(
+                        Document.project_id == p_uuid,
+                        Document.doc_key == "code",
+                        Document.generated.is_(True),
+                    )
+                    rows = session.execute(stmt).scalars().all()
+                    self._implemented = {str(r) for r in rows if r}
+            except (SQLAlchemyError, ValueError) as exc:
+                logger.warning("CodegenLock.implemented: ORM fetch failed, falling back to PostgREST: %s", exc)
+                client = get_supabase_user_client(self.access_token)
+                rows = (
+                    client.table("documents")
+                    .select("spec_id")
+                    .eq("project_id", self.project_id)
+                    .eq("doc_key", "code")
+                    .eq("generated", True)
+                    .execute()
+                ).data or []
+                self._implemented = {r["spec_id"] for r in rows if r.get("spec_id")}
         return self._implemented
 
     def upstreams_of(self, spec_id: str) -> set[str]:
