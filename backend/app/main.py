@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import app.db.models  # Register all ORM models in Base.metadata
 import app.db.supabase  # Apply SSL configuration early
 from app.core.config import settings
 from app.modules.agents.router import router as agents_router

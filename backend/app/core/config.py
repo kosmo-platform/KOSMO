@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str
     supabase_service_role_key: str | None = None
     database_url: str | None = None
+    database_url_sync: str | None = None
 
     encryption_key: str = ""
 

@@ -12,9 +12,15 @@ MIGRATIONS_DIR = ROOT / "migrations"
 
 def main() -> None:
     load_dotenv(ROOT / ".env")
-    database_url = os.getenv("DATABASE_URL")
+    database_url = os.getenv("DATABASE_URL_SYNC") or os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required to apply backend migrations")
+
+    # Limpiar prefijos de dialecto SQLAlchemy (ej. postgresql+asyncpg:// -> postgresql://)
+    database_url = (
+        database_url.replace("postgresql+asyncpg://", "postgresql://")
+        .replace("postgresql+psycopg://", "postgresql://")
+    )
 
     migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
     if not migration_files:

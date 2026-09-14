@@ -20,6 +20,17 @@ SDD-PIIF-24-01 es una plataforma web para conducir un flujo de diseño guiado po
 
 ## Desarrollo y validación
 
+### Opción 1: Con Docker Compose (Recomendado)
+
+Desde la raíz del proyecto:
+```bash
+cp .env.docker.example .env.docker
+docker compose up -d --build
+```
+Esto inicializa PostgreSQL local (`db`), aplica migraciones automáticamente, inicia el backend FastAPI (`backend` en puerto 8000) y levanta el frontend con hot-reload (`frontend` en puerto 5173). Para modo producción con Nginx: `docker compose --profile prod up -d`.
+
+### Opción 2: Desarrollo Manual Local
+
 En terminales separadas:
 
 ```powershell

@@ -21,6 +21,7 @@ __pycache__/
 .env
 .env.local
 .env.production
+.env.docker
 
 # IDE
 .vscode/

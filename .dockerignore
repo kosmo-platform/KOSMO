@@ -1,0 +1,32 @@
+# Git y control de versiones
+.git
+.gitignore
+
+# Python y entornos virtuales
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+.venv
+venv/
+ENV/
+.pytest_cache
+.ruff_cache
+*.egg-info/
+
+# Frontend y Node/Bun
+node_modules
+dist
+.tanstack
+.lovable
+bun.lockb
+
+# Archivos de entorno y logs
+*.log
+.env.local
+.env.*.local
+!*.example
+
+# Directorios de código generado local
+generated_projects/

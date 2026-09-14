@@ -39,9 +39,41 @@ React + TanStack Start ── sesión Supabase / JWT ──> FastAPI
 | Proyecto Supabase | Requerido | Auth, base de datos y políticas RLS. |
 | API key de LLM | Requerida solo para generar/chat con agentes | Se registra en la UI tras iniciar sesión. |
 
-No se requiere Docker para el flujo local documentado aquí.
+---
 
-## 1. Obtener el código
+## Inicio Rápido con Docker (Recomendado)
+
+Si tienes **Docker** y **Docker Compose** instalados, puedes levantar todo el stack (PostgreSQL local, Backend FastAPI y Frontend TanStack/React) sin necesidad de instalar Python, PostgreSQL ni Bun en tu máquina host:
+
+```bash
+# 1. Clonar y entrar al repositorio
+git clone <URL_DEL_REPOSITORIO>
+cd SDD-PIIF-24-01
+
+# 2. Configurar variables de entorno para Docker
+cp .env.docker.example .env.docker
+
+# 3. Iniciar todos los servicios
+docker compose up -d --build
+```
+
+- **Frontend (Dev con HMR):** [http://localhost:5173](http://localhost:5173)
+- **Backend API Docs (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
+- **PostgreSQL Local:** `localhost:5432` (Base de datos: `kosmo_db`, usuario: `postgres`)
+
+Para detener los servicios:
+```bash
+docker compose down
+```
+
+Para levantar el frontend empaquetado en modo producción con Nginx en el puerto 3000:
+```bash
+docker compose --profile prod up -d --build
+```
+
+---
+
+## 1. Obtener el código (Instalación Manual)
 
 ```bash
 git clone <URL_DEL_REPOSITORIO>

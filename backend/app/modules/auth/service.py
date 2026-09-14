@@ -3,6 +3,8 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+from sqlalchemy import text
+
 from app.core.errors import http_error
 from app.db.session import get_sync_session
 from app.db.supabase import get_supabase_client
@@ -58,7 +60,6 @@ class AuthService:
             CurrentUser(
                 id=response.user.id,
                 email=response.user.email,
-                role=response.user.role or "user",
                 access_token=getattr(response.session, "access_token", ""),
             )
         )
@@ -113,6 +114,25 @@ class AuthService:
     ) -> ProfileResponse:
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
+            # Sincronizar usuario en auth.users para satisfacer la llave foránea en profiles (PostgreSQL local / Docker)
+            try:
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO auth.users (id, email, raw_user_meta_data)
+                        VALUES (:id, :email, CAST(:meta AS jsonb))
+                        ON CONFLICT (id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "id": user_uuid,
+                        "email": email or f"{user_id}@kosmo.local",
+                        "meta": f'{{"name": "{display_name or ""}"}}',
+                    },
+                )
+            except Exception:
+                pass
+
             prof = session.get(Profile, user_uuid)
             if prof:
                 prof.email = email or prof.email
