@@ -9,7 +9,7 @@ Re-exports all modular models across all feature modules to guarantee:
 from app.db.base import Base
 from app.modules.agents.models import AgentConfig, ChatMessage, TokenUsageLog
 from app.modules.api_keys.models import ApiKey
-from app.modules.auth.models import Profile
+from app.modules.auth.models import Profile, User
 from app.modules.deployments.models import Deployment
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 from app.modules.quality_gates.models import AnalysisReport, Checklist, ClarifySession
@@ -29,4 +29,5 @@ __all__ = [
     "Spec",
     "SpecDependency",
     "TokenUsageLog",
+    "User",
 ]

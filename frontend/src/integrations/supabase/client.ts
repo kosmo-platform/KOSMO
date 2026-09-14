@@ -9,14 +9,22 @@ function createSupabaseClient() {
   const SUPABASE_PUBLISHABLE_KEY =
     import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
 
-  if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
-    const missing = [
-      ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
-      ...(!SUPABASE_PUBLISHABLE_KEY ? ["SUPABASE_PUBLISHABLE_KEY"] : []),
-    ];
-    const message = `Missing Supabase environment variable(s): ${missing.join(", ")}. Connect Supabase in Lovable Cloud.`;
-    console.error(`[Supabase] ${message}`);
-    throw new Error(message);
+  const isConfigured =
+    Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY) &&
+    !SUPABASE_URL?.includes("placeholder") &&
+    !SUPABASE_PUBLISHABLE_KEY?.includes("placeholder");
+
+  if (!isConfigured) {
+    // Safe fallback client for standalone local operation without Supabase
+    const fallbackUrl = "https://local-auth.kosmo.internal";
+    const fallbackKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.dummy_local_key";
+    return createClient<Database>(fallbackUrl, fallbackKey, {
+      auth: {
+        storage: typeof window !== "undefined" ? localStorage : undefined,
+        persistSession: true,
+        autoRefreshToken: false,
+      },
+    });
   }
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {

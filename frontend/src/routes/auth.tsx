@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Wand2,
   ChevronDown,
+  AlertCircle,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useTranslation } from "react-i18next";
@@ -62,21 +63,43 @@ function AuthPage() {
         });
       }
 
-      // Sync the session into the Supabase client so useAuth() sees the user
-      if (session.access_token && session.refresh_token) {
-        await supabase.auth.setSession({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-        });
+      // Save session in local storage for agnostic auth
+      const localSession = {
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+        expires_in: session.expires_in,
+        user: {
+          id: session.user.id,
+          email: session.user.email,
+          user_metadata: { display_name: session.user.display_name },
+        },
+      };
+      localStorage.setItem("kosmo_auth_session", JSON.stringify(localSession));
+
+      // Also sync into Supabase client ONLY if explicitly using Supabase auth provider
+      if (
+        import.meta.env.VITE_AUTH_PROVIDER === "supabase" &&
+        session.access_token &&
+        session.refresh_token
+      ) {
+        try {
+          await supabase.auth.setSession({
+            access_token: session.access_token,
+            refresh_token: session.refresh_token,
+          });
+        } catch {
+          // Gracefully continue in local mode
+        }
       }
 
-      navigate({ to: "/" });
+      window.dispatchEvent(new Event("kosmo:auth_change"));
+      window.location.replace("/");
     } catch (e: unknown) {
       let msg = (e as Error)?.message || String(e) || t("auth.errorGeneric", "Error desconocido");
       if (typeof msg === "string" && msg.toLowerCase().includes("failed to fetch")) {
         msg = t(
           "auth.networkError",
-          "No se pudo establecer conexión con el servidor. Por favor, verifica tu conexión a internet o intenta de nuevo en unos minutos.",
+          "No se pudo conectar con el servidor backend (puerto 8000). Verifica que el contenedor 'kosmo_backend' esté encendido y listo.",
         );
       }
       setErr(String(msg));
@@ -90,6 +113,15 @@ function AuthPage() {
     setInfo(null);
     if (!email) {
       setErr(t("auth.enterEmailToReset", "Ingresa tu correo para recuperar la contraseña."));
+      return;
+    }
+    if (import.meta.env.VITE_AUTH_PROVIDER !== "supabase") {
+      setInfo(
+        t(
+          "auth.localResetNotice",
+          "En el entorno local actual, el restablecimiento de contraseñas se gestiona con el administrador del sistema.",
+        ),
+      );
       return;
     }
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -327,13 +359,28 @@ function AuthPage() {
             )}
 
             {err && (
-              <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
-                {err}
+              <div className="rounded-md bg-red-50 border border-red-200 p-3 text-xs text-red-700 flex flex-col gap-1.5 shadow-sm">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed font-medium">{err}</span>
+                </div>
+                {mode === "register" && err.toLowerCase().includes("registrado") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("login");
+                      setErr(null);
+                    }}
+                    className="self-start text-indigo-600 hover:text-indigo-800 font-semibold underline underline-offset-2 ml-6 text-xs transition"
+                  >
+                    ¿Deseas iniciar sesión con este correo?
+                  </button>
+                )}
               </div>
             )}
             {info && (
-              <div className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700">
-                {info}
+              <div className="rounded-md bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-700 flex items-center gap-2 shadow-sm">
+                <span className="font-medium">{info}</span>
               </div>
             )}
 

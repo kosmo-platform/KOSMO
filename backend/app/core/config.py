@@ -12,8 +12,15 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     backend_cors_origins: str = Field(default="http://localhost:3000,http://localhost:5173")
 
-    supabase_url: AnyHttpUrl
-    supabase_anon_key: str
+    auth_provider: str = "local"  # "local" | "supabase"
+    db_provider: str = "postgres"  # "postgres" | "supabase"
+    jwt_secret_key: str = "kosmo-super-secret-jwt-key-change-in-production-min-32-chars"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+    refresh_token_expire_days: int = 7
+
+    supabase_url: AnyHttpUrl | str | None = None
+    supabase_anon_key: str | None = None
     supabase_service_role_key: str | None = None
     database_url: str | None = None
     database_url_sync: str | None = None

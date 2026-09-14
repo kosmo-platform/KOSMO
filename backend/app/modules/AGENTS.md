@@ -16,7 +16,7 @@ Cada módulo funcional organiza su persistencia y transporte bajo la arquitectur
 
 ## Contratos compartidos
 
-- La autorización y verificación de identidad nace en `auth.dependencies.get_current_user` (vía Supabase Auth).
+- La autorización y verificación de identidad nace en `auth.dependencies.get_current_user` (vía proveedor de autenticación activo `local` o `supabase`).
 - El acceso a datos se realiza exclusivamente con **SQLAlchemy 2.0 ORM** y los repositorios del módulo, asegurando el aislamiento multi-inquilino (`owner_id`/`project_id`) en cada consulta.
 - Los routers no deben contener lógica de persistencia directa ni llamadas extensas a LLM o Git; deben delegar en sus servicios.
 - No retornes entidades ORM vivas, secretos ni excepciones crudas en las respuestas HTTP; transforma los datos a esquemas Pydantic validados.

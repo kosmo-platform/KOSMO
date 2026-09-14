@@ -171,6 +171,11 @@ export function ProfileView() {
       alert(t("profile.passwordMismatch", "Las contraseñas no coinciden."));
       return;
     }
+    if (import.meta.env.VITE_AUTH_PROVIDER !== "supabase") {
+      alert(t("profile.passwordLocalNotice", "En el entorno local actual, el cambio de contraseña está gestionado por el sistema."));
+      setPwd({ current: "", next: "", confirm: "" });
+      return;
+    }
     const { error } = await supabase.auth.updateUser({ password: pwd.next });
     if (error) {
       alert(error.message);

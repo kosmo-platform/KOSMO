@@ -549,6 +549,14 @@ function handleStreamError(code: string, message: string) {
 async function ensureToken(): Promise<string | null> {
   if (lastToken) return lastToken;
   try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem("kosmo_auth_session") : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.access_token) {
+        lastToken = parsed.access_token;
+        return lastToken;
+      }
+    }
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token ?? null;
     if (token) lastToken = token;

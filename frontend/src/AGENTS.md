@@ -2,7 +2,7 @@
 
 ## Arquitectura
 
-`start.ts`/`server.ts` inicializan TanStack Start. `router.tsx` y `routes/` definen la navegación. La UI de producto vive en `components/kosmo`; los hooks combinan Supabase, React Query y `lib/api`; los tipos/constantes compartidos residen en `lib`.
+`start.ts`/`server.ts` inicializan TanStack Start. `router.tsx` y `routes/` definen la navegación. La UI de producto vive en `components/kosmo`; los hooks combinan autenticación (Local o Supabase), React Query y `lib/api`; los tipos/constantes compartidos residen en `lib`.
 
 ## Flujo principal
 

@@ -6,6 +6,7 @@ from app.modules.auth.schemas import (
     LoginRequest,
     ProfileResponse,
     ProfileUpdateRequest,
+    RefreshTokenRequest,
     RegisterRequest,
 )
 from app.modules.auth.service import AuthService
@@ -21,6 +22,11 @@ def register(payload: RegisterRequest) -> AuthSessionResponse:
 @router.post("/login", response_model=AuthSessionResponse)
 def login(payload: LoginRequest) -> AuthSessionResponse:
     return AuthService().login(payload)
+
+
+@router.post("/refresh", response_model=AuthSessionResponse)
+def refresh_token(payload: RefreshTokenRequest) -> AuthSessionResponse:
+    return AuthService().refresh_token(payload.refresh_token)
 
 
 @router.get("/me", response_model=ProfileResponse)

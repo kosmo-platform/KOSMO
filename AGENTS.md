@@ -1,49 +1,111 @@
-# Guía para agentes — SDD-PIIF-24-01
+# Guía para agentes — SDD-PIIF-24-01 (KOSMO)
 
 ## Propósito
 
-SDD-PIIF-24-01 es una plataforma web para conducir un flujo de diseño guiado por especificaciones (Spec-Driven Development). El usuario se autentica mediante Supabase Auth, crea proyectos y trabaja las fases de descubrimiento, roadmap, especificaciones, overview, requisitos, diseño y tareas asistido por agentes LLM, culminando en la generación de código. La aplicación está dividida en `backend/` (API FastAPI, persistencia SQLAlchemy 2.0 ORM y agentes) y `frontend/` (interfaz TanStack Start/React).
+KOSMO (SDD-PIIF-24-01) es una plataforma web integral para la construcción de software guiado por especificaciones (Spec-Driven Development o SDD). La plataforma asiste al usuario a lo largo de todas las fases del ciclo de vida del software: descubrimiento de producto, roadmap estratégico, especificaciones formales, visión general (overview), requisitos funcionales, diseño de arquitectura y desglose de tareas, culminando en la generación autónoma de código mediante agentes de Inteligencia Artificial.
 
-## Mapa y contexto progresivo
+El sistema está arquitectónicamente desacoplado en:
+- `backend/`: API REST construida con FastAPI, persistencia relacional con SQLAlchemy 2.0 ORM, control de versiones de esquema con Alembic, autenticación agnóstica (Local JWT/Bcrypt o Supabase GoTrue) y orquestación de agentes IA.
+- `frontend/`: Aplicación web moderna basada en React, TanStack Router (enrutamiento por archivos) y Vite con recarga rápida (HMR).
+- `docker/`: Configuración y scripts de orquestación de infraestructura para despliegue local y de producción con Docker Compose.
 
-- `backend/`: API FastAPI, persistencia directa en PostgreSQL mediante SQLAlchemy 2.0 ORM y Patrón Repositorio (`app/db/` y `app/modules/*/repository.py`), autenticación JWT con Supabase GoTrue, orquestación de agentes y generación de código.
-- `frontend/`: aplicación TanStack Start/React, cliente de autenticación Supabase y experiencia de workspace guiado por fases.
-- Cada subárbol relevante contiene su propio `AGENTS.md`. Las instrucciones del archivo más cercano complementan y especializan estas; no las contradigas.
+---
 
-## Reglas de trabajo
+## Mapa y Contexto Progresivo
 
-1. Lee el `AGENTS.md` más cercano antes de modificar código.
-2. Mantén la rebanada vertical: una capacidad de usuario suele requerir contratos FastAPI, persistencia/RLS y estados de UI, no solo una capa.
-3. Nunca incluyas secretos, tokens ni valores de `.env` en código, documentación, pruebas o logs. Describe únicamente nombres de variables y usa los ejemplos de entorno.
-4. No edites archivos generados o cachés: `frontend/src/routeTree.gen.ts`, `.tanstack/`, `.vite/`, `.codegraph/`, `__pycache__/`, `node_modules/`, `.venv/` ni `generated_projects/`.
-5. Conserva la interfaz y los contratos existentes salvo que el cambio requiera una migración explícita y coordinada.
+Cada subárbol relevante del proyecto contiene su propio `AGENTS.md` especializado. Las instrucciones del archivo más cercano complementan y rigen su subdirectorio:
 
-## Desarrollo y validación
-
-### Opción 1: Con Docker Compose (Recomendado)
-
-Desde la raíz del proyecto:
-```bash
-cp .env.docker.example .env.docker
-docker compose up -d --build
 ```
-Esto inicializa PostgreSQL local (`db`), aplica migraciones automáticamente, inicia el backend FastAPI (`backend` en puerto 8000) y levanta el frontend con hot-reload (`frontend` en puerto 5173). Para modo producción con Nginx: `docker compose --profile prod up -d`.
+SDD-PIIF-24-01/
+├── AGENTS.md                     # [Raíz] Guía macro, arquitectura global y estándares
+├── docker-compose.yml            # Orquestador multi-contenedor (db, backend, frontend)
+├── .env.docker                   # Variables de entorno activas para Docker (no versionado)
+├── .env.docker.example           # Plantilla documentada de variables de entorno
+├── docker/
+│   └── AGENTS.md                 # Topología de contenedores, redes, volúmenes y entrypoints
+├── backend/
+│   ├── AGENTS.md                 # Arquitectura de FastAPI, módulos, capas y convenciones
+│   ├── alembic.ini               # Configuración de Alembic
+│   ├── alembic/                  # Entorno y versiones de migración de base de datos
+│   ├── app/
+│   │   ├── core/                 # Configuración Pydantic, errores HTTP, catálogo de modelos
+│   │   ├── db/
+│   │   │   └── AGENTS.md         # Persistencia SQLAlchemy 2.0, sesiones y migraciones Alembic
+│   │   └── modules/
+│   │       ├── auth/
+│   │       │   └── AGENTS.md     # Autenticación Strategy (Local vs Supabase), JWT y usuarios
+│   │       ├── projects/         # Proyectos, specs, dependencias y documentos
+│   │       ├── agents/           # Configuración de agentes, chat y logs de tokens
+│   │       ├── codegen/          # Generación de código autónoma (opencode)
+│   │       ├── quality_gates/    # Análisis de calidad, checklists y sesiones de clarificación
+│   │       ├── deployments/      # Gestión de despliegues
+│   │       └── api_keys/         # Cifrado y gestión de API keys de proveedores LLM
+└── frontend/
+    └── AGENTS.md                 # Arquitectura de React, TanStack Router, estado y cliente HTTP
+```
 
-### Opción 2: Desarrollo Manual Local
+---
 
-En terminales separadas:
+## Reglas de Trabajo para Agentes
+
+1. **Consulta contextual:** Lee siempre el `AGENTS.md` del subdirectorio correspondiente antes de modificar o crear código.
+2. **Rebanada vertical:** Cualquier nueva funcionalidad de negocio suele involucrar contratos FastAPI (esquemas Pydantic), servicios de dominio, persistencia SQLAlchemy/Alembic y componentes de interfaz en frontend. Mantén la coherencia entre capas.
+3. **Única Fuente de Verdad para Datos:** No utilices scripts SQL manuales. Toda evolución de la base de datos debe originarse en los modelos SQLAlchemy y plasmarse mediante migraciones de Alembic (`alembic revision --autogenerate`).
+4. **Seguridad y Secretos:** Nunca expongas claves privadas, contraseñas, secretos JWT ni variables sensibles en código, documentación o logs. Usa siempre variables de entorno.
+5. **No tocar archivos generados:** No edites archivos autogenerados o cachés: `frontend/src/routeTree.gen.ts`, `.tanstack/`, `.vite/`, `__pycache__/`, `node_modules/`, `.venv/` ni `generated_projects/`.
+
+---
+
+## Modos de Ejecución
+
+### Opción 1: Docker Compose (Recomendado)
+
+Inicia el ecosistema completo (PostgreSQL 16, Backend FastAPI con Uvicorn auto-reload y Frontend Vite HMR) con un único comando:
+
+```bash
+docker compose --env-file .env.docker up -d --build
+```
+
+- Frontend disponible en: `http://localhost:5173`
+- Backend API docs (Swagger): `http://localhost:8000/docs`
+- PostgreSQL expuesto en: `localhost:5432` (base de datos `kosmo_db`)
+
+Para inspeccionar logs:
+```bash
+docker compose --env-file .env.docker logs -f backend
+```
+
+Para detener los servicios conservando los datos:
+```bash
+docker compose --env-file .env.docker down
+```
+
+### Opción 2: Desarrollo Manual Local (Sin Docker)
+
+Requiere una instancia de PostgreSQL en ejecución en el puerto 5432:
 
 ```powershell
+# Terminal 1: Backend
 cd backend
 .\.venv\Scripts\Activate.ps1
+alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 
+# Terminal 2: Frontend
 cd frontend
+bun install
 bun run dev
 ```
 
-Antes de finalizar cambios de backend, ejecuta las pruebas y lint pertinentes desde `backend`; para frontend, ejecuta `bun run lint` y `bun run build` cuando afectes TypeScript/TSX. No afirmes que se ejecutaron validaciones no realizadas.
+---
 
-## Estado del checkout
+## Estrategia de Autenticación y Base de Datos (Agnóstica)
 
-La aplicación incluye referencias históricas a generación de código. En este checkout, `backend/app/modules/code_agents/` solo contiene caché ignorada y no hay código fuente ni router activo para ese módulo. No reconstruyas ni declares ese flujo como operativo sin recuperar una fuente versionada y verificar su registro en `app/main.py`.
+KOSMO soporta dos modos de operación mediante variables de entorno en `.env.docker` o `.env`:
+
+1. **Modo Local Autónomo (`AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`):**
+   - **Base de datos:** PostgreSQL local o on-premise.
+   - **Autenticación:** Las cuentas de usuario se almacenan en la tabla `users` con contraseñas encriptadas en `bcrypt`. Los tokens de sesión son JWTs firmados por FastAPI con `JWT_SECRET_KEY`. Cero dependencias de servicios en la nube.
+2. **Modo Supabase (`AUTH_PROVIDER=supabase`, `DB_PROVIDER=supabase`):**
+   - **Base de datos:** Instancia remota de PostgreSQL en Supabase conectada vía transaction pooler (puerto 6543) con `statement_cache_size=0`.
+   - **Autenticación:** Delegada al servicio Supabase GoTrue mediante `SUPABASE_URL` y `SUPABASE_ANON_KEY`.

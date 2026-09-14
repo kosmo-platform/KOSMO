@@ -71,13 +71,15 @@ except Exception:
 
 @lru_cache
 def get_supabase_client() -> Client:
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise RuntimeError("SUPABASE_URL and SUPABASE_ANON_KEY are required when using Supabase mode.")
     return create_client(str(settings.supabase_url), settings.supabase_anon_key)
 
 
 @lru_cache
 def get_supabase_admin_client() -> Client:
-    if not settings.supabase_service_role_key:
-        raise RuntimeError("SUPABASE_SERVICE_ROLE_KEY is not configured")
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for admin client.")
     return create_client(str(settings.supabase_url), settings.supabase_service_role_key)
 
 

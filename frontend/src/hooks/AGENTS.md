@@ -1,6 +1,6 @@
 # `src/hooks` — estado remoto y sesión
 
-Los hooks encapsulan React Query, Supabase y el cliente API para autenticación, proyectos, agentes, claves, perfil y monitoreo.
+Los hooks encapsulan React Query, el proveedor de autenticación activo (`local` o `supabase`) y el cliente API para proyectos, agentes, claves, perfil y monitoreo.
 
 ## Reglas
 

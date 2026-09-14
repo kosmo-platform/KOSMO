@@ -12,6 +12,10 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+
 class ProfileResponse(BaseModel):
     id: str
     email: str | None = None

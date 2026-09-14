@@ -73,8 +73,8 @@ def get_async_engine() -> AsyncEngine:
     url = resolve_database_url()
     connect_args: dict = {}
 
-    if "postgresql" in url:
-        # statement_cache_size=0 is mandatory when connecting through Supabase's Supavisor (port 6543)
+    # statement_cache_size=0 is required for Supabase transaction pooler (Supavisor / port 6543)
+    if "postgresql" in url and (settings.db_provider == "supabase" or ":6543" in url or "pooler.supabase.com" in url):
         connect_args["statement_cache_size"] = 0
 
     return create_async_engine(
@@ -135,7 +135,7 @@ async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
 def get_sync_session() -> Generator[Session, None, None]:
     """Synchronous context manager for LangGraph tools and sync workers."""
     engine = get_sync_engine()
-    with Session(engine) as session:
+    with Session(engine, expire_on_commit=False) as session:
         try:
             yield session
             session.commit()

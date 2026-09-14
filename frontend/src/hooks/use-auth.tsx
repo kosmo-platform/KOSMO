@@ -21,9 +21,25 @@ const Ctx = createContext<AuthCtx>({
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
-  const prevUserIdRef = useRef<string | null>(null);
+  const loadLocalSession = (): Session | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = localStorage.getItem("kosmo_auth_session");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.access_token && parsed?.user?.id) {
+        return parsed as Session;
+      }
+    } catch {
+      /* ignore */
+    }
+    return null;
+  };
+
+  const initialLocal = loadLocalSession();
+  const [session, setSession] = useState<Session | null>(() => initialLocal);
+  const [loading, setLoading] = useState<boolean>(() => !initialLocal);
+  const prevUserIdRef = useRef<string | null>(initialLocal?.user?.id ?? null);
 
   const cleanupSession = () => {
     clearUserSessionStorage();
@@ -32,42 +48,103 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      const currentUserId = s?.user?.id ?? null;
-      const prevUserId = prevUserIdRef.current;
-
-      // Si el usuario cerró sesión o cambió a otra cuenta
-      if (event === "SIGNED_OUT" || (prevUserId && currentUserId && prevUserId !== currentUserId)) {
-        cleanupSession();
-      }
-
-      if (currentUserId) {
-        hydrate(currentUserId);
-      }
-
-      prevUserIdRef.current = currentUserId;
-      setSession(s);
+    // 1. Synchronize from local storage if available
+    const local = loadLocalSession();
+    if (local) {
+      prevUserIdRef.current = local.user.id;
+      hydrate(local.user.id);
+      setSession(local);
       setLoading(false);
-    });
+    }
 
-    supabase.auth.getSession().then(({ data }) => {
-      const currentUserId = data.session?.user?.id ?? null;
-      prevUserIdRef.current = currentUserId;
-      if (currentUserId) {
-        hydrate(currentUserId);
-      } else {
-        cleanupSession();
+    // 2. Listen for custom auth change event from auth.tsx
+    const handleAuthChange = () => {
+      const fresh = loadLocalSession();
+      if (fresh) {
+        prevUserIdRef.current = fresh.user.id;
+        hydrate(fresh.user.id);
+        setSession(fresh);
+        setLoading(false);
       }
-      setSession(data.session);
-      setLoading(false);
-    });
+    };
+    window.addEventListener("kosmo:auth_change", handleAuthChange);
 
-    return () => sub.subscription.unsubscribe();
+    // 3. Only query Supabase client if explicitly running in Supabase mode
+    const isSupabaseMode = import.meta.env.VITE_AUTH_PROVIDER === "supabase";
+    if (!isSupabaseMode) {
+      setLoading(false);
+      return () => {
+        window.removeEventListener("kosmo:auth_change", handleAuthChange);
+      };
+    }
+
+    let unsubscribe: (() => void) | undefined;
+    try {
+      const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+        const currentUserId = s?.user?.id ?? null;
+        const prevUserId = prevUserIdRef.current;
+
+        if (event === "SIGNED_OUT") {
+          if (!localStorage.getItem("kosmo_auth_session")) {
+            cleanupSession();
+            setSession(null);
+          }
+          setLoading(false);
+          return;
+        }
+
+        if (prevUserId && currentUserId && prevUserId !== currentUserId) {
+          cleanupSession();
+        }
+
+        if (currentUserId) {
+          hydrate(currentUserId);
+        }
+
+        prevUserIdRef.current = currentUserId;
+        if (s) {
+          setSession(s);
+        }
+        setLoading(false);
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
+
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) {
+          const currentUserId = data.session.user?.id ?? null;
+          prevUserIdRef.current = currentUserId;
+          if (currentUserId) {
+            hydrate(currentUserId);
+          }
+          setSession(data.session);
+        } else if (!loadLocalSession()) {
+          cleanupSession();
+        }
+        setLoading(false);
+      }).catch(() => {
+        setLoading(false);
+      });
+    } catch {
+      setLoading(false);
+    }
+
+    return () => {
+      window.removeEventListener("kosmo:auth_change", handleAuthChange);
+      if (unsubscribe) unsubscribe();
+    };
   }, [queryClient]);
 
   const signOut = async () => {
+    localStorage.removeItem("kosmo_auth_session");
     cleanupSession();
-    await supabase.auth.signOut();
+    setSession(null);
+    if (import.meta.env.VITE_AUTH_PROVIDER === "supabase") {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        /* ignore */
+      }
+    }
   };
 
   return (

@@ -31,8 +31,11 @@ print("==> [KOSMO Backend] ERROR: No se pudo conectar a PostgreSQL en el tiempo 
 exit(1)
 EOF
 
-echo "==> [KOSMO Backend] Aplicando migraciones de base de datos..."
+echo "==> [KOSMO Backend] Aplicando migraciones base SQL..."
 python scripts/apply_migrations.py
+
+echo "==> [KOSMO Backend] Aplicando migraciones con Alembic..."
+alembic upgrade head
 
 echo "==> [KOSMO Backend] Iniciando servidor FastAPI..."
 if [ "$UVICORN_RELOAD" = "true" ] || [ "$UVICORN_RELOAD" = "1" ]; then

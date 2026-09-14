@@ -1,35 +1,69 @@
-# Frontend — guía para agentes
+# Frontend — Guía para agentes (`frontend/`)
 
-## Responsabilidad
+## Responsabilidad y Tecnologías
 
-`frontend/` es una aplicación React 19 sobre TanStack Start/Router y Vite. Presenta el workspace SDD-PIIF, autentica con Supabase y consume la API FastAPI por medio de hooks y un cliente centralizado.
+El directorio `frontend/` aloja la interfaz de usuario interactiva de KOSMO (SDD-PIIF-24-01). Está construido con:
+- **Framework y Runtime:** React 18 con TypeScript y Bun como gestor de paquetes de alto rendimiento.
+- **Enrutamiento:** TanStack Router (enrutamiento seguro basado en el árbol de archivos `src/routes/`).
+- **Gestión de Estado y Servidor:** TanStack Query (`@tanstack/react-query`) para caché de servidor y estados asíncronos.
+- **Estilos:** Vanilla CSS / Tailwind CSS con componentes UI accesibles tipo Radix UI / Lucide Icons.
+- **Herramienta de Build:** Vite con recarga de módulos en caliente (HMR).
 
-## Estructura
+---
 
-- `src/routes/`: definición de rutas y límites de página.
-- `src/components/kosmo/`: UI de producto organizada por dominio.
-- `src/components/ui/`: primitivas UI reutilizables.
-- `src/hooks/`: acceso a datos, sesión y estado derivado con React Query.
-- `src/lib/`: cliente API, tipos, constantes, parsers y utilidades.
-- `src/integrations/supabase/`: clientes e integración de autenticación.
-- `supabase/migrations/`: migraciones locales de la integración de frontend.
+## Estructura de Directorios
 
-El flujo de generación de código (fase Code) usa `useCodeGen` (singleton global) → `streamCodeGen`
-(SSE a `/codegen/...`) con barra indeterminada (sin porcentaje) y errores de preflight visibles en `CodeGenView`.
-
-## Reglas
-
-- Respeta el alias `@/`, tipos TypeScript y separación entre presentación, hooks y cliente HTTP.
-- No edites `src/routeTree.gen.ts`; modifica `src/routes/` y deja que la herramienta regenere el árbol.
-- Usa los hooks y `apiClient` existentes en vez de llamadas `fetch` dispersas.
-- Toda vista con datos remotos debe cubrir carga, vacío, error y éxito. No muestres credenciales o errores internos crudos.
-- Las cadenas nuevas visibles al usuario deben pasar por i18n y mantener español/inglés sincronizados.
-
-## Validación
-
-```powershell
-bun run lint
-bun run build
+```
+frontend/
+├── AGENTS.md                     # Esta guía técnica
+├── src/
+│   ├── routes/                   # Enrutamiento basado en archivos (TanStack Router)
+│   │   ├── __root.tsx            # Contenedor raíz, providers globales y layout base
+│   │   ├── index.tsx             # Dashboard principal / portafolio de proyectos
+│   │   ├── auth.tsx              # Vista de acceso unificada (Login y Registro)
+│   │   ├── projects/             # Vistas de creación y configuración de proyectos
+│   │   └── workspace.$projectId.tsx # Editor interactivo por fases (SDD Workspace)
+│   ├── components/               # Componentes UI reutilizables
+│   │   ├── kosmo/                # Vistas de workspace, editores de fase, chat IA y diagramas
+│   │   └── ui/                   # Primitivas accesibles (botones, modales, formularios)
+│   ├── hooks/                    # Hooks personalizados de lógica y estado
+│   │   ├── use-auth.tsx          # Hook y contexto de autenticación agnóstica
+│   │   ├── use-project.ts        # Operaciones CRUD sobre proyectos y specs
+│   │   └── use-codegen.ts        # Estado de generación de código y streaming
+│   ├── integrations/             # Clientes de integración externa
+│   │   └── supabase/             # Cliente Supabase (resiliente para modo local/nube)
+│   └── lib/
+│       ├── api/client.ts         # Cliente HTTP centralizado (apiClient)
+│       └── storage.ts            # Utilidades de almacenamiento local
+├── Dockerfile                    # Multi-stage Dockerfile (target dev con Bun / target prod con Nginx)
+├── nginx.conf                    # Configuración optimizada de Nginx para modo producción
+└── package.json                  # Dependencias y scripts de ejecución
 ```
 
-Ejecuta desde esta carpeta. El build también verifica TypeScript y el árbol de rutas generado.
+---
+
+## Cliente HTTP y Manejo de Sesión (`apiClient`)
+
+Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`src/lib/api/client.ts`):
+
+1. **Inyección de Token Automática:**  
+   `apiClient` busca automáticamente el token JWT activo en la memoria de la sesión o en `localStorage.getItem("kosmo_auth_session")`.
+2. **Auto-Refresco Transparente en 401:**  
+   Si el backend responde con `401 Unauthorized`:
+   - Intenta renovar la sesión llamando a `POST /api/v1/auth/refresh` con el `refresh_token` local.
+   - Si tiene éxito, actualiza el almacenamiento local y reintenta la petición original de forma transparente para el usuario.
+   - Si falla, delega en el refresco de Supabase si estuviese configurado.
+3. **Manejo de Estado con `useAuth`:**  
+   Provee `{ user, session, loading, signOut }`. Funciona de forma idéntica tanto si el usuario inició sesión mediante autenticación local como si lo hizo mediante Supabase.
+
+---
+
+## Reglas de Desarrollo para Agentes
+
+1. **No editar archivos generados:** Nunca edites `src/routeTree.gen.ts`. TanStack Router lo genera automáticamente en tiempo de desarrollo al añadir o modificar archivos dentro de `src/routes/`.
+2. **Uso de Claves Únicas:** Todo elemento interactivo debe contar con un atributo `id` descriptivo para pruebas automatizadas.
+3. **Validación de Código:** Antes de dar por concluida una tarea que afecte TypeScript o JSX, ejecuta:
+   ```bash
+   bun run lint
+   bun run build
+   ```

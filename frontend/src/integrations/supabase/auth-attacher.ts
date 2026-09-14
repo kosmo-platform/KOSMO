@@ -6,8 +6,23 @@ import { supabase } from "./client";
 // the browser never attaches the bearer token to serverFn RPCs.
 export const attachSupabaseAuth = createMiddleware({ type: "function" }).client(
   async ({ next }) => {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
+    let token: string | null = null;
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem("kosmo_auth_session");
+        if (raw) token = JSON.parse(raw)?.access_token ?? null;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!token && import.meta.env.VITE_AUTH_PROVIDER === "supabase") {
+      try {
+        const { data } = await supabase.auth.getSession();
+        token = data.session?.access_token ?? null;
+      } catch {
+        /* ignore */
+      }
+    }
     return next({
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
