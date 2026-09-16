@@ -439,6 +439,13 @@ class CodegenService:
         env.pop("PYTHONHOME", None)
         env.pop("PYTHONPATH", None)
         env.pop("VIRTUAL_ENV", None)
+        # Aislar de base de datos host / Supabase para que las pruebas corran en SQLite local
+        env.pop("DATABASE_URL", None)
+        env.pop("DATABASE_URL_SYNC", None)
+        env.pop("SUPABASE_URL", None)
+        env.pop("SUPABASE_ANON_KEY", None)
+        env.pop("SUPABASE_SERVICE_KEY", None)
+        env.pop("SUPABASE_JWT_SECRET", None)
         try:
             proc = subprocess.run(
                 cmd,
