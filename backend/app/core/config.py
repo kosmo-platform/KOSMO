@@ -35,9 +35,10 @@ class Settings(BaseSettings):
     codegen_max_concurrent: int = 3
     codegen_timeout_minutes: int = 45
     opencode_binary: str = "opencode"
-    codegen_skills_path: str = ""
-    codegen_strategy: str = "local"  # local | docker | cloud (docker/cloud son firmas futuras)
-    # Política de generación (defaults del sistema; el request puede no traerlos)
+    codegen_strategy: str = "local"  # local | docker | container | cloud
+    codegen_container_image: str = "kosmo-codegen-runner:latest"
+    codegen_container_cpus: float = 2.0
+    codegen_container_memory: str = "4g"
     codegen_retention: str = "keep"  # keep | delete (delete exige repo y borra tras push exitoso)
     codegen_sync_github: bool = True  # True: commit+push obligatorio al terminar (preflight exige GitHub)
     codegen_level: str = "full"  # static-pure | static-lint | full

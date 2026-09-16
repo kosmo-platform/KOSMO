@@ -1,0 +1,54 @@
+# ==============================================================================
+# Kosmo Codegen Runner
+# Imagen oficial para ejecución aislada de generación de código con OpenCode
+# Base: Debian Bookworm Slim + Python 3.12 + Node 20 LTS + Bun + uv + OpenCode CLI
+# ==============================================================================
+
+FROM python:3.12-slim-bookworm
+
+LABEL maintainer="Kosmo Team <dev@kosmo.ai>"
+LABEL description="Contenedor runner multi-runtime para generación de código con OpenCode"
+LABEL version="1.0.0"
+
+# Evitar prompts interactivos durante apt-get
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    NODE_ENV=production \
+    BUN_INSTALL="/root/.bun" \
+    PATH="/root/.bun/bin:/root/.local/bin:/usr/local/bin:$PATH"
+
+# 1. Herramientas base del sistema y compilación
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    build-essential \
+    pkg-config \
+    gnupg \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2. Instalar Node.js 20.x LTS vía NodeSource
+RUN mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && npm install -g npm@latest \
+    && rm -rf /var/lib/apt/lists/*
+
+# 3. Instalar Bun (runtime ultrarrápido de JS/TS)
+RUN curl -fsSL https://bun.sh/install | bash
+
+# 4. Instalar uv (gestor ultrarrápido de paquetes Python)
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# 5. Instalar OpenCode CLI globalmente
+RUN npm install -g opencode-ai
+
+# 6. Directorio de trabajo
+WORKDIR /workspace
+
+# 7. Punto de entrada predeterminado: opencode
+ENTRYPOINT ["opencode"]
+CMD ["--help"]

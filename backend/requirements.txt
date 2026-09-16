@@ -32,3 +32,4 @@ json-repair>=0.63.0
 #   uv pip install "deepagents>=0.6.0" --no-deps
 
 psutil>=6.0
+docker>=7.0.0  # Opcional / requerido para CODEGEN_STRATEGY=container o docker

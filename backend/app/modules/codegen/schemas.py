@@ -32,6 +32,7 @@ class CodegenArtifacts:
 class RuntimeHandle:
     workspace_dir: Path
     process: Any = None
+    container_id: str | None = None
 
 
 @dataclass

@@ -63,6 +63,11 @@ services:
       CODEGEN_TIMEOUT_MINUTES: ${CODEGEN_TIMEOUT_MINUTES:-45}
       OPENCODE_BINARY: ${OPENCODE_BINARY:-opencode}
       CODEGEN_STRATEGY: ${CODEGEN_STRATEGY:-local}
+      CODEGEN_CONTAINER_IMAGE: ${CODEGEN_CONTAINER_IMAGE:-kosmo-codegen-runner:latest}
+      CODEGEN_CONTAINER_CPUS: ${CODEGEN_CONTAINER_CPUS:-2.0}
+      CODEGEN_CONTAINER_MEMORY: ${CODEGEN_CONTAINER_MEMORY:-4g}
+      KOSMO_IN_CONTAINER: "true"
+      CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-}
       CODEGEN_RETENTION: ${CODEGEN_RETENTION:-keep}
       CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-false}
       CODEGEN_LEVEL: ${CODEGEN_LEVEL:-full}
@@ -74,6 +79,8 @@ services:
       - ./backend:/app
       # Volumen persistente para los proyectos de código generados
       - kosmo_workspaces:/app/generated_projects
+      # Socket Docker para soporte Docker-out-of-Docker (DooD) con ContainerStrategy
+      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - kosmo_network
 

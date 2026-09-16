@@ -36,8 +36,14 @@ classDiagram
         +kill con psutil (multiplataforma)
         +rmtree si retain_files=False
     }
+    class ContainerStrategy {
+        +contenedor efímero (kosmo-codegen-runner)
+        +bind mount /workspace
+        +streaming logs NDJSON
+        +DooD support
+    }
     class DockerStrategy {
-        <<firma futura: contenedor efímero>>
+        <<alias de ContainerStrategy>>
     }
     class CloudSandboxStrategy {
         <<firma futura: sandbox remoto>>
@@ -65,6 +71,7 @@ classDiagram
     CodegenEngine <|.. OpenCodeEngine
     CodegenEngine <|.. DeepAgentsEngine
     CodegenStrategy <|-- LocalStrategy
+    CodegenStrategy <|-- ContainerStrategy
     CodegenStrategy <|-- DockerStrategy
     CodegenStrategy <|-- CloudSandboxStrategy
     CodegenService --> CodegenStrategy : delega
@@ -235,7 +242,7 @@ sequenceDiagram
   FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
 - **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);
   `manifest.json` incluye el flag `implemented` y el prompt lista los módulos ya implementados (no modificarlos).
-- **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `docker` | `cloud`) → `strategy_for()`.
+- **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `container` | `docker` | `cloud`) → `strategy_for()`. En modo contenedor (`CODEGEN_STRATEGY=container` o `docker`), OpenCode corre dentro de la imagen `kosmo-codegen-runner:latest`, aislando el sistema de archivos del host y garantizando compatibilidad multiplataforma (Linux, Windows, macOS y entornos Docker-out-of-Docker).
 - **Multiplataforma**: psutil (kill), `pathlib` (rutas), subprocess con decode `utf-8/errors=replace`.
 - Binario: `settings.opencode_binary` (PATH o ruta absoluta; `resolve_binary()`); ausente →
   error `opencode_not_found` en preflight.
@@ -300,7 +307,15 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
   orden se relaja (comportamiento legacy). Exclusión mutua siempre: `project_busy` (rechazo
   inmediato, no cola silenciosa). NO importa CodegenService (el estado del run activo lo
   pasa el caller vía `CodegenService.active_run(project_id)`).
-- `strategies.py` — `CodegenStrategy` + `LocalStrategy` (v1, executor+queue) + firmas Docker/Cloud + `strategy_for()`.
+- `strategies/` — Subsistema de estrategias de ejecución (patrón Strategy: `provision` → `execute` → `collect` → `cleanup`). Ver [strategies/AGENTS.md](strategies/AGENTS.md).
+  - `__init__.py` — Re-exporta `CodegenStrategy`, `LocalStrategy`, `ContainerStrategy`, alias `DockerStrategy` y la factoría `strategy_for(kind)`.
+  - `base.py` — `CodegenStrategy` (ABC).
+  - `local.py` — `LocalStrategy` (subproceso en host con executor + queue asíncrona).
+  - `container.py` — `ContainerStrategy` (contenedor efímero, streaming de logs NDJSON, montaje bind de workspace).
+  - `_container_runtime.py` — Módulo privado para detección de SO, resolución de volúmenes host/DooD, conexión Docker client y sanitización de env vars.
+  - `cloud.py` — `CloudSandboxStrategy` (firma para proveedores sandbox remotos).
+- `runner/` — Activos de empaquetado del contenedor runner de ejecución. Ver [runner/AGENTS.md](runner/AGENTS.md).
+  - `Dockerfile` — Imagen base basada en `python:3.12-slim-bookworm` con Node 20 LTS, Bun, uv y OpenCode CLI.
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
 - `templates.py` — TemplateWriter + Simple Factories `level_config(level)` y `STACK_REGISTRY`/`stack_config(stack)`
   (render.yaml + Dockerfile + reglas de deploy-readiness por stack) + `verification_rules` + `project_readme` +

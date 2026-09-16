@@ -1,0 +1,185 @@
+"""Pruebas unitarias para ContainerStrategy y utilidades de runtime de contenedor."""
+from __future__ import annotations
+
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from app.modules.codegen.schemas import CodegenTask
+from app.modules.codegen.strategies import ContainerStrategy, LocalStrategy, strategy_for
+from app.modules.codegen.strategies._container_runtime import (
+    RuntimeEnvironment,
+    build_container_config,
+    resolve_volume_binding,
+)
+
+
+class TestContainerRuntime(unittest.TestCase):
+    def tearDown(self) -> None:
+        import shutil
+        shutil.rmtree(Path("generated_projects/test_ws_fail"), ignore_errors=True)
+        shutil.rmtree(Path("generated_projects/test_ws_ok"), ignore_errors=True)
+
+    def test_runtime_environment_os(self) -> None:
+        os_name = RuntimeEnvironment.get_os()
+        self.assertIn(os_name, {"windows", "linux", "darwin"})
+
+    def test_is_inside_docker_with_env(self) -> None:
+        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "true"}):
+            self.assertTrue(RuntimeEnvironment.is_inside_docker())
+        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "0"}), patch("pathlib.Path.exists", return_value=False):
+            self.assertFalse(RuntimeEnvironment.is_inside_docker())
+
+    def test_detect_docker_url_with_custom_host(self) -> None:
+        with patch.dict(os.environ, {"DOCKER_HOST": "tcp://192.168.1.100:2375"}):
+            self.assertEqual(RuntimeEnvironment.detect_docker_url(), "tcp://192.168.1.100:2375")
+
+    def test_resolve_volume_binding_host(self) -> None:
+        p = Path("generated_projects/proj123/run_abc")
+        binding = resolve_volume_binding(p, is_dood=False)
+        self.assertIn(str(p.resolve()), binding)
+        self.assertEqual(binding[str(p.resolve())], {"bind": "/workspace", "mode": "rw"})
+
+    def test_resolve_volume_binding_dood(self) -> None:
+        p = Path("generated_projects/proj123/run_abc")
+        binding = resolve_volume_binding(
+            p,
+            is_dood=True,
+            host_workspace_root="/opt/kosmo/generated_projects",
+        )
+        expected_key = "/opt/kosmo/generated_projects/run_abc"
+        self.assertIn(expected_key, binding)
+        self.assertEqual(binding[expected_key], {"bind": "/workspace", "mode": "rw"})
+
+    def test_build_container_config_purges_sensitive_env(self) -> None:
+        task = CodegenTask(
+            user_id="usr_test",
+            access_token="tok_test",
+            project_id="prj_test",
+            project_name="Proyecto Test",
+            spec_id="spec_1",
+            spec_name="Auth",
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="Genera autenticacion",
+            provider="deepseek",
+            model="deepseek-chat",
+            api_keys={
+                "DEEPSEEK_API_KEY": "sk-secret-ai",
+                "DATABASE_URL": "postgresql://root:secret@db:5432/main",
+                "SUPABASE_SERVICE_KEY": "super_secret_supabase",
+                "JWT_SECRET_KEY": "dont_leak_me",
+            },
+            repo_name=None,
+            branch="main",
+            workspace_dir=Path("generated_projects/test_ws"),
+        )
+
+        config = build_container_config(
+            task=task,
+            image="kosmo-codegen-runner:latest",
+            cpus=2.5,
+            memory="4g",
+            workspace_dir=task.workspace_dir,
+            is_dood=False,
+        )
+
+        env = config["environment"]
+        self.assertEqual(env.get("DEEPSEEK_API_KEY"), "sk-secret-ai")
+        self.assertNotIn("DATABASE_URL", env)
+        self.assertNotIn("SUPABASE_SERVICE_KEY", env)
+        self.assertNotIn("JWT_SECRET_KEY", env)
+
+        self.assertEqual(config["image"], "kosmo-codegen-runner:latest")
+        self.assertEqual(config["nano_cpus"], 2_500_000_000)
+        self.assertEqual(config["mem_limit"], "4g")
+        self.assertEqual(config["working_dir"], "/workspace")
+        self.assertIn("kosmo_managed", config["labels"])
+        self.assertEqual(config["labels"]["project_id"], "prj_test")
+
+    def test_strategy_factory(self) -> None:
+        local_strat = strategy_for("local")
+        self.assertIsInstance(local_strat, LocalStrategy)
+
+        container_strat = strategy_for("container")
+        self.assertIsInstance(container_strat, ContainerStrategy)
+
+        docker_strat = strategy_for("docker")
+        self.assertIsInstance(docker_strat, ContainerStrategy)
+
+        with self.assertRaises(ValueError):
+            strategy_for("unknown_strategy_xyz")
+
+    def test_container_strategy_provision_failure_when_docker_down(self) -> None:
+        strat = ContainerStrategy()
+        task = CodegenTask(
+            user_id="usr_test",
+            access_token="tok_test",
+            project_id="prj_test",
+            project_name="Proyecto Test",
+            spec_id="spec_1",
+            spec_name="Auth",
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="Genera auth",
+            provider="deepseek",
+            model="deepseek-chat",
+            api_keys={},
+            repo_name=None,
+            branch="main",
+            workspace_dir=Path("generated_projects/test_ws_fail"),
+        )
+        with patch("app.modules.codegen.strategies._container_runtime.RuntimeEnvironment.get_docker_client") as mock_client:
+            mock_client.side_effect = RuntimeError("Docker daemon unreachable")
+            with self.assertRaises(RuntimeError) as ctx:
+                strat.provision(task)
+            self.assertIn("Docker daemon unreachable", str(ctx.exception))
+
+    def test_container_strategy_provision_success(self) -> None:
+        strat = ContainerStrategy()
+        task = CodegenTask(
+            user_id="usr_test",
+            access_token="tok_test",
+            project_id="prj_test",
+            project_name="Proyecto Test",
+            spec_id="spec_1",
+            spec_name="Auth",
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="Genera auth",
+            provider="deepseek",
+            model="deepseek-chat",
+            api_keys={},
+            repo_name=None,
+            branch="main",
+            workspace_dir=Path("generated_projects/test_ws_ok"),
+        )
+        with patch("app.modules.codegen.strategies._container_runtime.RuntimeEnvironment.get_docker_client") as mock_client:
+            mock_client.return_value = MagicMock()
+            handle = strat.provision(task)
+            self.assertEqual(handle.workspace_dir, task.workspace_dir)
+
+    def test_container_strategy_cleanup_with_container(self) -> None:
+        from app.modules.codegen.schemas import RuntimeHandle
+        strat = ContainerStrategy()
+        mock_container = MagicMock()
+        mock_client = MagicMock()
+        mock_client.containers.get.return_value = mock_container
+
+        with patch("app.modules.codegen.strategies._container_runtime.RuntimeEnvironment.get_docker_client", return_value=mock_client):
+            handle = RuntimeHandle(workspace_dir=Path("generated_projects/test_ws_dummy"), container_id="cid_12345")
+            strat.cleanup(handle, retain_files=True)
+            mock_client.containers.get.assert_called_with("cid_12345")
+            mock_container.stop.assert_called_with(timeout=2)
+            mock_container.remove.assert_called_with(force=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
