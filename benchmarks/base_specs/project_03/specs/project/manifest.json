@@ -1,0 +1,63 @@
+{
+  "specs": [
+    {
+      "id": "cf802fb8-3433-4abf-8964-114135006752",
+      "name": "Catálogo de Productos con Unidades Flexibles",
+      "position": 0,
+      "dependencies": [],
+      "implemented": false
+    },
+    {
+      "id": "418bf5c1-c64d-48fb-b01f-23fe4acc52dc",
+      "name": "Punto de Venta (POS)",
+      "position": 1,
+      "dependencies": [
+        "cf802fb8-3433-4abf-8964-114135006752"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "d8dfd6f9-a250-49d2-89c2-9ee0e04ad949",
+      "name": "Control de Inventario Multialmacén",
+      "position": 2,
+      "dependencies": [
+        "cf802fb8-3433-4abf-8964-114135006752",
+        "418bf5c1-c64d-48fb-b01f-23fe4acc52dc"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "97df082b-dda1-4636-b696-033d6f31a46f",
+      "name": "Gestión de Compras y Proveedores",
+      "position": 3,
+      "dependencies": [
+        "cf802fb8-3433-4abf-8964-114135006752",
+        "d8dfd6f9-a250-49d2-89c2-9ee0e04ad949"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "bb2bb712-6513-4d43-a507-78e20ee08528",
+      "name": "Gestión de Clientes y Crédito",
+      "position": 4,
+      "dependencies": [
+        "cf802fb8-3433-4abf-8964-114135006752",
+        "418bf5c1-c64d-48fb-b01f-23fe4acc52dc"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "5c37db21-742a-4955-837c-5d34a0dc0399",
+      "name": "Reportes y Analítica",
+      "position": 5,
+      "dependencies": [
+        "cf802fb8-3433-4abf-8964-114135006752",
+        "418bf5c1-c64d-48fb-b01f-23fe4acc52dc",
+        "d8dfd6f9-a250-49d2-89c2-9ee0e04ad949",
+        "97df082b-dda1-4636-b696-033d6f31a46f",
+        "bb2bb712-6513-4d43-a507-78e20ee08528"
+      ],
+      "implemented": false
+    }
+  ]
+}

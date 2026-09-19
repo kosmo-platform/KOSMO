@@ -1,0 +1,53 @@
+{
+  "specs": [
+    {
+      "id": "94a01e0b-3dae-45e5-a69f-f5c5afb3b7d5",
+      "name": "Gestión de Pacientes y Expediente Clínico Electrónico (HCE)",
+      "position": 0,
+      "dependencies": [],
+      "implemented": false
+    },
+    {
+      "id": "bc4fbe75-9408-4910-94b9-bd99854bb05e",
+      "name": "Agendamiento de Citas y Gestión de Recursos Hospitalarios",
+      "position": 1,
+      "dependencies": [
+        "94a01e0b-3dae-45e5-a69f-f5c5afb3b7d5"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "b96e1304-e545-45bd-9781-d6fc91c7c85d",
+      "name": "Control de Farmacia e Inventario de Insumos Médicos",
+      "position": 2,
+      "dependencies": [
+        "94a01e0b-3dae-45e5-a69f-f5c5afb3b7d5",
+        "bc4fbe75-9408-4910-94b9-bd99854bb05e"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "75a6e42d-a93c-4e40-8a00-7ba9889a24f6",
+      "name": "Facturación y Cuentas Médicas",
+      "position": 3,
+      "dependencies": [
+        "94a01e0b-3dae-45e5-a69f-f5c5afb3b7d5",
+        "bc4fbe75-9408-4910-94b9-bd99854bb05e",
+        "b96e1304-e545-45bd-9781-d6fc91c7c85d"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "fd0ca770-b183-4063-98a9-361b1173521c",
+      "name": "Panel de Indicadores y Reportes Gerenciales en Tiempo Real",
+      "position": 4,
+      "dependencies": [
+        "94a01e0b-3dae-45e5-a69f-f5c5afb3b7d5",
+        "bc4fbe75-9408-4910-94b9-bd99854bb05e",
+        "b96e1304-e545-45bd-9781-d6fc91c7c85d",
+        "75a6e42d-a93c-4e40-8a00-7ba9889a24f6"
+      ],
+      "implemented": false
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "specs": [
+    {
+      "id": "fc4b41e6-951e-4dd6-8879-64b1f1d86211",
+      "name": "Catálogo de Productos e Inventario",
+      "position": 0,
+      "dependencies": [],
+      "implemented": false
+    },
+    {
+      "id": "5f8d3379-f019-450c-9734-d2914b5cea87",
+      "name": "Punto de Venta (POS) y Gestión de Caja",
+      "position": 1,
+      "dependencies": [
+        "fc4b41e6-951e-4dd6-8879-64b1f1d86211"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "a2069ac5-beed-4ed8-84b0-731d4ce717df",
+      "name": "Gestión de Clientes y Crédito",
+      "position": 2,
+      "dependencies": [
+        "5f8d3379-f019-450c-9734-d2914b5cea87"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "bf59d78e-c166-4cc9-943f-6a92a6c5bc4e",
+      "name": "Compras y Reposición de Inventario",
+      "position": 3,
+      "dependencies": [
+        "fc4b41e6-951e-4dd6-8879-64b1f1d86211",
+        "a2069ac5-beed-4ed8-84b0-731d4ce717df"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "c48f1e51-9aab-488c-ab09-3b46e4f0195e",
+      "name": "Reportes, Tablero y Alertas de Negocio",
+      "position": 4,
+      "dependencies": [
+        "fc4b41e6-951e-4dd6-8879-64b1f1d86211",
+        "5f8d3379-f019-450c-9734-d2914b5cea87",
+        "a2069ac5-beed-4ed8-84b0-731d4ce717df",
+        "bf59d78e-c166-4cc9-943f-6a92a6c5bc4e"
+      ],
+      "implemented": false
+    }
+  ]
+}

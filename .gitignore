@@ -35,3 +35,13 @@ bg_err.log
 
 # Codegraph
 .codegraph
+
+# Benchmarks — telemetría, reportes generados, workspaces temporales y secretos
+benchmarks/*.csv
+benchmarks/*.html
+benchmarks/reports/
+benchmarks/workspaces/
+benchmarks/.run_logs/
+benchmarks/.env
+benchmarks/**/.run.pid
+benchmarks/**/opencode_execution.log

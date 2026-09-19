@@ -1,0 +1,52 @@
+{
+  "specs": [
+    {
+      "id": "811a0dc7-cf45-4d5b-95b4-81d34a9bce7a",
+      "name": "Núcleo de Identidad y Acceso",
+      "position": 0,
+      "dependencies": [],
+      "implemented": false
+    },
+    {
+      "id": "15e9b695-bb20-4639-832b-793264861db2",
+      "name": "Catálogo e Inventario",
+      "position": 1,
+      "dependencies": [
+        "811a0dc7-cf45-4d5b-95b4-81d34a9bce7a"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "b5241fcd-468a-46c7-8aca-3739086e8244",
+      "name": "Punto de Venta (POS)",
+      "position": 2,
+      "dependencies": [
+        "811a0dc7-cf45-4d5b-95b4-81d34a9bce7a",
+        "15e9b695-bb20-4639-832b-793264861db2"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "e023e05a-a959-4fa5-bf1f-c728f510cd2b",
+      "name": "Compras y Proveedores",
+      "position": 3,
+      "dependencies": [
+        "811a0dc7-cf45-4d5b-95b4-81d34a9bce7a",
+        "15e9b695-bb20-4639-832b-793264861db2"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "aa511655-ea08-41d6-914f-b2580bcfd8d9",
+      "name": "Panel de Control y Analítica",
+      "position": 4,
+      "dependencies": [
+        "811a0dc7-cf45-4d5b-95b4-81d34a9bce7a",
+        "15e9b695-bb20-4639-832b-793264861db2",
+        "b5241fcd-468a-46c7-8aca-3739086e8244",
+        "e023e05a-a959-4fa5-bf1f-c728f510cd2b"
+      ],
+      "implemented": false
+    }
+  ]
+}

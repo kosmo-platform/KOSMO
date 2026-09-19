@@ -1,0 +1,65 @@
+{
+  "specs": [
+    {
+      "id": "412111e0-5cec-4dcf-bc89-f6dfd16f3cf3",
+      "name": "Gestión de Pacientes y Propietarios",
+      "position": 0,
+      "dependencies": [],
+      "implemented": true
+    },
+    {
+      "id": "9c30be32-9230-4163-9045-20b9d518c41b",
+      "name": "Agenda Inteligente de Citas",
+      "position": 1,
+      "dependencies": [
+        "412111e0-5cec-4dcf-bc89-f6dfd16f3cf3"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "7fb8917d-98ab-4077-8df9-35d9180564bb",
+      "name": "Expediente Clínico Digital",
+      "position": 2,
+      "dependencies": [
+        "412111e0-5cec-4dcf-bc89-f6dfd16f3cf3",
+        "9c30be32-9230-4163-9045-20b9d518c41b"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "331ff1f5-7dfe-426f-9966-2efa08bc6068",
+      "name": "Control de Inventario y Farmacia",
+      "position": 3,
+      "dependencies": [
+        "412111e0-5cec-4dcf-bc89-f6dfd16f3cf3",
+        "7fb8917d-98ab-4077-8df9-35d9180564bb"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "aa45d02a-1804-430e-9452-a5ca300ffcd8",
+      "name": "Facturación y Gestión Financiera",
+      "position": 4,
+      "dependencies": [
+        "412111e0-5cec-4dcf-bc89-f6dfd16f3cf3",
+        "9c30be32-9230-4163-9045-20b9d518c41b",
+        "7fb8917d-98ab-4077-8df9-35d9180564bb",
+        "331ff1f5-7dfe-426f-9966-2efa08bc6068"
+      ],
+      "implemented": false
+    },
+    {
+      "id": "4a3663b3-7103-411c-9534-4c3bfe9ee849",
+      "name": "Reportes y Analítica",
+      "position": 5,
+      "dependencies": [
+        "412111e0-5cec-4dcf-bc89-f6dfd16f3cf3",
+        "9c30be32-9230-4163-9045-20b9d518c41b",
+        "7fb8917d-98ab-4077-8df9-35d9180564bb",
+        "331ff1f5-7dfe-426f-9966-2efa08bc6068",
+        "aa45d02a-1804-430e-9452-a5ca300ffcd8"
+      ],
+      "implemented": false
+    }
+  ]
+}
