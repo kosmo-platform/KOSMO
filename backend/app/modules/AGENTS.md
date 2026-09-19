@@ -1,23 +1,75 @@
-# `app/modules` — rebanadas de negocio (Package-by-Feature)
+# `app/modules` — Módulos de Dominio y Negocio (Package-by-Feature)
 
-## Estructura
+## Responsabilidad y Propósito
 
-- `auth/`: sesión y perfil del usuario (`Profile`, `ProfileRepository`).
-- `projects/`: proyectos, specs, matriz de dependencias N:M, documentos y telemetría de monitoreo (`Project`, `Spec`, `SpecDependency`, `Document`, `ProjectRepository`, `SpecRepository`, `DocumentRepository`).
-- `deployments/`: gestión de despliegues 1-Click a Render vía Blueprint (`Deployment`, `DeploymentRepository`).
-- `quality_gates/`: control de calidad asistido por LLM: checklists, análisis cruzado y clarificación (`Checklist`, `AnalysisReport`, `ClarifySession`, `QualityGateRepository`).
-- `api_keys/`: claves de proveedores cifradas con Fernet y su validación (`ApiKey`, `ApiKeyRepository`).
-- `agents/`: orquestación de agentes SDD, chat asistido, configuración de prompts y telemetría (`AgentConfig`, `ChatMessage`, `TokenUsageLog`, `TelemetryRepository`, `ChatRepository`, `AgentConfigRepository`).
-- `github/`: conexión OAuth 2.0 y operaciones git nativas con repositorios del usuario.
-- `codegen/`: generación de código con opencode (Strategy de entorno + Engine de motor + CodegenLock).
+El directorio `app/modules/` organiza todas las funcionalidades de negocio del backend de KOSMO siguiendo la arquitectura **Package-by-Feature**. Cada subdirectorio es una rebanada vertical autónoma que encapsula su modelo relacional, capa de acceso a datos, esquemas de transferencia, lógica de dominio y endpoints HTTP.
 
-Cada módulo funcional organiza su persistencia y transporte bajo la arquitectura estándar:
-`models.py` (ORM) → `repository.py` (queries y datos) → `schemas.py` (Pydantic DTOs) → `service.py` (lógica de dominio) → `router.py` (FastAPI).
+---
 
-## Contratos compartidos
+## Estructura de Subdirectorios
 
-- La autorización y verificación de identidad nace en `auth.dependencies.get_current_user` (vía proveedor de autenticación activo `local` o `supabase`).
-- El acceso a datos se realiza exclusivamente con **SQLAlchemy 2.0 ORM** y los repositorios del módulo, asegurando el aislamiento multi-inquilino (`owner_id`/`project_id`) en cada consulta.
-- Los routers no deben contener lógica de persistencia directa ni llamadas extensas a LLM o Git; deben delegar en sus servicios.
-- No retornes entidades ORM vivas, secretos ni excepciones crudas en las respuestas HTTP; transforma los datos a esquemas Pydantic validados.
-- Si un cambio modifica un contrato consumido por React, actualiza simultáneamente el hook/cliente correspondiente en `frontend/src`.
+```
+app/modules/
+├── auth/                 # Gestión de identidad, perfiles de usuario y validación de tokens JWT
+├── projects/             # Gestión de proyectos, especificaciones (specs), matriz DAG de dependencias y documentos
+├── agents/               # Orquestación de fases SDD (1-Turn), agentes asistidos por LLM, chat y propagación
+├── codegen/              # Pipeline de generación autónoma de código mediante opencode, contenedores y runners
+├── quality_gates/        # Control de calidad previo al código: checklists, análisis cruzado y clarificación interactiva
+├── deployments/          # Automatización de despliegues 1-Click a plataformas Cloud (Render Blueprint)
+├── api_keys/             # Almacenamiento seguro cifrado (Fernet) y resolución de claves API de proveedores LLM
+└── github/               # Conexión OAuth 2.0 y operaciones git nativas para sincronización de repositorios
+```
+
+---
+
+## Descripción Detallada por Módulo
+
+### 1. `agents/` — Orquestación de Fases SDD y LLMs
+- **Responsabilidad**: Implementa la ejecución directa de 1 turno (*single-turn*) para las 7 fases del pipeline Spec-Driven Development: Discovery, Roadmap, Specs, Overview, Requirements, Design y Tasks.
+- **Flujo**: Pre-carga de contexto en Python desde PostgreSQL, eliminación de tool-calling en generación, persistencia determinista en segundo plano (`_bg_save_document`, `_sync_specs_to_db`) y evaluaciones Fast-Path (0ms).
+- **Subpaquete `propagation/`**: Análisis de impacto asistido por LLM y propagación de cambios en cascada downstream a lo largo del DAG de dependencias.
+
+### 2. `projects/` — Núcleo de Proyectos, Especificaciones y Documentos
+- **Responsabilidad**: Modela y persiste los artefactos centrales de la aplicación.
+- **Entidades Principales**:
+  - `Project`: Entidad raíz del proyecto con propiedad por usuario (`owner_id`), repositorio Git vinculado y estado global.
+  - `Spec`: Módulo funcional individual con nombre, descripción y orden de ejecución secuencial (`position`).
+  - `SpecDependency`: Tabla de asociación relacional N:M que define el Grafo Dirigido Acíclico (DAG) de precedencias (`spec_id` ➔ `depends_on_spec_id`).
+  - `Document`: Contenido Markdown de cada fase generado o editado (`brief`, `roadmap`, `overview`, `requirements`, `design_files`, `design`, `tasks`).
+
+### 3. `codegen/` — Motor de Generación Autónoma de Código
+- **Responsabilidad**: Transforma las especificaciones de tareas y diseño aprobadas en código fuente real y ejecutable mediante el agente `opencode`.
+- **Componentes**:
+  - `runner/`: Orquestador del proceso de codegen y recolección de métricas.
+  - `strategies/`: Abstracción de entornos de ejecución (ejecución directa en host o contenedor Docker aislado).
+  - `lock.py`: Mecanismo de bloqueo `CodegenLock` que impide modificaciones concurrentes en las especificaciones durante la compilación o ejecución del codegen.
+
+### 4. `quality_gates/` — Puertas de Calidad y Validación Cruzada
+- **Responsabilidad**: Ejecuta validaciones formales de completitud, consistencia de arquitectura y clarificación antes de proceder a la fase de implementación.
+- **Entidades**: `Checklist`, `AnalysisReport`, `ClarifySession`.
+- **Servicios**: Generación de listas de comprobación automáticas, matrices de trazabilidad y entrevistas interactivas de clarificación.
+
+### 5. `auth/` — Autenticación y Autorización Desacoplada
+- **Responsabilidad**: Proporciona el contexto de usuario autenticado (`CurrentUser`) mediante una interfaz agnóstica de proveedor (`LocalAuthProvider` con JWT/Bcrypt o `SupabaseAuthProvider` con GoTrue).
+- **Entidades**: `Profile`.
+
+### 6. `deployments/` — Despliegues Cloud 1-Click
+- **Responsabilidad**: Generación automática de especificaciones de infraestructura (*Infrastructure as Code*) y sincronización de despliegues en la nube vía Render Blueprint.
+- **Entidades**: `Deployment`.
+
+### 7. `api_keys/` — Bóveda Cifrada de Credenciales LLM
+- **Responsabilidad**: Permite a los usuarios registrar sus propias API keys de OpenAI, Anthropic, DeepSeek, Google y Groq.
+- **Seguridad**: Todas las claves se almacenan cifradas en reposo utilizando `Fernet` simétrico con la clave maestra del servidor (`ENCRYPTION_KEY`).
+
+### 8. `github/` — Integración con Repositorios Git
+- **Responsabilidad**: Flujo de autorización OAuth 2.0 con GitHub, creación de repositorios, clonación, ramas y apertura de Pull Requests con el código generado.
+
+---
+
+## Patrones y Reglas de Arquitectura Compartidas
+
+1. **Estructura Estándar de Capas**: Cada módulo organiza sus archivos siguiendo la jerarquía:
+   `models.py` (ORM) ➔ `repository.py` (Consultas y transacciones) ➔ `schemas.py` (DTOs Pydantic) ➔ `service.py` (Lógica de dominio) ➔ `router.py` (Controlador HTTP).
+2. **Aislamiento Multi-Inquilino**: Toda operación de lectura o escritura en base de datos DEBE filtrar obligatoriamente por el `owner_id` o `user_id` del usuario autenticado o el `project_id` correspondiente.
+3. **Persistencia Exclusiva vía SQLAlchemy 2.0**: No se permite el uso de SQL plano en cadenas no parametrizadas ni scripts DDL directos; todo cambio de esquema se gestiona con revisiones versionadas de Alembic.
+4. **Desacoplamiento de Routers**: Los routers de FastAPI solo deben gestionar validación de entrada, llamada al servicio y serialización de salida; nunca deben contener lógica de persistencia directa ni llamadas bloqueantes a LLM.

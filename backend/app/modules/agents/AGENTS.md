@@ -1,54 +1,148 @@
-# `modules/agents` — orquestación SDD y LLM
+# `app/modules/agents` — Orquestación del Pipeline SDD y Modelos LLM
 
-## Responsabilidad
+## Responsabilidad y Propósito
 
-Este módulo implementa las fases asistidas por LLM y su conversación: discovery, roadmap, specs, overview, requirements, design y tasks. El router SSE `POST /agents/projects/{project_id}/generate/stream` selecciona la fase mediante `doc_key`, carga claves y preferencias del usuario y transmite progreso/evaluaciones de rúbrica.
+Este módulo gestiona el ciclo de vida completo de las 7 fases del pipeline Spec-Driven Development (SDD) asistidas por Inteligencia Artificial:
+1. **Discovery (Brief)**: Definición del alcance del producto, arquitectura de alto nivel y stack técnico.
+2. **Roadmap**: Desglose secuencial del sistema en módulos funcionales y Grafo Dirigido Acíclico (DAG) de dependencias.
+3. **Specs**: Extracción formal y registro en base de datos de cada módulo especificado en el Roadmap, preservando el orden estricto (`position`) y la matriz de dependencias (`SpecDependency`).
+4. **Overview**: Delimitación funcional, límites de responsabilidad ("Qué hace" y "Qué NO hace") y contratos de integración para cada módulo individual.
+5. **Requirements**: Especificación formal de requisitos funcionales en sintaxis EARS (*Easy Approach to Requirements Syntax*) con criterios de aceptación estructurados en formato *Given-When-Then*.
+6. **Design**: Especificación de arquitectura interna del módulo en dos artefactos complementarios:
+   - Árbol canónico de directorios con raíz única en `src/` marcando explícitamente `[Existente]` y `[Nuevo]`.
+   - Diagrama y especificación exhaustiva de clases de software (Entidades, Servicios, Controladores/Routers, Repositorios, Esquemas) con tipado estricto de Python 3.12+ (PEP 484/526), atributos, métodos, invariantes y relaciones.
+7. **Tasks**: Plan de implementación atómico dividido en fases lógicas con identificadores únicos (`TASK-XXX`), asignación exacta a los archivos del diseño y pasos de verificación automatizada.
 
-## Arquitectura de Persistencia y Modelos (`models.py` y `repository.py`)
+Adicionalmente, el módulo proporciona el asistente conversacional interactivo para refinamiento y propagación de cambios en cascada entre especificaciones downstream.
 
+---
+
+## Estructura de Archivos y Componentes
+
+```
+app/modules/agents/
+├── router.py                    # Endpoints FastAPI y streaming de Server-Sent Events (SSE)
+├── service.py                   # Lógica central del pipeline 1-Turn con pre-carga y persistencia determinista
+├── system_prompts.py            # Prompts de sistema de alta calidad para cada fase (sin tool-calling)
+├── prompts.py                   # Plantillas de usuario por defecto, rúbricas de evaluación y prompts auxiliares
+├── tools.py                     # Herramientas síncronas de LangChain (lectura/escritura DB para chat/compatibilidad)
+├── models.py                    # Entidades SQLAlchemy (AgentConfig, ChatMessage, TokenUsageLog)
+├── repository.py                # Repositorios de acceso a datos para configuración, chat y telemetría
+├── token_tracking_service.py    # Servicio de cálculo y registro asíncrono de consumo y costes de tokens
+├── cost_catalog.py              # Tarifario por millón de tokens según proveedor y modelo
+├── config_service.py            # Jerarquía y resolución de configuraciones de agentes por proyecto y usuario
+└── propagation/                 # Submódulo para análisis y propagación de impactos downstream
+    ├── AGENTS.md                # Guía de orquestación de propagación
+    ├── downstream_collector.py  # Algoritmo de recolección de dependencias y recorrido del DAG
+    ├── impact_analyzer.py       # Análisis de impacto asistido por LLM ante modificaciones
+    ├── propagation_coordinator.py # Coordinación de propagaciones paralelas o secuenciales
+    └── schemas.py               # Contratos Pydantic de propuestas de impacto y trazabilidad
+```
+
+---
+
+## Descripción Detallada por Archivo
+
+### 1. `service.py` (Núcleo de Ejecución del Pipeline)
+- **Patrón de Ejecución Directa de 1 Turno (Single-Turn)**:
+  - Todas las fases (`run_discovery_agent`, `run_roadmap_agent`, `run_specs_agent`, `run_overview_agent`, `run_requirements_agent`, `run_design_agent`, `run_tasks_agent`) siguen el patrón optimizado de invocación en un solo turno.
+  - **Pre-carga en Python**: En lugar de depender de que el LLM invoque herramientas de lectura (`read_brief()`, `read_roadmap()`, etc.) con posibles fallos de parsing o bucles de llamadas, todo el contexto previo necesario (documentos upstream, arquitectura acumulada, steering) se recupera de PostgreSQL en Python antes de construir el prompt.
+  - **Invocación Estructurada**: Se envía el prompt enriquecido al modelo mediante `resolved_model.invoke(messages)`.
+  - **Extracción Determinista**: Se extraen los artefactos limpios de cercas Markdown usando funciones utilitarias (`_clean_markdown_fences`, `_extract_design_artifacts`, `parse_specs_json`).
+  - **Persistencia Determinista**: Los documentos y especificaciones se persisten directamente en PostgreSQL mediante SQLAlchemy en un hilo en segundo plano (`_bg_save_document`), garantizando que la base de datos se actualice inmediatamente sin depender de la probabilidad estocástica de que el LLM decida llamar a una herramienta de guardado.
+  - **Evaluación Fast-Path (0ms)**: Validadores estructurales mecánicos (`_eval_roadmap_mechanically`, `_eval_specs_mechanically`, `_eval_overview_mechanically`, `_eval_requirements_mechanically`, `_eval_design_mechanically`, `_eval_tasks_mechanically`) verifican la presencia de secciones obligatorias y emiten el resultado de rúbrica satisfecho de inmediato sin consumir tiempo ni tokens en llamadas de LLM de evaluación.
+- **Preservación del Grafo de Dependencias (DAG)**:
+  - `_sync_specs_to_db` recibe el array estructurado de specs generado desde el Roadmap, asigna el orden `position = i` en la entidad `Spec`, y registra las dependencias upstream en la tabla de asociación `spec_dependencies` (`SpecDependency(spec_id, depends_on_spec_id)`).
+  - `_read_upstream_requirements_from_db` consulta las dependencias registradas en `spec_dependencies` para inyectar los requisitos de módulos previos en la generación de requisitos de la spec actual.
+
+### 2. `router.py` (Transporte HTTP y Streaming SSE)
+- Expone el endpoint de streaming:
+  `POST /agents/projects/{project_id}/generate/stream`
+- **Control de Bloqueo e Integridad**: Valida mediante `_assert_phase_writable` (`app/modules/codegen/lock.py`) que el proyecto no esté en ejecución activa de generación de código antes de iniciar una fase.
+- **Resolución de Configuración**: Obtiene claves API de `ApiKeysService` y configuraciones personalizadas de `AgentConfigService`.
+- **Canal de Eventos SSE**:
+  - Emite eventos `thinking` en tiempo real informando al usuario de cada paso (`Paso 1: Pre-cargando contexto...`, `Paso 2: Generando...`, `Paso 3: Persistiendo...`, `Paso 4: Validación aprobada...`).
+  - Emite eventos `rubric_evaluation` con los criterios satisfechos.
+  - Emite evento `complete` con el contenido final persistido.
+- **Gestión Asíncrona**: Ejecuta las funciones síncronas de generación en un `ThreadPoolExecutor` y traslada los eventos de estado a la cola asíncrona de FastAPI mediante `loop.call_soon_threadsafe`.
+
+### 3. `system_prompts.py` (Definición de Roles y Estándares de Calidad)
+- Define los system prompts de cada fase con directrices estrictas de rol senior y arquitectura:
+  - `DISCOVERY_CREATOR_SYSTEM`: Enfoque consultor estratégico, arquitectura de solución y restricciones no negociables.
+  - `ROADMAP_CREATOR_SYSTEM`: Orden de ejecución, modularización de software y DAG explícito de dependencias.
+  - `SPECS_CREATOR_SYSTEM`: Extracción limpia de especificaciones modulares en formato JSON plano con descripciones ejecutivas concisas (2–3 líneas, 30–50 palabras).
+  - `OVERVIEW_CREATOR_SYSTEM`: Límites explícitos de alcance y contratos con el resto del sistema.
+  - `REQUIREMENTS_CREATOR_SYSTEM`: Sintaxis formal EARS (*Ubiquitous*, *Event-driven*, *State-driven*, *Unwanted behaviour*, *Optional*) y criterios de aceptación *Given-When-Then*.
+  - `DESIGN_CREATOR_SYSTEM`: Árbol de directorios canónico con raíz `src/` indicando `[Existente]` / `[Nuevo]` y diagrama de clases de software con tipado estricto de Python 3.12+.
+  - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación.
+- **Eliminación Total de Directivas de Herramientas**: No contiene instrucciones que induzcan al LLM a emitir llamadas sintácticas o bloques de herramientas (`<｜DSML｜>`, `read_...()`, `save_...()`).
+
+### 4. `prompts.py` (Plantillas y Rúbricas)
+- Contiene plantillas de usuario personalizables y rubricas de evaluación (`ROADMAP_RUBRIC`, `SPECS_RUBRIC`, `OVERVIEW_RUBRIC`, `REQUIREMENTS_RUBRIC`, `DESIGN_RUBRIC`, `TASKS_RUBRIC`).
+- Actualizado para asegurar que ninguna rúbrica exija llamadas a herramientas de guardado como criterio de aprobación.
+
+### 5. `tools.py` (Herramientas LangChain Síncronas)
+- Contiene herramientas decoradas con `@tool` para lectura y persistencia (`read_full_brief`, `read_full_roadmap`, `save_roadmap`, etc.).
+- Se ejecutan con sesiones síncronas (`get_sync_session()`) operando sobre `Document`, `Spec` y `SpecDependency`.
+- Se preservan para el asistente interactivo de chat por subfase y compatibilidad con agentes conversacionales.
+
+### 6. `models.py` y `repository.py` (Persistencia de Agentes)
 - **`models.py`**:
-  - `AgentConfig`: configuraciones de agentes y prompts por usuario y proyecto (`agent_configs`).
-  - `ChatMessage`: mensajes del asistente conversacional por fase y especificación (`chat_messages`).
-  - `TokenUsageLog`: registro de consumo de tokens y costes asociados (`token_usage_logs`).
+  - `AgentConfig`: Sobrescritura de prompts y modelos por usuario/proyecto.
+  - `ChatMessage`: Historial de conversación interactiva por fase y spec.
+  - `TokenUsageLog`: Registro granular de tokens de entrada/salida y costes.
 - **`repository.py`**:
-  - `AgentConfigRepository`: lectura jerárquica y guardado de configuraciones de agentes.
-  - `ChatRepository`: persistencia y recuperación del historial conversacional por fase y módulo.
-  - `TelemetryRepository`: registro y agregaciones analíticas de tokens consumidos.
-- **Herramientas de Agentes (`tools.py`)**:
-  - Las herramientas de LangChain invocadas por los agentes se ejecutan en hilos síncronos y gestionan la persistencia mediante sesiones síncronas de SQLAlchemy (`get_sync_session()`), operando directamente sobre las entidades `Document`, `Spec` y `SpecDependency`.
-- **Logging**:
-  - Toda la orquestación y streaming utiliza logging estructurado mediante `logger = logging.getLogger(__name__)` en lugar de `print()`.
+  - `AgentConfigRepository`: CRUD de configuraciones.
+  - `ChatRepository`: Gestión del historial conversacional.
+  - `TelemetryRepository`: Métricas analíticas de consumo y costes agregados.
 
-## Artefactos y configuración
+### 7. `token_tracking_service.py` y `cost_catalog.py`
+- Registra el consumo de tokens y calcula los costos en base a `PRICING_TABLE` (`cost_catalog.py`) para OpenAI, Anthropic, DeepSeek, Google y Groq.
 
-- El contenido de fase se persiste como documentos del proyecto/spec; conserva las claves de documento activas y valida cualquier cambio contra sus lectores.
-- **Convención del árbol de directorios (`design_files`)**: la raíz es `src/` (sin raíces
-  inventadas tipo `proyecto/`); backend canónico `src/backend/pyproject.toml` +
-  `src/backend/backend/` (paquete `backend`, import `backend.main` — coincide con el Dockerfile
-  del codegen); scaffold marcado [Existente] cuando ya se generó. Ver `system_prompts.py`
-  (DESIGN_CREATOR) y el docstring de `save_design_files`. Cambios aquí afectan directamente a la
-  generación de código: coordinar con `codegen/templates.py` (reglas del prompt + gate de contrato).
-- `config_service.py` mezcla valores por defecto con preferencias globales y overrides `project_{project_id}.<slot>`.
-- `prompts.py`, `system_prompts.py` y las rúbricas forman parte del comportamiento del producto: modifícalos con la misma revisión que código y contratos.
-- `propagation/` analiza impactos hacia specs posteriores; consulta su guía local.
+---
 
-## Reglas de ejecución
+## Flujo de Datos del Pipeline SDD
 
-- No llames un proveedor si el usuario no tiene una clave configurada para él; nunca incluyas la clave en SSE, chat, logs o excepciones.
-- La resolución de proveedor/modelo y sus fallbacks usan `app/core/provider_catalog.py`
-  (`default_model_for`, `LLM_PROVIDERS`); no escribas literales de modelos en routers/servicios.
-- DeepSeek: `deepseek-v4-pro` se invoca con `thinking` habilitado; `deepseek-v4-flash` con thinking deshabilitado (rama deepseek de `_resolve_model`).
-- Los callbacks de trabajo bloqueante se puentean al event loop de forma segura. Conserva el formato SSE ya consumido por la UI.
-- Un chat no es fuente de verdad de estado aplicado: la persistencia de documentos y propuestas lo es.
-- Distingue rutas/artefactos activos de compatibilidades o referencias históricas mediante evidencia de alcance.
-- **Integridad durante codegen**: antes de arrancar cada fase, el router pasa por
-  `app/modules/codegen/lock.py` (`_assert_phase_writable`): con un run de codegen activo en el
-  proyecto se rechaza con 409 (fases globales + specs implementadas/en curso/upstream; fases de
-  specs no generadas siguen permitidas). Además, `assert_phase_order`
-  (CODEGEN_STRICT_SPEC_ORDER, default true) bloquea generar fases de una spec hasta que TODAS
-  las specs anteriores están terminadas (orden spec-por-spec). La fase `code` está vetada aquí
-  (usa el endpoint de codegen).
+```
+[Cliente Web (SSE)] 
+        │ POST /generate/stream
+        ▼
+[router.py] ──> Valida Codegen Lock y Carga API Keys
+        │
+        ├──> Despacha a ThreadPoolExecutor
+        │       │
+        │       ▼
+        │   [service.py: run_*_agent]
+        │       │
+        │       ├── 1. Pre-carga contexto de PostgreSQL en memoria
+        │       │      (Brief, Roadmap, Overview, Upstream Specs, Steering)
+        │       │
+        │       ├── 2. Construye Prompt estructurado (system + context + human)
+        │       │
+        │       ├── 3. Invoca LLM (1 Solo Turno: res = model.invoke(messages))
+        │       │
+        │       ├── 4. Limpia cercas Markdown y extrae artefactos estructurados
+        │       │
+        │       ├── 5. Persistencia determinista en hilo daemon (_bg_save_document)
+        │       │      (Escribe en tabla `documents` y `specs` con SQLAlchemy)
+        │       │
+        │       └── 6. Ejecuta validador mecánico Fast-Path (0ms)
+        │
+        ├──< Emite eventos SSE en tiempo real:
+        │      - "thinking" (Paso 1..4)
+        │      - "rubric_evaluation" (Satisfecho)
+        │      - "complete" (Contenido final persistido)
+        │
+        ▼
+[Frontend UI] ──> Actualiza vista reactiva sin recarga
+```
 
-## Validación
+---
 
-Ejecuta las pruebas de propagación pertinentes y prueba de forma manual una generación solo con credenciales autorizadas. No conviertas prompts o rúbricas en secretos.
+## Reglas de Implementación y Mantenimiento
+
+1. **Nunca Reintroducir Tool-Calls en Fases de Generación**: Las fases generativas del pipeline SDD operan bajo el patrón de 1 turno directo con pre-carga de contexto en Python. No agregues instrucciones al LLM de invocar funciones `save_...` o `read_...`.
+2. **Preservar el DAG de Specs**: Toda modificación a `_sync_specs_to_db` o al Roadmap debe garantizar que las dependencias entre specs queden registradas en `spec_dependencies` y el orden de specs en la columna `position`.
+3. **Persistencia Determinista Obligatoria**: La persistencia de documentos debe realizarse siempre en Python mediante SQLAlchemy. Nunca asumas que el LLM invocará una herramienta de guardado.
+4. **Validaciones Fast-Path de 0ms**: Mantén los validadores mecánicos (`_eval_*_mechanically`) actualizados ante cambios en las secciones o sintaxis requerida por los prompts de sistema.
+5. **Aislamiento Multi-Inquilino**: Toda lectura y persistencia de documentos o specs debe estar acotada a `project_id` y `spec_id`.

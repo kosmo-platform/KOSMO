@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Literal
@@ -106,6 +107,29 @@ class RuntimeEnvironment:
             ) from exc
 
 
+def _detect_docker_volume(container_dir: Path) -> str | None:
+    """Detecta el volumen de Docker que respalda el directorio montado en el backend."""
+    env_vol = os.environ.get("CODEGEN_DOCKER_VOLUME")
+    if env_vol:
+        return env_vol
+
+    try:
+        mountinfo = Path("/proc/self/mountinfo")
+        if mountinfo.exists():
+            for line in mountinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 5 and str(container_dir).rstrip("/") in parts[4]:
+                    m = re.search(r"/volumes/([^/]+)/_data", line)
+                    if m:
+                        return m.group(1)
+    except Exception:
+        pass
+
+    if os.environ.get("KOSMO_IN_CONTAINER"):
+        return "kosmo_generated_projects"
+    return None
+
+
 def resolve_volume_binding(
     workspace_dir: Path,
     is_dood: bool = False,
@@ -121,13 +145,32 @@ def resolve_volume_binding(
     resolved_path = workspace_dir.resolve()
 
     if is_dood:
-        # En DooD, la ruta a montar debe ser la ruta que ve el daemon de Docker en el host
+        # En DooD, si se especificó host_root explícito (p.ej. bind mount del host)
         host_root = host_workspace_root or os.environ.get("CODEGEN_HOST_WORKSPACE_ROOT")
         if host_root:
-            # Reemplazar el prefijo del contenedor por el prefijo del host
             host_path = f"{host_root.rstrip('/')}/{resolved_path.name}"
-        else:
-            host_path = str(resolved_path)
+            return {
+                host_path: {
+                    "bind": "/workspace",
+                    "mode": "rw",
+                }
+            }
+
+        # En DooD sin host_root explícito, montar el volumen Docker compartido
+        docker_vol = _detect_docker_volume(resolved_path) or "kosmo_generated_projects"
+        gen_root = os.environ.get("GENERATED_CODE_ROOT", "/app/generated_projects").rstrip("/")
+        resolved_str = str(resolved_path).replace("\\", "/")
+        resolved_posix = resolved_str[2:] if re.match(r"^[a-zA-Z]:", resolved_str) else resolved_str
+
+        if resolved_posix.startswith(gen_root) or resolved_str.startswith(gen_root):
+            return {
+                docker_vol: {
+                    "bind": gen_root,
+                    "mode": "rw",
+                }
+            }
+
+        host_path = docker_vol
     else:
         host_path = str(resolved_path)
 
@@ -155,6 +198,20 @@ def build_container_config(
         host_workspace_root=host_workspace_root,
     )
 
+    # Determinar el directorio de trabajo efectivo en el contenedor runner
+    work_dir = "/workspace"
+    ws_str = str(workspace_dir.resolve()).replace("\\", "/")
+    ws_posix = ws_str[2:] if re.match(r"^[a-zA-Z]:", ws_str) else ws_str
+    for host_or_vol, target in volumes.items():
+        target_bind = target.get("bind", "")
+        if target_bind and target_bind != "/workspace":
+            if ws_posix.startswith(target_bind):
+                work_dir = ws_posix
+                break
+            if ws_str.startswith(target_bind):
+                work_dir = ws_str
+                break
+
     # Filtrar variables de entorno sensibles
     env: dict[str, str] = {}
     for k, v in task.env_extra.items():
@@ -171,7 +228,7 @@ def build_container_config(
     command = [
         "run",
         "--format", "json",
-        "--dir", "/workspace",
+        "--dir", work_dir,
         "--auto",
     ]
     if task.provider and task.model:
@@ -183,7 +240,7 @@ def build_container_config(
         "image": image,
         "command": command,
         "volumes": volumes,
-        "working_dir": "/workspace",
+        "working_dir": work_dir,
         "environment": env,
         "mem_limit": memory,
         "detach": True,

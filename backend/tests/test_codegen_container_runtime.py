@@ -52,7 +52,13 @@ class TestContainerRuntime(unittest.TestCase):
         self.assertIn(expected_key, binding)
         self.assertEqual(binding[expected_key], {"bind": "/workspace", "mode": "rw"})
 
-    def test_build_container_config_purges_sensitive_env(self) -> None:
+    def test_resolve_volume_binding_dood_named_volume(self) -> None:
+        p = Path("/app/generated_projects/usr123/proj456")
+        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "true", "CODEGEN_DOCKER_VOLUME": "kosmo_generated_projects"}):
+            binding = resolve_volume_binding(p, is_dood=True)
+            self.assertIn("kosmo_generated_projects", binding)
+            self.assertEqual(binding["kosmo_generated_projects"], {"bind": "/app/generated_projects", "mode": "rw"})
+
         task = CodegenTask(
             user_id="usr_test",
             access_token="tok_test",

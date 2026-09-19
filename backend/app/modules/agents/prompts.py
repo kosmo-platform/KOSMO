@@ -118,7 +118,7 @@ ROADMAP_RUBRIC = """
 SPECS_CREATOR_TEMPLATE = """Extrae un JSON estructurado con todos los módulos y sus dependencias."""
 
 SPECS_RUBRIC = """
-- El agente llamó exitosamente a la herramienta create_specs con un JSON válido
+- Se extrajo exitosamente un array JSON válido con los módulos del Roadmap
 - El JSON contiene TODOS los módulos definidos en el Roadmap (mínimo 2 specs)
 - Cada spec tiene un array `dependencies` (puede estar vacío)
 - Las dependencias son nombres exactos de otros módulos en el JSON
@@ -183,7 +183,7 @@ REQUIREMENTS_RUBRIC = """
 
 DESIGN_CREATOR_TEMPLATE = """# Documento de Diseño Full-Stack: {{Nombre del Módulo}}
 
-## Stack Tecnológico (Obligatorio — usar read_steering())
+## Stack Tecnológico (Steering)
 {{STEERING_CONTENT}}
 
 ## Resumen
@@ -273,9 +273,9 @@ graph LR
 
 DESIGN_RUBRIC = """
 CHECKS MECANICOS (Obligatorios):
-- El agente llamo a save_design_files y save_design (ambas tools).
+- Se generaron y persistieron correctamente ambos artefactos técnicos (design_files y design).
 - design_files: únicamente el árbol de directorios completo con marcadores [Existente]/[Nuevo], sin tablas Markdown.
-- design (Software Class Diagram): incluye clases de dominio y clases tecnicas (Services, Repositories, Routers, etc.). Atributos y métodos usan sintaxis Python. Cada clase tiene owner e invariants.
+- design (Software Class Diagram): incluye clases de dominio y clases técnicas (Services, Repositories, Routers, etc.). Atributos y métodos usan sintaxis Python. Cada clase tiene owner e invariants.
 
 EVALUACION SEMANTICA (Umbral >= 85/100):
 - Arquitectura de Software y Clases (40 pts): servicios, controladores y entidades modelan adecuadamente las responsabilidades del módulo con métodos y tipos Python claros.

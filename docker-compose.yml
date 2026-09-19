@@ -57,7 +57,7 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:-https://placeholder.supabase.co}
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-placeholder-anon-key}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-O4B_fHq8H1K2g6M3k4n5P6o7R8s9T0u1V2w3X4y5Z6g=}
       GENERATED_CODE_ROOT: ${GENERATED_CODE_ROOT:-/app/generated_projects}
       CODEGEN_MAX_CONCURRENT: ${CODEGEN_MAX_CONCURRENT:-3}
       CODEGEN_TIMEOUT_MINUTES: ${CODEGEN_TIMEOUT_MINUTES:-45}
@@ -123,8 +123,16 @@ services:
       - "3000:80"
     depends_on:
       - backend
-    networks:
-      - kosmo_network
+  # ── 5. Runner de Generación de Código (Sandbox OpenCode) ─────────────────
+  codegen-runner:
+    build:
+      context: ./backend/app/modules/codegen/runner
+      dockerfile: Dockerfile
+    image: kosmo-codegen-runner:latest
+    container_name: kosmo_codegen_runner_image
+    profiles:
+      - codegen
+      - runner
 
 volumes:
   postgres_data:

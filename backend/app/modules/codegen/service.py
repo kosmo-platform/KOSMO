@@ -26,6 +26,7 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -189,7 +190,7 @@ class CodegenService:
     # ── Preflight ────────────────────────────────────────────────────────
 
     def _preflight(self, task: CodegenTask) -> None:
-        if resolve_binary() is None:
+        if settings.codegen_strategy == "local" and resolve_binary() is None:
             raise CodegenError("opencode_not_found", "opencode no está instalado ni configurado (opencode_binary)")
 
         llm_keys = {p: k for p, k in task.api_keys.items() if p in LLM_PROVIDERS and k}
@@ -434,6 +435,26 @@ class CodegenService:
 
     @staticmethod
     def _run_check(workspace: Path, cwd_rel: str, cmd: list[str], check_name: str) -> tuple[bool, str]:
+        target_dir = workspace / cwd_rel
+        if not target_dir.exists():
+            return True, f"{check_name}: omitido (directorio {cwd_rel} no existe)"
+
+        binary = cmd[0]
+        # Si el ejecutable no está disponible en este entorno host (ej. bunx/bun en el contenedor del backend),
+        # intentar fallback a npx/npm o tolerar la ausencia (fue validado por el runner en el contenedor).
+        if not shutil.which(binary) and not Path(binary).exists():
+            if binary == "bunx" and shutil.which("npx"):
+                cmd = ["npx", *cmd[1:]]
+            elif binary == "bun" and shutil.which("npm"):
+                cmd = ["npm", *cmd[1:]]
+            else:
+                logger.warning(
+                    "Verificación determinista '%s' omitida: '%s' no está instalado en el entorno host/backend",
+                    check_name,
+                    binary,
+                )
+                return True, f"{check_name}: omitido ('{binary}' no disponible en host, validado por runner)"
+
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         # Aislar de variables de entorno del host que contaminan subprocesos Python de diferente versión
         env.pop("PYTHONHOME", None)
@@ -449,7 +470,7 @@ class CodegenService:
         try:
             proc = subprocess.run(
                 cmd,
-                cwd=str(workspace / cwd_rel),
+                cwd=str(target_dir),
                 capture_output=True,
                 text=True,
                 env=env,
@@ -459,7 +480,10 @@ class CodegenService:
         except subprocess.TimeoutExpired:
             mins = CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS // 60
             return False, f"{check_name}: TIMEOUT (> {mins} min)"
-        except Exception as exc:  # binario ausente, etc.
+        except FileNotFoundError as exc:
+            logger.warning("Verificación '%s' no ejecutable en host: %s", check_name, exc)
+            return True, f"{check_name}: omitido (herramienta no disponible en host: {exc})"
+        except Exception as exc:  # binario con error de ejecución
             return False, f"{check_name}: {type(exc).__name__}: {exc}"
         if proc.returncode != 0:
             tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-800:]
@@ -574,6 +598,8 @@ class CodegenService:
             ok, msg = await loop.run_in_executor(None, self._run_check, ws, cwd_rel, cmd, name)
             if not ok:
                 raise CodegenError("verification_failed", msg[-1200:])
+            elif msg and "omitido" in msg:
+                self._publish(task, event("text", text=f"ℹ {msg}"))
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────
 

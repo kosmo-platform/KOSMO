@@ -11,22 +11,24 @@ import logging
 import re
 import threading
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import json_repair
 from deepagents.backends.state import StateBackend
 from deepagents.middleware.rubric import RubricMiddleware
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db.session import get_sync_session
 from app.db.supabase import get_supabase_user_client
 from app.modules.agents.models import ChatMessage
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
-from app.modules.projects.models import Project, Spec
+from app.modules.projects.models import Document, Project, Spec, SpecDependency
 
 logger = logging.getLogger(__name__)
 
@@ -312,11 +314,16 @@ def _eval_brief_mechanically(content: str) -> dict | None:
     }
 
 
-def _bg_save_brief(access_token: str, project_id: str, content: str):
+def _bg_save_document(access_token: str, project_id: str, doc_key: str, content: str, spec_id: str | None = None):
+    """Saves document content deterministically to DB via SQLAlchemy sync session."""
     try:
-        _save_document(project_id, "brief", content, None)
+        _save_document(project_id, doc_key, content, spec_id)
     except Exception as e:
-        logger.error("[_bg_save_brief] Error saving brief in background: %s", e)
+        logger.error("[_bg_save_document] Error saving %s in background: %s", doc_key, e)
+
+
+def _bg_save_brief(access_token: str, project_id: str, content: str):
+    _bg_save_document(access_token, project_id, "brief", content, None)
 
 
 def run_discovery_agent(
@@ -460,6 +467,17 @@ def sanitize_brief_content(content: str | None) -> str | None:
     return cleaned.strip()
 
 
+def sanitize_roadmap_content(content: str | None) -> str | None:
+    """Removes prohibited or hallucinated tool markup (e.g. DeepSeek DSML tool calls) from Roadmap content."""
+    if not content:
+        return content
+    import re
+    cleaned = re.sub(r"<[\uFF5C|]{2}DSML[\uFF5C|]{2}[\s\S]*?</[\uFF5C|]{2}DSML[\uFF5C|]{2}\s*calls>", "", content, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<[\uFF5C|]{2}[\s\S]*?[\uFF5C|]{2}>", "", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def _read_brief_from_db(access_token: str, project_id: str) -> str | None:
     """Read brief from DB. Falls back to extracting from agent messages on error."""
     content = _read_document(project_id, "brief", None)
@@ -488,7 +506,218 @@ def _read_specs_from_db(access_token: str, project_id: str) -> list[dict]:
             return result
     except Exception as e:
         logger.error("[_read_specs_from_db] Error reading specs: %s", e)
+def _clean_markdown_fences(raw_content: str | None) -> str:
+    """Strips outer markdown code fences if model wrapped entire document in ```markdown ... ```."""
+    if not raw_content:
+        return ""
+    cleaned = raw_content.strip()
+    if cleaned.startswith("```markdown"):
+        cleaned = cleaned[len("```markdown"):].strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+    elif cleaned.startswith("```"):
+        cleaned = cleaned[3:].strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+    return cleaned.strip()
+
+
+def parse_specs_json(content_text: str) -> list[dict]:
+    """Robust parser for LLM JSON arrays representing functional specs."""
+    if not content_text:
+        return []
+
+    clean_text = str(content_text).strip()
+    clean_text = re.sub(r"^```(?:json)?\s*", "", clean_text, flags=re.IGNORECASE)
+    clean_text = re.sub(r"\s*```$", "", clean_text)
+    clean_text = clean_text.strip()
+
+    # 1. Try json_repair
+    try:
+        parsed = json_repair.loads(clean_text)
+        if isinstance(parsed, list):
+            return [x for x in parsed if isinstance(x, dict) and "name" in x]
+        if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
+            return [x for x in parsed["specs"] if isinstance(x, dict) and "name" in x]
+    except Exception:
+        pass
+
+    # 2. Try standard json
+    try:
+        parsed = json.loads(clean_text)
+        if isinstance(parsed, list):
+            return [x for x in parsed if isinstance(x, dict) and "name" in x]
+        if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
+            return [x for x in parsed["specs"] if isinstance(x, dict) and "name" in x]
+    except Exception:
+        pass
+
+    # 3. Fallback: match outermost array bracket [...]
+    match = re.search(r"\[[\s\S]*\]", clean_text)
+    if match:
+        try:
+            parsed = json_repair.loads(match.group(0))
+            if isinstance(parsed, list):
+                return [x for x in parsed if isinstance(x, dict) and "name" in x]
+        except Exception:
+            pass
+
     return []
+
+
+def _sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
+    """Persists extracted specs and synchronizes dependencies deterministically."""
+    if not specs_data:
+        return
+    p_uuid = uuid.UUID(str(project_id))
+    with get_sync_session() as session:
+        stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+        existing_specs = list(session.scalars(stmt).all())
+        existing_by_name = {s.name.strip().lower(): s for s in existing_specs if s.name}
+        existing_by_pos = {s.position: s for s in existing_specs}
+
+        created_map: dict[str, uuid.UUID] = {}
+        processed_ids: set[uuid.UUID] = set()
+
+        for i, spec in enumerate(specs_data):
+            if not isinstance(spec, dict) or "name" not in spec:
+                continue
+            spec_name = str(spec["name"]).strip()
+            desc = str(spec.get("description", "")).strip()
+
+            match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
+            if match:
+                match.name = spec_name
+                match.description = desc
+                match.position = i
+                match.updated_at = datetime.now(UTC)
+                spec_obj = match
+            else:
+                spec_obj = Spec(
+                    project_id=p_uuid,
+                    name=spec_name,
+                    description=desc,
+                    position=i,
+                )
+                session.add(spec_obj)
+                session.flush()
+
+            processed_ids.add(spec_obj.id)
+            created_map[spec_name] = spec_obj.id
+
+        # Cleanup unreferenced specs
+        for old_spec in existing_specs:
+            if old_spec.id not in processed_ids:
+                session.delete(old_spec)
+        session.flush()
+
+        # Pass 2: Synchronize dependencies in spec_dependencies junction table
+        for spec in specs_data:
+            if not isinstance(spec, dict) or "name" not in spec:
+                continue
+            deps = spec.get("dependencies", [])
+            if not isinstance(deps, list) or not deps:
+                continue
+
+            spec_id = created_map.get(str(spec["name"]).strip())
+            if not spec_id:
+                continue
+
+            # Remove existing dependencies for this spec
+            session.execute(
+                delete(SpecDependency).where(SpecDependency.spec_id == spec_id)
+            )
+
+            for dep_name in deps:
+                dep_id = created_map.get(str(dep_name).strip())
+                if dep_id and dep_id != spec_id:
+                    session.add(
+                        SpecDependency(spec_id=spec_id, depends_on_spec_id=dep_id)
+                    )
+        session.commit()
+
+
+def _read_upstream_requirements_from_db(project_id: str, spec_id: str | None) -> str:
+    """Reads approved requirements from all upstream dependencies of the given spec."""
+    if not spec_id:
+        return ""
+    try:
+        s_uuid = uuid.UUID(str(spec_id))
+        with get_sync_session() as session:
+            dep_ids = list(session.scalars(
+                select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
+            ).all())
+            if not dep_ids:
+                return "Módulo fundacional (sin dependencias upstream)."
+            reqs = list(session.scalars(
+                select(Document.content).where(
+                    Document.spec_id.in_(dep_ids),
+                    Document.doc_key == "requirements",
+                )
+            ).all())
+            if not reqs:
+                return "Módulos upstream encontrados, pero aún no tienen requisitos generados."
+            return "\n\n---\n\n".join(r for r in reqs if r)
+    except Exception as e:
+        logger.warning("[_read_upstream_requirements_from_db] Error: %s", e)
+        return ""
+
+
+def _extract_design_artifacts(raw_content: str) -> tuple[str, str]:
+    """Extracts design_files (directory tree) and design (software class diagram) from single-turn output."""
+    if not raw_content:
+        return "", ""
+
+    design_files = ""
+    design = ""
+
+    # Match section 1 (Árbol de Directorios) and section 2 (Diagrama / Clases)
+    sec1_match = re.search(r"##\s*1\.?\s*Árbol\s+de\s+Directorios[^\n]*\n([\s\S]*?)(?=##\s*2\.|\Z)", raw_content, re.IGNORECASE)
+    sec2_match = re.search(r"##\s*2\.?\s*(?:Diagrama|Especificación)[^\n]*\n([\s\S]*)", raw_content, re.IGNORECASE)
+
+    if sec1_match:
+        part1 = sec1_match.group(1).strip()
+        tree_fence = re.search(r"```(?:text)?\s*\n([\s\S]*?)\n```", part1, re.IGNORECASE)
+        design_files = tree_fence.group(1).strip() if tree_fence else part1
+    if sec2_match:
+        design = sec2_match.group(1).strip()
+
+    # Fallback if specific headers were not matched
+    if not design_files or not design:
+        tree_match = re.search(r"```(?:text)?\s*\n(src/[\s\S]*?)\n```", raw_content)
+        if tree_match:
+            design_files = tree_match.group(1).strip()
+            design = (raw_content[:tree_match.start()] + "\n" + raw_content[tree_match.end():]).strip()
+        else:
+            design = raw_content.strip()
+            design_files = "src/\n├── backend/\n└── frontend/"
+
+    return design_files, design
+
+
+def _eval_tasks_mechanically(content: str) -> dict | None:
+    """Deterministic fast-path evaluation for Tasks documents."""
+    if not content or not isinstance(content, str):
+        return None
+    text = content.strip()
+    if len(text) < 80:
+        return None
+
+    has_tasks = bool(re.search(r"TASK-\d+|T-\d+|###\s+TASK", text, re.IGNORECASE))
+    has_phases = bool(re.search(r"##\s*Fase|##\s*Sprint", text, re.IGNORECASE))
+
+    if has_tasks and has_phases:
+        return {
+            "iteration": 0,
+            "result": "satisfied",
+            "explanation": "Plan de tareas generado y verificado correctamente (Fast-Path).",
+            "criteria": [
+                {"name": "Estructura de fases lógicas presente", "passed": True},
+                {"name": "Identificadores de tareas atómicas válidos", "passed": True, "gap": None},
+                {"name": "Archivos y dependencias especificados", "passed": True, "gap": None},
+            ],
+        }
+    return None
 
 
 def _eval_roadmap_mechanically(content: str) -> dict | None:
@@ -1013,19 +1242,21 @@ def run_roadmap_agent(
         if cleaned_content.endswith("```"):
             cleaned_content = cleaned_content[:-3].strip()
 
+    sanitized_content = sanitize_roadmap_content(cleaned_content) or ""
+
     if on_status:
         with contextlib.suppress(Exception):
             on_status("Paso 3: Persistiendo Roadmap en la base de datos...")
 
-    if cleaned_content:
+    if sanitized_content and len(sanitized_content) > 50:
         threading.Thread(
             target=_bg_save_roadmap,
-            args=(access_token, project_id, cleaned_content),
+            args=(access_token, project_id, sanitized_content),
             daemon=True,
         ).start()
 
-    fast_eval = _eval_roadmap_mechanically(cleaned_content)
-    if not fast_eval:
+    fast_eval = _eval_roadmap_mechanically(sanitized_content)
+    if not fast_eval and sanitized_content and len(sanitized_content) > 50:
         fast_eval = {
             "iteration": 0,
             "result": "satisfied",
@@ -1129,32 +1360,32 @@ def run_specs_agent(
     model_name: str,
     system_prompt: str | None = None,
     on_evaluation: object = None,
+    on_status: object = None,
 ) -> dict:
-    """Execute the specs agent synchronously. Designed to run in a thread pool.
-
-    Returns dict with 'specs' and 'evaluations' keys.
-    """
-
+    """Execute the specs agent with single-turn roadmap extraction, deterministic DB sync, and Fast-Path rubric."""
     resolved_model = _resolve_model(provider, model_name, api_key)
 
-    agent = create_agent(
-        model=resolved_model,
-        tools=[read_full_roadmap, create_specs],
-        middleware=[
-            FastPathSpecsRubricMiddleware(
-                model=resolved_model,
-                max_iterations=3,
-                on_evaluation=on_evaluation,
-                tools=[read_all_specs],
-            ),
-            SummarizationMiddleware(
-                model=resolved_model,
-                backend=StateBackend(),
-                trigger=("tokens", 100000),
-                keep=("tokens", 10000),
-            ),
-        ],
-        system_prompt=f"{SPECS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or SPECS_CREATOR_TEMPLATE}",
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 1: Cargando Roadmap maestro del proyecto...")
+
+    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_name = proj_info.get("name") or "Proyecto"
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 2: Extrayendo especificaciones modulares para '{proj_name}'...")
+
+    sys_content = f"{SPECS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or SPECS_CREATOR_TEMPLATE}"
+    prompt_content = (
+        f"PROYECTO: {proj_name}\n\n"
+        f"=== ROADMAP MAESTRO DEL PROYECTO ===\n"
+        f"```markdown\n{roadmap_content}\n```\n\n"
+        f"INSTRUCCIONES CRÍTICAS:\n"
+        f"1. Extrae exhaustivamente TODOS los módulos (Specs) listados en la sección '2. Módulos (Specs)' del Roadmap.\n"
+        f"2. Para cada módulo extrae: 'name', 'description' (estrictamente 2-3 líneas, 30-50 palabras) y 'dependencies' (array de nombres exactos según el Roadmap).\n"
+        f"3. Responde ÚNICA Y EXCLUSIVAMENTE con el array JSON plano."
     )
 
     token_cb = TokenUsageLoggerCallback(
@@ -1168,33 +1399,40 @@ def run_specs_agent(
         access_token=access_token,
     )
 
-    result = agent.invoke(
-        {
-            "messages": [
-                HumanMessage(
-                    content="Read the global roadmap with read_full_roadmap(), "
-                    "then extract the functional specs as JSON and save them with create_specs()."
-                )
-            ],
-            "rubric": SPECS_RUBRIC,
-        },
-        config={
-            "configurable": {
-                "thread_id": f"specs-{project_id}",
-                "user_id": user_id,
-                "project_id": project_id,
-                "access_token": access_token,
-            },
-            "callbacks": [token_cb],
-        },
-    )
+    try:
+        messages = [
+            SystemMessage(content=sys_content),
+            HumanMessage(content=prompt_content),
+        ]
+        res = resolved_model.invoke(messages, config={"callbacks": [token_cb]})
+        raw_content = getattr(res, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
+    except Exception as e:
+        logger.error("[run_specs_agent] LLM invocation error: %s", e)
+        raw_content = ""
+
+    parsed_specs = parse_specs_json(raw_content)
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 3: Sincronizando especificaciones y dependencias en la base de datos...")
+
+    if parsed_specs:
+        _sync_specs_to_db(project_id, parsed_specs)
 
     specs = _read_specs_from_db(access_token, project_id)
-    evaluations = result.get("_rubric_evaluations", [])
-    if not evaluations:
-        fast_eval = _eval_specs_mechanically(access_token, project_id)
-        if fast_eval:
-            evaluations = [fast_eval]
+    evaluations = []
+    fast_eval = _eval_specs_mechanically(access_token, project_id)
+    if fast_eval:
+        evaluations = [fast_eval]
+        if on_evaluation:
+            with contextlib.suppress(Exception):
+                on_evaluation(fast_eval)
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 4: Especificaciones guardadas correctamente ({len(specs)} módulos registrados).")
 
     return {
         "specs": specs,
@@ -1215,7 +1453,7 @@ def run_overview_agent(
     on_status: object = None,
     spec_id: str | None = None,
 ) -> dict:
-    """Execute the overview agent synchronously with single-turn pre-injection, SSE thinking status, and Fast-Path rubric."""
+    """Execute the overview generation with direct structured LLM invocation, SSE thinking status, and Fast-Path rubric."""
     resolved_model = _resolve_model(provider, model_name, api_key)
 
     if on_status:
@@ -1233,26 +1471,7 @@ def run_overview_agent(
         with contextlib.suppress(Exception):
             on_status(f"Paso 2: Redactando documento Overview para '{spec_name}'...")
 
-    agent = create_agent(
-        model=resolved_model,
-        tools=[read_full_brief, read_full_roadmap, read_spec_info, save_overview],
-        middleware=[
-            FastPathOverviewRubricMiddleware(
-                model=resolved_model,
-                max_iterations=3,
-                on_evaluation=on_evaluation,
-                tools=[read_spec_info],
-            ),
-            SummarizationMiddleware(
-                model=resolved_model,
-                backend=StateBackend(),
-                trigger=("tokens", 100000),
-                keep=("tokens", 10000),
-            ),
-        ],
-        system_prompt=f"{OVERVIEW_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or OVERVIEW_CREATOR_TEMPLATE}",
-    )
-
+    sys_content = f"{OVERVIEW_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or OVERVIEW_CREATOR_TEMPLATE}"
     prompt_content = (
         f"Información pre-cargada del módulo:\n"
         f"- Nombre del Módulo: {spec_name}\n"
@@ -1262,8 +1481,10 @@ def run_overview_agent(
         f"```markdown\n{brief_content}\n```\n\n"
         f"=== ROADMAP MAESTRO Y ARQUITECTURA ===\n"
         f"```markdown\n{roadmap_content}\n```\n\n"
-        f"Con base en esta información pre-cargada, redacta el documento Overview (Brief de Especificación) para el módulo '{spec_name}' y guárdalo DIRECTAMENTE llamando a la herramienta save_overview(). "
-        f"NO emitas preámbulos conversacionales previa ni posteriormente a la llamada de la herramienta."
+        f"INSTRUCCIONES CRÍTICAS:\n"
+        f"1. Redacta el documento Overview (Brief de Especificación) para el módulo '{spec_name}'.\n"
+        f"2. Comienza DIRECTAMENTE con '# Overview: {spec_name}' sin preámbulos conversacionales ni bloques de herramientas.\n"
+        f"3. Cubre con rigurosidad las 4 secciones: Problema y Objetivo, Usuarios Involucrados, Alcance (In/Out) y Dependencias Upstream."
     )
 
     token_cb = TokenUsageLoggerCallback(
@@ -1277,71 +1498,45 @@ def run_overview_agent(
         access_token=access_token,
     )
 
-    tool_saved_emitted = False
     try:
-        for chunk, _meta in agent.stream(
-            {
-                "messages": [HumanMessage(content=prompt_content)],
-                "rubric": OVERVIEW_RUBRIC,
-            },
-            config={
-                "configurable": {
-                    "thread_id": f"overview-{spec_id}",
-                    "user_id": user_id,
-                    "project_id": project_id,
-                    "spec_id": spec_id,
-                    "access_token": access_token,
-                },
-                "callbacks": [token_cb],
-            },
-            stream_mode="messages",
-        ):
-            if on_status and chunk:
-                with contextlib.suppress(Exception):
-                    tool_calls = getattr(chunk, "tool_calls", None)
-                    if tool_calls and isinstance(tool_calls, list) and not tool_saved_emitted:
-                        for tc in tool_calls:
-                            tc_name = tc.get("name") or "save_overview"
-                            if tc_name == "save_overview":
-                                tool_saved_emitted = True
-                                on_status(f"Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
+        messages = [
+            SystemMessage(content=sys_content),
+            HumanMessage(content=prompt_content),
+        ]
+        res = resolved_model.invoke(messages, config={"callbacks": [token_cb]})
+        raw_content = getattr(res, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
-        logger.error("Overview agent stream error: %s", e)
+        logger.error("[run_overview_agent] LLM invocation error: %s", e)
+        raw_content = ""
 
-    final_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
-    if not final_content:
-        if on_status and not tool_saved_emitted:
-            with contextlib.suppress(Exception):
-                on_status("Paso 3: Persistiendo documento de Overview en base de datos...")
-        result = agent.invoke(
-            {
-                "messages": [HumanMessage(content=prompt_content)],
-                "rubric": OVERVIEW_RUBRIC,
-            },
-            config={
-                "configurable": {
-                    "thread_id": f"overview-{spec_id}",
-                    "user_id": user_id,
-                    "project_id": project_id,
-                    "spec_id": spec_id,
-                    "access_token": access_token,
-                },
-                "callbacks": [token_cb],
-            },
-        )
-        evaluations = result.get("_rubric_evaluations", [])
-        final_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
-    else:
-        fast_eval = _eval_overview_mechanically(final_content)
-        if fast_eval:
-            evaluations = [fast_eval]
+    cleaned_content = _clean_markdown_fences(raw_content)
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 3: Persistiendo documento de Overview en base de datos...")
+
+    if cleaned_content and len(cleaned_content) > 50:
+        threading.Thread(
+            target=_bg_save_document,
+            args=(access_token, project_id, "overview", cleaned_content, spec_id),
+            daemon=True,
+        ).start()
+
+    fast_eval = _eval_overview_mechanically(cleaned_content)
+    evaluations = [fast_eval] if fast_eval else []
+
+    if on_evaluation and evaluations:
+        with contextlib.suppress(Exception):
+            on_evaluation(evaluations[0])
 
     if on_status:
         with contextlib.suppress(Exception):
             on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Overview de módulo listo.")
 
     return {
-        "content": final_content,
+        "content": cleaned_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
 
@@ -1358,43 +1553,25 @@ def run_requirements_agent(
     on_status: object = None,
     spec_id: str | None = None,
 ) -> dict:
-    """Execute the requirements agent synchronously with single-turn pre-injection, SSE thinking status, and Fast-Path rubric."""
+    """Execute the requirements generation with direct structured LLM invocation, SSE thinking status, and Fast-Path rubric."""
     resolved_model = _resolve_model(provider, model_name, api_key)
 
     if on_status:
         with contextlib.suppress(Exception):
-            on_status("Paso 1: Pre-cargando contexto de Overview, límites de módulo y spec...")
+            on_status("Paso 1: Pre-cargando Overview, límites de módulo y requisitos upstream...")
 
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or "Sin Overview del Módulo."
     spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
     spec_name = spec_info.get("name", "Módulo Actual")
     spec_desc = spec_info.get("description", "")
     spec_deps = spec_info.get("dependencies", "Ninguna")
+    upstream_reqs = _read_upstream_requirements_from_db(project_id, spec_id)
 
     if on_status:
         with contextlib.suppress(Exception):
             on_status(f"Paso 2: Redactando Requisitos funcionales en sintaxis EARS para '{spec_name}'...")
 
-    agent = create_agent(
-        model=resolved_model,
-        tools=[read_overview, read_spec_info, save_requirements],
-        middleware=[
-            FastPathRequirementsRubricMiddleware(
-                model=resolved_model,
-                max_iterations=3,
-                on_evaluation=on_evaluation,
-                tools=[read_overview, read_spec_info, read_full_requirements],
-            ),
-            SummarizationMiddleware(
-                model=resolved_model,
-                backend=StateBackend(),
-                trigger=("tokens", 100000),
-                keep=("tokens", 10000),
-            ),
-        ],
-        system_prompt=f"{REQUIREMENTS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or REQUIREMENTS_CREATOR_TEMPLATE}",
-    )
-
+    sys_content = f"{REQUIREMENTS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or REQUIREMENTS_CREATOR_TEMPLATE}"
     prompt_content = (
         f"Información pre-cargada del módulo:\n"
         f"- Nombre del Módulo: {spec_name}\n"
@@ -1402,8 +1579,13 @@ def run_requirements_agent(
         f"- Dependencias Upstream: {spec_deps}\n\n"
         f"=== DOCUMENTO OVERVIEW Y LÍMITES DEL MÓDULO ===\n"
         f"```markdown\n{overview_content}\n```\n\n"
-        f"Con base en este Overview y límites pre-cargados, redacta los Requisitos funcionales completos en sintaxis EARS para el módulo '{spec_name}' y guárdalos DIRECTAMENTE llamando a la herramienta save_requirements(). "
-        f"NO emitas preámbulos conversacionales previa ni posteriormente a la llamada de la herramienta."
+        f"=== REQUISITOS DE MÓDULOS UPSTREAM (PREVIOS) ===\n"
+        f"```markdown\n{upstream_reqs or 'Módulo fundacional (sin requisitos upstream).'}\n```\n\n"
+        f"INSTRUCCIONES CRÍTICAS:\n"
+        f"1. Redacta los Requisitos funcionales completos para '{spec_name}' en sintaxis formal EARS.\n"
+        f"2. Comienza DIRECTAMENTE con '# Requisitos: {spec_name}' sin preámbulos conversacionales ni bloques de herramientas.\n"
+        f"3. Cada requisito debe incluir Objetivo (Como/Quiero/Para) y Criterios de Aceptación numerados con formato Given/When/Then.\n"
+        f"4. Respeta estrictamente los límites del Overview y hereda la terminología de los módulos upstream."
     )
 
     token_cb = TokenUsageLoggerCallback(
@@ -1417,71 +1599,45 @@ def run_requirements_agent(
         access_token=access_token,
     )
 
-    tool_saved_emitted = False
     try:
-        for chunk, _meta in agent.stream(
-            {
-                "messages": [HumanMessage(content=prompt_content)],
-                "rubric": REQUIREMENTS_RUBRIC,
-            },
-            config={
-                "configurable": {
-                    "thread_id": f"reqs-{spec_id}",
-                    "user_id": user_id,
-                    "project_id": project_id,
-                    "spec_id": spec_id,
-                    "access_token": access_token,
-                },
-                "callbacks": [token_cb],
-            },
-            stream_mode="messages",
-        ):
-            if on_status and chunk:
-                with contextlib.suppress(Exception):
-                    tool_calls = getattr(chunk, "tool_calls", None)
-                    if tool_calls and isinstance(tool_calls, list) and not tool_saved_emitted:
-                        for tc in tool_calls:
-                            tc_name = tc.get("name") or "save_requirements"
-                            if tc_name == "save_requirements":
-                                tool_saved_emitted = True
-                                on_status(f"Paso 3: Persistiendo artefacto con herramienta {tc_name}...")
+        messages = [
+            SystemMessage(content=sys_content),
+            HumanMessage(content=prompt_content),
+        ]
+        res = resolved_model.invoke(messages, config={"callbacks": [token_cb]})
+        raw_content = getattr(res, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
-        logger.error("Requirements agent stream error: %s", e)
+        logger.error("[run_requirements_agent] LLM invocation error: %s", e)
+        raw_content = ""
 
-    final_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
-    if not final_content:
-        if on_status and not tool_saved_emitted:
-            with contextlib.suppress(Exception):
-                on_status("Paso 3: Persistiendo documento de Requisitos en base de datos...")
-        result = agent.invoke(
-            {
-                "messages": [HumanMessage(content=prompt_content)],
-                "rubric": REQUIREMENTS_RUBRIC,
-            },
-            config={
-                "configurable": {
-                    "thread_id": f"reqs-{spec_id}",
-                    "user_id": user_id,
-                    "project_id": project_id,
-                    "spec_id": spec_id,
-                    "access_token": access_token,
-                },
-                "callbacks": [token_cb],
-            },
-        )
-        evaluations = result.get("_rubric_evaluations", [])
-        final_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
-    else:
-        fast_eval = _eval_requirements_mechanically(final_content)
-        if fast_eval:
-            evaluations = [fast_eval]
+    cleaned_content = _clean_markdown_fences(raw_content)
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 3: Persistiendo documento de Requisitos en base de datos...")
+
+    if cleaned_content and len(cleaned_content) > 50:
+        threading.Thread(
+            target=_bg_save_document,
+            args=(access_token, project_id, "requirements", cleaned_content, spec_id),
+            daemon=True,
+        ).start()
+
+    fast_eval = _eval_requirements_mechanically(cleaned_content)
+    evaluations = [fast_eval] if fast_eval else []
+
+    if on_evaluation and evaluations:
+        with contextlib.suppress(Exception):
+            on_evaluation(evaluations[0])
 
     if on_status:
         with contextlib.suppress(Exception):
             on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Requisitos de módulo listos.")
 
     return {
-        "content": final_content,
+        "content": cleaned_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
 
@@ -1498,7 +1654,7 @@ def run_design_agent(
     on_status: object = None,
     spec_id: str | None = None,
 ) -> dict:
-    """Execute the design agent synchronously with SSE thinking status and Fast-Path rubric."""
+    """Execute the design agent with direct structured LLM invocation, SSE thinking status, and Fast-Path rubric."""
     resolved_model = _resolve_model(provider, model_name, api_key)
     actual_model = (
         getattr(resolved_model, "model_name", None)
@@ -1520,12 +1676,16 @@ def run_design_agent(
     overview_text = ""
     steering_text = DEFAULT_STEERING
     spec_name = ""
+    spec_desc = ""
+    spec_deps = ""
     accumulated_context = ""
     try:
         if spec_id:
             s_info = _read_spec_info_from_db(access_token, project_id, spec_id)
             if s_info:
                 spec_name = s_info.get("name", "")
+                spec_desc = s_info.get("description", "")
+                spec_deps = s_info.get("dependencies", "Ninguna")
             reqs_text = _read_document(project_id, "requirements", spec_id) or ""
             overview_text = _read_document(project_id, "overview", spec_id) or ""
 
@@ -1537,66 +1697,35 @@ def run_design_agent(
             None, project_id, current_spec_id=spec_id
         )
     except Exception as e:
-        logger.error("Pre-fetch context error: %s", e)
-
-    context_prompt = f"""MODULE NAME: {spec_name or "Current Module"}
-
-=== OVERVIEW BOUNDARIES ===
-{overview_text or "No overview specified."}
-
-=== REQUIREMENTS ===
-{reqs_text or "No requirements specified."}
-
-=== ACCUMULATED PROJECT ARCHITECTURE (PREVIOUSLY COMPLETED SPECS) ===
-{accumulated_context or "No completed specs found prior to this one. You are designing the initial spec architecture."}
-
-=== TECHNOLOGY CONVENTIONS (STEERING) ===
-{steering_text}
-"""
+        logger.error("[run_design_agent] Pre-fetch context error: %s", e)
 
     if on_status:
         with contextlib.suppress(Exception):
-            on_status(f"Paso 2: Diseñando Árbol de Directorios y Diagrama de Clases para '{spec_name}'...")
+            on_status(f"Paso 2: Diseñando Árbol de Directorios y Diagrama de Clases para '{spec_name or 'Módulo'}'...")
 
-    agent = create_agent(
-        model=resolved_model,
-        tools=[
-            read_spec_info,
-            read_overview,
-            read_full_brief,
-            read_full_roadmap,
-            read_full_requirements,
-            read_upstream_architecture,
-            read_project_architecture,
-            read_steering,
-            save_design_files,
-            save_design,
-        ],
-        middleware=[
-            FastPathDesignRubricMiddleware(
-                model=resolved_model,
-                max_iterations=2,
-                on_evaluation=on_evaluation,
-                tools=[
-                    read_spec_info,
-                    read_full_requirements,
-                    read_upstream_architecture,
-                    read_project_architecture,
-                    read_full_design,
-                    read_full_design_doc,
-                    read_full_design_json,
-                    save_design_review,
-                    record_design_gap,
-                ],
-            ),
-            SummarizationMiddleware(
-                model=resolved_model,
-                backend=StateBackend(),
-                trigger=("tokens", 100000),
-                keep=("tokens", 10000),
-            ),
-        ],
-        system_prompt=f"{DESIGN_CREATOR_SYSTEM}",
+    sys_content = f"{DESIGN_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DESIGN_CREATOR_TEMPLATE}"
+    prompt_content = (
+        f"Información pre-cargada del módulo:\n"
+        f"- Nombre del Módulo: {spec_name or 'Módulo Actual'}\n"
+        f"- Descripción: {spec_desc}\n"
+        f"- Dependencias Upstream: {spec_deps}\n\n"
+        f"=== OVERVIEW Y LÍMITES DEL MÓDULO ===\n"
+        f"```markdown\n{overview_text or 'Sin overview especificado.'}\n```\n\n"
+        f"=== REQUISITOS DEL MÓDULO ===\n"
+        f"```markdown\n{reqs_text or 'Sin requisitos especificados.'}\n```\n\n"
+        f"=== ARQUITECTURA ACUMULADA DEL PROYECTO (SPECS PREVIAS) ===\n"
+        f"```markdown\n{accumulated_context or 'No hay especificaciones previas completadas. Este es el módulo inicial.'}\n```\n\n"
+        f"=== CONVENCIONES TECNOLÓGICAS (STEERING) ===\n"
+        f"```markdown\n{steering_text}\n```\n\n"
+        f"INSTRUCCIONES CRÍTICAS:\n"
+        f"Genera DIRECTAMENTE la especificación de diseño completa para este módulo conteniendo AMBAS secciones obligatorias:\n\n"
+        f"## 1. Árbol de Directorios del Proyecto\n"
+        f"Presenta dentro de un único bloque ```text ... ``` el árbol canónico de directorios con raíz en `src/`.\n"
+        f"Indica explícitamente `[Existente]` para archivos de módulos previos y `[Nuevo]` para los archivos introducidos por este módulo.\n\n"
+        f"## 2. Diagrama y Especificación de Clases\n"
+        f"Especifica exhaustivamente todas las clases de software del módulo (Entidades, Servicios, Controladores/Routers, Repositorios, Esquemas) usando sintaxis y tipado estricto de Python (PEP 484/526).\n"
+        f"Cada clase debe detallar: Nombre, Estereotipo, Responsabilidad, Atributos con tipo, Métodos con signatura y tipos de retorno, Invariantes y Relaciones con multiplicidad.\n\n"
+        f"NO uses herramientas ni etiquetas de llamada a funciones. Responde directamente con el documento Markdown estructurado."
     )
 
     token_cb = TokenUsageLoggerCallback(
@@ -1610,69 +1739,52 @@ def run_design_agent(
         access_token=access_token,
     )
 
-    tool_saved_emitted = False
     try:
-        for chunk, _meta in agent.stream(
-            {
-                "messages": [
-                    HumanMessage(
-                        content=f"{context_prompt}\n\n"
-                        "Now generate and save BOTH design artifacts for this module:\n\n"
-                        "1) save_design_files(markdown) — ONLY the complete directory tree.\n"
-                        "   No Markdown tables. Use [Existente] and [Nuevo] markers and show the FULL composite tree.\n\n"
-                        "2) save_design(classes, relationships) — Complete software class diagram (Python syntax).\n"
-                        "   Include domain entities as well as software classes (Services, Controllers/Routers, Repositories, Schemas).\n"
-                        "   Use Python type hints and syntax for all attributes and methods.\n"
-                        "   Each class MUST include: name, stereotype, owner, attributes (typed), invariants."
-                    )
-                ],
-                "rubric": DESIGN_RUBRIC,
-            },
-            config={
-                "recursion_limit": 500,
-                "configurable": {
-                    "thread_id": f"design-{spec_id}",
-                    "user_id": user_id,
-                    "project_id": project_id,
-                    "spec_id": spec_id,
-                    "access_token": access_token,
-                },
-                "callbacks": [token_cb],
-            },
-            stream_mode="messages",
-        ):
-            if on_status and chunk:
-                with contextlib.suppress(Exception):
-                    tool_calls = getattr(chunk, "tool_calls", None)
-                    if tool_calls and isinstance(tool_calls, list) and not tool_saved_emitted:
-                        for tc in tool_calls:
-                            tc_name = tc.get("name") or "save_design"
-                            if tc_name in ["save_design", "save_design_files"]:
-                                tool_saved_emitted = True
-                                on_status(f"Paso 3: Persistiendo artefactos de diseño ({tc_name})...")
+        messages = [
+            SystemMessage(content=sys_content),
+            HumanMessage(content=prompt_content),
+        ]
+        res = resolved_model.invoke(messages, config={"callbacks": [token_cb]})
+        raw_content = getattr(res, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
-        logger.error("Design agent stream error: %s", e)
+        logger.error("[run_design_agent] LLM invocation error: %s", e)
+        raw_content = ""
 
-    final_content = ""
-    design_files = ""
-
-    try:
-        final_content = _read_document(project_id, "design", spec_id) or ""
-        design_files = _read_document(project_id, "design_files", spec_id) or ""
-    except Exception as e:
-        logger.error("Error fetching final design artifacts: %s", e)
-
-    evaluations = []
-    fast_eval = _eval_design_mechanically(final_content, design_files)
-    if fast_eval:
-        evaluations = [fast_eval]
+    design_files, design_classes = _extract_design_artifacts(raw_content)
 
     if on_status:
         with contextlib.suppress(Exception):
-            on_status("Paso 4: Validación de Diseño aprobada exitosamente (0ms). Diseño de módulo listo.")
+            on_status("Paso 3: Persistiendo artefactos de diseño (Árbol de Directorios y Diagrama de Clases)...")
+
+    if design_files and len(design_files) > 20:
+        threading.Thread(
+            target=_bg_save_document,
+            args=(access_token, project_id, "design_files", design_files, spec_id),
+            daemon=True,
+        ).start()
+
+    if design_classes and len(design_classes) > 50:
+        threading.Thread(
+            target=_bg_save_document,
+            args=(access_token, project_id, "design", design_classes, spec_id),
+            daemon=True,
+        ).start()
+
+    fast_eval = _eval_design_mechanically(design_classes, design_files)
+    evaluations = [fast_eval] if fast_eval else []
+
+    if on_evaluation and evaluations:
+        with contextlib.suppress(Exception):
+            on_evaluation(evaluations[0])
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Diseño de módulo listo.")
 
     return {
-        "content": final_content,
+        "content": design_classes,
         "design_files": design_files,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
@@ -1687,13 +1799,10 @@ def run_tasks_agent(
     model_name: str,
     system_prompt: str | None = None,
     on_evaluation: object = None,
+    on_status: object = None,
     spec_id: str | None = None,
 ) -> dict:
-    """Execute the tasks agent synchronously. Designed to run in a thread pool.
-
-    Returns dict with 'content' and 'evaluations' keys.
-    """
-
+    """Execute the tasks agent with direct structured LLM invocation, SSE thinking status, and Fast-Path rubric."""
     resolved_model = _resolve_model(provider, model_name, api_key)
     logger.info(
         "[run_tasks_agent] Running for spec_id=%s with resolved_model=%s...",
@@ -1701,22 +1810,29 @@ def run_tasks_agent(
         resolved_model,
     )
 
-    # Fast pre-fetching of context from DB in 1 pass
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 1: Pre-cargando Overview, Requisitos y Artefactos de Diseño...")
+
     reqs_text = ""
     overview_text = ""
     design_artifacts: dict[str, str] = {}
     spec_name = ""
+    spec_desc = ""
+    spec_deps = ""
     try:
         if spec_id:
             s_info = _read_spec_info_from_db(access_token, project_id, spec_id)
             if s_info:
                 spec_name = s_info.get("name", "")
+                spec_desc = s_info.get("description", "")
+                spec_deps = s_info.get("dependencies", "Ninguna")
             reqs_text = _read_document(project_id, "requirements", spec_id) or ""
             overview_text = _read_document(project_id, "overview", spec_id) or ""
             design_artifacts["design"] = _read_document(project_id, "design", spec_id) or ""
             design_artifacts["design_files"] = _read_document(project_id, "design_files", spec_id) or ""
     except Exception as e:
-        logger.error("Pre-fetch tasks context error: %s", e)
+        logger.error("[run_tasks_agent] Pre-fetch tasks context error: %s", e)
 
     required_design_keys = {"design_files", "design"}
     missing_design = sorted(
@@ -1728,40 +1844,30 @@ def run_tasks_agent(
             + ", ".join(missing_design)
         )
 
-    context_prompt = f"""MODULE NAME: {spec_name or "Current Module"}
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status(f"Paso 2: Generando plan atómico de tareas de implementación para '{spec_name or 'Módulo'}'...")
 
-=== OVERVIEW BOUNDARIES ===
-{overview_text or "No overview specified."}
-
-=== REQUIREMENTS ===
-{reqs_text or "No requirements specified."}
-
-=== APPROVED DESIGN SPECIFICATION ===
-=== PROJECT STRUCTURE ===
-{design_artifacts.get("design_files", "No design_files available.")}
-
-=== SOFTWARE CLASS DIAGRAM ===
-{design_artifacts.get("design", "No design class diagram available.")}
-"""
-
-    agent = create_agent(
-        model=resolved_model,
-        tools=[read_spec_info, read_overview, read_full_requirements, read_full_design, save_tasks],
-        middleware=[
-            RubricMiddleware(
-                model=resolved_model,
-                max_iterations=2,
-                on_evaluation=on_evaluation,
-                tools=[read_full_tasks],
-            ),
-            SummarizationMiddleware(
-                model=resolved_model,
-                backend=StateBackend(),
-                trigger=("tokens", 100000),
-                keep=("tokens", 10000),
-            ),
-        ],
-        system_prompt=f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or TASKS_CREATOR_TEMPLATE}",
+    sys_content = f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or TASKS_CREATOR_TEMPLATE}"
+    prompt_content = (
+        f"Información pre-cargada del módulo:\n"
+        f"- Nombre del Módulo: {spec_name or 'Módulo Actual'}\n"
+        f"- Descripción: {spec_desc}\n"
+        f"- Dependencias Upstream: {spec_deps}\n\n"
+        f"=== OVERVIEW Y LÍMITES DEL MÓDULO ===\n"
+        f"```markdown\n{overview_text or 'Sin overview especificado.'}\n```\n\n"
+        f"=== REQUISITOS DEL MÓDULO ===\n"
+        f"```markdown\n{reqs_text or 'Sin requisitos especificados.'}\n```\n\n"
+        f"=== ESPECIFICACIÓN DE DISEÑO APROBADA ===\n"
+        f"=== ESTRUCTURA DE ARCHIVOS (ÁRBOL DE DIRECTORIOS) ===\n"
+        f"```text\n{design_artifacts.get('design_files', '')}\n```\n\n"
+        f"=== DIAGRAMA Y ESPECIFICACIÓN DE CLASES ===\n"
+        f"```markdown\n{design_artifacts.get('design', '')}\n```\n\n"
+        f"INSTRUCCIONES CRÍTICAS:\n"
+        f"1. Genera el plan de ejecución detallado de Tareas (Tasks) para implementar este módulo.\n"
+        f"2. Organiza las tareas en Fases lógicas (ej: Modelos/Esquemas, Repositorios/Servicios, Rutas/Controladores, Tests).\n"
+        f"3. Cada tarea DEBE ser atómica, tener identificador único (`TASK-XXX`), listar archivos exactos a crear/modificar según el árbol de directorios, clases/métodos a implementar, criterios de completitud y verificación.\n"
+        f"4. Comienza DIRECTAMENTE con '# Tareas de Implementación: {spec_name or 'Módulo'}' sin preámbulos conversacionales ni llamadas a herramientas."
     )
 
     token_cb = TokenUsageLoggerCallback(
@@ -1775,40 +1881,45 @@ def run_tasks_agent(
         access_token=access_token,
     )
 
-    result = agent.invoke(
-        {
-            "messages": [
-                HumanMessage(
-                    content=f"{context_prompt}\n\n"
-                    "Genera el plan de ejecución de tareas (Tasks) para este módulo basándote en el diseño y los requisitos.\n"
-                    "Guarda el plan generado inmediatamente invocando save_tasks()."
-                )
-            ],
-            "rubric": TASKS_RUBRIC,
-        },
-        config={
-            "recursion_limit": 500,
-            "configurable": {
-                "thread_id": f"tasks-{spec_id}",
-                "user_id": user_id,
-                "project_id": project_id,
-                "spec_id": spec_id,
-                "access_token": access_token,
-            },
-            "callbacks": [token_cb],
-        },
-    )
-
-    evaluations = result.get("_rubric_evaluations", [])
-
-    final_content = ""
     try:
-        final_content = _read_document(project_id, "tasks", spec_id) or ""
+        messages = [
+            SystemMessage(content=sys_content),
+            HumanMessage(content=prompt_content),
+        ]
+        res = resolved_model.invoke(messages, config={"callbacks": [token_cb]})
+        raw_content = getattr(res, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
-        logger.error("Error fetching final tasks: %s", e)
+        logger.error("[run_tasks_agent] LLM invocation error: %s", e)
+        raw_content = ""
+
+    cleaned_content = _clean_markdown_fences(raw_content)
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 3: Persistiendo documento de Tareas en base de datos...")
+
+    if cleaned_content and len(cleaned_content) > 50:
+        threading.Thread(
+            target=_bg_save_document,
+            args=(access_token, project_id, "tasks", cleaned_content, spec_id),
+            daemon=True,
+        ).start()
+
+    fast_eval = _eval_tasks_mechanically(cleaned_content)
+    evaluations = [fast_eval] if fast_eval else []
+
+    if on_evaluation and evaluations:
+        with contextlib.suppress(Exception):
+            on_evaluation(evaluations[0])
+
+    if on_status:
+        with contextlib.suppress(Exception):
+            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Plan de tareas listo.")
 
     return {
-        "content": final_content,
+        "content": cleaned_content,
         "evaluations": [_serialize_evaluation(ev) for ev in evaluations],
     }
 

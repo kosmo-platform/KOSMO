@@ -171,7 +171,7 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        if doc_key in ["overview", "requirements", "design"]:
+        if doc_key in ["overview", "requirements", "design", "tasks"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,
@@ -186,21 +186,7 @@ async def generate_discovery_stream(
                 on_status,
                 body.spec_id if body else None,
             )
-        elif doc_key == "tasks":
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-                body.spec_id if body else None,
-            )
-        elif doc_key in ["brief", "roadmap"]:
+        elif doc_key in ["brief", "roadmap", "specs"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,
