@@ -328,19 +328,32 @@ async def run_single_runner(
     }
 
     handle = strategy.provision(task)
+    print(f"  [>] Lanzando runner #{idx:02d} ({ws_name} - {domain})...")
 
     try:
         async for ev in strategy.execute(handle, engine, task):
             if ev.kind == "step_start":
-                states[idx]["step"] = ev.payload.get("step", states[idx]["step"] + 1)
+                step_num = ev.payload.get("step", states[idx]["step"] + 1)
+                states[idx]["step"] = step_num
+                print(f"  [{ws_name}] Paso {step_num} iniciado")
             elif ev.kind == "tool_call":
-                states[idx]["tool"] = ev.payload.get("name", "")
+                tool_name = ev.payload.get("name", "")
+                states[idx]["tool"] = tool_name
+                print(f"  [{ws_name}] Herramienta invocada: {tool_name}")
             elif ev.kind == "error":
-                states[idx]["error"] = ev.payload.get("message")
-        states[idx]["status"] = "EXITO"
+                err_msg = ev.payload.get("message", "Error desconocido")
+                states[idx]["error"] = err_msg
+                print(f"  [!] [{ws_name}] ERROR: {err_msg}")
+        if states[idx]["error"]:
+            states[idx]["status"] = "ERROR"
+            print(f"  [X] Runner #{idx:02d} ({ws_name}) finalizado con error: {states[idx]['error']}")
+        else:
+            states[idx]["status"] = "EXITO"
+            print(f"  [✓] Runner #{idx:02d} ({ws_name}) completó generación exitosamente.")
     except Exception as exc:
         states[idx]["status"] = "ERROR"
         states[idx]["error"] = str(exc)
+        print(f"  [X] Runner #{idx:02d} ({ws_name}) excepción: {exc}")
     finally:
         t_end = time.monotonic()
         dur_sec = round(t_end - t_start, 1)

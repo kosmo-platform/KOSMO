@@ -224,6 +224,11 @@ def build_container_config(
                 env[k] = str(v)
 
     env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
+    env.setdefault("HOME", "/tmp")
+    env.setdefault("XDG_DATA_HOME", "/tmp/.local/share")
+    env.setdefault("XDG_CONFIG_HOME", "/tmp/.config")
+    env.setdefault("XDG_STATE_HOME", "/tmp/.local/state")
+    env.setdefault("PATH", "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
 
     command = [
         "run",
