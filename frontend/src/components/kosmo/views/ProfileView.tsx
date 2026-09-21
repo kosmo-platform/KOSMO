@@ -172,7 +172,12 @@ export function ProfileView() {
       return;
     }
     if (import.meta.env.VITE_AUTH_PROVIDER !== "supabase") {
-      alert(t("profile.passwordLocalNotice", "En el entorno local actual, el cambio de contraseña está gestionado por el sistema."));
+      alert(
+        t(
+          "profile.passwordLocalNotice",
+          "En el entorno local actual, el cambio de contraseña está gestionado por el sistema.",
+        ),
+      );
       setPwd({ current: "", next: "", confirm: "" });
       return;
     }

@@ -68,11 +68,14 @@ async function request<T>(
           const fresh = await refreshRes.json();
           if (fresh.access_token) {
             newToken = fresh.access_token;
-            localStorage.setItem("kosmo_auth_session", JSON.stringify({
-              ...JSON.parse(stored!),
-              access_token: fresh.access_token,
-              refresh_token: fresh.refresh_token || refreshToken,
-            }));
+            localStorage.setItem(
+              "kosmo_auth_session",
+              JSON.stringify({
+                ...JSON.parse(stored!),
+                access_token: fresh.access_token,
+                refresh_token: fresh.refresh_token || refreshToken,
+              }),
+            );
           }
         }
       }

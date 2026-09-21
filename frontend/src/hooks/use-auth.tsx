@@ -109,21 +109,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       unsubscribe = () => sub.subscription.unsubscribe();
 
-      supabase.auth.getSession().then(({ data }) => {
-        if (data.session) {
-          const currentUserId = data.session.user?.id ?? null;
-          prevUserIdRef.current = currentUserId;
-          if (currentUserId) {
-            hydrate(currentUserId);
+      supabase.auth
+        .getSession()
+        .then(({ data }) => {
+          if (data.session) {
+            const currentUserId = data.session.user?.id ?? null;
+            prevUserIdRef.current = currentUserId;
+            if (currentUserId) {
+              hydrate(currentUserId);
+            }
+            setSession(data.session);
+          } else if (!loadLocalSession()) {
+            cleanupSession();
           }
-          setSession(data.session);
-        } else if (!loadLocalSession()) {
-          cleanupSession();
-        }
-        setLoading(false);
-      }).catch(() => {
-        setLoading(false);
-      });
+          setLoading(false);
+        })
+        .catch(() => {
+          setLoading(false);
+        });
     } catch {
       setLoading(false);
     }
