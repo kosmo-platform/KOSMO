@@ -217,7 +217,6 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m pip install "deepagents>=0.6.0" --no-deps
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
@@ -231,11 +230,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m pip install "deepagents>=0.6.0" --no-deps
 python -m uvicorn app.main:app --reload --port 8000
 ```
-
-`deepagents` se instala por separado y con `--no-deps` para no reemplazar las versiones fijadas por el backend. No omita ese paso: los módulos de agentes lo importan al iniciar la API.
 
 La API debe quedar disponible en:
 

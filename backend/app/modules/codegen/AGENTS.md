@@ -20,7 +20,7 @@ classDiagram
         +opencode run --format json --dir ws --auto
         +parsea NDJSON → CodegenEvent
     }
-    class DeepAgentsEngine {
+    class RemoteSandboxEngine {
         <<firma futura>>
     }
 
@@ -69,7 +69,7 @@ classDiagram
     }
 
     CodegenEngine <|.. OpenCodeEngine
-    CodegenEngine <|.. DeepAgentsEngine
+    CodegenEngine <|.. RemoteSandboxEngine
     CodegenStrategy <|-- LocalStrategy
     CodegenStrategy <|-- ContainerStrategy
     CodegenStrategy <|-- DockerStrategy
@@ -84,7 +84,7 @@ classDiagram
   `execute(handle, engine, task)` es el único punto que toca al motor: para pasar a Docker/cloud
   solo se implementa la estrategia; el engine viaja dentro del entorno (mismo `OpenCodeEngine`
   dentro del contenedor).
-- **`CodegenEngine`** = semántica de generación. opencode es un Adapter; `DeepAgentsEngine` sería
+- **`CodegenEngine`** = semántica de generación. opencode es un Adapter; `RemoteSandboxEngine` sería
   otra implementación del mismo Protocol.
 
 ## Flujo de un run (CodegenService.start → _pipeline en background)
@@ -283,7 +283,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 - `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, `start()`/
   `_pipeline()` en background, broadcast/replay (`_publish`/`attach`), `reap_orphans()`, pipeline GitHub git-native, `doc_key="code"`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
-  (`Popen`+`readline`, drenado de stderr; parser inyectable) + `DeepAgentsEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+  (`Popen`+`readline`, drenado de stderr; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**

@@ -146,3 +146,5 @@ app/modules/agents/
 3. **Persistencia Determinista Obligatoria**: La persistencia de documentos debe realizarse siempre en Python mediante SQLAlchemy. Nunca asumas que el LLM invocará una herramienta de guardado.
 4. **Validaciones Fast-Path de 0ms**: Mantén los validadores mecánicos (`_eval_*_mechanically`) actualizados ante cambios en las secciones o sintaxis requerida por los prompts de sistema.
 5. **Aislamiento Multi-Inquilino**: Toda lectura y persistencia de documentos o specs debe estar acotada a `project_id` y `spec_id`.
+6. **Resolución Unificada de Modelos (`init_chat_model`)**: Todos los modelos LLM (OpenAI, Anthropic, Google Gemini, DeepSeek) se instancian a través de `_resolve_model()` utilizando la fábrica canónica `init_chat_model()` de LangChain.
+7. **Arquitectura Limpia sin `deepagents`**: El módulo opera exclusivamente con LangChain estándar, FastAPI y SQLAlchemy 2.0 ORM. La dependencia histórica de `deepagents` fue completamente erradicada, permitiendo instalaciones estándar con `pip install -r requirements.txt` sin `--no-deps`.

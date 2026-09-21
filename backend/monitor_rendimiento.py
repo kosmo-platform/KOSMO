@@ -678,7 +678,7 @@ def main():
     prev_time = time.time()
     has_started = False
     cooldown_seconds = 0
-    REQUIRED_COOLDOWN = 15  # segundos sin procesos para dar por terminada la prueba
+    required_cooldown = 15  # segundos sin procesos para dar por terminada la prueba
     start_time = None
 
     try:
@@ -731,7 +731,7 @@ def main():
             # Fase 3: Detección de fin (cuando todos mueren)
             if active_pids == 0:
                 cooldown_seconds += 1
-                status_extra = f" | [Todos finalizaron: cerrando en {REQUIRED_COOLDOWN - cooldown_seconds}s]"
+                status_extra = f" | [Todos finalizaron: cerrando en {required_cooldown - cooldown_seconds}s]"
             else:
                 cooldown_seconds = 0
                 status_extra = ""
@@ -747,7 +747,7 @@ def main():
                 flush=True,
             )
 
-            if cooldown_seconds >= REQUIRED_COOLDOWN:
+            if cooldown_seconds >= required_cooldown:
                 print("\n\n[FIN] Todas las generaciones de código han finalizado con éxito!")
                 break
 
