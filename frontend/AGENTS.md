@@ -3,7 +3,7 @@
 ## Responsabilidad y Tecnologías
 
 El directorio `frontend/` aloja la interfaz de usuario interactiva de KOSMO (SDD-PIIF-24-01). Está construido con:
-- **Framework y Runtime:** React 18 con TypeScript y Bun como gestor de paquetes de alto rendimiento.
+- **Framework y Runtime:** React 19 con TypeScript y Bun como gestor de paquetes de alto rendimiento.
 - **Enrutamiento:** TanStack Router (enrutamiento seguro basado en el árbol de archivos `src/routes/`).
 - **Gestión de Estado y Servidor:** TanStack Query (`@tanstack/react-query`) para caché de servidor y estados asíncronos.
 - **Estilos:** Vanilla CSS / Tailwind CSS con componentes UI accesibles tipo Radix UI / Lucide Icons.

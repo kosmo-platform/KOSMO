@@ -51,7 +51,7 @@ app/modules/
 
 ### 5. `auth/` — Autenticación y Autorización Desacoplada
 - **Responsabilidad**: Proporciona el contexto de usuario autenticado (`CurrentUser`) mediante una interfaz agnóstica de proveedor (`LocalAuthProvider` con JWT/Bcrypt o `SupabaseAuthProvider` con GoTrue).
-- **Entidades**: `Profile`.
+- **Entidades**: `User` (credenciales locales, rol y estado) y `Profile` (perfil público de usuario).
 
 ### 6. `deployments/` — Despliegues Cloud 1-Click
 - **Responsabilidad**: Generación automática de especificaciones de infraestructura (*Infrastructure as Code*) y sincronización de despliegues en la nube vía Render Blueprint.

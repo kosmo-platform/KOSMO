@@ -20,7 +20,7 @@ Este subdirectorio gestiona la infraestructura de persistencia relacional en Pos
   - `get_sync_engine()`: Motor síncrono para operaciones bloqueantes y herramientas de agentes.
   - `get_db_session()`: Generador de dependencia para FastAPI (`AsyncSession`), requiere commit explícito en rutas con mutaciones.
   - `get_db_context()`: Administrador de contexto asíncrono (`async with`) con auto-commit para tareas en segundo plano.
-  - `get_sync_session()`: Administrador de contexto síncrono (`with`) con auto-commit para hilos síncronos de LangGraph.
+  - `get_sync_session()`: Administrador de contexto síncrono (`with`) con auto-commit para hilos síncronos de LangChain / ThreadPoolExecutor.
 - `supabase.py`:
   Fábrica para clientes de Supabase (`Client`), con configuración de certificados SSL para desarrollo en Windows y clientes autenticados con JWT (`get_supabase_user_client`).
 

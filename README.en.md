@@ -35,7 +35,20 @@ React 19 + TanStack Start/Router ── JWT / Session ──> FastAPI (SQLAlchem
 
 ---
 
-## Quick Start with Docker (Recommended)
+## Available Installation Methods
+
+KOSMO supports **4 installation options** tailored to your development environment:
+
+| Method | Requires Docker? | Requires Supabase? | Best For |
+|---|:---:|:---:|---|
+| **1. Complete Docker Compose** | Yes | No | Fastest 1-command startup without installing Python, PostgreSQL, or Bun on host. |
+| **2. 100% Native Local** | **No** | **No** | Sovereign local development without containers, virtualization, or cloud dependencies. |
+| **3. Hybrid (DB in Docker + Local App)** | Yes (DB only) | No | Fast development with hot-reload without installing the PostgreSQL system service. |
+| **4. Supabase Managed Cloud** | Optional | Yes | Cloud deployments or teams using Supabase GoTrue Auth and RLS. |
+
+---
+
+## Option 1: Quick Start with Docker Compose (Recommended)
 
 If you have **Docker** and **Docker Compose** installed, you can launch the complete stack (Local PostgreSQL, Backend FastAPI, and Frontend React/Vite) without needing to install Python, PostgreSQL, or Bun on your host machine:
 
@@ -55,7 +68,7 @@ docker compose up -d --build
 - **Frontend (Dev with HMR):** [http://localhost:5173](http://localhost:5173)
 - **Backend API Interactive Docs (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
 - **API Health Check:** [http://localhost:8000/health](http://localhost:8000/health)
-- **Local PostgreSQL:** `localhost:5432` (Database: `kosmo_db`, User: `postgres`)
+- **Local PostgreSQL:** `localhost:5432` (Database: `kosmo_db`, User: `postgres`, Password: `postgres`)
 
 To stop the services:
 ```bash
@@ -69,65 +82,31 @@ docker compose --profile prod up -d --build
 
 ---
 
-## Manual Local Setup (Without Docker)
+## Option 2: 100% Local Setup (Without Docker & Without Supabase)
 
-### 1. Requirements
+You can install and run everything directly on your host machine **without Docker and without any Supabase account**.
 
-| Tool | Required Version | Purpose |
-| --- | --- | --- |
-| **Git** | Any recent version | Clone and manage repository. |
-| **Python** | **3.11 or newer** (3.12 recommended) | Backend FastAPI, SQLAlchemy, and CLI tools. |
-| **Bun** | Current stable version | Frontend dependencies, development, and build. |
-| **PostgreSQL** or **Supabase** | PostgreSQL 15+ | Relational persistence. |
-| **Docker** (Optional) | Latest | Required only if running `ContainerStrategy` for codegen. |
+### 1. Host Requirements
+- **Git**: Recent version.
+- **Python**: **3.11 or newer** (3.12 recommended) with `pip` and `venv`.
+- **Bun**: Current stable version (`https://bun.sh`).
+- **PostgreSQL**: PostgreSQL 15+ server installed directly on your OS (e.g. Windows installer, `brew install postgresql` on macOS, or `sudo apt install postgresql` on Linux).
 
----
+### 2. Create the Local Database
+Ensure your PostgreSQL service is running and create the `kosmo_db` database:
 
-### 2. Install Prerequisites
-
-#### Windows (PowerShell)
-1. Install [Git for Windows](https://git-scm.com/download/win).
-2. Install Python 3.11+ from [python.org](https://www.python.org/downloads/) and select **Add Python to PATH**.
-3. Install Bun:
-   ```powershell
-   powershell -c "irm bun.sh/install.ps1 | iex"
-   ```
-4. Verify installations:
-   ```powershell
-   python --version
-   bun --version
-   git --version
-   ```
-
-#### macOS (Terminal)
-```bash
-xcode-select --install
-brew install python bun git
+**Windows (cmd / PowerShell with psql):**
+```powershell
+psql -U postgres -c "CREATE DATABASE kosmo_db;"
 ```
 
-#### Linux (Ubuntu/Debian)
+**Linux / macOS:**
 ```bash
-sudo apt update
-sudo apt install -y git python3 python3-venv python3-pip curl
-curl -fsSL https://bun.sh/install | bash
+sudo -u postgres createdb kosmo_db
 ```
 
----
-
-### 3. Environment Configuration
-
-KOSMO supports two operational modes via environment variables:
-
-#### Mode A: 100% Local / Self-Hosted (Default & Recommended)
-* Uses local PostgreSQL or Docker database.
-* Native JWT authentication (`AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`).
-* Does not require external cloud accounts.
-
-#### Mode B: Supabase Managed Cloud
-* Uses Supabase Auth (`AUTH_PROVIDER=supabase`, `DB_PROVIDER=supabase`).
-* Connects to Supabase Transaction Pooler (port 6543) and GoTrue API.
-
-#### Setup `.env` files:
+### 3. Configure `.env` Files
+Copy example configuration files in `backend/` and `frontend/`:
 
 **Windows (PowerShell):**
 ```powershell
@@ -135,92 +114,147 @@ Copy-Item backend\.env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env
 ```
 
-**macOS/Linux:**
+**macOS / Linux:**
 ```bash
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-#### Key Variables to Set in `backend/.env`:
-1. `ENCRYPTION_KEY`: Symmetric Fernet key for encrypting user BYOK API keys.
-   Generate one via:
-   ```bash
-   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-   ```
-2. `AUTH_PROVIDER`: `local` (default) or `supabase`.
-3. `DATABASE_URL`: `postgresql+asyncpg://postgres:postgres@localhost:5432/kosmo_db` (or your Supabase pooler URL).
-4. `DATABASE_URL_SYNC`: `postgresql://postgres:postgres@localhost:5432/kosmo_db` (synchronous driver for migrations).
-5. `JWT_SECRET_KEY`: Random 32+ character secret string for signing local JWTs.
-6. `CODEGEN_STRATEGY`: `container` (Docker-isolated) or `local` (host subprocess).
+#### In `backend/.env` (100% Local Configuration):
+```dotenv
+AUTH_PROVIDER=local
+DB_PROVIDER=postgres
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/kosmo_db
+DATABASE_URL_SYNC=postgresql://postgres:postgres@localhost:5432/kosmo_db
+JWT_SECRET_KEY=your-secure-random-jwt-secret-key-at-least-32-chars
+BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhost:8080
+CODEGEN_STRATEGY=local
+```
 
-#### Key Variables to Set in `frontend/.env`:
-1. `VITE_BACKEND_URL`: `http://localhost:8000`
-2. `VITE_AUTH_PROVIDER`: `local` (or `supabase`)
-3. `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY`: (Only required if `VITE_AUTH_PROVIDER=supabase`).
+Generate your Fernet encryption key for user BYOK API keys:
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+And set it in `backend/.env`:
+```dotenv
+ENCRYPTION_KEY=<generated_fernet_key>
+```
+*(In local mode, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` can be left blank).*
 
----
+#### In `frontend/.env` (100% Local Configuration):
+```dotenv
+VITE_BACKEND_URL=http://localhost:8000
+VITE_AUTH_PROVIDER=local
+```
+*(No Supabase keys are needed).*
 
-### 4. Backend Setup & Startup
-
-Open a terminal in `backend/`:
+### 4. Install & Start Backend
+Open a first terminal:
 
 **Windows (PowerShell):**
 ```powershell
 cd backend
-python -m venv .venv
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
 ```
 
-**macOS/Linux:**
+**macOS / Linux:**
 ```bash
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
 ```
-
----
 
 ### 5. Apply Database Migrations
-
-Run this once to create all database schemas and indexes:
-
+With the virtual environment active and inside `backend/`:
 ```bash
-cd backend
 python scripts/apply_migrations.py
 ```
+*(Automatically creates the `private` schema, user tables, projects, specs, documents, and audit logs).*
 
----
+### 6. Start Backend Server
+```bash
+python -m uvicorn app.main:app --reload --port 8000
+```
+Verify health: <http://localhost:8000/health>
 
-### 6. Frontend Setup & Startup
-
-Open a second terminal in `frontend/`:
-
+### 7. Install & Start Frontend
+Open a second terminal:
 ```bash
 cd frontend
 bun install
 bun run dev
 ```
-
-The frontend will be available at [http://localhost:5173](http://localhost:5173) (or [http://localhost:8080](http://localhost:8080)).
+Open the URL printed by Vite (typically [http://localhost:5173](http://localhost:5173)).
+You can now register a new account on the login screen directly into your local PostgreSQL database with native JWT.
 
 ---
 
-### 7. Code Generation via Docker Runner
+## Option 3: Hybrid Mode (DB in Docker + Host Backend & Frontend)
 
-KOSMO executes full-stack code generation using isolated, multi-runtime Docker containers (`kosmo-codegen-runner:latest`):
+If you want the speed of local Python and Bun development without installing the PostgreSQL system service on your OS:
+
+1. Run only PostgreSQL in a lightweight container:
+   ```bash
+   docker run -d --name kosmo-postgres -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=kosmo_db postgres:16-alpine
+   ```
+2. Follow the steps from **Option 2** for backend and frontend using `DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/kosmo_db`.
+
+---
+
+## Option 4: Managed Cloud Mode with Supabase
+
+If your team uses Supabase Cloud for GoTrue authentication and database with RLS:
+
+1. In `backend/.env`:
+   ```dotenv
+   AUTH_PROVIDER=supabase
+   DB_PROVIDER=supabase
+   SUPABASE_URL=https://<your-project>.supabase.co
+   SUPABASE_ANON_KEY=<your-anon-key>
+   SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
+   DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<password>@aws-0-region.pooler.supabase.com:6543/postgres
+   DATABASE_URL_SYNC=postgresql://postgres.<ref>:<password>@aws-0-region.pooler.supabase.com:6543/postgres
+   ```
+2. In `frontend/.env`:
+   ```dotenv
+   VITE_AUTH_PROVIDER=supabase
+   VITE_SUPABASE_URL=https://<your-project>.supabase.co
+   VITE_SUPABASE_PUBLISHABLE_KEY=<your-anon-key>
+   VITE_BACKEND_URL=http://localhost:8000
+   ```
+3. Apply migrations to your Supabase project:
+   ```bash
+   cd backend
+   python scripts/apply_migrations.py
+   ```
+
+---
+
+## LLM API Keys (BYOK - Bring Your Own Key)
+
+To enable KOSMO agents to generate documents and code:
+1. Log into the platform (local mode or Supabase).
+2. Go to **Settings → API Keys**.
+3. Register your API key for **OpenAI, Google Gemini, Anthropic, or DeepSeek**.
+4. The backend stores them encrypted with `ENCRYPTION_KEY`. Do not place LLM keys directly in `.env` files.
+
+---
+
+## Code Generation via Docker Runner (Optional)
+
+When using `CODEGEN_STRATEGY=container`, KOSMO executes full-stack code generation using isolated, multi-runtime Docker containers (`kosmo-codegen-runner:latest`):
 
 1. **Build the Runner Image:**
    ```bash
    docker build -t kosmo-codegen-runner:latest backend/app/modules/codegen/runner/
    ```
 2. **Incremental Code Generation:**
-   - When generating code for **Spec 1**, the container writes the project scaffold in `src/backend` and `src/frontend`.
+   - When generating code for **Spec 1**, the container creates the scaffold in `src/backend` and `src/frontend`.
    - When generating **Spec 2**, KOSMO mounts the exact same project workspace in `/workspace`. OpenCode imports the existing interfaces from Spec 1, implements the new routers and services defined in `specs/{spec_2}/design_files.md`, and validates that all unit tests pass without overwriting prior modules.
 3. **Hard Verification Quality Gates:**
    Before marking any code generation run as successful, the runner executes:
@@ -229,7 +263,7 @@ KOSMO executes full-stack code generation using isolated, multi-runtime Docker c
 
 ---
 
-### 8. Concurrency Benchmark Suite (`benchmarks/`)
+## Concurrency Benchmark Suite (`benchmarks/`)
 
 The repository includes a standalone stress and benchmark suite in `benchmarks/`:
 
@@ -263,8 +297,12 @@ pytest
 
 ---
 
-## Security Best Practices
+## Troubleshooting
 
-- **Never commit `.env` or `.env.docker` files:** All secrets and credentials must remain in your local environment.
-- **BYOK (Bring Your Own Key):** User LLM API keys are encrypted at rest with Fernet (`ENCRYPTION_KEY`) in PostgreSQL.
-- **Isolated Execution:** Code generated by LLMs runs strictly inside ephemeral containers with bounded CPU and memory quotas to prevent host contamination.
+| Symptom | Cause & Solution |
+|---|---|
+| **CORS error in browser** | Add frontend origin (e.g. `http://localhost:5173` or `http://localhost:8080`) to `BACKEND_CORS_ORIGINS` in `backend/.env` and restart FastAPI. |
+| **Error `DATABASE_URL is required`** | Make sure `DATABASE_URL` and `DATABASE_URL_SYNC` are set in `backend/.env`. |
+| **Cannot save API keys** | Configure a valid, stable Fernet key in `ENCRYPTION_KEY` in `backend/.env`. |
+| **Local PostgreSQL connection failure** | Ensure the PostgreSQL service is running on port 5432 and that the `kosmo_db` database was created. |
+| **`opencode` not found (Codegen)** | If using `CODEGEN_STRATEGY=local`, install `opencode` on your system or switch to `CODEGEN_STRATEGY=container` to execute inside Docker. |

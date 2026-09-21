@@ -2,48 +2,55 @@
   <a href="README.md">🇪🇸 Español</a> | <a href="README.en.md">🇬🇧 English</a>
 </div>
 
-# SDD-PIIF-24-01
+# SDD-PIIF-24-01 — Plataforma KOSMO
 
-Plataforma web para diseñar software guiado por especificaciones. Permite que un usuario autenticado cree proyectos, los divida en *specs* y avance por las fases de discovery, roadmap, especificaciones, overview, requisitos, diseño y tareas con asistencia de modelos LLM.
-
-## Cómo funciona
-
-```text
-React + TanStack Start ── sesión Supabase / JWT ──> FastAPI
-        │                                            │
-        │ <──── JSON y eventos SSE de progreso ──────┤
-        │                                            │
-        └──── Supabase Auth ──── JWT ────> Supabase (RLS, datos y documentos)
-                                                     │
-                                      claves cifradas por usuario
-                                                     │
-                                           OpenAI / Google / Anthropic /
-                                           DeepSeek y, opcionalmente, GitHub
-```
-
-- El **frontend** (`frontend/`) usa React 19, TanStack Start/Router, React Query, Vite y Supabase JS. Mantiene la sesión del navegador y adjunta su JWT como `Authorization: Bearer ...` a la API.
-- El **backend** (`backend/`) usa FastAPI. Valida el JWT con Supabase, ejecuta las operaciones en nombre del usuario para que se apliquen las políticas RLS y expone la API bajo `/api/v1`.
-- Las fases de agentes se inician por `POST /api/v1/agents/projects/{project_id}/generate/stream`. La interfaz recibe progreso y evaluaciones por Server-Sent Events (SSE); documentos, specs, propuestas y configuraciones se persisten en Supabase.
-- Las claves de proveedores LLM no se colocan en archivos de entorno del frontend: cada usuario las registra desde **Settings → API Keys**. El backend las cifra con `ENCRYPTION_KEY` antes de guardarlas.
-- La integración con GitHub es opcional y utiliza la clave GitHub que el usuario registra en esa misma interfaz.
-
-> **Alcance actual:** la aplicación tiene vistas y referencias históricas de generación de código, pero este checkout no contiene código fuente ni un router FastAPI activo para `backend/app/modules/code_agents`. Esta guía no promete un flujo de generación/despliegue de código.
-
-## Requisitos
-
-| Herramienta | Versión requerida | Uso |
-| --- | --- | --- |
-| Git | Cualquier versión reciente | Clonar el repositorio. |
-| Python | **3.11 o superior** | Backend y herramientas de migración. |
-| Bun | Versión estable actual | Dependencias, desarrollo y build del frontend. |
-| Proyecto Supabase | Requerido | Auth, base de datos y políticas RLS. |
-| API key de LLM | Requerida solo para generar/chat con agentes | Se registra en la UI tras iniciar sesión. |
+Plataforma web para **Desarrollo de Software Guiado por Especificaciones (Spec-Driven Development — SDD)**. Permite que un usuario autenticado cree proyectos de software full-stack, los descomponga en *specs* modulares y avance de forma guiada y determinista a través de las fases de **Discovery, Roadmap, Especificaciones, Overview, Requisitos (EARS), Diseño de Arquitectura (UML y Árbol de Directorios), Tareas** y **Generación Aislada de Código** con asistencia de modelos LLM multi-proveedor (OpenAI, Anthropic, Google Gemini, DeepSeek).
 
 ---
 
-## Inicio Rápido con Docker (Recomendado)
+## Arquitectura y Flujo del Sistema
 
-Si tienes **Docker** y **Docker Compose** instalados, puedes levantar todo el stack (PostgreSQL local, Backend FastAPI y Frontend TanStack/React) sin necesidad de instalar Python, PostgreSQL ni Bun en tu máquina host:
+```text
+React 19 + TanStack Start/Router ── JWT / Sesión ──> FastAPI (SQLAlchemy 2.0 ORM)
+         │                                                      │
+         │ <──── Progreso SSE en tiempo real y Telemetría ──────┤
+         │                                                      │
+         └──── Auth (JWT Local o Supabase) ────────────> PostgreSQL (Local o Supabase)
+                                                                │
+                                                Claves BYOK cifradas por usuario (Fernet)
+                                                                │
+                                            OpenAI / Google / Anthropic / DeepSeek
+                                                                │
+                                                Docker ContainerStrategy
+                                                                │
+                                            kosmo-codegen-runner:latest
+                                            (OpenCode CLI, Python 3.12, Node 22, Bun, uv)
+```
+
+- **Frontend (`frontend/`)**: Construido con React 19, TanStack Router/Start, React Query, Vite y Tailwind/Vanilla CSS. Soporta tanto autenticación nativa JWT local como Supabase Auth.
+- **Backend (`backend/`)**: Construido con FastAPI y SQLAlchemy 2.0 ORM con patrón Repository. Expone endpoints REST y Server-Sent Events (SSE) bajo `/api/v1`.
+- **Persistencia y Autenticación Agnóstica**: Funciona tanto en modo 100% autónomo y local con **PostgreSQL nativo + JWT propio con Bcrypt**, como con **Supabase Cloud con Row-Level Security (RLS)**.
+- **Pipeline de Especificaciones**: Flujo determinista de un solo turno (*single-turn*) para generación de documentos con Fast-Path mecánico de 0 ms.
+- **Motor de Generación de Código (`backend/app/modules/codegen/`)**: Ejecución multi-estrategia que soporta `ContainerStrategy` (contenedores Docker efímeros con límites cgroups de CPU/RAM) y `LocalStrategy` (subproceso del sistema), con orden topológico estricto (`CODEGEN_STRICT_SPEC_ORDER`) y acumulación incremental de código.
+
+---
+
+## Modos de Instalación Disponibles
+
+KOSMO ofrece **4 formas de instalación** según tu entorno y preferencias:
+
+| Modo | ¿Requiere Docker? | ¿Requiere Supabase? | Ideal para |
+|---|:---:|:---:|---|
+| **1. Docker Compose Completo** | Sí | No | Inicio rápido con 1 solo comando, sin instalar Python ni Bun en el host. |
+| **2. 100% Local Nativo** | **No** | **No** | Desarrollo local soberano, sin virtualización ni dependencias de nube. |
+| **3. Híbrido (BD en Docker + App Local)** | Sí (solo BD) | No | Edición rápida con hot-reload sin instalar el servicio de PostgreSQL en el SO. |
+| **4. Supabase Cloud Gestionado** | Opcional | Sí | Despliegue en la nube o equipos con infraestructura Supabase existente. |
+
+---
+
+## Opción 1: Inicio Rápido con Docker Compose (Recomendado)
+
+Si tienes **Docker** y **Docker Compose** instalados, puedes levantar todo el stack (PostgreSQL local, Backend FastAPI y Frontend Vite) sin necesidad de instalar Python, PostgreSQL ni Bun en tu máquina anfitriona:
 
 ```bash
 # 1. Clonar y entrar al repositorio
@@ -57,9 +64,11 @@ cp .env.docker.example .env.docker
 docker compose up -d --build
 ```
 
+### Puntos de Acceso:
 - **Frontend (Dev con HMR):** [http://localhost:5173](http://localhost:5173)
 - **Backend API Docs (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
-- **PostgreSQL Local:** `localhost:5432` (Base de datos: `kosmo_db`, usuario: `postgres`)
+- **Salud del API:** [http://localhost:8000/health](http://localhost:8000/health)
+- **PostgreSQL Local:** `localhost:5432` (BD: `kosmo_db`, usuario: `postgres`, contraseña: `postgres`)
 
 Para detener los servicios:
 ```bash
@@ -73,252 +82,195 @@ docker compose --profile prod up -d --build
 
 ---
 
-## 1. Obtener el código (Instalación Manual)
+## Opción 2: Instalación 100% Local (Sin Docker y Sin Supabase)
 
-```bash
-git clone <URL_DEL_REPOSITORIO>
-cd SDD-PIIF-24-01
+Puedes instalar y ejecutar absolutamente todo en tu máquina local **sin utilizar Docker y sin ninguna cuenta de Supabase**. 
+
+### 1. Prerrequisitos en el Host
+- **Git**: Versión reciente.
+- **Python**: **3.11 o superior** (3.12 recomendado) con `pip` y `venv`.
+- **Bun**: Versión estable actual (`https://bun.sh`).
+- **PostgreSQL**: Servidor PostgreSQL 15+ instalado directamente en tu sistema operativo (ej. instalador oficial para Windows, `brew install postgresql` en macOS, o `sudo apt install postgresql` en Linux).
+
+### 2. Crear la Base de Datos Local
+Asegúrate de que el servicio de PostgreSQL esté iniciado y crea una base de datos llamada `kosmo_db`:
+
+**Windows (cmd / PowerShell con psql):**
+```powershell
+psql -U postgres -c "CREATE DATABASE kosmo_db;"
 ```
 
-> Sustituye `<URL_DEL_REPOSITORIO>` por la URL que entregue el equipo. Los comandos siguientes se ejecutan desde la raíz, salvo que se indique otra carpeta.
-
-## 2. Instalar prerrequisitos
-
-### Windows (PowerShell)
-
-1. Instala [Git for Windows](https://git-scm.com/download/win).
-2. Instala Python 3.11+ desde [python.org](https://www.python.org/downloads/) y selecciona **Add Python to PATH**.
-3. Instala Bun:
-
-   ```powershell
-   powershell -c "irm bun.sh/install.ps1 | iex"
-   ```
-
-4. Cierra y abre PowerShell, luego verifica:
-
-   ```powershell
-   py --version
-   bun --version
-   git --version
-   ```
-
-### macOS (Terminal)
-
-1. Instala las herramientas de línea de comandos de Xcode si aún no existen:
-
-   ```bash
-   xcode-select --install
-   ```
-
-2. Con [Homebrew](https://brew.sh/), instala Python y Bun:
-
-   ```bash
-   brew install python bun
-   ```
-
-3. Verifica la instalación:
-
-   ```bash
-   python3 --version
-   bun --version
-   git --version
-   ```
-
-### Linux (Ubuntu/Debian)
-
+**Linux / macOS:**
 ```bash
-sudo apt update
-sudo apt install -y git python3 python3-venv python3-pip curl
-curl -fsSL https://bun.sh/install | bash
+sudo -u postgres createdb kosmo_db
 ```
 
-Abre una terminal nueva (o carga el `PATH` indicado por el instalador de Bun) y verifica:
+### 3. Configurar los Archivos `.env`
+Copia los ejemplos en `backend/` y `frontend/`:
 
-```bash
-python3 --version
-bun --version
-git --version
-```
-
-En otras distribuciones, instala el equivalente de `git`, Python 3.11+, el módulo `venv`, `pip` y `curl`, y usa el mismo instalador oficial de Bun.
-
-## 3. Configurar Supabase y variables de entorno
-
-La aplicación necesita un proyecto Supabase accesible para ambos servicios. Cree o solicite acceso a un proyecto del equipo y tome sus valores desde **Project Settings → API** y la cadena de conexión de base de datos.
-
-### 3.1 Crear los archivos `.env`
-
-**Windows (PowerShell)**
-
+**Windows (PowerShell):**
 ```powershell
 Copy-Item backend\.env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env
 ```
 
-**macOS/Linux**
-
+**macOS / Linux:**
 ```bash
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-Los archivos `.env` son locales y no deben subirse al repositorio.
+#### En `backend/.env` (Configuración 100% Local):
+```dotenv
+AUTH_PROVIDER=local
+DB_PROVIDER=postgres
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/kosmo_db
+DATABASE_URL_SYNC=postgresql://postgres:postgres@localhost:5432/kosmo_db
+JWT_SECRET_KEY=tu-clave-secreta-jwt-de-al-menos-32-caracteres-aleatorios
+BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhost:8080
+CODEGEN_STRATEGY=local
+```
 
-### 3.2 Completar `backend/.env`
-
-Conserve `API_V1_PREFIX=/api/v1` y complete, como mínimo:
-
-| Variable | Valor esperado |
-| --- | --- |
-| `SUPABASE_URL` | URL HTTPS del proyecto Supabase. |
-| `SUPABASE_ANON_KEY` | Clave pública/anon del proyecto. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Clave de servicio; necesaria para rutas o tareas administrativas que la requieran. Nunca la exponga al frontend. |
-| `ENCRYPTION_KEY` | Clave Fernet persistente para cifrar las API keys de los usuarios. |
-| `BACKEND_CORS_ORIGINS` | Orígenes separados por coma que pueden llamar a la API local. |
-| `DATABASE_URL` | Solo necesaria para aplicar las migraciones SQL. |
-
-Después de instalar las dependencias del backend (paso 4), genere una clave Fernet si aún no tiene una:
-
+Genera tu clave de cifrado Fernet para las API keys de los usuarios:
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
-
-En Windows puede usar `py -c ...` en lugar de `python -c ...` si ese es su comando disponible.
-
-Para el desarrollo local documentado, configure CORS así para admitir el puerto de desarrollo que usa el frontend y los puertos Vite habituales:
-
+Y asígnala a:
 ```dotenv
-BACKEND_CORS_ORIGINS=http://localhost:8080,http://localhost:3000,http://localhost:5173
+ENCRYPTION_KEY=<clave_generada>
 ```
 
-No cambie `ENCRYPTION_KEY` después de que existan claves LLM guardadas: las claves previamente cifradas no podrán descifrarse con una clave distinta.
+*(Nota: En modo local, las variables `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY` pueden dejarse vacías).*
 
-### 3.3 Completar `frontend/.env`
-
-Asigne valores del mismo proyecto Supabase a las variables existentes. Las mínimas para el navegador son:
-
+#### En `frontend/.env` (Configuración 100% Local):
 ```dotenv
-VITE_SUPABASE_URL=https://<project-ref>.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=<publishable-or-anon-key>
 VITE_BACKEND_URL=http://localhost:8000
+VITE_AUTH_PROVIDER=local
 ```
+*(No requiere ninguna variable de Supabase).*
 
-Complete también `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_PROJECT_ID` y sus equivalentes `VITE_` que ya están en `.env.example`; algunas rutas de renderizado de servidor usan las variantes sin `VITE_` como respaldo. Las variables `VITE_*` se incluyen en el navegador, por lo que nunca deben contener una `SUPABASE_SERVICE_ROLE_KEY` ni otra credencial privada.
+### 4. Instalar y Levantar el Backend
+En una primera terminal:
 
-## 4. Instalar y arrancar el backend
-
-Abra una primera terminal.
-
-### Windows (PowerShell)
-
+**Windows (PowerShell):**
 ```powershell
 cd backend
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
 ```
 
-Si PowerShell bloquea la activación de un entorno creado por usted, ejecute una vez en esa sesión `Set-ExecutionPolicy -Scope Process Bypass` y vuelva a ejecutar el comando de activación.
-
-### macOS/Linux
-
+**macOS / Linux:**
 ```bash
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
 ```
 
-La API debe quedar disponible en:
-
-- Salud: <http://localhost:8000/health>
-- Documentación interactiva: <http://localhost:8000/docs>
-
-## 5. Aplicar migraciones a un proyecto Supabase nuevo
-
-Este paso se realiza **una sola vez por base de datos de desarrollo** y requiere una `DATABASE_URL` válida en `backend/.env`.
-
-Con el entorno virtual activo y desde `backend/`:
-
+### 5. Aplicar las Migraciones de Base de Datos
+Con el entorno virtual activado y desde `backend/`:
 ```bash
 python scripts/apply_migrations.py
 ```
+*(Crea automáticamente el esquema `private`, tablas de usuarios, proyectos, specs, documentos y auditorías).*
 
-El script aplica en orden los archivos de `backend/migrations/` y registra cada uno en `private.app_migrations`, por lo que volver a ejecutarlo omite las ya aplicadas. Ejecútelo antes de registrar usuarios en una base nueva.
+### 6. Iniciar el Servidor Backend
+```bash
+python -m uvicorn app.main:app --reload --port 8000
+```
+Verifica la salud en: <http://localhost:8000/health>
 
-No ejecute automáticamente también `frontend/supabase/migrations/`: ese árbol contiene migraciones históricas de la integración frontend. Coordine cualquier uso de ambos historiales con el equipo para no crear fuentes de esquema divergentes.
-
-## 6. Instalar y arrancar el frontend
-
-Abra una **segunda** terminal desde la raíz del repositorio.
-
+### 7. Instalar y Levantar el Frontend
+En una segunda terminal:
 ```bash
 cd frontend
 bun install
 bun run dev
 ```
+Abre en tu navegador la URL que indique Vite (por defecto [http://localhost:5173](http://localhost:5173)).
+¡Listo! Puedes registrar un nuevo usuario desde la pantalla de login directamente en tu PostgreSQL local con JWT.
 
-En este proyecto el servidor Vite/TanStack Start intenta usar `http://localhost:8080`. Abra la URL que imprima la terminal. Si el puerto está ocupado, libérelo o inicie Vite en un puerto alternativo y agregue ese origen a `BACKEND_CORS_ORIGINS` antes de usar las llamadas a la API.
+---
 
-## 7. Verificar la instalación
+## Opción 3: Modo Híbrido (BD en Docker + Backend y Frontend Locales)
 
-Con ambos procesos activos:
+Si deseas la velocidad de desarrollo local en Python y Bun sin instalar el motor de PostgreSQL en tu sistema operativo:
 
-**Windows (PowerShell)**
+1. Levanta únicamente PostgreSQL en un contenedor Docker ligero:
+   ```bash
+   docker run -d --name kosmo-postgres -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=kosmo_db postgres:16-alpine
+   ```
+2. Sigue los pasos de la **Opción 2** para backend y frontend con `DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/kosmo_db`.
 
-```powershell
-Invoke-RestMethod http://localhost:8000/health
-```
+---
 
-**macOS/Linux**
+## Opción 4: Modo Cloud Gestionado con Supabase
 
+Si tu equipo utiliza la nube de Supabase para autenticación y base de datos con políticas RLS:
+
+1. En `backend/.env`:
+   ```dotenv
+   AUTH_PROVIDER=supabase
+   DB_PROVIDER=supabase
+   SUPABASE_URL=https://<tu-proyecto>.supabase.co
+   SUPABASE_ANON_KEY=<tu-clave-anon>
+   SUPABASE_SERVICE_ROLE_KEY=<tu-service-role-key>
+   DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<password>@aws-0-region.pooler.supabase.com:6543/postgres
+   DATABASE_URL_SYNC=postgresql://postgres.<ref>:<password>@aws-0-region.pooler.supabase.com:6543/postgres
+   ```
+2. En `frontend/.env`:
+   ```dotenv
+   VITE_AUTH_PROVIDER=supabase
+   VITE_SUPABASE_URL=https://<tu-proyecto>.supabase.co
+   VITE_SUPABASE_PUBLISHABLE_KEY=<tu-clave-anon>
+   VITE_BACKEND_URL=http://localhost:8000
+   ```
+3. Aplica las migraciones contra tu proyecto Supabase:
+   ```bash
+   cd backend
+   python scripts/apply_migrations.py
+   ```
+
+---
+
+## Registro de API Keys de LLM (BYOK)
+
+Para que los agentes de KOSMO puedan generar documentos y código:
+1. Inicia sesión en la plataforma (modo local o Supabase).
+2. Ve a **Settings → API Keys**.
+3. Registra tu clave de API de **OpenAI, Google Gemini, Anthropic o DeepSeek**.
+4. El backend las almacena cifradas con `ENCRYPTION_KEY`. No pongas claves de LLM en los archivos `.env`.
+
+---
+
+## Validación de Calidad para Desarrollo
+
+**Frontend:**
 ```bash
-curl http://localhost:8000/health
-```
-
-La respuesta esperada tiene esta forma:
-
-```json
-{"status":"ok","service":"KOSMO API"}
-```
-
-Después, abra el frontend, cree una cuenta o inicie sesión con un usuario del proyecto Supabase y cree un proyecto. Para probar una fase asistida, registre una clave válida de OpenAI, Google, Anthropic o DeepSeek desde **Settings → API Keys** y seleccione el proveedor/modelo en la configuración de agentes.
-
-## Validación para desarrollo
-
-Desde `frontend/`:
-
-```bash
+cd frontend
 bun run lint
 bun run build
 ```
 
-Desde `backend/`, con el entorno activado:
-
+**Backend (con entorno virtual activo):**
 ```bash
+cd backend
 python -m ruff format --check .
 python -m ruff check .
+pytest
 ```
 
-El build frontend fue verificado localmente durante la elaboración de esta guía. Las pruebas de backend requieren el entorno de pruebas elegido por el equipo y no deben usar claves de proveedores reales.
+---
 
-## Problemas frecuentes
+## Problemas Frecuentes
 
-| Síntoma | Causa probable y solución |
-| --- | --- |
-| El frontend abre, pero las llamadas API fallan por CORS. | Añada el origen real del frontend a `BACKEND_CORS_ORIGINS`; para la configuración estándar incluya `http://localhost:8080`. Reinicie FastAPI. |
-| El frontend dice que faltan variables Supabase. | Complete `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` en `frontend/.env`, luego reinicie `bun run dev`. |
-| El backend no inicia por configuración ausente. | Revise `SUPABASE_URL` y `SUPABASE_ANON_KEY` en `backend/.env`; Pydantic los exige al cargar la aplicación. |
-| No se puede guardar una API key. | Configure una `ENCRYPTION_KEY` Fernet válida y estable en `backend/.env`; no use una clave distinta si ya existen claves guardadas. |
-| Las tablas no existen o RLS deniega datos. | Compruebe `DATABASE_URL` y ejecute `python scripts/apply_migrations.py` contra el proyecto Supabase de desarrollo correcto. |
-| `bun run dev` no puede abrir el puerto 8080. | Libere el puerto o inicie en otro; actualice CORS del backend con el nuevo origen. |
-
-## Seguridad
-
-- No suba `.env`, claves Supabase de servicio, `DATABASE_URL`, tokens GitHub ni API keys LLM.
-- Las variables con prefijo `VITE_` son públicas para el navegador; solo use allí URL y clave publicable/anon de Supabase.
-- Use un proyecto Supabase de desarrollo para clases, demostraciones y pruebas. No ejecute migraciones contra producción sin respaldo y autorización.
+| Síntoma | Causa y Solución |
+|---|---|
+| **Error de CORS en el navegador** | Añade el origen del frontend (ej. `http://localhost:5173` o `http://localhost:8080`) a `BACKEND_CORS_ORIGINS` en `backend/.env` y reinicia FastAPI. |
+| **Error `DATABASE_URL is required`** | Asegúrate de configurar `DATABASE_URL` y `DATABASE_URL_SYNC` en `backend/.env`. |
+| **No se pueden guardar las API keys** | Configura una clave Fernet válida y estable en `ENCRYPTION_KEY` dentro de `backend/.env`. |
+| **Fallo al conectar a PostgreSQL local** | Verifica que el servicio de PostgreSQL esté corriendo en el puerto 5432 y que la base de datos `kosmo_db` haya sido creada. |
+| **Error `opencode` no encontrado (Codegen)** | Si usas `CODEGEN_STRATEGY=local`, instala `opencode` en el sistema o cambia a `CODEGEN_STRATEGY=container` para ejecutarlo encapsulado en Docker. |
