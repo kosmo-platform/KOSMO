@@ -52,8 +52,6 @@ async def propagate_cascade(
             with contextlib.suppress(Exception):
                 on_progress(msg)
 
-    db = _get_db(access_token)
-
     # -------------------------------------------------------------------------
     # CASE 1: Source is Discovery Brief (Global)
     # -------------------------------------------------------------------------
@@ -150,13 +148,15 @@ async def propagate_cascade(
                 if b_val:
                     brief_content = b_val
         except (SQLAlchemyError, ValueError) as exc:
-            logger.warning("[propagate_cascade] ORM fetch of brief failed, falling back to PostgREST: %s", exc)
-            try:
-                b_res = db.table("documents").select("content").eq("project_id", project_id).eq("doc_key", "brief").execute()
-                if b_res and b_res.data:
-                    brief_content = b_res.data[0].get("content", "")
-            except Exception as postgrest_exc:
-                logger.warning("[propagate_cascade] PostgREST fetch of brief failed: %s", postgrest_exc)
+            logger.warning("[propagate_cascade] ORM fetch of brief failed: %s", exc)
+            db = _get_db(access_token)
+            if db:
+                try:
+                    b_res = db.table("documents").select("content").eq("project_id", project_id).eq("doc_key", "brief").execute()
+                    if b_res and b_res.data:
+                        brief_content = b_res.data[0].get("content", "")
+                except Exception as postgrest_exc:
+                    logger.warning("[propagate_cascade] PostgREST fetch of brief failed: %s", postgrest_exc)
 
         # Wave 1: Specs Globales
         for s_art in specs_arts:
