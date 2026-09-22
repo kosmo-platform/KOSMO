@@ -16,8 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Instalar dependencias de Python (cacheando la capa)
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt \
-    && pip install --no-cache-dir "deepagents>=0.6.0" --no-deps
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copiar script de arranque y normalizar saltos de línea (CRLF -> LF)
 COPY entrypoint.sh /entrypoint.sh

@@ -1,8 +1,8 @@
 """Capa CodegenEngine — QUIÉN genera el código.
 
 Patrón Adapter (Engine façade): la estrategia no conoce los internals de opencode;
-solo prepara el workspace, ejecuta y recolecta. DeepAgentsEngine queda como firma
-futura (mismo Protocol, sin cambios en estrategias/router).
+solo prepara el workspace, ejecuta y recolecta. RemoteSandboxEngine queda como firma
+reutilizable para sandboxes futuros (mismo Protocol, sin cambios en estrategias/router).
 
 Concurrencia: el runner es SÍNCRONO (subprocess.Popen + readline) y se ejecuta en un
 hilo del executor de la estrategia — no depende del transporte de subprocesos de
@@ -234,17 +234,17 @@ class OpenCodeEngine:
         kill_process_tree(process)
 
 
-class DeepAgentsEngine:
+class RemoteSandboxEngine:
     """Firma futura — mismo Protocol que OpenCodeEngine (sin implementar)."""
 
     def prepare(self, workspace: Path, task: CodegenTask) -> None:
-        raise NotImplementedError("DeepAgentsEngine.prepare no implementado")
+        raise NotImplementedError("RemoteSandboxEngine.prepare no implementado")
 
     def run(self, task: CodegenTask, emit: EmitFn) -> None:
-        raise NotImplementedError("DeepAgentsEngine.run no implementado")
+        raise NotImplementedError("RemoteSandboxEngine.run no implementado")
 
     def collect(self, workspace: Path) -> CodegenArtifacts:
-        raise NotImplementedError("DeepAgentsEngine.collect no implementado")
+        raise NotImplementedError("RemoteSandboxEngine.collect no implementado")
 
     def terminate(self, process: Any) -> None:
-        raise NotImplementedError("DeepAgentsEngine.terminate no implementado")
+        raise NotImplementedError("RemoteSandboxEngine.terminate no implementado")

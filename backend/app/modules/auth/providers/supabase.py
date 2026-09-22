@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime
 
@@ -105,7 +106,7 @@ class SupabaseAuthProvider(BaseAuthProvider):
     ) -> ProfileResponse:
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
-            try:
+            with contextlib.suppress(Exception):
                 session.execute(
                     text(
                         """
@@ -120,8 +121,6 @@ class SupabaseAuthProvider(BaseAuthProvider):
                         "meta": f'{{"name": "{display_name or ""}"}}',
                     },
                 )
-            except Exception:
-                pass
 
             prof = session.get(Profile, user_uuid)
             if prof:

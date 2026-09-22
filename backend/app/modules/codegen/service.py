@@ -599,7 +599,7 @@ class CodegenService:
             if not ok:
                 raise CodegenError("verification_failed", msg[-1200:])
             elif msg and "omitido" in msg:
-                self._publish(task, event("text", text=f"ℹ {msg}"))
+                self._publish(task, event("text", text=f"[INFO] {msg}"))
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────
 

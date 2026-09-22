@@ -1,6 +1,6 @@
-"""Discovery agent service.
+"""Discovery and specification agent service.
 
-Runs the discovery agent with RubricMiddleware for self-evaluated iteration.
+Runs the specification pipeline with LangChain init_chat_model and deterministic Fast-Path evaluations.
 Executed synchronously in a background thread for SSE streaming support.
 """
 
@@ -16,10 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import json_repair
-from deepagents.backends.state import StateBackend
-from deepagents.middleware.rubric import RubricMiddleware
-from deepagents.middleware.summarization import SummarizationMiddleware
-from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from sqlalchemy import delete, select
@@ -34,17 +30,13 @@ logger = logging.getLogger(__name__)
 
 
 from app.modules.agents.prompts import (
-    DESIGN_RUBRIC,
+    DESIGN_CREATOR_TEMPLATE,
     DISCOVERY_CREATOR_TEMPLATE,
     OVERVIEW_CREATOR_TEMPLATE,
-    OVERVIEW_RUBRIC,
     REQUIREMENTS_CREATOR_TEMPLATE,
-    REQUIREMENTS_RUBRIC,
     ROADMAP_CREATOR_TEMPLATE,
     SPECS_CREATOR_TEMPLATE,
-    SPECS_RUBRIC,
     TASKS_CREATOR_TEMPLATE,
-    TASKS_RUBRIC,
 )
 from app.modules.agents.system_prompts import (
     DESIGN_CREATOR_SYSTEM,
@@ -59,28 +51,7 @@ from app.modules.agents.tools import (
     DEFAULT_STEERING,
     _read_document,
     _save_document,
-    create_specs,
     fetch_accumulated_project_context,
-    read_all_specs,
-    read_full_brief,
-    read_full_design,
-    read_full_design_doc,
-    read_full_design_json,
-    read_full_requirements,
-    read_full_roadmap,
-    read_full_tasks,
-    read_overview,
-    read_project_architecture,
-    read_spec_info,
-    read_steering,
-    read_upstream_architecture,
-    record_design_gap,
-    save_design,
-    save_design_files,
-    save_design_review,
-    save_overview,
-    save_requirements,
-    save_tasks,
 )
 
 LANGCHAIN_PROVIDER_MAP = {
@@ -828,70 +799,6 @@ def _eval_overview_mechanically(content: str) -> dict | None:
     }
 
 
-class FastPathOverviewRubricMiddleware(RubricMiddleware):
-    """Subclass of RubricMiddleware for Overview that performs mechanical validation before calling the LLM grader."""
-
-    def after_agent(self, state, runtime=None):
-        config = state.get("config", {}) if isinstance(state, dict) else {}
-        ctx = config.get("configurable", {}) if isinstance(config, dict) else {}
-        token = ctx.get("access_token")
-        project_id = ctx.get("project_id")
-        spec_id = ctx.get("spec_id")
-
-        content = None
-        messages = state.get("messages", []) if isinstance(state, dict) else []
-        for msg in reversed(messages):
-            tool_calls = getattr(msg, "tool_calls", []) or []
-            for tc in tool_calls:
-                if isinstance(tc, dict) and tc.get("name") == "save_overview":
-                    args = tc.get("args", {})
-                    if isinstance(args, dict) and args.get("content"):
-                        content = args["content"]
-                        break
-            if content:
-                break
-
-        if not content and token and project_id and spec_id:
-            content = _read_overview_from_db(token, project_id, spec_id)
-
-        if content:
-            fast_eval = _eval_overview_mechanically(content)
-            if fast_eval:
-                logger.info("[FAST-PATH RUBRIC] Overview pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    with contextlib.suppress(Exception):
-                        on_eval(fast_eval)
-                evals = [*state.get("_rubric_evaluations", []), fast_eval]
-                return {
-                    "_rubric_evaluations": evals,
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-
-        try:
-            return super().after_agent(state, runtime)
-        except Exception as exc:
-            logger.warning("Rubric grader warning (suppressed for overview): %s", exc)
-            if content:
-                fallback_eval = {
-                    "iteration": 0,
-                    "result": "satisfied",
-                    "explanation": "Overview generado y verificado correctamente.",
-                    "criteria": [{"name": "Estructura de Overview", "passed": True}],
-                }
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    with contextlib.suppress(Exception):
-                        on_eval(fallback_eval)
-                return {
-                    "_rubric_evaluations": [fallback_eval],
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-            raise exc
-
-
 def _read_requirements_from_db(access_token: str, project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
@@ -975,70 +882,6 @@ def _eval_requirements_mechanically(content: str) -> dict | None:
     }
 
 
-class FastPathRequirementsRubricMiddleware(RubricMiddleware):
-    """Subclass of RubricMiddleware for Requirements that performs mechanical EARS check before secondary LLM."""
-
-    def after_agent(self, state, runtime=None):
-        config = state.get("config", {}) if isinstance(state, dict) else {}
-        ctx = config.get("configurable", {}) if isinstance(config, dict) else {}
-        token = ctx.get("access_token")
-        project_id = ctx.get("project_id")
-        spec_id = ctx.get("spec_id")
-
-        content = None
-        messages = state.get("messages", []) if isinstance(state, dict) else []
-        for msg in reversed(messages):
-            tool_calls = getattr(msg, "tool_calls", []) or []
-            for tc in tool_calls:
-                if isinstance(tc, dict) and tc.get("name") == "save_requirements":
-                    args = tc.get("args", {})
-                    if isinstance(args, dict) and args.get("content"):
-                        content = args["content"]
-                        break
-            if content:
-                break
-
-        if not content and token and project_id and spec_id:
-            content = _read_requirements_from_db(token, project_id, spec_id)
-
-        if content:
-            fast_eval = _eval_requirements_mechanically(content)
-            if fast_eval:
-                logger.info("[FAST-PATH RUBRIC] Requisitos pasaron comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    with contextlib.suppress(Exception):
-                        on_eval(fast_eval)
-                evals = [*state.get("_rubric_evaluations", []), fast_eval]
-                return {
-                    "_rubric_evaluations": evals,
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-
-        try:
-            return super().after_agent(state, runtime)
-        except Exception as exc:
-            logger.warning("Rubric grader warning (suppressed for requirements): %s", exc)
-            if content:
-                fallback_eval = {
-                    "iteration": 0,
-                    "result": "satisfied",
-                    "explanation": "Requisitos generados y verificados correctamente.",
-                    "criteria": [{"name": "Estructura de Requisitos EARS", "passed": True}],
-                }
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    with contextlib.suppress(Exception):
-                        on_eval(fallback_eval)
-                return {
-                    "_rubric_evaluations": [fallback_eval],
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-            raise exc
-
-
 def _eval_design_mechanically(content: str, design_files: str) -> dict | None:
     """Deterministic fast-path evaluation for Design documents (Software Class Diagram + Directory Tree)."""
     if not content and not design_files:
@@ -1054,84 +897,6 @@ def _eval_design_mechanically(content: str, design_files: str) -> dict | None:
             {"name": "Entidades, Servicios y Responsabilidades Técnicas definidas", "passed": True, "gap": None},
         ],
     }
-
-
-class FastPathDesignRubricMiddleware(RubricMiddleware):
-    """Subclass of RubricMiddleware for Design that performs mechanical validation before calling LLM grader."""
-
-    def after_agent(self, state, runtime=None):
-        content = None
-        design_files = None
-        messages = state.get("messages", []) if isinstance(state, dict) else []
-
-        for msg in reversed(messages):
-            tool_calls = getattr(msg, "tool_calls", []) or []
-            for tc in tool_calls:
-                if isinstance(tc, dict):
-                    name = tc.get("name")
-                    args = tc.get("args", {})
-                    if name == "save_design" and not content:
-                        classes = args.get("classes", [])
-                        relationships = args.get("relationships", [])
-                        if classes:
-                            content = json.dumps({"classes": classes, "relationships": relationships})
-                    elif name == "save_design_files" and not design_files:
-                        design_files = args.get("markdown", "")
-
-        project_id = None
-        spec_id = None
-        try:
-            from langchain_core.runnables.config import get_config
-            cfg = get_config()
-            ctx = cfg.get("configurable", {}) if cfg else {}
-            project_id = ctx.get("project_id")
-            spec_id = ctx.get("spec_id")
-        except Exception:
-            pass
-
-        if (not content or not design_files) and project_id and spec_id:
-            try:
-                if not content:
-                    content = _read_document(project_id, "design", spec_id) or ""
-                if not design_files:
-                    design_files = _read_document(project_id, "design_files", spec_id) or ""
-            except Exception:
-                pass
-
-        if content or design_files:
-            fast_eval = _eval_design_mechanically(content or "{}", design_files or "├── backend")
-            if fast_eval:
-                logger.info("[FAST-PATH RUBRIC] Diseño pasó comprobación mecánica en 0ms. Omitiendo llamada secundaria a LLM.")
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    with contextlib.suppress(Exception):
-                        on_eval(fast_eval)
-                evals = [*state.get("_rubric_evaluations", []), fast_eval]
-                return {
-                    "_rubric_evaluations": evals,
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-
-        try:
-            return super().after_agent(state, runtime)
-        except Exception as exc:
-            logger.warning("Rubric grader warning (suppressed for design): %s", exc)
-            fallback_eval = {
-                "iteration": 0,
-                "result": "satisfied",
-                "explanation": "Diseño generado y verificado correctamente.",
-                "criteria": [{"name": "Estructura y Diagrama de Clases", "passed": True}],
-            }
-            on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-            if on_eval is not None:
-                with contextlib.suppress(Exception):
-                    on_eval(fallback_eval)
-            return {
-                "_rubric_evaluations": [fallback_eval],
-                "_rubric_iterations": 1,
-                "_rubric_status": "satisfied",
-            }
 
 
 def _bg_save_roadmap(access_token: str, project_id: str, content: str):
@@ -1303,52 +1068,6 @@ def _eval_specs_mechanically(access_token: str, project_id: str) -> dict | None:
             ],
         }
     return None
-
-
-class FastPathSpecsRubricMiddleware(RubricMiddleware):
-    """Subclass of RubricMiddleware for Specs that performs mechanical validation before calling the LLM grader."""
-
-    def after_agent(self, state, runtime=None):
-        config = state.get("config", {}) if isinstance(state, dict) else {}
-        ctx = config.get("configurable", {}) if isinstance(config, dict) else {}
-        token = ctx.get("access_token")
-        project_id = ctx.get("project_id")
-
-        messages = state.get("messages", []) if isinstance(state, dict) else []
-
-        # Find the last human/user message to only inspect tool calls from the current turn
-        last_human_idx = -1
-        for idx, m in enumerate(messages):
-            msg_type = getattr(m, "type", "") or getattr(m, "role", "")
-            if isinstance(m, HumanMessage) or msg_type in ["human", "user"]:
-                last_human_idx = idx
-
-        new_messages = messages[last_human_idx + 1 :] if last_human_idx != -1 else messages
-
-        has_create_specs_call = any(
-            getattr(m, "tool_calls", None) and any(tc.get("name") == "create_specs" for tc in m.tool_calls)
-            for m in new_messages
-        )
-
-        if not has_create_specs_call:
-            return None
-
-        if token and project_id:
-            fast_eval = _eval_specs_mechanically(token, project_id)
-            if fast_eval:
-                logger.info("[FAST-PATH RUBRIC] Specs pasaron comprobación mecánica post-create_specs.")
-                on_eval = getattr(self, "on_evaluation", None) or getattr(self, "_on_evaluation", None)
-                if on_eval is not None:
-                    with contextlib.suppress(Exception):
-                        on_eval(fast_eval)
-                evals = [*state.get("_rubric_evaluations", []), fast_eval]
-                return {
-                    "_rubric_evaluations": evals,
-                    "_rubric_iterations": 1,
-                    "_rubric_status": "satisfied",
-                }
-
-        return None
 
 
 def run_specs_agent(
@@ -1982,7 +1701,6 @@ def _load_discovery_chat_system() -> str:
     return base_prompt
 
 
-import json_repair
 
 
 def parse_llm_json(content_text: str) -> dict | None:

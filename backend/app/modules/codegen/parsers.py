@@ -7,7 +7,7 @@ de otro motor, callbacks, etc.) se traduce en un parser/adaptador específico.
 - `EngineEventParser` (Protocol): firma que todo parser debe cumplir.
 - `OpenCodeEventParser`: adaptador del NDJSON de `opencode run --format json` (v1.18).
 
-Un motor futuro (p.ej. DeepAgentsEngine) solo necesita implementar su propio parser y
+Un motor futuro (p.ej. RemoteSandboxEngine) solo necesita implementar su propio parser y
 emitir el mismo vocabulario: service/router/frontend no se tocan. Los parsers son
 tolerantes: eventos desconocidos se ignoran (nunca rompen el stream).
 """

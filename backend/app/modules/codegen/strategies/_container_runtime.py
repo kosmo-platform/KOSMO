@@ -202,7 +202,7 @@ def build_container_config(
     work_dir = "/workspace"
     ws_str = str(workspace_dir.resolve()).replace("\\", "/")
     ws_posix = ws_str[2:] if re.match(r"^[a-zA-Z]:", ws_str) else ws_str
-    for host_or_vol, target in volumes.items():
+    for target in volumes.values():
         target_bind = target.get("bind", "")
         if target_bind and target_bind != "/workspace":
             if ws_posix.startswith(target_bind):
