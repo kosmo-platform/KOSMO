@@ -651,14 +651,18 @@ def _extract_design_artifacts(raw_content: str) -> tuple[str, str]:
         tree_fence = re.search(r"```(?:text)?\s*\n([\s\S]*?)\n```", part1, re.IGNORECASE)
         design_files = tree_fence.group(1).strip() if tree_fence else part1
     if sec2_match:
-        design = sec2_match.group(1).strip()
+        part2 = sec2_match.group(1).strip()
+        json_fence = re.search(r"```(?:json)?\s*\n([\s\S]*?)\n```", part2, re.IGNORECASE)
+        design = json_fence.group(1).strip() if json_fence else part2
 
     # Fallback if specific headers were not matched
     if not design_files or not design:
         tree_match = re.search(r"```(?:text)?\s*\n(src/[\s\S]*?)\n```", raw_content)
         if tree_match:
             design_files = tree_match.group(1).strip()
-            design = (raw_content[:tree_match.start()] + "\n" + raw_content[tree_match.end():]).strip()
+            rest = (raw_content[:tree_match.start()] + "\n" + raw_content[tree_match.end():]).strip()
+            json_fence = re.search(r"```(?:json)?\s*\n([\s\S]*?)\n```", rest, re.IGNORECASE)
+            design = json_fence.group(1).strip() if json_fence else rest
         else:
             design = raw_content.strip()
             design_files = "src/\n├── backend/\n└── frontend/"
@@ -1441,10 +1445,10 @@ def run_design_agent(
         f"## 1. Árbol de Directorios del Proyecto\n"
         f"Presenta dentro de un único bloque ```text ... ``` el árbol canónico de directorios con raíz en `src/`.\n"
         f"Indica explícitamente `[Existente]` para archivos de módulos previos y `[Nuevo]` para los archivos introducidos por este módulo.\n\n"
-        f"## 2. Diagrama y Especificación de Clases\n"
-        f"Especifica exhaustivamente todas las clases de software del módulo (Entidades, Servicios, Controladores/Routers, Repositorios, Esquemas) usando sintaxis y tipado estricto de Python (PEP 484/526).\n"
-        f"Cada clase debe detallar: Nombre, Estereotipo, Responsabilidad, Atributos con tipo, Métodos con signatura y tipos de retorno, Invariantes y Relaciones con multiplicidad.\n\n"
-        f"NO uses herramientas ni etiquetas de llamada a funciones. Responde directamente con el documento Markdown estructurado."
+        f"## 2. Diagrama de Clases (Apollon)\n"
+        f"Presenta dentro de un único bloque ```json ... ``` el modelo semántico de clases para la librería Apollon.\n"
+        f"El JSON DEBE contener 'classes' (con name en PascalCase, stereotype: entity/service/repository/controller/schema, attributes con visibilidad y tipo, methods) y 'relationships' (con source, target y type: ClassUnidirectional, ClassBidirectional, ClassInheritance, ClassComposition, etc.).\n\n"
+        f"NO uses herramientas ni etiquetas de llamada a funciones. Responde directamente con el documento estructurado en ambas secciones."
     )
 
     token_cb = TokenUsageLoggerCallback(

@@ -200,7 +200,7 @@ export function useGenerated(_projectId: string) {
             }
           });
         }
-        setGenerated(next);
+        setGenerated((prev) => ({ ...prev, ...next }));
         setIsLoaded(true);
 
         // Solo reiniciar si el usuario ya cerró el widget explícitamente (widgetOpen === false)
@@ -231,7 +231,12 @@ export function useGenerated(_projectId: string) {
     (
       next: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>),
     ) => {
-      setGenerated(next);
+      setGenerated((prev) => {
+        if (typeof next === "function") {
+          return next(prev);
+        }
+        return { ...prev, ...next };
+      });
     },
     [setGenerated],
   );

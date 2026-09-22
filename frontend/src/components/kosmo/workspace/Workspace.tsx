@@ -1165,7 +1165,8 @@ export function Workspace({
         specId: target.specId ?? null,
         specName: target.specName ?? null,
         token,
-        onDone: () => setGenerated({ [docKey(target.specId, "code")]: true }),
+        onDone: () =>
+          setGenerated((prev) => ({ ...prev, [docKey(target.specId, "code")]: true })),
       });
       const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
       if (isBlocking) {
@@ -1718,7 +1719,9 @@ export function Workspace({
                   projectName={project.name}
                   specId={slot.specId}
                   specName={slot.specName}
-                  onGenerated={() => setGenerated({ [docKey(slot.specId, "code")]: true })}
+                  onGenerated={() =>
+                    setGenerated((prev) => ({ ...prev, [docKey(slot.specId, "code")]: true }))
+                  }
                   onOpenSettings={onOpenSettings}
                   onOpenAgents={onOpenAgents}
                   onOpenApiKeys={onOpenSettings}
@@ -2020,7 +2023,7 @@ export function Workspace({
                         );
 
                         // Mark specs as generated
-                        setGenerated({ specs: true });
+                        setGenerated((prev) => ({ ...prev, specs: true }));
                         setEditorKey((k) => k + 1);
                       }
                     } catch {}
@@ -2030,7 +2033,7 @@ export function Workspace({
 
                   // Si no hay contenido real (error o vacío), no marcar como generado.
                   if (content) {
-                    setGenerated({ [generatedKey]: true });
+                    setGenerated((prev) => ({ ...prev, [generatedKey]: true }));
                   }
 
                   // Persistir solo contenido real del SSE

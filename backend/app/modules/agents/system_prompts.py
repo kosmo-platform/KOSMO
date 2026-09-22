@@ -159,24 +159,36 @@ src/
         └── pages/ [Nuevo]
 ```
 
-## 2. Diagrama y Especificación de Clases
-```python
-# Clases de Dominio (Modelos SQLAlchemy)
-class MiEntidad:
-    id: int
-    nombre: str
-
-# Esquemas de Validación (Pydantic v2)
-class MiEntidadCreate:
-    nombre: str
-
-# Capa de Servicio / Lógica de Negocio
-class MiModuloService:
-    def crear_registro(data: MiEntidadCreate) -> MiEntidad: ...
-
-# Controladores / Routers FastAPI
-class MiModuloRouter:
-    def post_registro(data: MiEntidadCreate): ...
+## 2. Diagrama de Clases (Apollon)
+```json
+{
+  "classes": [
+    {
+      "name": "MiEntidad",
+      "stereotype": "entity",
+      "attributes": [
+        "+ id: int",
+        "+ nombre: str"
+      ],
+      "methods": []
+    },
+    {
+      "name": "MiEntidadService",
+      "stereotype": "service",
+      "attributes": [],
+      "methods": [
+        "+ crear_registro(data: MiEntidadCreate): MiEntidad"
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source": "MiEntidadService",
+      "target": "MiEntidad",
+      "type": "ClassUnidirectional"
+    }
+  ]
+}
 ```
 ```
 
@@ -185,10 +197,22 @@ class MiModuloRouter:
 - Convención backend canónica: `src/backend/pyproject.toml` y el paquete `src/backend/backend/` con `main.py`, `database.py` y carpetas por módulo.
 - Scaffold y archivos upstream ya implementados se marcan `[Existente]`. Solo los archivos creados o extendidos para este módulo se marcan `[Nuevo]`. Si es la primera spec, el scaffold base se marca `[Nuevo]`.
 
-## Reglas Críticas de las Clases de Software (`design`):
-- Diseña la arquitectura completa de software: Entidades de Dominio, Schemas Pydantic, Servicios (lógica de negocio), Repositorios y Routers/Endpoints.
-- Emplea sintaxis tipada de Python 3.12+ para todos los atributos y firmas de métodos.
-- Cada clase debe incluir responsabilidades técnicas o invariantes de negocio. Máximo 10 a 15 clases por módulo.
+## Reglas Críticas del Diagrama de Clases de Apollon (`design`):
+- Genera el modelo en formato JSON ESTRICTO dentro del bloque ```json ... ``` de la Sección 2.
+- `classes`: Diseña la arquitectura completa de software (Entidades de Dominio, Schemas, Servicios, Repositorios, Routers).
+  - `name`: Nombre en PascalCase (ej: Tenant, UserService, UserCreate).
+  - `stereotype`: "entity", "service", "repository", "controller", "schema", "enumeration", "interface".
+  - `attributes`: Lista de atributos con visibilidad y tipo Python (ej: "+ id: int", "+ email: str", "+ activo: bool = True").
+  - `methods`: Lista de métodos con signatura y retorno (ej: "+ crear_usuario(data: UserCreate): User").
+- `relationships`: Relaciones UML válidas para el canvas de Apollon:
+  - `ClassUnidirectional` (asociación unidireccional / uso)
+  - `ClassBidirectional` (asociación bidireccional)
+  - `ClassInheritance` (herencia / generalización)
+  - `ClassRealization` (implementación de interfaz)
+  - `ClassComposition` (composición fuerte)
+  - `ClassAggregation` (agregación débil)
+  - `ClassDependency` (dependencia técnica)
+- Máximo 10 a 15 clases por módulo.
 
 Sin preámbulos conversacionales: comienza directamente con '## 1. Árbol de Directorios del Proyecto'.
 """
