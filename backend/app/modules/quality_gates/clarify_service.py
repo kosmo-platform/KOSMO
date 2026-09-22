@@ -8,6 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
@@ -369,7 +370,7 @@ def apply_clarify_batch_proposals(
     with get_sync_session() as session:
         session_entity = session.get(ClarifySession, sess_uuid)
         if not session_entity:
-            raise ValueError("Sesión de Clarify no encontrada")
+            raise HTTPException(status_code=404, detail="Sesión de Clarify no encontrada")
 
         history_raw = session_entity.history or []
         session_coverage_map = session_entity.coverage_map or {}
@@ -420,7 +421,7 @@ def apply_clarify_batch_proposals(
     # ── CANONICAL LLM INLINE INTEGRATION ─────────────────────────────────────
     if applied_count > 0 and current_content and real_doc_key != "specs":
         ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
-        system_instruction = get_canonical_integration_prompt(real_doc_key)
+        system_instruction = get_canonical_integration_prompt("clarify", real_doc_key)
 
         decisions_block = "\n".join(applied_changes_summary)
         user_integration_prompt = (

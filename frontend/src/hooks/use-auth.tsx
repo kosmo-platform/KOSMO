@@ -36,10 +36,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return null;
   };
 
-  const initialLocal = loadLocalSession();
-  const [session, setSession] = useState<Session | null>(() => initialLocal);
-  const [loading, setLoading] = useState<boolean>(() => !initialLocal);
-  const prevUserIdRef = useRef<string | null>(initialLocal?.user?.id ?? null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const prevUserIdRef = useRef<string | null>(null);
 
   const cleanupSession = () => {
     clearUserSessionStorage();

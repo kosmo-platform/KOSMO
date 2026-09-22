@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
@@ -374,7 +375,7 @@ def apply_analyze_remediations(
         # 1. Fetch report
         rep_data = session.get(AnalysisReport, rep_uuid)
         if not rep_data:
-            raise ValueError("Reporte de análisis no encontrado")
+            raise HTTPException(status_code=404, detail="Reporte de análisis no encontrado")
 
         raw_findings = rep_data.findings or []
         allowed_ids = set(accepted_finding_ids) if accepted_finding_ids else None
@@ -425,7 +426,7 @@ def apply_analyze_remediations(
             )
         decisions_block = "\n".join(decisions_summary_lines)
 
-        system_instruction = get_canonical_integration_prompt(real_doc_key)
+        system_instruction = get_canonical_integration_prompt("analyze", real_doc_key)
         user_integration_prompt = (
             f"Tienes el siguiente documento actual de la fase '{ctx.target_doc_label}':\n\n"
             f"```markdown\n{current_content}\n```\n\n"

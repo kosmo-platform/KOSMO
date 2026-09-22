@@ -1,5 +1,8 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 import app.db.models  # Register all ORM models in Base.metadata
 import app.db.supabase  # Apply SSL configuration early
@@ -20,6 +23,16 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(Exception)
+    async def global_exception_handler(request: Request, exc: Exception):
+        logging.getLogger("uvicorn.error").exception(
+            "Unhandled server exception on %s %s: %s", request.method, request.url, exc
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Internal Server Error: {str(exc)}"},
+        )
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:

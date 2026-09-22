@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
@@ -264,7 +265,7 @@ def apply_checklist_remediations(
     with get_sync_session() as session:
         chk = session.get(Checklist, c_uuid)
         if not chk:
-            raise ValueError(f"Checklist with ID {checklist_id} not found.")
+            raise HTTPException(status_code=404, detail=f"Checklist with ID {checklist_id} not found.")
 
         raw_items = chk.items or []
         failed_items_to_remediate = []

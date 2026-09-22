@@ -140,6 +140,23 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
             "3. **Copia Única Sin Duplicación:** Genera exactamente UNA única copia completa y limpia del documento."
         ),
     },
+    "design": {
+        "name": "Diseño de Arquitectura y Modelo de Dominio",
+        "structure": (
+            "# Documento de Diseño Full-Stack\n\n"
+            "## Resumen\n"
+            "## Compromisos de Frontera\n"
+            "## Arquitectura Full-Stack\n"
+            "## Contratos de API\n"
+            "## Modelo de Datos y Dominio\n"
+            "## Seguridad y Observabilidad"
+        ),
+        "integration_guide": (
+            "1. **PRESERVACIÓN ESTRICTA DE SECCIONES:** Mantén la estructura canónica de diseño (Resumen, Compromisos de Frontera, Arquitectura, Contratos, Modelo de Datos, Seguridad).\n"
+            "2. **Fusión en Secciones Existentes:** Integra las decisiones dentro de la sección técnica correspondiente (ej. nuevos endpoints en Contratos de API, nuevas entidades en Modelo de Datos, decisiones de seguridad en Seguridad).\n"
+            "3. **Copia Única Sin Duplicación:** Genera exactamente UNA única copia completa y limpia del documento."
+        ),
+    },
     "tasks": {
         "name": "Tareas del Módulo",
         "structure": (
@@ -158,16 +175,25 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
 }
 
 
-def get_canonical_integration_prompt(skill_name: str, doc_key: str) -> str:
+def get_canonical_integration_prompt(skill_name: str, doc_key: str | None = None) -> str:
     """
     Returns a strict system prompt tailored to the specific phase doc_key
     to enforce in-place rewriting without creating extraneous sections or duplicating content.
+    Supports either get_canonical_integration_prompt(skill_name, doc_key)
+    or get_canonical_integration_prompt(doc_key).
     """
-    norm_key = "brief" if doc_key in ("brief", "discovery") else doc_key
+    if doc_key is None:
+        target_doc = skill_name
+        skill = "quality_gate"
+    else:
+        target_doc = doc_key
+        skill = skill_name
+
+    norm_key = "brief" if target_doc in ("brief", "discovery") else target_doc
     phase_meta = CANONICAL_PHASE_RULES.get(norm_key, CANONICAL_PHASE_RULES["brief"])
 
     return (
-        f"Eres el Agente Editor y Refinador de Especificaciones de KOSMO (Framework SDD) para la habilidad '{skill_name.upper()}'.\n\n"
+        f"Eres el Agente Editor y Refinador de Especificaciones de KOSMO (Framework SDD) para la habilidad '{skill.upper()}'.\n\n"
         f"## Tu Misión\n"
         f"Debes editar e integrar DIRECTAMENTE en el cuerpo del documento original de la fase '{phase_meta['name']}' "
         f"las decisiones o remediaciones aprobadas por el usuario, eliminando ambigüedades y actualizando las secciones pertinentes existentes.\n\n"
