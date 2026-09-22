@@ -1680,7 +1680,6 @@ def _load_discovery_chat_system() -> str:
         '    "title": "Revisión de Propuesta Multi-Fase",\n'
         '    "summary": "Resumen ejecutivo de las modificaciones en el Brief",\n'
         '    "doc_key": "brief",\n'
-        '    "original_content": "<contenido actual del brief>",\n'
         '    "proposed_content": "<documento brief completo en Markdown con los cambios aplicados>",\n'
         '    "changes": [\n'
         '      {\n'
@@ -1691,6 +1690,7 @@ def _load_discovery_chat_system() -> str:
         '    ]\n'
         '  }\n'
         "}\n\n"
+        "REGLA CRÍTICA DE GENERACIÓN: NO incluyas el campo 'original_content' en el JSON de respuesta (el backend lo inyecta automáticamente desde la base de datos). Enfoca todos los tokens de generación exclusivamente en redactar el 'proposed_content' completo, íntegro y sin truncar con sus 11 secciones oficiales.\n"
         "REGLA: Si status es 'incompatible' o 'ambiguous', 'has_proposal' DEBE SER false y 'proposal' DEBE SER null."
     )
     try:
@@ -1874,6 +1874,7 @@ def run_discovery_chat_agent(
 
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "brief"
+                parsed["proposal"]["original_content"] = current_brief
                 p_content = parsed["proposal"].get("proposed_content", "")
                 if p_content:
                     parsed["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
@@ -1973,6 +1974,7 @@ def run_roadmap_chat_agent(
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "roadmap"
+                parsed["proposal"]["original_content"] = current_roadmap
                 from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
                 raw_changes = parsed["proposal"].get("changes", [])
                 if isinstance(raw_changes, list):
@@ -2101,6 +2103,7 @@ def run_specs_chat_agent(
         if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "specs"
+                parsed["proposal"]["original_content"] = current_specs
                 from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
                 raw_changes = parsed["proposal"].get("changes", [])
                 if isinstance(raw_changes, list):
@@ -2218,6 +2221,7 @@ def run_overview_chat_agent(
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "overview"
                 parsed["proposal"]["spec_id"] = spec_id
+                parsed["proposal"]["original_content"] = current_doc
                 from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
                 raw_changes = parsed["proposal"].get("changes", [])
                 if isinstance(raw_changes, list):
@@ -2327,6 +2331,7 @@ def run_requirements_chat_agent(
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "requirements"
                 parsed["proposal"]["spec_id"] = spec_id
+                parsed["proposal"]["original_content"] = current_doc
                 from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
                 raw_changes = parsed["proposal"].get("changes", [])
                 if isinstance(raw_changes, list):
@@ -2443,6 +2448,7 @@ def run_design_chat_agent(
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "design"
                 parsed["proposal"]["spec_id"] = spec_id
+                parsed["proposal"]["original_content"] = current_doc
                 from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
                 raw_changes = parsed["proposal"].get("changes", [])
                 if isinstance(raw_changes, list):
@@ -2641,6 +2647,7 @@ async def stream_chat_agent(
             if isinstance(raw_changes, list):
                 parsed_result["proposal"]["changes"] = _consolidate_changes(raw_changes)
             parsed_result["proposal"]["doc_key"] = raw_doc_key
+            parsed_result["proposal"]["original_content"] = current_doc
             if spec_id:
                 parsed_result["proposal"]["spec_id"] = spec_id
                 if spec_info and spec_info.get("name"):
