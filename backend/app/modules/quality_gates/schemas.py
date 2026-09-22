@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ── CHECKLIST SCHEMAS ────────────────────────────────────────────────────────
 
@@ -119,7 +119,7 @@ class ClarifyApplyRequest(BaseModel):
 # ── ANALYZE SCHEMAS ──────────────────────────────────────────────────────────
 
 class AnalysisFinding(BaseModel):
-    id: str
+    id: str = ""
     category: Literal[
         "duplication",
         "ambiguity",
@@ -127,12 +127,51 @@ class AnalysisFinding(BaseModel):
         "constitution_alignment",
         "coverage",
         "inconsistency",
-    ]
-    severity: Literal["critical", "high", "medium", "low"]
+    ] = "inconsistency"
+    severity: Literal["critical", "high", "medium", "low"] = "medium"
     locations: list[str] = []
-    summary: str
-    recommendation: str
+    summary: str = ""
+    recommendation: str = ""
     status: Literal["open", "acknowledged", "resolved", "wont_fix"] = "open"
+
+    model_config = {"extra": "ignore"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_finding(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            cat = str(data.get("category", "inconsistency")).lower().strip()
+            if cat in ("constitution", "alignment", "constitution-alignment", "constitution_violation"):
+                cat = "constitution_alignment"
+            elif cat not in ("duplication", "ambiguity", "underspecification", "constitution_alignment", "coverage", "inconsistency"):
+                cat = "inconsistency"
+            data["category"] = cat
+
+            sev = str(data.get("severity", "medium")).lower().strip()
+            if sev not in ("critical", "high", "medium", "low"):
+                if "crit" in sev:
+                    sev = "critical"
+                elif "hi" in sev:
+                    sev = "high"
+                elif "low" in sev:
+                    sev = "low"
+                else:
+                    sev = "medium"
+            data["severity"] = sev
+
+            stat = str(data.get("status", "open")).lower().strip()
+            if stat not in ("open", "acknowledged", "resolved", "wont_fix"):
+                stat = "open"
+            data["status"] = stat
+
+            raw_locs = data.get("locations", [])
+            if isinstance(raw_locs, list):
+                data["locations"] = [str(x) for x in raw_locs if x]
+            elif isinstance(raw_locs, str) and raw_locs:
+                data["locations"] = [raw_locs]
+            else:
+                data["locations"] = []
+        return data
 
 
 class AnalysisMetrics(BaseModel):
@@ -149,11 +188,43 @@ class AnalysisMetrics(BaseModel):
 
 
 class AnalysisCoverageItem(BaseModel):
-    requirement_id: str
-    requirement_text: str
+    requirement_id: str = ""
+    requirement_text: str = ""
     mapped_tasks: list[str] = []
     mapped_designs: list[str] = []
     status: Literal["covered", "partial", "uncovered"] = "covered"
+
+    model_config = {"extra": "ignore"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("requirement_text") and data.get("requirement_title"):
+                data["requirement_text"] = data["requirement_title"]
+            elif not data.get("requirement_text") and data.get("text"):
+                data["requirement_text"] = data["text"]
+            elif not data.get("requirement_text") and data.get("title"):
+                data["requirement_text"] = data["title"]
+            elif not data.get("requirement_text") and data.get("requirement_id"):
+                data["requirement_text"] = str(data["requirement_id"])
+
+            if not data.get("mapped_tasks") and data.get("task_id"):
+                data["mapped_tasks"] = [str(data["task_id"])]
+            elif not isinstance(data.get("mapped_tasks"), list):
+                data["mapped_tasks"] = []
+
+            if not data.get("mapped_designs") and data.get("design_section"):
+                data["mapped_designs"] = [str(data["design_section"])]
+            elif not isinstance(data.get("mapped_designs"), list):
+                data["mapped_designs"] = []
+
+            status_val = str(data.get("status", "covered")).lower().strip()
+            if status_val not in ("covered", "partial", "uncovered"):
+                data["status"] = "covered"
+            else:
+                data["status"] = status_val
+        return data
 
 
 class AnalysisReportResponse(BaseModel):

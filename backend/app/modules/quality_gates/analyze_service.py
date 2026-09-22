@@ -141,12 +141,14 @@ def run_cross_artifact_analysis(
 
     if user_id:
         _log_chat_token_usage(
-            access_token,
-            user_id,
-            project_id,
-            provider,
-            model_name,
-            res,
+            project_id=project_id,
+            user_id=user_id,
+            access_token=access_token,
+            provider=provider,
+            model_name=model_name,
+            stage=f"Analyze:{doc_key}",
+            prompt_text=user_prompt,
+            res_ai_message=res,
             agent_role="Auditor de Consistencia",
         )
 
@@ -171,10 +173,8 @@ def run_cross_artifact_analysis(
                     id=str(f.get("id", f"FIND-{len(findings_list)+1:03d}")),
                     category=str(f.get("category", "inconsistency")),
                     severity=str(f.get("severity", "medium")),
-                    source_artifact=str(f.get("source_artifact", ctx.target_doc_label)),
-                    target_artifact=str(f.get("target_artifact", "Constitution / Upstream")),
+                    locations=f.get("locations", []),
                     summary=str(f.get("summary", "Inconsistencia detectada")),
-                    description=str(f.get("description", "")),
                     recommendation=str(f.get("recommendation", "")),
                     status=str(f.get("status", "open")),
                 )
@@ -183,14 +183,42 @@ def run_cross_artifact_analysis(
     coverage_list: list[AnalysisCoverageItem] = []
     for c in coverage_data:
         if isinstance(c, dict):
+            status_val = str(c.get("status", "covered")).lower().strip()
+            if status_val not in ("covered", "partial", "uncovered"):
+                status_val = "covered"
+
+            raw_tasks = c.get("mapped_tasks")
+            if isinstance(raw_tasks, list):
+                mapped_tasks = [str(t) for t in raw_tasks if t]
+            elif c.get("task_id"):
+                mapped_tasks = [str(c["task_id"])]
+            else:
+                mapped_tasks = []
+
+            raw_designs = c.get("mapped_designs")
+            if isinstance(raw_designs, list):
+                mapped_designs = [str(d) for d in raw_designs if d]
+            elif c.get("design_section"):
+                mapped_designs = [str(c["design_section"])]
+            else:
+                mapped_designs = []
+
+            req_id = str(c.get("requirement_id") or f"REQ-{len(coverage_list)+1:02d}")
+            req_text = str(
+                c.get("requirement_text")
+                or c.get("requirement_title")
+                or c.get("text")
+                or c.get("title")
+                or req_id
+            )
+
             coverage_list.append(
                 AnalysisCoverageItem(
-                    requirement_id=str(c.get("requirement_id", "")),
-                    requirement_title=str(c.get("requirement_title", "")),
-                    design_section=c.get("design_section"),
-                    task_id=c.get("task_id"),
-                    status=str(c.get("status", "uncovered")),
-                    notes=c.get("notes"),
+                    requirement_id=req_id,
+                    requirement_text=req_text,
+                    mapped_tasks=mapped_tasks,
+                    mapped_designs=mapped_designs,
+                    status=status_val,
                 )
             )
 
@@ -225,7 +253,7 @@ def run_cross_artifact_analysis(
             high_issues=high_count,
             medium_issues=med_count,
             low_issues=low_count,
-            unmapped_tasks=sum(1 for c in coverage_list if not c.task_id),
+            unmapped_tasks=sum(1 for c in coverage_list if not c.mapped_tasks),
             ambiguities=sum(1 for f in findings_list if f.category == "ambiguity"),
             inconsistencies=sum(1 for f in findings_list if f.category == "inconsistency"),
         )
@@ -445,12 +473,14 @@ def apply_analyze_remediations(
 
             if user_id:
                 _log_chat_token_usage(
-                    access_token,
-                    user_id,
-                    project_id,
-                    provider,
-                    model_name,
-                    res,
+                    project_id=project_id,
+                    user_id=user_id,
+                    access_token=access_token,
+                    provider=provider,
+                    model_name=model_name,
+                    stage=f"Analyze-Integration:{real_doc_key}",
+                    prompt_text=user_integration_prompt,
+                    res_ai_message=res,
                     agent_role="Auditar (Remediación)",
                 )
 
