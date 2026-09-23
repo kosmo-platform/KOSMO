@@ -31,7 +31,7 @@ def _user_fernet(user_id: str | None = None) -> Fernet:
     if not user_id:
         return _master_fernet()
 
-    salt = f"kosmo:{user_id}".encode("utf-8")
+    salt = f"kosmo:{user_id}".encode()
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
         length=32,

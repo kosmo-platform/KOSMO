@@ -8,7 +8,6 @@ PUT  /agents/configs/{slot_key}              — Save agent config for a slot
 import asyncio
 import concurrent.futures
 import json
-
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,10 +16,7 @@ from pydantic import BaseModel
 
 from app.core.limiter import rate_limit
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
-from app.modules.projects.guards import assert_project_owner, get_authorized_project
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
-
-logger = logging.getLogger(__name__)
 from app.modules.agents.schemas import (
     AgentConfigRequest,
     AgentConfigsResponse,
@@ -49,6 +45,9 @@ from app.modules.agents.service import (
 )
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.projects.guards import assert_project_owner, get_authorized_project
+
+logger = logging.getLogger(__name__)
 
 
 class UpdateMessageStatusRequest(BaseModel):

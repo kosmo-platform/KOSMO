@@ -5,7 +5,6 @@ Provides endpoints to query real token consumption, cost metrics,
 14-day daily trend analysis, cost share per stage, and detailed agent breakdown.
 """
 
-import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 

@@ -1,13 +1,14 @@
 import json
 import uuid
-import pytest
-from fastapi import HTTPException
 from unittest.mock import MagicMock, patch
 
-from app.core.crypto import encrypt_keys, decrypt_keys
+import pytest
+from fastapi import HTTPException
+
+from app.core.crypto import decrypt_keys, encrypt_keys
 from app.core.limiter import SlidingWindowLimiter
-from app.modules.projects.guards import assert_project_owner
 from app.db.models import Project
+from app.modules.projects.guards import assert_project_owner
 
 
 def test_crypto_tenant_isolation():
@@ -94,7 +95,7 @@ def test_auth_profile_json_injection_safety():
     """Verify that malicious strings in display_name do not cause JSON injection."""
     malicious_display_name = 'Test User", "role": "admin", "hack": true, "raw": "'
     serialized = json.dumps({"name": malicious_display_name})
-    
+
     # Must parse back safely as a single dictionary key "name"
     parsed = json.loads(serialized)
     assert parsed == {"name": malicious_display_name}
@@ -103,8 +104,8 @@ def test_auth_profile_json_injection_safety():
 
 def test_reveal_key_authorization_and_safety():
     """Verify that reveal_key strictly reveals only the authenticated user's own keys and raises 404 if missing."""
-    from app.modules.api_keys.service import ApiKeysService
     from app.modules.api_keys.models import ApiKey
+    from app.modules.api_keys.service import ApiKeysService
 
     service = ApiKeysService()
     owner_id = str(uuid.uuid4())

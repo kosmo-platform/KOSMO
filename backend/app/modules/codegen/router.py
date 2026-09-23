@@ -65,7 +65,7 @@ async def generate_code_stream(
         # (o una reconexión temprana) ya encuentra el run.
         service.start(task)
     except CodegenError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
     async def generator():
         # El cliente conoce el run_id desde el primer frame: clave para la reconexión.
