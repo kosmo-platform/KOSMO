@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.deployments.schemas import (
     DeploymentStateResponse,
@@ -31,8 +32,10 @@ def _to_http(exc: DeploymentError) -> HTTPException:
 
 
 @router.get("/{project_id}/deployment", response_model=DeploymentStateResponse)
+@rate_limit("60/minute")
 def get_project_deployment(
     project_id: str,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DeploymentStateResponse:
     """Estado del despliegue Blueprint + enlace 1-Click de Render + URLs esperadas."""
@@ -51,9 +54,11 @@ def get_project_deployment(
 
 
 @router.put("/{project_id}/deployment", response_model=DeploymentUpdateResponse)
+@rate_limit("15/minute")
 def put_project_deployment(
     project_id: str,
     payload: DeploymentUpdateRequest,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DeploymentUpdateResponse:
     """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""

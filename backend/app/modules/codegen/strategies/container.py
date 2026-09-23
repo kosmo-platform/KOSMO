@@ -11,6 +11,7 @@ import contextlib
 import logging
 import shutil
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
@@ -49,7 +50,19 @@ class ContainerStrategy(CodegenStrategy):
     def provision(self, task: CodegenTask) -> RuntimeHandle:
         task.workspace_dir.mkdir(parents=True, exist_ok=True)
         # Verificar conectividad con Docker daemon antes de encolar o proceder
-        RuntimeEnvironment.get_docker_client()
+        client = RuntimeEnvironment.get_docker_client()
+        image_name = settings.codegen_container_image
+        try:
+            client.images.get(image_name)
+        except Exception:
+            runner_dir = Path(__file__).resolve().parent.parent / "runner"
+            dockerfile = runner_dir / "Dockerfile"
+            if dockerfile.exists():
+                try:
+                    logger.info("Construyendo imagen runner %s...", image_name)
+                    client.images.build(path=str(runner_dir), tag=image_name, rm=True)
+                except Exception as build_err:
+                    logger.warning("No se pudo auto-construir la imagen %s: %s", image_name, build_err)
         return RuntimeHandle(workspace_dir=task.workspace_dir)
 
     async def execute(

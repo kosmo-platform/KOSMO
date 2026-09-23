@@ -334,3 +334,20 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 - Al añadir una estrategia nueva: implementar las 4 firmas del ABC (no tocar router/frontend) y
   registrarla en `strategy_for()`.
 - Cambios de contrato de eventos → actualizar `frontend/src/lib/api/api.ts::streamCodegenEvents/attachCodegenStream` y `use-codegen.ts`.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento Multi-Inquilino y Anti-IDOR en Invocación de Codegen:**
+   - *Amenaza:* Un usuario malicioso podría desencadenar generación de código o adjuntarse al flujo SSE de un proyecto ajeno mediante su UUID, gastando cuotas de cómputo y observando código propietario en tiempo real.
+   - *Prevención:* `service.py` (`build_task`) valida explícitamente `project.owner_id == uuid.UUID(user_id)`. Los endpoints `attach` y `get_run_status` exigen `user_id` y aíslan los runs registrados en memoria. Intentos ajenos lanzan `HTTP 404 Not Found`.
+2. **Mitigación de DoS y Agotamiento de Cómputo (Rate Limiting):**
+   - *Amenaza:* Disparo concurrente o repetitivo de pipelines pesados de OpenCode que sature los núcleos de CPU y memoria del host.
+   - *Prevención:* El endpoint SSE de generación `POST /codegen/projects/{project_id}/generate/stream` aplica rate limiting estricto de **10 peticiones por minuto**. Además, `CODEGEN_MAX_CONCURRENT` limita a un máximo de 3 runs simultáneos en el servidor, rechazando tareas con 429 cuando el sistema está saturado.
+3. **Aislamiento del Entorno de Ejecución (Anti-Breakout):**
+   - *Amenaza:* Ejecución de comandos arbitrarios en el host o escalada de privilegios a través de Docker.
+   - *Prevención:* En despliegues contenerizados se eliminó la exposición del socket `/var/run/docker.sock`. Los contenedores ejecutores operan con límites de recursos (CPU, RAM) y sólo tienen acceso al subdirectorio montado de su propio workspace.
+4. **Protección de Credenciales en Invocaciones de Subprocesos:**
+   - *Amenaza:* Filtración de API keys o tokens de GitHub en la tabla de procesos (`ps aux` / línea de comandos).
+   - *Prevención:* Las credenciales jamás se pasan en argumentos de línea de comandos (argv). Se inyectan únicamente a través del entorno seguro del subproceso (`env_extra`) y mediante variables transitorias `GIT_CONFIG_KEY_*` para operaciones Git.

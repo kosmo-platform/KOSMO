@@ -74,7 +74,9 @@ class CodegenTask:
             "OPENAI_API_KEY": self.api_keys.get("openai", ""),
             "ANTHROPIC_API_KEY": self.api_keys.get("anthropic", ""),
             "GOOGLE_GENERATIVE_AI_API_KEY": self.api_keys.get("google", ""),
+            "GEMINI_API_KEY": self.api_keys.get("google", ""),
             "DEEPSEEK_API_KEY": self.api_keys.get("deepseek", ""),
+            "GROQ_API_KEY": self.api_keys.get("groq", ""),
         }
 
     @property

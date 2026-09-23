@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from app.modules.codegen.engine import build_prompt
+from app.core.config import settings
+from app.modules.codegen.engine import build_prompt, normalize_opencode_model
 from app.modules.codegen.schemas import CodegenTask
 
 logger = logging.getLogger("kosmo.codegen.container")
@@ -230,14 +231,24 @@ def build_container_config(
     env.setdefault("XDG_STATE_HOME", "/tmp/.local/state")
     env.setdefault("PATH", "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
 
+    skills_path = getattr(settings, "codegen_skills_path", "")
+    if skills_path:
+        import json
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})
+
     command = [
         "run",
         "--format", "json",
         "--dir", work_dir,
         "--auto",
+        "--print-logs",
     ]
     if task.provider and task.model:
-        command = ["--model", f"{task.provider}/{task.model}", *command]
+        model_flag = normalize_opencode_model(task.provider, task.model)
+        if model_flag:
+            command = ["--model", model_flag, *command]
+        else:
+            command = ["--model", f"{task.provider}/{task.model}", *command]
 
     command.append(build_prompt(task))
 

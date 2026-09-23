@@ -9,12 +9,18 @@ import asyncio
 import concurrent.futures
 import json
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.core.limiter import rate_limit
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
+from app.modules.projects.guards import assert_project_owner, get_authorized_project
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
+
+logger = logging.getLogger(__name__)
 from app.modules.agents.schemas import (
     AgentConfigRequest,
     AgentConfigsResponse,
@@ -79,11 +85,13 @@ def _assert_phase_writable(
 
 
 @router.post("/projects/{project_id}/generate/stream")
+@rate_limit("10/minute")
 async def generate_discovery_stream(
     project_id: str,
     request: Request,
     body: GenerateRequest | None = None,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     """SSE endpoint that streams rubric evaluations in real time during
     generation. Routes to discovery or specs agent based on doc_key."""
@@ -268,9 +276,14 @@ async def generate_discovery_stream(
 
 
 @router.get("/configs", response_model=AgentConfigsResponse)
+@rate_limit("60/minute")
 async def get_configs(
-    project_id: str | None = None, current_user: CurrentUser = Depends(get_current_user)
+    request: Request,
+    project_id: str | None = None,
+    current_user: CurrentUser = Depends(get_current_user),
 ):
+    if project_id:
+        assert_project_owner(project_id, current_user.id)
     configs = AgentConfigService().get_or_default(
         current_user.access_token, current_user.id, project_id
     )
@@ -279,8 +292,10 @@ async def get_configs(
 
 
 @router.put("/configs/{slot_key}")
+@rate_limit("30/minute")
 async def save_config(
     slot_key: str,
+    request: Request,
     body: AgentConfigRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -295,8 +310,10 @@ async def save_config(
 
 
 @router.patch("/configs/{slot_key}")
+@rate_limit("30/minute")
 async def update_prompt(
     slot_key: str,
+    request: Request,
     body: PromptUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -318,11 +335,14 @@ async def get_defaults():
 
 @router.get("/projects/{project_id}/chat-history")
 @router.get("/agents/projects/{project_id}/chat-history")
+@rate_limit("60/minute")
 async def get_project_chat_history(
     project_id: str,
+    request: Request,
     doc_key: str = "brief",
     spec_id: str | None = None,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     """Get persisted chat history for a given project and document key / spec."""
     return get_chat_history_from_db(
@@ -334,10 +354,13 @@ async def get_project_chat_history(
 
 
 @router.post("/projects/{project_id}/chat")
+@rate_limit("15/minute")
 async def project_phase_chat(
     project_id: str,
+    request: Request,
     body: ChatRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
     keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
@@ -484,16 +507,22 @@ async def project_phase_chat(
             res["proposal"]["status"] = "pending"
 
         return res
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error in project_phase_chat: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Error procesando la solicitud del asistente") from e
 
 
 @router.post("/projects/{project_id}/chat/stream")
 @router.post("/agents/projects/{project_id}/chat/stream")
+@rate_limit("15/minute")
 async def project_phase_chat_stream(
     project_id: str,
+    request: Request,
     body: ChatRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     """SSE streaming endpoint for in-context chat assistant per phase. Streams real-time chunks and completes with proposal."""
     keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
@@ -558,7 +587,8 @@ async def project_phase_chat_stream(
                 data_payload = ev.get("data", ev.get("chunk", ev.get("payload", {})))
                 yield f"event: {event_name}\ndata: {json.dumps(data_payload)}\n\n"
         except Exception as exc:
-            yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+            logger.error(f"Error in stream_chat_agent: {exc}", exc_info=True)
+            yield f"event: error\ndata: {json.dumps({'error': 'Error en el procesamiento del flujo del agente'})}\n\n"
 
     return StreamingResponse(
         sse_generator(),
@@ -573,19 +603,26 @@ async def project_phase_chat_stream(
 
 @router.patch("/chat-messages/{message_id}/status")
 @router.patch("/projects/{project_id}/chat-messages/{message_id}/status")
+@rate_limit("30/minute")
 async def update_message_proposal_status_endpoint(
     message_id: str,
+    request: Request,
     body: UpdateMessageStatusRequest,
+    project_id: str | None = None,
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Update status ('applied' | 'discarded') inside a chat message's proposal_json."""
     if body.status not in ("applied", "discarded", "pending"):
         raise HTTPException(status_code=400, detail="Invalid status value")
 
+    if project_id:
+        assert_project_owner(project_id, current_user.id)
+
     updated = update_chat_message_proposal_status(
         access_token=current_user.access_token,
         message_id=message_id,
         status=body.status,
+        user_id=current_user.id,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Message not found or update failed")

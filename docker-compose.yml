@@ -34,6 +34,7 @@ services:
       dockerfile: Dockerfile
     container_name: kosmo_backend
     restart: unless-stopped
+    entrypoint: ["/app/entrypoint.sh"]
     ports:
       - "8000:8000"
     depends_on:
@@ -57,29 +58,32 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:-https://placeholder.supabase.co}
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-placeholder-anon-key}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-O4B_fHq8H1K2g6M3k4n5P6o7R8s9T0u1V2w3X4y5Z6g=}
-      GENERATED_CODE_ROOT: ${GENERATED_CODE_ROOT:-/app/generated_projects}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      GENERATED_CODE_ROOT: ${GENERATED_CODE_ROOT:-/workspaces}
       CODEGEN_MAX_CONCURRENT: ${CODEGEN_MAX_CONCURRENT:-3}
       CODEGEN_TIMEOUT_MINUTES: ${CODEGEN_TIMEOUT_MINUTES:-45}
       OPENCODE_BINARY: ${OPENCODE_BINARY:-opencode}
-      CODEGEN_STRATEGY: ${CODEGEN_STRATEGY:-local}
+      CODEGEN_STRATEGY: ${CODEGEN_STRATEGY:-container}
       CODEGEN_CONTAINER_IMAGE: ${CODEGEN_CONTAINER_IMAGE:-kosmo-codegen-runner:latest}
       CODEGEN_CONTAINER_CPUS: ${CODEGEN_CONTAINER_CPUS:-2.0}
       CODEGEN_CONTAINER_MEMORY: ${CODEGEN_CONTAINER_MEMORY:-4g}
       KOSMO_IN_CONTAINER: "true"
+      CODEGEN_DOCKER_VOLUME: ${CODEGEN_DOCKER_VOLUME:-kosmo_generated_projects}
       CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-}
       CODEGEN_RETENTION: ${CODEGEN_RETENTION:-keep}
-      CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-false}
+      CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-true}
       CODEGEN_LEVEL: ${CODEGEN_LEVEL:-full}
       CODEGEN_STACK: ${CODEGEN_STACK:-fastapi-react}
       CODEGEN_STRICT_SPEC_ORDER: ${CODEGEN_STRICT_SPEC_ORDER:-true}
       CODEGEN_LOCK_MODE: ${CODEGEN_LOCK_MODE:-blocking}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
     volumes:
       # Montaje para recarga en caliente del código en desarrollo
       - ./backend:/app
-      # Volumen persistente para los proyectos de código generados
-      - kosmo_workspaces:/app/generated_projects
-      # Socket Docker para soporte Docker-out-of-Docker (DooD) con ContainerStrategy
+      # Volumen persistente para los proyectos de código generados (aislado de /app para evitar reloads de uvicorn)
+      - kosmo_workspaces:/workspaces
+      # Socket de Docker para permitir que ContainerStrategy (ejecución con Docker) levante runners
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - kosmo_network

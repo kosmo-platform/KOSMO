@@ -25,3 +25,20 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 - Las sesiones/reportes/checklists (tablas propias) no congelan documentos: no necesitan guard.
 - La normalización de doc_keys (`discovery→brief`, etc.) vive en los services; el guard recibe el
   doc_key del request tal cual (spec_id None → tratado como global).
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento Multi-Inquilino y Anti-IDOR en Control de Calidad:**
+   - *Amenaza:* Un usuario podría solicitar la generación o remediación de checklists, análisis de arquitectura o sesiones de clarificación sobre un proyecto ajeno suministrando un `project_id` arbitrario.
+   - *Prevención:* Todos los endpoints que reciben `project_id` en `router.py` inyectan la dependencia `_project=Depends(get_authorized_project)`. Si el proyecto no pertenece a `current_user.id`, FastAPI aborta con `404 Not Found`.
+2. **Autorización en Modificación de Checklists y Hallazgos (`findings`):**
+   - *Amenaza:* Mutación de ítems en checklists ajenos (`PATCH /checklist/{id}`) o alteración del estado de hallazgos (`PATCH /analyze/findings/{id}`).
+   - *Prevención:* `update_checklist_items` en `checklist_service.py` y `update_finding_status` en `analyze_service.py` reciben `user_id=current_user.id` y verifican la asociación relacional con `Project.owner_id`. Intentos no autorizados retornan `None` y desencadenan un error 404.
+3. **Control de Frecuencia y Mitigación de DoS:**
+   - *Amenaza:* Consumo masivo e involuntario de créditos de API o sobrecarga computacional en análisis cruzados de artefactos.
+   - *Prevención:*
+     - Generación de checklists, clarificaciones y análisis cruzados (`generate`, `clarify`, `apply`, `analyze`): tasa restringida a **10 peticiones por minuto**.
+     - Actualizaciones manuales y resets: limitados a **30 peticiones por minuto**.
+     - Consultas de checklists y reportes existentes: limitadas a **60 peticiones por minuto**.

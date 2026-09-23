@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     codegen_max_concurrent: int = 3
     codegen_timeout_minutes: int = 45
     opencode_binary: str = "opencode"
+    codegen_skills_path: str = ""
     codegen_strategy: str = "local"  # local | docker | container | cloud
     codegen_container_image: str = "kosmo-codegen-runner:latest"
     codegen_container_cpus: float = 2.0
@@ -60,6 +61,13 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.backend_cors_origins.split(",") if origin.strip()]
+
+    def validate_production_secrets(self) -> None:
+        if self.app_env.lower() in ("production", "prod"):
+            if "change-in-production" in self.jwt_secret_key or len(self.jwt_secret_key) < 32:
+                raise ValueError("JWT_SECRET_KEY must be configured with at least 32 secure characters in production.")
+            if not self.encryption_key:
+                raise ValueError("ENCRYPTION_KEY must be configured in production.")
 
 
 @lru_cache

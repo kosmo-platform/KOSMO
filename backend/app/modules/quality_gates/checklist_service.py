@@ -210,6 +210,7 @@ def update_checklist_items(
     access_token: str,
     checklist_id: str,
     items: list[ChecklistItem],
+    user_id: str | None = None,
 ) -> ChecklistResponse | None:
     """Updates the status and reviewer notes of items in an existing checklist."""
     c_uuid = uuid.UUID(checklist_id)
@@ -218,6 +219,12 @@ def update_checklist_items(
         chk = session.get(Checklist, c_uuid)
         if not chk:
             return None
+
+        if user_id:
+            from app.db.models import Project
+            proj = session.get(Project, chk.project_id)
+            if not proj or str(proj.owner_id) != str(user_id):
+                return None
 
         chk.items = [it.model_dump() for it in items]
         chk.updated_at = datetime.now(UTC)

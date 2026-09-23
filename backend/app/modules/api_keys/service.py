@@ -97,7 +97,7 @@ class ApiKeysService:
             record = session.get(ApiKey, user_uuid)
             if not record or not record.encrypted_keys:
                 return {}
-            return decrypt_keys(record.encrypted_keys)
+            return decrypt_keys(record.encrypted_keys, user_id=user_id)
 
     def save_key(self, access_token: str, user_id: str, provider: str, key: str) -> dict[str, str]:
         if provider not in VALID_PROVIDERS:
@@ -109,7 +109,7 @@ class ApiKeysService:
 
         current = self.get_keys(access_token, user_id)
         current[provider] = key
-        ciphertext = encrypt_keys(current)
+        ciphertext = encrypt_keys(current, user_id=user_id)
 
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
@@ -152,7 +152,7 @@ class ApiKeysService:
         current = self.get_keys(access_token, user_id)
         current[provider] = ""
 
-        ciphertext = encrypt_keys(current) if any(current.values()) else ""
+        ciphertext = encrypt_keys(current, user_id=user_id) if any(current.values()) else ""
         user_uuid = uuid.UUID(user_id)
 
         with get_sync_session() as session:

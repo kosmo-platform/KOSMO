@@ -46,3 +46,20 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
   (`http.extraHeader`) — **nunca en argv (visible en ps) ni en URL**.
 - `push_files`/Git Data API queda **solo para el push manual de specs del `GitPanelModal`** (fuente navegador);
   el codegen no lo usa.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Protección del Flujo OAuth 2.0 y Estado (State Nonce):**
+   - *Amenaza:* Fuga de tokens de sesión JWT en logs de servidores proxy, historial de navegación o URLs de retorno de GitHub OAuth.
+   - *Prevención:* El parámetro `state` en `service.py` (`get_oauth_authorize_url`) contiene exclusivamente un nonce criptográfico de alta entropía (`secrets.token_urlsafe(16)`), el `user_id` y marca de tiempo. No contiene el token de acceso JWT del usuario. El estado es validado y descifrado con Fernet imponiendo un TTL estricto de 15 minutos (900 segundos).
+2. **Mitigación de Cross-Site Scripting (XSS) y PostMessage Spoofing:**
+   - *Amenaza:* Inyección de HTML arbitrario mediante mensajes de error no saneados en la ventana emergente de callback (`/oauth/callback`) o captura de eventos por ventanas maliciosas debido al uso de `postMessage(..., "*")`.
+   - *Prevención:* En `handle_oauth_callback`, todo mensaje de error se sanea con `html.escape()` en el árbol DOM y con `json.dumps()` en los scripts de JavaScript. El mensaje emitido a `window.opener` se envía explícitamente a los orígenes autorizados definidos en `settings.cors_origins` (restringiendo el uso de comodines abiertos `*`).
+3. **Aislamiento de Tokens en Operaciones Git de Línea de Comandos:**
+   - *Amenaza:* Exposición del Personal Access Token (PAT) de GitHub en la tabla global de procesos del sistema operativo (`ps aux`, Process Explorer) o en URLs remotas de Git.
+   - *Prevención:* La función `_run_git` jamás inyecta el token en la URL ni en los argumentos de invocación (argv). Configura la variable de entorno `GIT_CONFIG_KEY_0="http.extraHeader"` y `GIT_CONFIG_VALUE_0="Authorization: Basic <base64>"` para que Git consuma la credencial de forma segura directamente de la memoria del proceso.
+4. **Control de Frecuencia y Rate Limiting:**
+   - *Amenaza:* Saturación de peticiones a la API de GitHub (agotamiento del límite por hora de 5,000 req/hr) y ataques de DoS.
+   - *Prevención:* El router aplica cuotas de **10 peticiones por minuto** para autorizaciones OAuth, creación de repositorios, pushes y pulls; y **15 peticiones por minuto** para el procesamiento del callback y desconexión.

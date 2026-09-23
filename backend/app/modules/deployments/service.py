@@ -64,12 +64,15 @@ class DeploymentService:
     # ── Lectura/escritura del estado persistido ───────────────────────────
 
     @staticmethod
-    def _project_row(access_token: str, project_id: str) -> dict[str, Any]:
+    def _project_row(access_token: str, project_id: str, user_id: str = "") -> dict[str, Any]:
         try:
             p_uuid = uuid.UUID(project_id)
+            u_uuid = uuid.UUID(user_id) if user_id else None
             with get_sync_session() as session:
                 proj = session.get(Project, p_uuid)
                 if not proj or proj.deleted_at is not None:
+                    raise DeploymentError("project_not_found", "Proyecto no encontrado")
+                if u_uuid is not None and proj.owner_id != u_uuid:
                     raise DeploymentError("project_not_found", "Proyecto no encontrado")
                 dep = session.scalar(select(Deployment).where(Deployment.project_id == p_uuid))
                 dep_dict = None
@@ -111,7 +114,7 @@ class DeploymentService:
 
     @staticmethod
     def get_deployment(access_token: str, user_id: str, project_id: str) -> DeploymentStatus | None:
-        raw = DeploymentService._project_row(access_token, project_id).get("deployment")
+        raw = DeploymentService._project_row(access_token, project_id, user_id=user_id).get("deployment")
         if not raw:
             return None
         try:
@@ -124,7 +127,7 @@ class DeploymentService:
     def get_state(
         self, access_token: str, user_id: str, project_id: str
     ) -> tuple[DeploymentStatus | None, str | None, dict[str, str]]:
-        row = self._project_row(access_token, project_id)
+        row = self._project_row(access_token, project_id, user_id=user_id)
         repo = (row.get("github_repo_name") or "").strip()
         deploy_url = deploy_url_for(repo) if repo else None
 
@@ -137,7 +140,7 @@ class DeploymentService:
     def mark_awaiting_blueprint(
         self, access_token: str, user_id: str, project_id: str
     ) -> tuple[DeploymentStatus, str | None, dict[str, str]]:
-        row = self._project_row(access_token, project_id)
+        row = self._project_row(access_token, project_id, user_id=user_id)
         repo = (row.get("github_repo_name") or "").strip()
         if not repo:
             raise DeploymentError(

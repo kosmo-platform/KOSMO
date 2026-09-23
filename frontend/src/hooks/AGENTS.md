@@ -37,3 +37,17 @@ Los hooks encapsulan React Query, el proveedor de autenticación activo (`local`
   y backoff; `run_not_found` (404 HTTP o frame error) → fallback al documento durable
   `documents/code`; el estado `done` lleva `durationMinutes` (calculado por el backend) que el
   widget y el modal renderizan al final.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento de Sesión y Purga de Caché (`use-auth.tsx`):**
+   - *Amenaza:* Persistencia de tokens o datos sensibles de un usuario anterior en la caché de React Query o en `localStorage` al iniciar sesión con otra cuenta en una máquina compartida.
+   - *Prevención:* La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el estado singleton de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
+2. **Validación de Origen en Flujos OAuth (`use-project-github.ts`):**
+   - *Amenaza:* Recepción de eventos maliciosos o falsificados mediante `window.addEventListener("message")`.
+   - *Prevención:* El escuchador de mensajes emergentes comprueba estrictamente que `event.origin` pertenezca al dominio configurado del backend antes de procesar el evento `KOSMO_GITHUB_OAUTH_SUCCESS`.
+3. **Consumo Seguro de API Keys (`use-api-keys.ts`):**
+   - *Amenaza:* Exfiltración innecesaria de credenciales en texto claro.
+   - *Prevención:* Las claves se muestran siempre enmascaradas en la UI (`••••••••`). La invocación al endpoint `/reveal` exige confirmación explícita del usuario y captura errores de rate limiting (10 req/min) evitando peticiones en cascada.

@@ -2,12 +2,14 @@
 FastAPI Router for Quality Gates (Clarify, Checklist, Analyze).
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.core.limiter import rate_limit
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.projects.guards import get_authorized_project
 from app.modules.quality_gates.analyze_service import (
     apply_analyze_remediations,
     get_latest_analysis_report,
@@ -105,10 +107,13 @@ def _resolve_llm_credentials(
 # ── CHECKLIST ENDPOINTS ──────────────────────────────────────────────────────
 
 @router.post("/projects/{project_id}/checklist/generate", response_model=ChecklistResponse)
+@rate_limit("10/minute")
 async def generate_checklist_endpoint(
     project_id: str,
+    request: Request,
     body: ChecklistGenerateRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     provider, model_name, api_key = _resolve_llm_credentials(
         current_user.access_token,
@@ -132,11 +137,14 @@ async def generate_checklist_endpoint(
 
 
 @router.get("/projects/{project_id}/checklist", response_model=ChecklistResponse | None)
+@rate_limit("60/minute")
 async def get_checklist_endpoint(
     project_id: str,
+    request: Request,
     doc_key: str = Query(..., description="Target phase doc_key"),
     spec_id: str | None = Query(None, description="Optional spec_id"),
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     return get_latest_checklist(
         access_token=current_user.access_token,
@@ -147,8 +155,10 @@ async def get_checklist_endpoint(
 
 
 @router.patch("/checklist/{checklist_id}", response_model=ChecklistResponse)
+@rate_limit("30/minute")
 async def update_checklist_endpoint(
     checklist_id: str,
+    request: Request,
     body: ChecklistUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -156,6 +166,7 @@ async def update_checklist_endpoint(
         access_token=current_user.access_token,
         checklist_id=checklist_id,
         items=body.items,
+        user_id=current_user.id,
     )
     if not res:
         raise HTTPException(status_code=404, detail="Checklist not found")
@@ -163,10 +174,13 @@ async def update_checklist_endpoint(
 
 
 @router.post("/projects/{project_id}/checklist/remediate", response_model=ChecklistResponse)
+@rate_limit("10/minute")
 async def remediate_checklist_endpoint(
     project_id: str,
+    request: Request,
     body: ChecklistRemediateRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
@@ -194,10 +208,13 @@ async def remediate_checklist_endpoint(
 # ── CLARIFY ENDPOINTS ────────────────────────────────────────────────────────
 
 @router.post("/projects/{project_id}/clarify", response_model=ClarifySessionResponse)
+@rate_limit("10/minute")
 async def clarify_turn_endpoint(
     project_id: str,
+    request: Request,
     body: ClarifyRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     provider, model_name, api_key = _resolve_llm_credentials(
         current_user.access_token,
@@ -223,11 +240,14 @@ async def clarify_turn_endpoint(
 
 
 @router.post("/projects/{project_id}/clarify/reset")
+@rate_limit("30/minute")
 async def reset_clarify_endpoint(
     project_id: str,
+    request: Request,
     doc_key: str = Query(...),
     spec_id: str | None = Query(None),
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     reset_clarify_session(
         access_token=current_user.access_token,
@@ -239,10 +259,13 @@ async def reset_clarify_endpoint(
 
 
 @router.post("/projects/{project_id}/clarify/apply", response_model=ClarifySessionResponse)
+@rate_limit("10/minute")
 async def apply_clarify_batch_endpoint(
     project_id: str,
+    request: Request,
     body: ClarifyApplyRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
@@ -271,10 +294,13 @@ async def apply_clarify_batch_endpoint(
 # ── ANALYZE ENDPOINTS ────────────────────────────────────────────────────────
 
 @router.post("/projects/{project_id}/analyze", response_model=AnalysisReportResponse)
+@rate_limit("10/minute")
 async def analyze_endpoint(
     project_id: str,
+    request: Request,
     body: AnalyzeRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     provider, model_name, api_key = _resolve_llm_credentials(
         current_user.access_token,
@@ -297,11 +323,14 @@ async def analyze_endpoint(
 
 
 @router.get("/projects/{project_id}/analyze", response_model=AnalysisReportResponse | None)
+@rate_limit("60/minute")
 async def get_analysis_endpoint(
     project_id: str,
+    request: Request,
     doc_key: str = Query(...),
     spec_id: str | None = Query(None),
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     return get_latest_analysis_report(
         access_token=current_user.access_token,
@@ -312,8 +341,10 @@ async def get_analysis_endpoint(
 
 
 @router.patch("/analyze/findings/{finding_id}")
+@rate_limit("30/minute")
 async def update_finding_endpoint(
     finding_id: str,
+    request: Request,
     body: UpdateFindingStatusRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -321,6 +352,7 @@ async def update_finding_endpoint(
         access_token=current_user.access_token,
         finding_id=finding_id,
         new_status=body.status,
+        user_id=current_user.id,
     )
     if not ok:
         raise HTTPException(status_code=404, detail="Finding not found")
@@ -328,10 +360,13 @@ async def update_finding_endpoint(
 
 
 @router.post("/projects/{project_id}/analyze/apply", response_model=AnalysisReportResponse)
+@rate_limit("10/minute")
 async def apply_analyze_remediations_endpoint(
     project_id: str,
+    request: Request,
     body: AnalyzeApplyRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
 ):
     _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(

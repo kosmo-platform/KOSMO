@@ -96,7 +96,7 @@ class CodegenService:
 
         with get_sync_session() as session:
             project = session.get(Project, p_uuid)
-            if not project or project.deleted_at is not None:
+            if not project or project.deleted_at is not None or project.owner_id != uuid.UUID(user_id):
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
             project_name = project.name or "Proyecto"
             github_repo_name = project.github_repo_name
@@ -182,9 +182,8 @@ class CodegenService:
         if not provider:
             return "", ""
 
-        model = model or default_model_for(provider)
-        if model and model not in models_for(provider):
-            model = ""  # modelo inválido para opencode → se omite --model (default del proveedor)
+        if not model or model not in models_for(provider):
+            model = default_model_for(provider)
         return provider, model
 
     # ── Preflight ────────────────────────────────────────────────────────

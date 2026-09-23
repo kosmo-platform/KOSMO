@@ -8,3 +8,14 @@ Aquí viven tipos, constantes, cliente API, parsers, almacenamiento local, Markd
 - Mantén tipos compartidos congruentes con los esquemas Pydantic y respuestas reales; no uses `any` para ocultar desalineamientos.
 - Sanitiza/renderiza Markdown de forma segura y no conviertas contenido de usuario/agente en HTML ejecutable.
 - Distingue datos de ejemplo/mock de datos de producción y evita que los mock se filtren en flujos reales.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Sanitización Cero-Confianza en Markdown (`markdown.ts`):**
+   - *Amenaza:* Inyección de vectores XSS (como `<img src=x onerror=alert(1)>`, `<svg/onload=...>`, o atributos `javascript:`) procesados a través de bibliotecas de parsing.
+   - *Prevención:* La función `sanitizeHtml()` envuelve toda salida generada por `marked` o por el parser secundario con `DOMPurify.sanitize()`. Solo se admiten etiquetas tipográficas y estructurales esenciales (`ALLOWED_TAGS`), eliminando scripts, objetos y manejadores de eventos.
+2. **Cliente HTTP Seguro (`api/client.ts`):**
+   - *Amenaza:* Exposición accidental de tokens JWT en URLs o cabeceras maliciosas.
+   - *Prevención:* `apiClient` inyecta `Authorization: Bearer <token>` exclusivamente en peticiones al origen base del backend. Procesa respuestas `HTTP 429` extrayendo el encabezado `Retry-After` y lanza errores tipados para que la interfaz notifique al usuario sin entrar en bucles de reintentos infinitos.

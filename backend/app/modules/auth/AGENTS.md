@@ -78,3 +78,17 @@ def mi_endpoint(current_user: CurrentUser = Depends(get_current_user)):
 
 - Valida la cabecera `Authorization: Bearer <token>`.
 - Incorpora una **caché en memoria con TTL de 60 segundos** para evitar validar repetidamente el mismo token en peticiones concurrentes de la misma sesión.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Defensa contra Ataques de Fuerza Bruta y Credential Stuffing:**
+   - *Amenaza:* Intentos automatizados de adivinación de contraseñas o creación masiva de cuentas falsas (DoS por agotamiento de almacenamiento).
+   - *Prevención:* Los endpoints `POST /register` y `POST /login` aplican rate limiting estricto de **10 peticiones por minuto**. Las operaciones de rotación de tokens `POST /refresh` y actualización de perfil `PATCH /me` están limitadas a **30 peticiones por minuto**.
+2. **Prevención de Inyección de Parámetros JSON en Perfiles:**
+   - *Amenaza:* Inyección de claves maliciosas o corrupción de JSON al actualizar metadatos del usuario (`display_name`) en la tabla de compatibilidad `auth.users`.
+   - *Prevención:* En `service.py` (`_upsert_profile`), la serialización utiliza `json.dumps({"name": display_name or ""})` garantizando el escape de comillas y caracteres de control, en lugar de interpolación cruda en f-strings.
+3. **Validación Criptográfica de Tokens JWT:**
+   - *Amenaza:* Falsificación de tokens mediante firmas débiles o secretos conocidos.
+   - *Prevención:* En modo local se exige una clave simétrica `JWT_SECRET_KEY` de alta entropía (mínimo 32 caracteres). El algoritmo está fijado a `HS256`. Los tokens de refresco son diferenciados por el reclamo `type="refresh"` para evitar que un token de acceso sea utilizado como token de refresco o viceversa.

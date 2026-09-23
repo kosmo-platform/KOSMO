@@ -91,3 +91,23 @@ alembic current
 alembic upgrade head
 alembic revision --autogenerate -m "descripcion_cambio"
 ```
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Defensa contra IDOR en Capa de Aplicación:**
+   - *Amenaza:* Acceso a documentos, especificaciones, ejecuciones de codegen o historial de chat pertenecientes a otro usuario mediante manipulación de `{project_id}` en la URL.
+   - *Prevención:* Todos los routers deben inyectar la dependencia `_project=Depends(get_authorized_project)` de `app.modules.projects.guards` o invocar `assert_project_owner(project_id, user_id)`. Se responde invariablemente `404 Not Found` ante proyectos inexistentes o no autorizados.
+2. **Cifrado Multi-Inquilino de Claves LLM:**
+   - *Amenaza:* Fuga global de credenciales de OpenAI/Anthropic/GitHub si se compromete la base de datos o una clave simétrica única.
+   - *Prevención:* Todo cifrado en `app.core.crypto` utiliza PBKDF2HMAC con `user_id` como sal. Ningún usuario puede descifrar las claves de otro usuario.
+3. **Manejo Seguro de Excepciones y Ocultación de Trazas:**
+   - *Amenaza:* Fuga de esquemas internos, credenciales o stack traces en respuestas HTTP 500 al cliente.
+   - *Prevención:* En `app.main.py` el manejador global de excepciones no controladas registra el error completo internamente y devuelve únicamente un UUID `error_id` opaco con mensaje genérico.
+4. **Protección contra Abuso y Agotamiento de Recursos (Rate Limiting):**
+   - *Amenaza:* Peticiones automatizadas masivas a endpoints de inferencia LLM, codegen o autenticación.
+   - *Prevención:* El decorador `@rate_limit` (`app.core.limiter`) impone cuotas de 5-10 req/min en endpoints pesados/sensibles y 30-60 req/min en lectura general.
+5. **Validación de Secretos en Arranque:**
+   - *Amenaza:* Despliegue en producción con claves de desarrollo por defecto.
+   - *Prevención:* `app.core.config.validate_production_secrets()` aborta el inicio del servidor si `APP_ENV=production` y `JWT_SECRET_KEY` o `ENCRYPTION_KEY` son inseguras.

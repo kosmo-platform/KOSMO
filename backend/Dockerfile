@@ -2,16 +2,26 @@ FROM python:3.12-slim
 
 # Evitar generación de archivos .pyc y forzar salida inmediata en logs
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    BUN_INSTALL="/root/.bun" \
+    PATH="/root/.bun/bin:/root/.local/bin:$PATH"
 
 WORKDIR /app
 
-# Instalar dependencias del sistema mínimas requeridas (git, compilador para C-extensions, libpq para psycopg)
+# Instalar dependencias del sistema requeridas, Node.js 22 LTS, Bun, uv y OpenCode CLI (para CODEGEN_STRATEGY=local)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    ca-certificates \
+    gnupg \
     git \
     gcc \
+    unzip \
     libpq-dev \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && curl -fsSL https://bun.sh/install | bash \
+    && curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && npm install -g opencode-ai \
     && rm -rf /var/lib/apt/lists/*
 
 # Instalar dependencias de Python (cacheando la capa)

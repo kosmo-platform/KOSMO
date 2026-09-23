@@ -26,12 +26,14 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):
+        import uuid
+        error_id = str(uuid.uuid4())[:8]
         logging.getLogger("uvicorn.error").exception(
-            "Unhandled server exception on %s %s: %s", request.method, request.url, exc
+            "Unhandled server exception [ref=%s] on %s %s: %s", error_id, request.method, request.url, exc
         )
         return JSONResponse(
             status_code=500,
-            content={"detail": f"Internal Server Error: {str(exc)}"},
+            content={"detail": f"Internal Server Error (Ref: {error_id})"},
         )
 
     @app.get("/health", tags=["health"])

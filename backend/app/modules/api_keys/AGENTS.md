@@ -21,3 +21,20 @@ Los clientes usan `/auth/me/api-keys`; si cambias payloads o nombres de proveedo
 - La lista de proveedores y el modelo "pequeño" de auto-asignación provienen de
   `app/core/provider_catalog.py` (`small_model_for`); no dupliques listas de modelos aquí.
 - Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento Criptográfico de Bóveda por Usuario:**
+   - *Amenaza:* Fuga global de todas las claves de terceros ante una filtración de la base de datos o de la clave maestra del servidor.
+   - *Prevención:* `service.py` delega el cifrado a `encrypt_keys(data, user_id=user_id)` y `decrypt_keys(ciphertext, user_id=user_id)`. La clave criptográfica se deriva dinámicamente con `PBKDF2HMAC` ligada exclusivamente al UUID del usuario. Una clave cifrada para un usuario es indecifrable con la sal de otro usuario.
+2. **Control Estricto de Acceso y Revelación (`/reveal`):**
+   - *Amenaza:* Exfiltración no autorizada de credenciales privadas de LLM o acceso no autorizado a través de sesiones hijackeadas.
+   - *Prevención:* El endpoint `/reveal` exige autenticación JWT válida mediante `get_current_user`, requiere obligatoriamente el parámetro `confirm=true` para prevenir revelaciones accidentales, filtra estrictamente por el `current_user.id` del token (impidiendo consultar claves ajenas) y está protegido con una cuota estricta de rate limiting de **10 peticiones por minuto**.
+3. **Prevención de SSRF en Pruebas de Conectividad (`_test_provider_key`):**
+   - *Amenaza:* Ataques de Server-Side Request Forgery (SSRF) engañando al servidor para que envíe peticiones HTTP a direcciones IP internas (127.0.0.1, 169.254.169.254, AWS metadata).
+   - *Prevención:* La función `_test_provider_key` solo conecta con URLs hardcodeadas e inmutables definidas en `PROVIDER_TEST_CONFIG` para dominios oficiales de OpenAI, Anthropic, DeepSeek y GitHub. Se rechaza cualquier proveedor que no figure en `VALID_PROVIDERS`.
+4. **Protección contra Fuerza Bruta en Pruebas de Claves (`/test`):**
+   - *Amenaza:* Agotamiento de cuotas y ataques de denegación de servicio contra proveedores externos.
+   - *Prevención:* El endpoint de prueba de claves cuenta con rate limiting de **10 peticiones por minuto** por usuario. Las mutaciones (`PUT`, `DELETE`) están limitadas a **15 peticiones por minuto**.

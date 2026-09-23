@@ -148,3 +148,23 @@ app/modules/agents/
 5. **Aislamiento Multi-Inquilino**: Toda lectura y persistencia de documentos o specs debe estar acotada a `project_id` y `spec_id`.
 6. **Resolución Unificada de Modelos (`init_chat_model`)**: Todos los modelos LLM (OpenAI, Anthropic, Google Gemini, DeepSeek) se instancian a través de `_resolve_model()` utilizando la fábrica canónica `init_chat_model()` de LangChain.
 7. **Arquitectura Limpia sin `deepagents`**: El módulo opera exclusivamente con LangChain estándar, FastAPI y SQLAlchemy 2.0 ORM. La dependencia histórica de `deepagents` fue completamente erradicada, permitiendo instalaciones estándar con `pip install -r requirements.txt` sin `--no-deps`.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento Multi-Inquilino y Anti-IDOR en Agentes y Flujos SSE:**
+   - *Amenaza:* Un atacante que inicia un flujo de streaming SSE (`/projects/{project_id}/generate/stream` o `/chat/stream`) o consulta el historial de chat con un `project_id` ajeno podría leer o modificar la propiedad intelectual de otro usuario.
+   - *Prevención:* Todos los endpoints en `router.py` inyectan `_authorized_project=Depends(get_authorized_project)`. Si el proyecto no pertenece a `current_user.id`, el sistema aborta de inmediato con `HTTP 404 Not Found`.
+2. **Autorización en Aplicación de Propuestas de Chat:**
+   - *Amenaza:* Manipulación no autorizada del estado de una propuesta (`applied` / `discarded`) en mensajes de chat (`/chat-messages/{message_id}/status`).
+   - *Prevención:* `service.py` (`update_chat_message_proposal_status`) realiza un join relacional verificando que el mensaje pertenezca a un proyecto cuyo `owner_id` coincida con el `user_id` autenticado. Mensajes ajenos retornan `None` desencadenando un error 404.
+3. **Control de Abuso y Consumo de Tokens (Rate Limiting):**
+   - *Amenaza:* Agotamiento de cuotas de tokens de LLM y sobrecarga de procesamiento concurrente.
+   - *Prevención:*
+     - Generación de fase SSE (`POST /generate/stream`): limitado estrictamente a **10 peticiones por minuto**.
+     - Asistente de chat interactivo (`POST /chat` y `POST /chat/stream`): limitado a **15 peticiones por minuto**.
+     - Consulta de historial (`GET /chat-history`): limitado a **60 peticiones por minuto**.
+4. **Ocultación de Trazas de Error en Canales SSE:**
+   - *Amenaza:* Fuga de excepciones internas de LangChain, credenciales o nombres de archivo en eventos `event: error`.
+   - *Prevención:* Los bloques try/except registran la traza completa internamente con `logger.error(..., exc_info=True)` y emiten un payload JSON con mensaje genérico sanitizado hacia el cliente web.

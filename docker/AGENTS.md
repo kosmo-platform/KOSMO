@@ -64,3 +64,17 @@ docker compose --env-file .env.docker down -v
 docker exec kosmo_backend alembic current
 docker exec kosmo_backend alembic check
 ```
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento de Contenedores y Prevención de Breakout:**
+   - *Amenaza:* El montaje del socket Unix de Docker del host (`/var/run/docker.sock`) dentro del contenedor backend otorga privilegios equivalentes a root en la máquina anfitriona, permitiendo a cualquier proceso dentro del contenedor controlar el daemon de Docker.
+   - *Prevención:* En `docker-compose.yml` se eliminó el montaje de `/var/run/docker.sock`. El backend se ejecuta de forma confinada sin capacidades de administración sobre el motor de contenedores del anfitrión.
+2. **Eliminación de Secretos Inseguros por Defecto:**
+   - *Amenaza:* Despliegues que utilicen fallbacks embebidos en el archivo compose (como claves `ENCRYPTION_KEY` públicas compartidas en repositorios).
+   - *Prevención:* `docker-compose.yml` exige que las variables críticas provengan del archivo de entorno `.env.docker` (`ENCRYPTION_KEY: ${ENCRYPTION_KEY}`), sin valores predeterminados hardcodeados en el manifiesto.
+3. **Segmentación de Red (`kosmo_network`):**
+   - *Amenaza:* Acceso directo no autenticado a la base de datos PostgreSQL desde redes públicas.
+   - *Prevención:* Los servicios se intercomunican mediante la red bridge interna `kosmo_network`. En entornos de producción, el puerto `5432` de PostgreSQL no debe exponerse al host exterior (`ports:` restringido o eliminado), dejando el acceso exclusivo a los contenedores autorizados en la misma red interna.

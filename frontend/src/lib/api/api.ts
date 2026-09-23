@@ -1009,6 +1009,36 @@ async function consumeSseFrames(
   }
 }
 
+export function formatApiErrorDetail(raw: unknown): string {
+  if (!raw) return "Error en la petición";
+  if (typeof raw === "string") return raw;
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (typeof item === "object" && item !== null) {
+          const e = item as Record<string, unknown>;
+          const loc = Array.isArray(e.loc) ? e.loc.filter((l) => l !== "body").join(".") : "";
+          const msg = typeof e.msg === "string" ? e.msg : JSON.stringify(e);
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+        return String(item);
+      })
+      .join("; ");
+  }
+  if (typeof raw === "object" && raw !== null) {
+    const d = raw as Record<string, unknown>;
+    if (typeof d.message === "string" && d.message) return d.message;
+    if (typeof d.detail === "string" && d.detail) return d.detail;
+    if (typeof d.error === "string" && d.error) return d.error;
+    try {
+      return JSON.stringify(d);
+    } catch {
+      return "Error en formato de respuesta";
+    }
+  }
+  return String(raw);
+}
+
 /** POST /codegen/projects/:id/generate/stream — feed SSE inicial (frame run + eventos con seq). */
 export function streamCodegenEvents(
   token: string,
@@ -1045,11 +1075,12 @@ export function streamCodegenEvents(
 
       if (!response.ok) {
         const text = await response.text();
-        let detail = text;
+        let detail: unknown = text;
         try {
-          detail = JSON.parse(text).detail;
+          const parsed = JSON.parse(text);
+          detail = parsed.detail ?? parsed.message ?? parsed.error ?? text;
         } catch {}
-        handlers.onError?.({ code: "http", message: String(detail) });
+        handlers.onError?.({ code: "http", message: formatApiErrorDetail(detail) });
         return;
       }
 

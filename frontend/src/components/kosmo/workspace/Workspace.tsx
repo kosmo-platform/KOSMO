@@ -324,7 +324,13 @@ export function Workspace({
   const [agents] = useProjectAgents(projectId);
   const project = useProjectById(projectId);
   const [specs] = useProjectSpecs(projectId);
-  const { repoName: gitRepoName } = useProjectGithub(projectId);
+  const {
+    repoName: gitRepoName,
+    linked: gitLinked,
+    patConfigured,
+    githubConnected,
+    isLoading: gitLoading,
+  } = useProjectGithub(projectId);
   const [generated, setGenerated, { isLoaded: generatedLoaded }] = useGenerated(projectId);
   const [working, setWorking] = useState<null | {
     specId: string | null;
@@ -1157,6 +1163,21 @@ export function Workspace({
         toast.error("Ya hay specs generadas: genera la siguiente spec en lugar del scaffold.");
         return;
       }
+
+      // Política del sistema: si sync_github=true, es obligatorio tener cuenta y repo vinculados
+      if (settings.sync_github && !gitLoading) {
+        if (!githubConnected && !patConfigured) {
+          toast.error("Debes conectar tu cuenta de GitHub antes de generar código.");
+          if (onToggleGit) onToggleGit();
+          return;
+        }
+        if (!gitLinked || !gitRepoName) {
+          toast.error("Debes vincular un repositorio de GitHub al proyecto antes de generar código.");
+          if (onToggleGit) onToggleGit();
+          return;
+        }
+      }
+
       // La fase Code usa el flujo real de codegen (opencode + SSE), no el pipeline de fases.
       codeGen.startGeneration({
         projectId,

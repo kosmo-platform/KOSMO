@@ -29,8 +29,8 @@ def to_sse(ev: CodegenEvent) -> str:
     return f"event: {ev.kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def error_event(code: str, message: str) -> CodegenEvent:
-    return event("error", code=code, message=message)
+def error_event(code: str, message: str, **extra: Any) -> CodegenEvent:
+    return event("error", code=code, message=message, **extra)
 
 
 def status_event(phase: str, detail: str = "") -> CodegenEvent:

@@ -68,7 +68,7 @@ class OpenCodeEventParser:
             props = {}
 
         # ── Formato real de `run --format json` (v1.18) ────────────────────
-        if etype == "tool_use":
+        if etype in ("tool_use", "tool", "tool_call") or part.get("type") == "tool":
             yield from self._part_events(part)
             return
 

@@ -19,3 +19,17 @@
   El catálogo se expone públicamente en `GET /api/v1/providers/catalog` y el frontend lo consume vía
   `useProviderCatalog` (`constants.ts` solo es fallback de carga). Los precios viven aparte en
   `token_tracking_service.py` (solo modelos vigentes).
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Derivación Criptográfica Aislada por Inquilino (`crypto.py`):**
+   - *Amenaza:* El compromiso de la clave simétrica de cifrado o de la base de datos permite descifrar todas las credenciales de los usuarios indiscriminadamente.
+   - *Prevención:* `_derive_user_key(master_key, user_id)` genera una subclave única para cada usuario mediante `PBKDF2HMAC` (SHA-256, 100.000 iteraciones) usando el `user_id` como sal única. El descifrado intenta primero la clave del inquilino y solo recurre a la clave maestra para textos cifrados heredados (backward-compatible).
+2. **Limitador de Tasa Centralizado y No Bloqueante (`limiter.py`):**
+   - *Amenaza:* Saturación por fuerza bruta en endpoints críticos o denegación de servicio (DoS) por peticiones concurrentes masivas.
+   - *Prevención:* `SlidingWindowLimiter` computa marcas de tiempo en memoria en ventanas deslizantes por IP o identificador de usuario/token. Rechaza peticiones excesivas con HTTP 429 e inyecta la cabecera `Retry-After`.
+3. **Validación Preventiva de Entorno (`config.py`):**
+   - *Amenaza:* Despliegue de la aplicación en producción con secretos de desarrollo (`change-in-production`) o sin `ENCRYPTION_KEY`.
+   - *Prevención:* El método `validate_production_secrets()` se ejecuta durante el ciclo de vida de arranque (lifespan) y lanza `ValueError` bloqueando la ejecución si se detectan credenciales inseguras en `APP_ENV=production`.

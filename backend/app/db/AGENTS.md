@@ -54,3 +54,17 @@ Alembic es la **única fuente de verdad** para el esquema de la base de datos:
   Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS) o bases de datos autohospedadas. Utiliza la caché de sentencias preparada de PostgreSQL para máximo rendimiento.
 - `DB_PROVIDER=supabase`:
   Utilizado cuando la base de datos es una instancia de Supabase en la nube. Adapta la conexión a las restricciones del pooler de transacciones Supavisor (puerto 6543).
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Paridad de Seguridad y Omisión de RLS (Bypass):**
+   - *Amenaza:* Las conexiones directas de SQLAlchemy utilizando la URL de conexión administrativa o de aplicación en PostgreSQL operan con privilegios que omiten las políticas de Row Level Security (RLS). Si un desarrollador confía ciegamente en RLS sin filtrar por `owner_id` en el código, los usuarios podrán leer y modificar registros ajenos.
+   - *Prevención:* Todas las consultas relacionales ejecutadas mediante sesiones de `session.py` deben incluir explícitamente el filtro `where(Project.owner_id == uuid.UUID(user_id))` o validar la pertenencia mediante `assert_project_owner()`. El código de la aplicación es el guardián principal de multi-tenancy.
+2. **Prevención de SQL Injection y Sentencias Parametrizadas:**
+   - *Amenaza:* Inyección de SQL arbitrario al concatenar cadenas en consultas o filtros.
+   - *Prevención:* Se prohíbe terminantemente la interpolación de cadenas o f-strings en `session.execute(text(...))`. Todas las consultas textuales deben utilizar parámetros ligados (:param) y tipos nativos o constructores de sentencias `select()`, `update()` e `insert()` de SQLAlchemy 2.0.
+3. **Aislamiento en Transaction Pooler (`statement_cache_size=0`):**
+   - *Amenaza:* Colisión o fuga de estado de sentencias preparadas entre conexiones compartidas en Supavisor.
+   - *Prevención:* En `session.py`, `get_async_engine()` detecta automáticamente conexiones al pooler (puerto 6543) o `DB_PROVIDER=supabase` y fuerza `statement_cache_size=0` para evitar referencias cruzadas entre sesiones.

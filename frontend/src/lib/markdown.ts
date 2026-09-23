@@ -1,7 +1,26 @@
+import DOMPurify from "dompurify";
 import { marked } from "marked";
 
 export function escapeHtml(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export function sanitizeHtml(html: string): string {
+  if (!html) return "";
+  if (typeof window !== "undefined") {
+    return DOMPurify.sanitize(html, {
+      ALLOWED_TAGS: [
+        "h1", "h2", "h3", "h4", "h5", "h6", "p", "a", "ul", "ol", "li",
+        "code", "pre", "blockquote", "strong", "em", "del", "table", "thead",
+        "tbody", "tr", "th", "td", "input", "span", "div", "hr", "br",
+      ],
+      ALLOWED_ATTR: [
+        "href", "target", "rel", "class", "type", "checked", "disabled",
+        "data-type", "data-checked", "id",
+      ],
+    });
+  }
+  return html;
 }
 
 export function mdInline(s: string) {
@@ -18,7 +37,7 @@ export function mdToHtml(md: string): string {
   try {
     const parsed = marked.parse(md, { async: false });
     if (typeof parsed === "string" && parsed.trim().length > 0) {
-      return parsed;
+      return sanitizeHtml(parsed);
     }
   } catch (e) {
     // Fallback to built-in clean parser
@@ -144,7 +163,7 @@ export function mdToHtml(md: string): string {
     html += `<pre><code${langAttr}>${escapeHtml(codeBuf.join("\n"))}</code></pre>`;
   }
   closeAllLists();
-  return html;
+  return sanitizeHtml(html);
 }
 
 export function htmlToMd(root: HTMLElement): string {

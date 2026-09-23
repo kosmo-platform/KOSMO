@@ -11,15 +11,14 @@ El pipeline corre en background (`CodegenService.start`): el POST solo emite el 
 `run` y luego streamea igual que una reconexión (`attach` desde seq 0). La desconexión
 del cliente nunca cancela la generación.
 """
-from __future__ import annotations
-
 import traceback
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.core.config import settings
 from app.core.errors import http_error
+from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.events import error_event, event, to_sse
 from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest
@@ -52,16 +51,21 @@ def codegen_settings() -> dict:
 
 
 @router.post("/projects/{project_id}/generate/stream")
+@rate_limit("10/minute")
 async def generate_code_stream(
     project_id: str,
-    payload: CodegenRequest,
+    request: Request,
+    payload: CodegenRequest = Body(default_factory=CodegenRequest),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> StreamingResponse:
     service = CodegenService()
-    task = service.build_task(current_user, project_id, payload)
-    # Registrar ANTES de emitir el primer frame: el attach inmediato del cliente
-    # (o una reconexión temprana) ya encuentra el run.
-    service.start(task)
+    try:
+        task = service.build_task(current_user, project_id, payload)
+        # Registrar ANTES de emitir el primer frame: el attach inmediato del cliente
+        # (o una reconexión temprana) ya encuentra el run.
+        service.start(task)
+    except CodegenError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
     async def generator():
         # El cliente conoce el run_id desde el primer frame: clave para la reconexión.
@@ -125,7 +129,7 @@ def list_codegen_runs(
 @router.post("/projects/{project_id}/cancel")
 def cancel_codegen(
     project_id: str,
-    payload: CodegenCancelRequest,
+    payload: CodegenCancelRequest = Body(...),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> dict:
     service = CodegenService()

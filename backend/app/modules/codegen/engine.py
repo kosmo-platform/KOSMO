@@ -79,6 +79,21 @@ def _drain_stderr(pipe: Any, sink: list[str]) -> None:
         pass
 
 
+def normalize_opencode_model(provider: str, model: str) -> str:
+    """Traduce identificadores internos de KOSMO al formato esperado por OpenCode CLI."""
+    p = (provider or "").strip().lower()
+    m = (model or "").strip()
+    if not p or not m:
+        return ""
+    if p == "deepseek":
+        if "pro" in m.lower():
+            return "deepseek/deepseek-v4-pro"
+        return "deepseek/deepseek-flash"
+    if p == "google":
+        return f"google/{m}"
+    return f"{p}/{m}"
+
+
 class OpenCodeEngine:
     """V1 — opencode one-shot: `opencode run --format json --dir <ws> --auto <prompt>`.
 
@@ -125,7 +140,12 @@ class OpenCodeEngine:
                                 if "Insufficient Balance" in raw_msg or status_code == 402:
                                     return (
                                         "insufficient_balance",
-                                        "Saldo o créditos insuficientes en el proveedor de IA (DeepSeek). Por favor recargue créditos en platform.deepseek.com para continuar.",
+                                        "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
+                                    )
+                                if "Authentication Fails" in raw_msg or ("invalid" in raw_msg.lower() and "api key" in raw_msg.lower()):
+                                    return (
+                                        "invalid_api_key",
+                                        "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
                                     )
                                 if raw_msg:
                                     return ("provider_error", f"Proveedor de IA: {raw_msg}")
@@ -135,7 +155,12 @@ class OpenCodeEngine:
         if "Insufficient Balance" in err_text or "402" in err_text:
             return (
                 "insufficient_balance",
-                "Saldo o créditos insuficientes en el proveedor de IA (DeepSeek). Por favor recargue créditos en platform.deepseek.com para continuar.",
+                "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
+            )
+        if "Authentication Fails" in err_text or ("invalid" in err_text.lower() and "api key" in err_text.lower()):
+            return (
+                "invalid_api_key",
+                "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
             )
         fallback_msg = f"opencode terminó con código {returncode}." + (f" {err_text}" if err_text else "")
         return ("agent_error", fallback_msg)
@@ -146,9 +171,12 @@ class OpenCodeEngine:
             "--format", "json",
             "--dir", str(task.workspace_dir),
             "--auto",
+            "--print-logs",
         ]
         if task.provider and task.model:
-            args = ["--model", f"{task.provider}/{task.model}", *args]
+            model_flag = normalize_opencode_model(task.provider, task.model)
+            if model_flag:
+                args = ["--model", model_flag, *args]
         args.append(build_prompt(task))
 
         # Windows: los shims npm (.cmd/.bat) requieren cmd.exe /c
@@ -169,8 +197,9 @@ class OpenCodeEngine:
         env.pop("SUPABASE_ANON_KEY", None)
         env.pop("SUPABASE_SERVICE_KEY", None)
         env.pop("SUPABASE_JWT_SECRET", None)
-        if settings.codegen_skills_path:
-            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [settings.codegen_skills_path]})
+        skills_path = getattr(settings, "codegen_skills_path", "")
+        if skills_path:
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})
         # Anti-cuelgues: ningún tool call bash puede superar este timeout (ms).
         # Sin esto, un proceso en segundo plano que hereda los pipes del tool
         # (p.ej. uvicorn) deja a opencode esperando EOF para siempre.
@@ -179,6 +208,7 @@ class OpenCodeEngine:
         proc = subprocess.Popen(
             cmd,
             cwd=str(task.workspace_dir),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
@@ -193,7 +223,8 @@ class OpenCodeEngine:
             pid_file = None
 
         stderr_tail: list[str] = []
-        threading.Thread(target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True).start()
+        stderr_thread = threading.Thread(target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True)
+        stderr_thread.start()
 
         try:
             if proc.stdout is None:
@@ -205,6 +236,7 @@ class OpenCodeEngine:
                 for ev in self.parser.parse_line(line):
                     emit(ev)
             proc.wait()
+            stderr_thread.join(timeout=1.0)
             if proc.returncode != 0:
                 err_code, err_msg = self._inspect_opencode_diagnostic(task.workspace_dir, proc.returncode, stderr_tail)
                 emit(error_event(err_code, err_msg))

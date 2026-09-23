@@ -36,3 +36,17 @@ Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}
   cancela el run de codegen activo del proyecto (mata el proceso opencode), borra el workspace
   local `{GENERATED_CODE_ROOT}/{user_id}/{project_id}` y elimina best-effort los documentos y
   specs huérfanos en BD. El repositorio de GitHub NO se borra (activo del usuario).
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Guards Centralizados contra IDOR (`guards.py`):**
+   - *Amenaza:* Acceso indebido a especificaciones, arquitectura o documentos de otros usuarios modificando el UUID en rutas como `/projects/{project_id}/documents/{doc_key}` o `/projects/{project_id}/monitoring`.
+   - *Prevención:* Se implementa `assert_project_owner(project_id, user_id)` y la dependencia FastAPI `get_authorized_project`. Toda operación sobre un proyecto o sus sub-recursos verifica que `Project.owner_id == uuid.UUID(user_id)`.
+2. **Mitigación de Enumeración de Recursos:**
+   - *Amenaza:* Un atacante que sondea UUIDs aleatorios de proyectos podría descubrir si existen mediante diferencias entre errores 403 (Prohibido) y 404 (No Encontrado).
+   - *Prevención:* Si el proyecto no existe o no pertenece al usuario autenticado, el guard arroja invariablemente `HTTPException(status_code=404, detail="Project not found")`.
+3. **Calibración de Rate Limiting:**
+   - *Amenaza:* Extracción masiva de especificaciones y documentos mediante scraping automatizado.
+   - *Prevención:* `router.py` y `monitoring_router.py` aplican una tasa máxima de **60 peticiones por minuto** para consultas de documentos, analítica y sincronización de especificaciones.

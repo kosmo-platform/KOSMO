@@ -14,7 +14,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import { streamChatMessage } from "@/lib/api/api";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
-import { mdToHtml } from "@/lib/markdown";
+import { mdToHtml, escapeHtml } from "@/lib/markdown";
 import type { StageKey, DocKey } from "@/lib/types";
 import type { ProposalData } from "./DiffViewerModal";
 import type { ArchitectureAlertData } from "./ArchitecturalAuditModal";
@@ -30,13 +30,10 @@ export type Msg = {
 function formatChatMessage(text: string): string {
   if (!text) return "";
   const trimmed = text.trim();
-  if (trimmed.startsWith("<")) {
-    return trimmed;
-  }
   try {
     return mdToHtml(trimmed);
   } catch {
-    return trimmed;
+    return escapeHtml(trimmed);
   }
 }
 

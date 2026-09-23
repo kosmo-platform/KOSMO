@@ -92,3 +92,17 @@
 ## Validación manual útil
 
 Verifica navegación entre specs, carga de documento, envío/recepción de chat, una generación autorizada y la reapertura del proyecto para confirmar persistencia.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Sanitización Estricta de Chat y Propuestas (`VibeChat.tsx`):**
+   - *Amenaza:* Ejecución de scripts maliciosos (XSS reflejado o almacenado) a través de respuestas generadas por agentes o payloads inyectados en propuestas (`ProposalData`). Históricamente existía un bypass que retornaba texto crudo si comenzaba con `<`.
+   - *Prevención:* Se eliminó cualquier excepción de texto crudo en `formatChatMessage`. Todo mensaje se formatea con `mdToHtml()` y se pasa por `DOMPurify.sanitize()`. Si el parser falla, se ejecuta `escapeHtml()` transformando caracteres reservados en entidades HTML seguras (`&lt;`, `&gt;`).
+2. **Aislamiento de Estado ante Respuestas 404 (Anti-IDOR):**
+   - *Amenaza:* Retención de datos confidenciales o artefactos de un proyecto en memoria al intentar navegar hacia un proyecto no autorizado.
+   - *Prevención:* Si el backend responde 404 al consultar un documento o spec, `Workspace` limpia el estado local de propuestas, cierra modales de auditoría y redirige a la vista de proyectos.
+3. **Respeto a Cuotas de Rate Limiting en la UI:**
+   - *Amenaza:* Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
+   - *Prevención:* Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).

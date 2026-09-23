@@ -14,3 +14,17 @@
 ## Antes de editar
 
 Revisa las guías de `core/`, `db/` y el submódulo de `modules/` afectado. Para una nueva capacidad, define primero su modelo/esquema relacional, autorización, servicio, prueba y la actualización frontend correspondiente.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Gestión Centralizada de Excepciones y Fuga de Información:**
+   - *Amenaza:* Divulgación involuntaria de trazas de ejecución, cadenas de conexión de base de datos o lógica interna mediante excepciones no atrapadas en endpoints HTTP.
+   - *Prevención:* En `main.py`, el manejador global de excepciones registra la traza completa internamente mediante el logger del sistema y responde al cliente con un identificador de error opaco `error_id` (UUIDv4) con código 500 y un mensaje de soporte genérico, sin reflejar `str(exc)`.
+2. **Defensa en Profundidad Multi-Inquilino:**
+   - *Amenaza:* Elusión de controles de acceso si un endpoint se registra sin autenticación o sin verificar el propietario del proyecto.
+   - *Prevención:* Cada router en `modules/` debe exigir `Depends(get_current_user)` en rutas protegidas y validar la pertenencia de proyectos mediante `assert_project_owner` o `get_authorized_project`.
+3. **Limitación de Tasa (Rate Limiting) Global:**
+   - *Amenaza:* Ataques de denegación de servicio (DoS) o fuerza bruta contra la aplicación.
+   - *Prevención:* Se aplica el decorador `@rate_limit` de `app.core.limiter` en todas las rutas públicas y sensibles con cuotas diferenciadas (10 req/min para autenticación, codegen y flujos LLM; 30-60 req/min para operaciones CRUD).

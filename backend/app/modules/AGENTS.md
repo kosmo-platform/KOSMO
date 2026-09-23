@@ -73,3 +73,17 @@ app/modules/
 2. **Aislamiento Multi-Inquilino**: Toda operación de lectura o escritura en base de datos DEBE filtrar obligatoriamente por el `owner_id` o `user_id` del usuario autenticado o el `project_id` correspondiente.
 3. **Persistencia Exclusiva vía SQLAlchemy 2.0**: No se permite el uso de SQL plano en cadenas no parametrizadas ni scripts DDL directos; todo cambio de esquema se gestiona con revisiones versionadas de Alembic.
 4. **Desacoplamiento de Routers**: Los routers de FastAPI solo deben gestionar validación de entrada, llamada al servicio y serialización de salida; nunca deben contener lógica de persistencia directa ni llamadas bloqueantes a LLM.
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Paridad Multi-Inquilino y Anti-IDOR Transversal:**
+   - *Amenaza:* Acceso ilícito entre usuarios a entidades de cualquier módulo (proyectos, artefactos de calidad, flujos de codegen, llaves API, repositorios).
+   - *Prevención:* Ningún router o servicio confía en identificadores pasados por el cliente sin cruzar con `CurrentUser.id`. La propiedad de proyectos se valida centralizadamente con `get_authorized_project` (`HTTP 404` si no coincide).
+2. **Cifrado de Credenciales por Inquilino:**
+   - *Amenaza:* Compromiso sistémico de credenciales LLM de todos los usuarios ante fallos de aislamiento en base de datos.
+   - *Prevención:* `api_keys` y `crypto` utilizan derivación PBKDF2HMAC con sal individual por usuario (`user_id`).
+3. **Control de Frecuencia de Ejecución (Rate Limiting):**
+   - *Amenaza:* Saturación y DoS en endpoints de inferencia, autenticación o compilación.
+   - *Prevención:* Se aplican decoradores `@rate_limit` por ventana deslizante en todos los routers de negocio (10 req/min en endpoints pesados/sensibles, 15-30 req/min en mutaciones de estado y 60 req/min en lectura).

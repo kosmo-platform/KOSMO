@@ -1,6 +1,8 @@
 import base64
+import html
 import json
 import os
+import secrets
 import subprocess
 import time
 from pathlib import Path
@@ -398,13 +400,13 @@ class GitHubService:
 
     # ── OAuth ─────────────────────────────────────────────────────────────
 
-    def get_oauth_authorize_url(self, user_id: str, access_token: str) -> str:
+    def get_oauth_authorize_url(self, user_id: str, access_token: str = "") -> str:
         if not settings.github_client_id or not settings.github_client_secret:
             raise http_error(
                 "github_oauth_not_configured: GITHUB_CLIENT_ID o GITHUB_CLIENT_SECRET no están configurados en backend/.env",
                 status_code=400,
             )
-        state_payload = {"user_id": user_id, "access_token": access_token, "ts": time.time()}
+        state_payload = {"user_id": user_id, "nonce": secrets.token_urlsafe(16), "ts": time.time()}
         state = _fernet().encrypt(json.dumps(state_payload).encode()).decode()
         params = {
             "client_id": settings.github_client_id,
@@ -417,9 +419,8 @@ class GitHubService:
         try:
             payload = json.loads(_fernet().decrypt(state.encode(), ttl=900).decode())
             user_id = payload.get("user_id")
-            user_access_token = payload.get("access_token")
-            if not user_id or not user_access_token:
-                raise ValueError("State no contiene credenciales válidas")
+            if not user_id:
+                raise ValueError("State no contiene un identificador de usuario válido")
 
             token_url = "https://github.com/login/oauth/access_token"
             data = {
@@ -438,20 +439,21 @@ class GitHubService:
                 )
                 raise ValueError(err_msg)
 
-            # Guardar el token obtenido por OAuth en api_keys
-            self.api_keys_service.save_key(user_access_token, user_id, "github", gh_token)
+            # Guardar el token obtenido por OAuth en api_keys con el user_id
+            self.api_keys_service.save_key("", user_id, "github", gh_token)
 
-            return """<!DOCTYPE html>
+            allowed_origins_json = json.dumps(settings.cors_origins)
+            return f"""<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <title>GitHub Conectado - KOSMO</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f8fafc; }
-    .card { background: white; padding: 2rem; border-radius: 0.75rem; border: 1px solid #e2e8f0; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 380px; width: 90%; }
-    .check { color: #16a34a; font-size: 2.5rem; line-height: 1; margin-bottom: 0.75rem; }
-    h2 { margin: 0 0 0.5rem; font-size: 1.15rem; color: #0f172a; }
-    p { margin: 0; font-size: 0.875rem; color: #64748b; }
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f8fafc; }}
+    .card {{ background: white; padding: 2rem; border-radius: 0.75rem; border: 1px solid #e2e8f0; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 380px; width: 90%; }}
+    .check {{ color: #16a34a; font-size: 2.5rem; line-height: 1; margin-bottom: 0.75rem; }}
+    h2 {{ margin: 0 0 0.5rem; font-size: 1.15rem; color: #0f172a; }}
+    p {{ margin: 0; font-size: 0.875rem; color: #64748b; }}
   </style>
 </head>
 <body>
@@ -461,17 +463,28 @@ class GitHubService:
     <p>Tu cuenta ha sido vinculada correctamente. Cerrando ventana...</p>
   </div>
   <script>
-    try {
-      if (window.opener) {
-        window.opener.postMessage({ type: "KOSMO_GITHUB_OAUTH_SUCCESS" }, "*");
-      }
-    } catch (e) {}
-    setTimeout(function() { window.close(); }, 800);
+    (function() {{
+      try {{
+        if (window.opener) {{
+          var origins = {allowed_origins_json};
+          if (!origins || origins.length === 0) {{
+            window.opener.postMessage({{ type: "KOSMO_GITHUB_OAUTH_SUCCESS" }}, window.location.origin);
+          }} else {{
+            for (var i = 0; i < origins.length; i++) {{
+              window.opener.postMessage({{ type: "KOSMO_GITHUB_OAUTH_SUCCESS" }}, origins[i]);
+            }}
+          }}
+        }}
+      }} catch (e) {{}}
+      setTimeout(function() {{ window.close(); }}, 800);
+    }})();
   </script>
 </body>
 </html>"""
         except Exception as e:
-            err_text = str(e).replace('"', '\\"')
+            err_msg_safe = html.escape(str(e))
+            err_json = json.dumps(str(e))
+            allowed_origins_json = json.dumps(settings.cors_origins)
             return f"""<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -489,14 +502,24 @@ class GitHubService:
   <div class="card">
     <div class="cross">✕</div>
     <h2>Error al vincular con GitHub</h2>
-    <p>{err_text}</p>
+    <p>{err_msg_safe}</p>
   </div>
   <script>
-    try {{
-      if (window.opener) {{
-        window.opener.postMessage({{ type: "KOSMO_GITHUB_OAUTH_ERROR", error: "{err_text}" }}, "*");
-      }}
-    }} catch (e) {{}}
+    (function() {{
+      try {{
+        if (window.opener) {{
+          var origins = {allowed_origins_json};
+          var payload = {{ type: "KOSMO_GITHUB_OAUTH_ERROR", error: {err_json} }};
+          if (!origins || origins.length === 0) {{
+            window.opener.postMessage(payload, window.location.origin);
+          }} else {{
+            for (var i = 0; i < origins.length; i++) {{
+              window.opener.postMessage(payload, origins[i]);
+            }}
+          }}
+        }}
+      }} catch (e) {{}}
+    }})();
   </script>
 </body>
 </html>"""

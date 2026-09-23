@@ -2,15 +2,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import http_error
+from app.core.limiter import rate_limit
 from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.service import GitHubService
+from app.modules.projects.guards import get_authorized_project
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 from app.modules.projects.schemas import (
     DocumentUpdateRequest,
@@ -82,13 +84,16 @@ def create_project(
 
 
 @router.get("/{project_id}/documents")
+@rate_limit("60/minute")
 def list_documents(
     project_id: str,
+    request: Request,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get all documents for a project to check generated status."""
     _assert_project_accessible(project_id)
-    p_uuid = uuid.UUID(project_id)
+    p_uuid = project.id
     with get_sync_session() as session:
         stmt = select(Document.doc_key, Document.spec_id, Document.generated, Document.content).where(
             Document.project_id == p_uuid
@@ -164,15 +169,18 @@ def update_project_github_config(
 
 
 @router.get("/{project_id}/documents/{doc_key}")
+@rate_limit("60/minute")
 def get_document(
     project_id: str,
     doc_key: str,
+    request: Request,
     spec_id: str | None = None,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get a document."""
     _assert_project_accessible(project_id)
-    p_uuid = uuid.UUID(project_id)
+    p_uuid = project.id
     s_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
@@ -192,10 +200,13 @@ def get_document(
 
 
 @router.put("/{project_id}/documents/{doc_key}")
+@rate_limit("30/minute")
 def update_document(
     project_id: str,
     doc_key: str,
     payload: DocumentUpdateRequest,
+    request: Request,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content cleanly using SQLAlchemy ORM."""
@@ -208,7 +219,7 @@ def update_document(
 
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
 
-    p_uuid = uuid.UUID(project_id)
+    p_uuid = project.id
     s_uuid = uuid.UUID(payload.spec_id) if payload.spec_id else None
 
     with get_sync_session() as session:
@@ -244,12 +255,15 @@ class SpecsSyncRequest(BaseModel):
 
 
 @router.get("/{project_id}/specs")
+@rate_limit("60/minute")
 def get_project_specs(
     project_id: str,
+    request: Request,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get all specs for a project with resolved dependency names."""
-    p_uuid = uuid.UUID(project_id)
+    p_uuid = project.id
     with get_sync_session() as session:
         stmt = (
             select(Spec)
@@ -385,14 +399,17 @@ def topological_sort_specs(specs_list: list[dict[str, Any]]) -> list[dict[str, A
 
 
 @router.post("/{project_id}/specs/sync")
+@rate_limit("10/minute")
 def sync_project_specs(
     project_id: str,
     payload: SpecsSyncRequest,
+    request: Request,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Sync/Upsert specs for a project with Transitive Dependency Reduction & Topological Module Sorting."""
     _assert_specs_writable(current_user.access_token, project_id)
-    p_uuid = uuid.UUID(project_id)
+    p_uuid = project.id
 
     with get_sync_session() as session:
         # 1. Fetch existing specs

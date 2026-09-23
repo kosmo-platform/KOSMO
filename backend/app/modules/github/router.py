@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
+from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.schemas import (
     GitHubDisconnectResponse,
@@ -18,18 +19,23 @@ service = GitHubService()
 
 
 @router.get("/status", response_model=GitHubStatusResponse)
-def get_github_status(current_user: CurrentUser = Depends(get_current_user)):
+@rate_limit("60/minute")
+def get_github_status(request: Request, current_user: CurrentUser = Depends(get_current_user)):
     return service.get_status(current_user.access_token, current_user.id)
 
 
 @router.get("/repos", response_model=list[GitRepoInfo])
-def list_github_repos(current_user: CurrentUser = Depends(get_current_user)):
+@rate_limit("30/minute")
+def list_github_repos(request: Request, current_user: CurrentUser = Depends(get_current_user)):
     return service.list_repos(current_user.access_token, current_user.id)
 
 
 @router.post("/repos", response_model=GitRepoInfo)
+@rate_limit("10/minute")
 def create_github_repo(
-    payload: GitRepoCreateRequest, current_user: CurrentUser = Depends(get_current_user)
+    request: Request,
+    payload: GitRepoCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     return service.create_repo(
         current_user.access_token,
@@ -41,20 +47,32 @@ def create_github_repo(
 
 
 @router.post("/push")
-def push_to_github(payload: GitPushRequest, current_user: CurrentUser = Depends(get_current_user)):
+@rate_limit("10/minute")
+def push_to_github(
+    request: Request,
+    payload: GitPushRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
     return service.push_files(current_user.access_token, current_user.id, payload)
 
 
 @router.get("/commits")
+@rate_limit("30/minute")
 def list_commits(
-    repo_name: str, branch: str = "main", current_user: CurrentUser = Depends(get_current_user)
+    request: Request,
+    repo_name: str,
+    branch: str = "main",
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     return service.list_commits(current_user.access_token, current_user.id, repo_name, branch)
 
 
 @router.post("/pull")
+@rate_limit("10/minute")
 def pull_from_github(
-    payload: GitPullRequest, current_user: CurrentUser = Depends(get_current_user)
+    request: Request,
+    payload: GitPullRequest,
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     return service.pull_files(
         current_user.access_token, current_user.id, payload.repo_name, payload.branch
@@ -65,18 +83,21 @@ def pull_from_github(
 
 
 @router.get("/oauth/authorize", response_model=GitHubOAuthAuthorizeResponse)
-def get_oauth_authorize(current_user: CurrentUser = Depends(get_current_user)):
+@rate_limit("10/minute")
+def get_oauth_authorize(request: Request, current_user: CurrentUser = Depends(get_current_user)):
     url = service.get_oauth_authorize_url(current_user.id, current_user.access_token)
     return GitHubOAuthAuthorizeResponse(url=url)
 
 
 @router.get("/oauth/callback", response_class=HTMLResponse)
-def oauth_callback(code: str, state: str):
+@rate_limit("15/minute")
+def oauth_callback(request: Request, code: str, state: str):
     html_content = service.handle_oauth_callback(code, state)
     return HTMLResponse(content=html_content)
 
 
 @router.delete("/disconnect", response_model=GitHubDisconnectResponse)
-def disconnect_github(current_user: CurrentUser = Depends(get_current_user)):
+@rate_limit("15/minute")
+def disconnect_github(request: Request, current_user: CurrentUser = Depends(get_current_user)):
     service.disconnect(current_user.access_token, current_user.id)
     return GitHubDisconnectResponse(status="disconnected")

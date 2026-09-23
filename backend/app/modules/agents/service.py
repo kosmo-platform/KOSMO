@@ -2821,13 +2821,17 @@ def update_chat_message_proposal_status(
     access_token: str,
     message_id: str,
     status: str,
+    user_id: str = "",
 ) -> dict | None:
     """Updates the status inside proposal_json of a specific chat message."""
     try:
         m_uuid = uuid.UUID(message_id)
+        u_uuid = uuid.UUID(user_id) if user_id else None
         with get_sync_session() as session:
             msg = session.get(ChatMessage, m_uuid)
             if msg:
+                if u_uuid and msg.user_id != u_uuid:
+                    return None
                 prop = dict(msg.proposal_json or {})
                 prop["status"] = status
                 msg.proposal_json = prop

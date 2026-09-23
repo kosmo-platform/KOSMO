@@ -39,7 +39,7 @@ alembic upgrade head
 
 echo "==> [KOSMO Backend] Iniciando servidor FastAPI..."
 if [ "$UVICORN_RELOAD" = "true" ] || [ "$UVICORN_RELOAD" = "1" ]; then
-    exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/app
 else
     exec uvicorn app.main:app --host 0.0.0.0 --port 8000
 fi

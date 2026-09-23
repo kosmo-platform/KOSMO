@@ -67,3 +67,24 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
    bun run lint
    bun run build
    ```
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Prevención de Cross-Site Scripting (XSS) y Sanitización DOMPurify:**
+   - *Amenaza:* Inyección de scripts maliciosos a través de respuestas de agentes LLM, descripciones de módulos, o contenido Markdown renderizado mediante `dangerouslySetInnerHTML`.
+   - *Prevención:* Todo contenido HTML generado a partir de Markdown debe procesarse exclusivamente con `mdToHtml()` (`src/lib/markdown.ts`), el cual ejecuta `DOMPurify.sanitize()` con una lista blanca estricta de elementos y atributos permitidos. Queda terminantemente prohibido incorporar bypasses condicionales que devuelvan HTML sin purificar.
+2. **Encabezados HTTP de Seguridad en Servidor Web (`nginx.conf`):**
+   - *Amenaza:* Ataques de Clickjacking, MIME-sniffing, cross-origin data leaks o inyección de recursos no autorizados en producción.
+   - *Prevención:* La configuración de Nginx en `frontend/nginx.conf` aplica en todas las respuestas los encabezados:
+     - `Content-Security-Policy`: Restringe scripts y estilos a dominios de confianza y orígenes locales.
+     - `X-Frame-Options: SAMEORIGIN`: Previene la incrustación del dashboard en iframes externos.
+     - `X-Content-Type-Options: nosniff`: Impide que el navegador adivine tipos MIME fuera de los declarados.
+     - `Referrer-Policy: strict-origin-when-cross-origin`: Protege la privacidad de las rutas en enlaces externos.
+3. **Manejo Seguro de Sesiones y Almacenamiento:**
+   - *Amenaza:* Exfiltración de tokens JWT mediante código de terceros o plugins del navegador.
+   - *Prevención:* `apiClient` maneja los tokens en memoria y en almacenamiento local de forma estrictamente acotada a la API de KOSMO. Los tokens nunca se imprimen en consola ni se incluyen en parámetros de búsqueda en la barra de direcciones URL.
+4. **Validación de Origen en Comunicaciones PostMessage:**
+   - *Amenaza:* Intercepción o falsificación de eventos de autenticación OAuth emergente (`KOSMO_GITHUB_OAUTH_SUCCESS`) por parte de sitios maliciosos en la misma pestaña o ventanas padre.
+   - *Prevención:* Los escuchadores de eventos `window.addEventListener("message", ...)` en componentes y hooks (`use-project-github.ts`) deben validar explícitamente que el `event.origin` coincida con el origen esperado de la API antes de procesar el payload.

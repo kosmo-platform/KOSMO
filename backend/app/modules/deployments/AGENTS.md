@@ -63,3 +63,17 @@ pushes siguientes: Render re-despliega solo (autoDeployTrigger: commit). KOSMO n
 - No inventar polling: con este flujo el estado solo cambia por acción del usuario.
 - Cualquier cambio en los nombres de servicio del render.yaml (templates.py) debe
   actualizar `expected_urls_for` (las URLs deterministas dependen de ese contrato).
+
+---
+
+## Directrices de Seguridad y Prevención de Vulnerabilidades
+
+1. **Aislamiento Multi-Inquilino y Anti-IDOR en Despliegues:**
+   - *Amenaza:* Un usuario malicioso podría alterar la URL de despliegue o consultar la configuración de repositorios de proyectos ajenos.
+   - *Prevención:* `service.py` (`_project_row`) valida explícitamente que el proyecto exista y que `str(project.owner_id) == str(user_id)`. Intentos no autorizados arrojan un error 404 tipado.
+2. **Control de Tasa en Cambios de Estado:**
+   - *Amenaza:* Bombardeo de mutaciones falsas en el estado de despliegue.
+   - *Prevención:* `PUT /projects/{project_id}/deployment` aplica un rate limit de **15 peticiones por minuto**, mientras que la lectura `GET` está acotada a **60 peticiones por minuto**.
+3. **Ausencia de Secretos Externos:**
+   - *Amenaza:* Filtración de API keys o credenciales administrativas de plataformas de computación en la nube (Render).
+   - *Prevención:* Por diseño, KOSMO utiliza el flujo 1-Click Blueprint sin almacenar credenciales de infraestructura de terceros ni datos financieros en base de datos.

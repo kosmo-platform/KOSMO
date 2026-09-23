@@ -337,10 +337,21 @@ def update_finding_status(
     access_token: str,
     finding_id: str,
     new_status: str,
+    user_id: str | None = None,
 ) -> bool:
-    """Updates the status of a specific finding across analysis reports."""
+    """Updates the status of a specific finding across analysis reports belonging to the user."""
+    from app.db.models import Project
+
     with get_sync_session() as session:
-        stmt = select(AnalysisReport).order_by(desc(AnalysisReport.created_at)).limit(20)
+        stmt = select(AnalysisReport).order_by(desc(AnalysisReport.created_at)).limit(50)
+        if user_id:
+            stmt = (
+                select(AnalysisReport)
+                .join(Project, AnalysisReport.project_id == Project.id)
+                .where(Project.owner_id == uuid.UUID(user_id))
+                .order_by(desc(AnalysisReport.created_at))
+                .limit(50)
+            )
         reports = list(session.execute(stmt).scalars().all())
         for r in reports:
             findings = r.findings or []

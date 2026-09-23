@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -92,7 +93,7 @@ class AuthService:
                     {
                         "id": user_uuid,
                         "email": email or f"{user_id}@kosmo.local",
-                        "meta": f'{{"name": "{display_name or ""}"}}',
+                        "meta": json.dumps({"name": display_name or ""}),
                     },
                 )
 

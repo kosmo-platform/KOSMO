@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
+from app.core.limiter import rate_limit
 from app.modules.api_keys.schemas import (
     ApiKeysResponse,
     DeleteKeyResponse,
@@ -16,7 +17,11 @@ router = APIRouter(prefix="/auth/me/api-keys", tags=["api-keys"])
 
 
 @router.get("", response_model=ApiKeysResponse)
-def get_keys(current_user: CurrentUser = Depends(get_current_user)) -> ApiKeysResponse:
+@rate_limit("60/minute")
+def get_keys(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ApiKeysResponse:
     service = ApiKeysService()
     keys = service.get_keys(current_user.access_token, current_user.id)
     from app.core.crypto import mask_key
@@ -25,8 +30,10 @@ def get_keys(current_user: CurrentUser = Depends(get_current_user)) -> ApiKeysRe
 
 
 @router.put("", response_model=ApiKeysResponse)
+@rate_limit("15/minute")
 def save_key(
     payload: SaveKeyRequest,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ApiKeysResponse:
     service = ApiKeysService()
@@ -37,8 +44,10 @@ def save_key(
 
 
 @router.delete("/{provider}", response_model=DeleteKeyResponse)
+@rate_limit("15/minute")
 def delete_key(
     provider: str,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DeleteKeyResponse:
     service = ApiKeysService()
@@ -47,8 +56,10 @@ def delete_key(
 
 
 @router.post("/test", response_model=TestKeyResponse)
+@rate_limit("10/minute")
 def test_unsaved_key(
     payload: TestKeyRequest,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> TestKeyResponse:
     service = ApiKeysService()
@@ -57,8 +68,10 @@ def test_unsaved_key(
 
 
 @router.post("/{provider}/test", response_model=TestKeyResponse)
+@rate_limit("10/minute")
 def test_saved_key(
     provider: str,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> TestKeyResponse:
     service = ApiKeysService()
@@ -67,11 +80,14 @@ def test_saved_key(
 
 
 @router.post("/{provider}/reveal", response_model=RevealResponse)
+@rate_limit("10/minute")
 def reveal_key(
     provider: str,
     payload: RevealRequest,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> RevealResponse:
+    """Reveals the requested API key strictly for the authenticated owner."""
     if not payload.confirm:
         from app.core.errors import http_error
 
@@ -79,3 +95,4 @@ def reveal_key(
     service = ApiKeysService()
     key = service.reveal_key(current_user.access_token, current_user.id, provider)
     return RevealResponse(provider=provider, key=key)
+

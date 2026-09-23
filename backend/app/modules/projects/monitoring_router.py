@@ -9,13 +9,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 
+from app.core.limiter import rate_limit
 from app.db.session import get_sync_session
 from app.modules.agents.models import TokenUsageLog
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.projects.guards import get_authorized_project
+from app.modules.projects.models import Project
 
 router = APIRouter(tags=["monitoring"])
 
@@ -218,15 +221,18 @@ class ProjectMonitoringResponse(BaseModel):
 
 
 @router.get("/projects/{project_id}/monitoring", response_model=ProjectMonitoringResponse)
+@rate_limit("60/minute")
 def get_project_monitoring_metrics(
     project_id: str,
+    request: Request,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ProjectMonitoringResponse:
     """
     Fetch real-time monitoring telemetry, token metrics, 14-day cost trend,
     and agent usage breakdown for a specific project.
     """
-    p_uuid = uuid.UUID(project_id)
+    p_uuid = project.id
 
     # 1. Fetch raw token usage logs for this project via SQLAlchemy
     with get_sync_session() as session:

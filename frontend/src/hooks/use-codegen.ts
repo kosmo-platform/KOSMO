@@ -316,7 +316,30 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
     }
     case "error": {
       const code = String(data.code ?? "unknown");
-      const message = String(data.message ?? "Error desconocido");
+      let message = "Error desconocido";
+      const rawMsg = data.message;
+      if (typeof rawMsg === "string") {
+        message = rawMsg;
+      } else if (Array.isArray(rawMsg)) {
+        message = rawMsg
+          .map((m) => {
+            if (typeof m === "object" && m !== null) {
+              const e = m as Record<string, unknown>;
+              return typeof e.msg === "string" ? e.msg : JSON.stringify(e);
+            }
+            return String(m);
+          })
+          .join("; ");
+      } else if (typeof rawMsg === "object" && rawMsg !== null) {
+        const d = rawMsg as Record<string, unknown>;
+        message =
+          (typeof d.message === "string" && d.message) ||
+          (typeof d.detail === "string" && d.detail) ||
+          (typeof d.error === "string" && d.error) ||
+          JSON.stringify(d);
+      } else if (rawMsg !== undefined && rawMsg !== null) {
+        message = String(rawMsg);
+      }
       if (code === "cancelled") {
         initialStreamOpen = false;
         updateGlobalState((prev) => ({
