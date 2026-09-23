@@ -67,8 +67,10 @@ export function extractSemanticDesignFallback(text: string): SemanticDesign {
     if (rawStereo) return rawStereo.toLowerCase().replace(/[^a-z0-9_]/g, "");
     const lower = name.toLowerCase();
     if (lower.endsWith("service") || lower.includes("service")) return "service";
-    if (lower.endsWith("repository") || lower.endsWith("repo") || lower.includes("repository")) return "repository";
-    if (lower.endsWith("controller") || lower.endsWith("router") || lower.includes("router")) return "controller";
+    if (lower.endsWith("repository") || lower.endsWith("repo") || lower.includes("repository"))
+      return "repository";
+    if (lower.endsWith("controller") || lower.endsWith("router") || lower.includes("router"))
+      return "controller";
     if (
       lower.endsWith("create") ||
       lower.endsWith("read") ||
@@ -121,7 +123,7 @@ export function extractSemanticDesignFallback(text: string): SemanticDesign {
 
   // 2. Check for relationship lines: ClassA "1" --> "0..*" ClassB
   const relRegex =
-    /^\s*([A-Za-z0-9_]+)\s*(?:"[^"]*")?\s*([<\-*o.\|]{2,10}[>*\-o.\|]?)\s*(?:"[^"]*")?\s*([A-Za-z0-9_]+)/gm;
+    /^\s*([A-Za-z0-9_]+)\s*(?:"[^"]*")?\s*([<\-*o.|]{2,10}[>*\-o.|]?)\s*(?:"[^"]*")?\s*([A-Za-z0-9_]+)/gm;
   while ((match = relRegex.exec(text)) !== null) {
     const src = match[1];
     const arrow = match[2];
@@ -136,8 +138,20 @@ export function extractSemanticDesignFallback(text: string): SemanticDesign {
     else if (arrow.includes("--")) type = "ClassBidirectional";
 
     addRel(src, tgt, type);
-    if (!classesMap.has(src)) classesMap.set(src, { name: src, stereotype: inferStereotype(src), attributes: [], methods: [] });
-    if (!classesMap.has(tgt)) classesMap.set(tgt, { name: tgt, stereotype: inferStereotype(tgt), attributes: [], methods: [] });
+    if (!classesMap.has(src))
+      classesMap.set(src, {
+        name: src,
+        stereotype: inferStereotype(src),
+        attributes: [],
+        methods: [],
+      });
+    if (!classesMap.has(tgt))
+      classesMap.set(tgt, {
+        name: tgt,
+        stereotype: inferStereotype(tgt),
+        attributes: [],
+        methods: [],
+      });
   }
 
   // 3. Check for Python class blocks: class ClassName: ...
@@ -160,7 +174,12 @@ export function extractSemanticDesignFallback(text: string): SemanticDesign {
       const line = rawLine.trim();
       if (!line) continue;
       if (line.startsWith("def ")) {
-        meths.push(line.replace(/^def\s+/, "").replace(/:$/, "").replace(/\(self,?\s*/, "("));
+        meths.push(
+          line
+            .replace(/^def\s+/, "")
+            .replace(/:$/, "")
+            .replace(/\(self,?\s*/, "("),
+        );
       } else if (
         !line.startsWith("class ") &&
         !line.startsWith("#") &&
@@ -232,7 +251,11 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
     if (extracted) {
       try {
         const blockParsed = JSON.parse(extracted);
-        if (blockParsed && blockParsed.type === "ClassDiagram" && Array.isArray(blockParsed.nodes)) {
+        if (
+          blockParsed &&
+          blockParsed.type === "ClassDiagram" &&
+          Array.isArray(blockParsed.nodes)
+        ) {
           const rawModel = blockParsed as ApollonModel;
           rawModel.nodes = (rawModel.nodes || []).map((n) => ({
             ...n,
@@ -253,7 +276,10 @@ export function parseApollonDesign(jsonStr: string): ApollonModel {
 
   if (!semantic || !Array.isArray(semantic.classes) || semantic.classes.length === 0) {
     // Try fallback extraction if classes array is empty or missing
-    if (typeof jsonStr === "string" && (jsonStr.includes("class ") || jsonStr.includes("classes"))) {
+    if (
+      typeof jsonStr === "string" &&
+      (jsonStr.includes("class ") || jsonStr.includes("classes"))
+    ) {
       semantic = extractSemanticDesignFallback(jsonStr);
     }
   }

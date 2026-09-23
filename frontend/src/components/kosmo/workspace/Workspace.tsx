@@ -1172,7 +1172,9 @@ export function Workspace({
           return;
         }
         if (!gitLinked || !gitRepoName) {
-          toast.error("Debes vincular un repositorio de GitHub al proyecto antes de generar código.");
+          toast.error(
+            "Debes vincular un repositorio de GitHub al proyecto antes de generar código.",
+          );
           if (onToggleGit) onToggleGit();
           return;
         }
@@ -1186,8 +1188,7 @@ export function Workspace({
         specId: target.specId ?? null,
         specName: target.specName ?? null,
         token,
-        onDone: () =>
-          setGenerated((prev) => ({ ...prev, [docKey(target.specId, "code")]: true })),
+        onDone: () => setGenerated((prev) => ({ ...prev, [docKey(target.specId, "code")]: true })),
       });
       const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
       if (isBlocking) {
