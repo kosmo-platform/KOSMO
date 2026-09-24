@@ -400,9 +400,7 @@ class CodegenService:
             retain = True
             if handle is not None:
                 # Regla explícita: si se cancela la tarea, SIEMPRE se purga todo (archivos y contenedor)
-                if task.cancel_requested:
-                    retain = False
-                elif task.retention == "delete" and push_ok:
+                if task.cancel_requested or (task.retention == "delete" and push_ok):
                     retain = False
                 strategy.cleanup(handle, retain_files=retain)
                 # Defensivo: asegurar borrado completo del directorio de workspace si fue cancelado
