@@ -186,6 +186,28 @@ class TestContainerRuntime(unittest.TestCase):
             mock_container.stop.assert_called_with(timeout=2)
             mock_container.remove.assert_called_with(force=True)
 
+    def test_kill_process_tree_calls_kill_on_adapter(self) -> None:
+        from app.modules.codegen.engine import kill_process_tree
+        mock_adapter = MagicMock()
+        kill_process_tree(mock_adapter)
+        mock_adapter.kill.assert_called_once()
+
+    def test_container_strategy_cleanup_purges_files_when_retain_false(self) -> None:
+        from app.modules.codegen.schemas import RuntimeHandle
+        strat = ContainerStrategy()
+        test_dir = Path("generated_projects/test_ws_cancel_purge")
+        test_dir.mkdir(parents=True, exist_ok=True)
+        (test_dir / "sample.txt").write_text("should be purged", encoding="utf-8")
+        self.assertTrue(test_dir.exists())
+
+        handle = RuntimeHandle(workspace_dir=test_dir)
+        strat.cleanup(handle, retain_files=False)
+        self.assertFalse(test_dir.exists())
+
+    def test_default_codegen_strategy_is_docker_or_container(self) -> None:
+        from app.core.config import settings
+        self.assertIn(settings.codegen_strategy, {"docker", "container"})
+
 
 if __name__ == "__main__":
     unittest.main()

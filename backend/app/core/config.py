@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     codegen_timeout_minutes: int = 45
     opencode_binary: str = "opencode"
     codegen_skills_path: str = ""
-    codegen_strategy: str = "local"  # local | docker | container | cloud
+    codegen_strategy: str = "docker"  # docker | container | local | cloud
     codegen_container_image: str = "kosmo-codegen-runner:latest"
     codegen_container_cpus: float = 2.0
     codegen_container_memory: str = "4g"

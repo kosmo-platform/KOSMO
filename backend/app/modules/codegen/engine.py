@@ -45,9 +45,12 @@ class CodegenEngine(Protocol):
 
 
 def kill_process_tree(process: Any) -> None:
-    """Kill multiplataforma (psutil): mata el árbol completo del subprocess."""
+    """Kill multiplataforma (psutil / docker): mata el proceso o contenedor efímero."""
     if process is None:
         return
+    if hasattr(process, "kill") and callable(process.kill):
+        with contextlib.suppress(Exception):
+            process.kill()
     try:
         parent = psutil.Process(process.pid)
         children = parent.children(recursive=True)

@@ -317,6 +317,8 @@ class CodegenService:
                 terminal_error: dict[str, Any] | None = None
                 async for ev in strategy.execute(handle, engine, task):
                     self._publish(task, ev)
+                    if task.cancel_requested:
+                        break
                     if (
                         ev.kind == "error"
                         and ev.payload.get("code") not in ("cancelled",)
@@ -397,9 +399,17 @@ class CodegenService:
         finally:
             retain = True
             if handle is not None:
-                if task.retention == "delete" and push_ok:
+                # Regla explícita: si se cancela la tarea, SIEMPRE se purga todo (archivos y contenedor)
+                if task.cancel_requested:
+                    retain = False
+                elif task.retention == "delete" and push_ok:
                     retain = False
                 strategy.cleanup(handle, retain_files=retain)
+                # Defensivo: asegurar borrado completo del directorio de workspace si fue cancelado
+                if task.cancel_requested:
+                    with contextlib.suppress(Exception):
+                        if handle.workspace_dir.exists():
+                            shutil.rmtree(handle.workspace_dir, ignore_errors=True)
             duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
             self._finish(task, outcome, {
                 "files_count": len(artifacts.files),
@@ -416,6 +426,9 @@ class CodegenService:
             return
         task.cancel_requested = True
         if task.process is not None:
+            if hasattr(task.process, "kill") and callable(task.process.kill):
+                with contextlib.suppress(Exception):
+                    task.process.kill()
             from app.modules.codegen.engine import kill_process_tree
             kill_process_tree(task.process)
 
