@@ -103,6 +103,7 @@ services:
       VITE_AUTH_PROVIDER: ${AUTH_PROVIDER:-local}
       VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-https://placeholder.supabase.co}
       VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:-placeholder-anon-key}
+    command: sh -c "bun install --frozen-lockfile && exec bun run dev --host 0.0.0.0 --port 5173"
     volumes:
       # Montar código local para hot-reload
       - ./frontend:/app
