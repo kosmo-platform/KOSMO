@@ -140,6 +140,7 @@ import {
   PromptEditorModal,
   buildUsage,
 } from "@/components/kosmo/agents";
+import { GlobalMonitoringTab } from "@/components/kosmo/agents/GlobalMonitoringTab";
 import { ApiKeysTab } from "@/components/kosmo/settings/ApiKeysTab";
 import { GitHubOAuthCard } from "@/components/kosmo/settings/GitHubOAuthCard";
 import { WorkspaceGeneralTab } from "@/components/kosmo/settings/WorkspaceGeneralTab";
@@ -193,7 +194,7 @@ export function GlobalSettings({
           </>
         )}
         <div className={tab === "Coding Agents" ? "" : "mt-8"}>
-          {tab === "Global Monitoring" && <GlobalMonitoring />}
+          {tab === "Global Monitoring" && <GlobalMonitoringTab />}
           {tab === "Integrations" && <Integrations />}
           {tab === "API Keys" && <ApiKeysTab />}
           {tab === "Coding Agents" && (
@@ -228,147 +229,6 @@ export function GlobalSettings({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-export function GlobalMonitoring() {
-  const { t } = useTranslation();
-  const roles = [
-    {
-      name: t("globalSettings.creators", "Creadores (4 etapas)"),
-      icon: Wand2,
-      tokens: 1240000,
-      cost: 142.8,
-      pct: 92,
-    },
-    {
-      name: t("globalSettings.reviewers", "Revisores (4 etapas)"),
-      icon: CheckCircle2,
-      tokens: 860000,
-      cost: 96.4,
-      pct: 64,
-    },
-    {
-      name: t("globalSettings.clarifier", "Clarificador"),
-      icon: Sparkles,
-      tokens: 320000,
-      cost: 18.9,
-      pct: 23,
-    },
-  ];
-  const providers = [
-    { name: "OpenAI", pct: 58, cost: 178.2, color: "from-emerald-500 to-teal-400" },
-    { name: "Google", pct: 30, cost: 92.1, color: "from-sky-500 to-indigo-400" },
-    { name: "DeepSeek", pct: 12, cost: 27.8, color: "from-violet-500 to-fuchsia-400" },
-  ];
-  const projectsRaw = useVisibleProjects();
-  const projects = projectsRaw.map((p) => ({
-    ...p,
-    pct: Math.min(100, Math.round((p.cost / 200) * 100)),
-  }));
-  return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader
-          title={t("globalSettings.totalTokens", "Total token consumption")}
-          hint={t("globalSettings.last30days", "Últimos 30 días")}
-          icon={Zap}
-        />
-        <div className="mt-4 flex items-end gap-4">
-          <div className="text-3xl font-semibold tracking-tight">2.96M</div>
-          <div className="text-xs text-emerald-600 mb-1.5">+12.4%</div>
-        </div>
-        <div className="mt-6 flex items-end gap-1.5 h-32">
-          {[40, 65, 30, 80, 55, 90, 70, 95, 60, 78, 88, 100].map((h, i) => (
-            <div
-              key={i}
-              className="flex-1 rounded-t bg-gradient-to-t from-indigo-500 to-violet-400"
-              style={{ height: `${h}%` }}
-            />
-          ))}
-        </div>
-      </Card>
-
-      <Card>
-        <CardHeader
-          title={t("globalSettings.spendByRole", "Gasto agregado por rol")}
-          hint={t("globalSettings.spendByRoleHint", "Detalle por agente en cada proyecto")}
-          icon={Bot}
-        />
-        <div className="mt-4 space-y-3">
-          {roles.map((r) => (
-            <div key={r.name}>
-              <div className="flex justify-between text-xs text-slate-600 mb-1">
-                <span className="inline-flex items-center gap-1.5">
-                  <r.icon className="h-3.5 w-3.5 text-indigo-500" />
-                  {r.name}
-                </span>
-                <span className="tabular-nums text-muted-foreground">
-                  ${r.cost.toFixed(2)} · {fmtTokens(r.tokens)}
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div className="h-full rounded-full bg-indigo-500" style={{ width: `${r.pct}%` }} />
-              </div>
-            </div>
-          ))}
-        </div>
-        <p className="mt-3 text-[11px] text-slate-400">
-          {t(
-            "globalSettings.summaryHint",
-            "Vista resumida. Para tokens, modelo y costo por agente, abre Project Settings → Monitoring.",
-          )}
-        </p>
-      </Card>
-
-      <Card>
-        <CardHeader
-          title={t("globalSettings.distributionByProvider", "Distribución por proveedor")}
-          icon={Cpu}
-        />
-        <div className="mt-4 space-y-3">
-          {providers.map((p) => (
-            <div key={p.name}>
-              <div className="flex justify-between text-xs text-slate-600 mb-1">
-                <span>{p.name}</span>
-                <span className="tabular-nums text-muted-foreground">
-                  ${p.cost.toFixed(2)} · {p.pct}%
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className={`h-full rounded-full bg-gradient-to-r ${p.color}`}
-                  style={{ width: `${p.pct}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
-
-      <Card>
-        <CardHeader
-          title={t("globalSettings.costByProject", "Costo por proyecto")}
-          icon={Briefcase}
-        />
-        <div className="mt-4 space-y-3">
-          {projects.map((p) => (
-            <div key={p.id}>
-              <div className="flex justify-between text-xs text-slate-600 mb-1">
-                <span>{p.name}</span>
-                <span className="tabular-nums text-muted-foreground">${p.cost.toFixed(2)}</span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400"
-                  style={{ width: `${p.pct}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
     </div>
   );
 }

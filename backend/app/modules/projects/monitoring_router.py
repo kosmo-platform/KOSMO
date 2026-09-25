@@ -7,6 +7,7 @@ Provides endpoints to query real token consumption, cost metrics,
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
@@ -217,6 +218,268 @@ class ProjectMonitoringResponse(BaseModel):
     stageCosts: list[StageCostItem]
     agentUsage: list[AgentUsageItem]
     hasRealData: bool
+
+
+class WorkspaceTrendDay(BaseModel):
+    date: str
+    cost: float
+    tokens: int
+
+
+class WorkspaceRoleCostItem(BaseModel):
+    role: str
+    cost: float
+    inputTokens: int
+    outputTokens: int
+    color: str
+
+
+class WorkspaceProviderCostItem(BaseModel):
+    provider: str
+    cost: float
+    inputTokens: int
+    outputTokens: int
+
+
+class WorkspaceProjectCostItem(BaseModel):
+    projectId: str
+    projectName: str
+    cost: float
+    inputTokens: int
+    outputTokens: int
+
+
+class WorkspaceMonitoringResponse(BaseModel):
+    totalInputTokens: int
+    totalOutputTokens: int
+    totalCost: float
+    projectsWithUsageCount: int
+    activeAgentsCount: int
+    modelsInUseCount: int
+    trend30d: list[WorkspaceTrendDay]
+    roleCosts: list[WorkspaceRoleCostItem]
+    providerCosts: list[WorkspaceProviderCostItem]
+    projectCosts: list[WorkspaceProjectCostItem]
+    hasRealData: bool
+
+
+WORKSPACE_ROLE_COLORS: dict[str, str] = {
+    "creator": "#2563eb",
+    "reviewer": "#64748b",
+    "clarifier": "#7c3aed",
+    "clarifier_apply": "#6d28d9",
+    "checklist": "#059669",
+    "checklist_remediation": "#0f766e",
+    "audit": "#d97706",
+    "audit_remediation": "#c2410c",
+    "copilot": "#4f46e5",
+}
+
+
+def _canonical_workspace_role(raw_stage: str, raw_role: str) -> str:
+    """Return a stable role key so the client can localize telemetry itself."""
+    value = f"{raw_stage or ''} {raw_role or ''}".lower()
+    if "checklist" in value:
+        return "checklist_remediation" if "remed" in value else "checklist"
+    if "audit" in value or "anal" in value:
+        return "audit_remediation" if "remed" in value or "apply" in value else "audit"
+    if "clarif" in value or "aclar" in value:
+        return "clarifier_apply" if "apply" in value or "aplica" in value else "clarifier"
+    if "chat" in value or "co-piloto" in value or "copilot" in value:
+        return "copilot"
+    if "review" in value or "revisor" in value:
+        return "reviewer"
+    return "creator"
+
+
+def _workspace_log_cost(log: dict[str, Any]) -> float:
+    total = float(log.get("total_cost") or 0.0)
+    if total:
+        return total
+    return float(log.get("input_cost") or 0.0) + float(log.get("output_cost") or 0.0)
+
+
+def build_workspace_monitoring_response(
+    logs: list[dict[str, Any]],
+    now: datetime | None = None,
+) -> WorkspaceMonitoringResponse:
+    """Aggregate persisted telemetry for the workspace monitoring dashboard.
+
+    The router filters ownership at the database boundary. This pure aggregation
+    function keeps the response deterministic and straightforward to test.
+    """
+    now = now or datetime.now(UTC)
+    window_start = (now - timedelta(days=29)).date()
+    daily_costs: dict[str, float] = {}
+    daily_tokens: dict[str, int] = {}
+    for offset in range(30):
+        day = (window_start + timedelta(days=offset)).isoformat()
+        daily_costs[day] = 0.0
+        daily_tokens[day] = 0
+
+    role_totals: dict[str, dict[str, float | int]] = {}
+    provider_totals: dict[str, dict[str, float | int]] = {}
+    project_totals: dict[str, dict[str, str | float | int]] = {}
+    models: set[str] = set()
+    active_agents: set[tuple[str, str, str]] = set()
+    total_input = 0
+    total_output = 0
+    total_cost = 0.0
+    valid_logs = 0
+
+    for log in logs:
+        created_at = log.get("created_at")
+        if isinstance(created_at, datetime):
+            day = created_at.astimezone(UTC).date()
+        else:
+            day = now.date()
+        if day < window_start or day > now.date():
+            continue
+
+        valid_logs += 1
+        day_key = day.isoformat()
+        input_tokens = int(log.get("input_tokens") or 0)
+        output_tokens = int(log.get("output_tokens") or 0)
+        cost = _workspace_log_cost(log)
+        raw_role = str(log.get("agent_role") or "")
+        raw_stage = str(log.get("stage") or "Transversal")
+        role = _canonical_workspace_role(raw_stage, raw_role)
+        provider = str(log.get("provider") or "unknown").lower()
+        model = str(log.get("model") or "")
+        project_id = str(log.get("project_id") or "")
+        project_name = str(log.get("project_name") or "")
+
+        total_input += input_tokens
+        total_output += output_tokens
+        total_cost += cost
+        daily_costs[day_key] += cost
+        daily_tokens[day_key] += input_tokens + output_tokens
+        if model:
+            models.add(model)
+        active_agents.add((role, raw_stage, model))
+
+        role_group = role_totals.setdefault(
+            role, {"cost": 0.0, "input_tokens": 0, "output_tokens": 0}
+        )
+        role_group["cost"] = float(role_group["cost"]) + cost
+        role_group["input_tokens"] = int(role_group["input_tokens"]) + input_tokens
+        role_group["output_tokens"] = int(role_group["output_tokens"]) + output_tokens
+
+        provider_group = provider_totals.setdefault(
+            provider, {"cost": 0.0, "input_tokens": 0, "output_tokens": 0}
+        )
+        provider_group["cost"] = float(provider_group["cost"]) + cost
+        provider_group["input_tokens"] = int(provider_group["input_tokens"]) + input_tokens
+        provider_group["output_tokens"] = int(provider_group["output_tokens"]) + output_tokens
+
+        project_group = project_totals.setdefault(
+            project_id,
+            {
+                "project_id": project_id,
+                "project_name": project_name,
+                "cost": 0.0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+            },
+        )
+        project_group["cost"] = float(project_group["cost"]) + cost
+        project_group["input_tokens"] = int(project_group["input_tokens"]) + input_tokens
+        project_group["output_tokens"] = int(project_group["output_tokens"]) + output_tokens
+
+    trend = [
+        WorkspaceTrendDay(date=day, cost=round(daily_costs[day], 6), tokens=daily_tokens[day])
+        for day in daily_costs
+    ]
+    role_costs = [
+        WorkspaceRoleCostItem(
+            role=role,
+            cost=round(float(values["cost"]), 6),
+            inputTokens=int(values["input_tokens"]),
+            outputTokens=int(values["output_tokens"]),
+            color=WORKSPACE_ROLE_COLORS.get(role, "#4f46e5"),
+        )
+        for role, values in role_totals.items()
+    ]
+    role_costs.sort(key=lambda item: item.cost, reverse=True)
+    provider_costs = [
+        WorkspaceProviderCostItem(
+            provider=provider,
+            cost=round(float(values["cost"]), 6),
+            inputTokens=int(values["input_tokens"]),
+            outputTokens=int(values["output_tokens"]),
+        )
+        for provider, values in provider_totals.items()
+    ]
+    provider_costs.sort(key=lambda item: item.cost, reverse=True)
+    project_costs = [
+        WorkspaceProjectCostItem(
+            projectId=str(values["project_id"]),
+            projectName=str(values["project_name"]),
+            cost=round(float(values["cost"]), 6),
+            inputTokens=int(values["input_tokens"]),
+            outputTokens=int(values["output_tokens"]),
+        )
+        for values in project_totals.values()
+    ]
+    project_costs.sort(key=lambda item: item.cost, reverse=True)
+
+    return WorkspaceMonitoringResponse(
+        totalInputTokens=total_input,
+        totalOutputTokens=total_output,
+        totalCost=round(total_cost, 6),
+        projectsWithUsageCount=len(project_costs),
+        activeAgentsCount=len(active_agents),
+        modelsInUseCount=len(models),
+        trend30d=trend,
+        roleCosts=role_costs,
+        providerCosts=provider_costs,
+        projectCosts=project_costs,
+        hasRealData=bool(valid_logs),
+    )
+
+
+@router.get("/monitoring", response_model=WorkspaceMonitoringResponse)
+@rate_limit("60/minute")
+def get_workspace_monitoring_metrics(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> WorkspaceMonitoringResponse:
+    """Return real telemetry aggregated across projects owned by the current user."""
+    user_id = UUID(current_user.id)
+    window_start = datetime.now(UTC) - timedelta(days=29)
+
+    with get_sync_session() as session:
+        stmt = (
+            select(TokenUsageLog, Project.name)
+            .join(Project, TokenUsageLog.project_id == Project.id)
+            .where(
+                TokenUsageLog.user_id == user_id,
+                Project.owner_id == user_id,
+                Project.deleted_at.is_(None),
+                TokenUsageLog.created_at >= window_start,
+            )
+            .order_by(desc(TokenUsageLog.created_at))
+        )
+        records = list(session.execute(stmt).all())
+
+    logs = [
+        {
+            "project_id": entity.project_id,
+            "project_name": project_name,
+            "input_tokens": entity.input_tokens,
+            "output_tokens": entity.output_tokens,
+            "input_cost": float(entity.input_cost or 0),
+            "output_cost": float(entity.output_cost or 0),
+            "total_cost": float(entity.total_cost or 0),
+            "stage": entity.stage,
+            "agent_role": entity.agent_role,
+            "provider": entity.provider,
+            "model": entity.model,
+            "created_at": entity.created_at,
+        }
+        for entity, project_name in records
+    ]
+    return build_workspace_monitoring_response(logs)
 
 
 @router.get("/projects/{project_id}/monitoring", response_model=ProjectMonitoringResponse)

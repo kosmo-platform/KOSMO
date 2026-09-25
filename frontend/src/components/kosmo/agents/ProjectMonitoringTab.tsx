@@ -484,6 +484,103 @@ export function getRoleBadge(role: string, t: TFunction) {
   };
 }
 
+const TELEMETRY_STAGE_KEYS: Record<string, string> = {
+  brief: "discovery",
+  discovery: "discovery",
+  descubrimiento: "discovery",
+  roadmap: "roadmap",
+  specs: "specs",
+  especificaciones: "specs",
+  overview: "overview",
+  requirements: "requirements",
+  requisitos: "requirements",
+  requerimientos: "requirements",
+  design: "design",
+  diseno: "design",
+  tasks: "tasks",
+  tareas: "tasks",
+  code: "code",
+  codigo: "code",
+  transversal: "transversal",
+  "cross-cutting": "transversal",
+};
+
+const STAGE_STYLE_KEYS: Record<string, string> = {
+  discovery: "Discovery",
+  roadmap: "Roadmap",
+  specs: "Specs",
+  overview: "Overview",
+  requirements: "Requirements",
+  design: "Design",
+  tasks: "Tasks",
+  code: "Code",
+  transversal: "Transversal",
+};
+
+function getTelemetryStageKey(stage: string) {
+  const normalized = stage
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+  const rawStage = normalized.includes(":")
+    ? (normalized.split(":").at(-1)?.trim() ?? normalized)
+    : normalized;
+  return TELEMETRY_STAGE_KEYS[rawStage] ?? TELEMETRY_STAGE_KEYS[normalized] ?? null;
+}
+
+function localizeStage(stage: string, t: TFunction) {
+  const key = getTelemetryStageKey(stage);
+  return key ? t(`projectMonitoring.stages.${key}`) : stage;
+}
+
+function localizeRole(role: string, t: TFunction) {
+  const value = role.toLowerCase();
+  if (value.includes("checklist")) {
+    return value.includes("remed")
+      ? t("projectMonitoring.correction")
+      : t("projectMonitoring.checklist");
+  }
+  if (value.includes("audit") || value.includes("anal")) {
+    return value.includes("remed") || value.includes("apply")
+      ? t("projectMonitoring.remediation")
+      : t("projectMonitoring.audit");
+  }
+  if (value.includes("clarif") || value.includes("aclar")) {
+    return value.includes("apply") || value.includes("aplica")
+      ? t("projectMonitoring.apply")
+      : t("projectMonitoring.clarification");
+  }
+  if (value.includes("chat") || value.includes("copilot") || value.includes("co-piloto")) {
+    return t("projectMonitoring.copilot");
+  }
+  if (value.includes("review") || value.includes("revisor")) {
+    return t("projectMonitoring.reviewer");
+  }
+  if (value.includes("creator") || value.includes("creador") || value.includes("agente")) {
+    return t("projectMonitoring.creator");
+  }
+  return role;
+}
+
+function localizeTelemetryLabel(label: string, t: TFunction) {
+  const parts = label.split(/\s*·\s*/, 2);
+  if (parts.length === 2) {
+    return `${localizeRole(parts[0], t)} · ${localizeStage(parts[1], t)}`;
+  }
+  return localizeStage(label, t);
+}
+
+function getStageStyle(stage: string) {
+  const styleKey = getTelemetryStageKey(stage);
+  return STAGE_BADGE_STYLE[styleKey ? STAGE_STYLE_KEYS[styleKey] : ""];
+}
+
+function getStageColor(stage: string, fallback: string) {
+  const styleKey = getTelemetryStageKey(stage);
+  return STAGE_COLOR_MAP_FRONTEND[styleKey ? STAGE_STYLE_KEYS[styleKey] : ""] || fallback;
+}
+
 export function ProjectMonitoring({
   projectId,
   agents,
@@ -491,7 +588,7 @@ export function ProjectMonitoring({
   projectId: string;
   agents: AgentsConfig;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data: realMonitoring, isLoading } = useProjectMonitoring(projectId);
   const catalog = useProviderCatalog();
 
@@ -531,6 +628,14 @@ export function ProjectMonitoring({
       ? realMonitoring!.trend14d.map((t) => t.cost)
       : Array.from({ length: 14 }, () => 0);
   const maxTrend = Math.max(...trend, 0.0001);
+  const formatTrendDate = (date?: string) => {
+    if (!date) return "";
+    const [year, month, day] = date.split("-").map(Number);
+    return new Intl.DateTimeFormat(i18n.resolvedLanguage || i18n.language, {
+      day: "numeric",
+      month: "short",
+    }).format(new Date(year, month - 1, day));
+  };
 
   // Donut: cost share by stage with official framework colors
   const stageItems =
@@ -545,8 +650,9 @@ export function ProjectMonitoring({
     return {
       start,
       end,
-      color: STAGE_COLOR_MAP_FRONTEND[s.stage] || s.color || "#6366f1",
-      label: s.stage,
+      color: getStageColor(s.stage, s.color || "#6366f1"),
+      label: localizeTelemetryLabel(s.stage, t),
+      key: s.stage,
       cost: s.cost,
     };
   });
@@ -563,8 +669,8 @@ export function ProjectMonitoring({
 
   const sortedUsage = [...filteredUsage].sort((a, b) => {
     if (sortField === "stage") {
-      const rankA = STAGE_RANK[a.stage] || 99;
-      const rankB = STAGE_RANK[b.stage] || 99;
+      const rankA = STAGE_RANK[STAGE_STYLE_KEYS[getTelemetryStageKey(a.stage) || ""]] || 99;
+      const rankB = STAGE_RANK[STAGE_STYLE_KEYS[getTelemetryStageKey(b.stage) || ""]] || 99;
       return sortDir === "asc" ? rankA - rankB : rankB - rankA;
     }
 
@@ -619,13 +725,13 @@ export function ProjectMonitoring({
           icon={Zap}
           label={t("projectMonitoring.totalTokens", "Total tokens")}
           value={fmtTokens(totalIn + totalOut)}
-          sub={`${fmtTokens(totalIn)} in · ${fmtTokens(totalOut)} out`}
+          sub={`${fmtTokens(totalIn)} ${t("projectMonitoring.in")} · ${fmtTokens(totalOut)} ${t("projectMonitoring.out")}`}
         />
         <KpiCard
           icon={BarChart3}
           label={t("projectMonitoring.totalCost", "Total cost")}
           value={fmtCost(totalCost)}
-          sub={`${fmtCost(totalCostIn)} in · ${fmtCost(totalCostOut)} out`}
+          sub={`${fmtCost(totalCostIn)} ${t("projectMonitoring.in")} · ${fmtCost(totalCostOut)} ${t("projectMonitoring.out")}`}
         />
         <KpiCard
           icon={Bot}
@@ -669,7 +775,7 @@ export function ProjectMonitoring({
                 >
                   {/* Tooltip on hover */}
                   <div className="absolute -top-7 hidden group-hover:flex items-center gap-1 rounded bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white shadow-lg whitespace-nowrap z-30 pointer-events-none">
-                    <span>{dayItem?.label}:</span>
+                    <span>{formatTrendDate(dayItem?.date)}:</span>
                     <span className="text-indigo-300">{fmtCost(v)}</span>
                   </div>
 
@@ -682,16 +788,17 @@ export function ProjectMonitoring({
                     style={{ height: `${heightPct}%` }}
                   />
                   <span className="text-[9px] text-slate-400 truncate max-w-[28px] select-none">
-                    {dayItem?.label?.split(" ")[0] || ""}
+                    {formatTrendDate(dayItem?.date).split(" ")[0] || ""}
                   </span>
                 </div>
               );
             })}
           </div>
           <div className="mt-2 flex justify-between text-[10px] text-slate-400 px-1">
-            <span>-14d ({realMonitoring?.trend14d[0]?.label || ""})</span>
+            <span>{formatTrendDate(realMonitoring?.trend14d[0]?.date)}</span>
             <span>
-              {t("projectMonitoring.today", "today")} ({realMonitoring?.trend14d[13]?.label || ""})
+              {t("projectMonitoring.today", "today")} (
+              {formatTrendDate(realMonitoring?.trend14d[13]?.date)})
             </span>
           </div>
         </Card>
@@ -714,7 +821,7 @@ export function ProjectMonitoring({
                 >
                   <div className="space-y-1.5">
                     {segments.map((s) => (
-                      <div key={s.label} className="flex items-center gap-2 text-xs">
+                      <div key={s.key} className="flex items-center gap-2 text-xs">
                         <span
                           className="h-2.5 w-2.5 shrink-0 rounded-sm"
                           style={{ background: s.color }}
@@ -772,7 +879,7 @@ export function ProjectMonitoring({
                   </option>
                   {availableStages.map((stg) => (
                     <option key={stg} value={stg}>
-                      {stg}
+                      {localizeStage(stg, t)}
                     </option>
                   ))}
                 </select>
@@ -863,7 +970,7 @@ export function ProjectMonitoring({
                   const pct = (total / maxRowCost) * 100;
                   const providerLabel = catalog[r.provider]?.label || r.provider;
                   const roleBadge = getRoleBadge(r.role, t);
-                  const stgStyle = STAGE_BADGE_STYLE[r.stage] || {
+                  const stgStyle = getStageStyle(r.stage) || {
                     bg: "bg-indigo-50",
                     text: "text-indigo-600",
                     border: "border-indigo-200",
@@ -883,7 +990,7 @@ export function ProjectMonitoring({
                           </div>
                           <div className="flex flex-col min-w-0">
                             <span className="font-semibold text-slate-800 text-xs truncate">
-                              {r.role}
+                              {localizeRole(r.role, t)}
                             </span>
                             <span className="text-[10px] text-slate-400 font-medium">
                               {roleBadge.category}
@@ -895,7 +1002,7 @@ export function ProjectMonitoring({
                         <span
                           className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2.5 py-0.5 text-xs font-semibold`}
                         >
-                          {r.stage}
+                          {localizeStage(r.stage, t)}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3">

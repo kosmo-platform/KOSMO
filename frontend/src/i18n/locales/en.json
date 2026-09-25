@@ -694,6 +694,40 @@
     "popupBlocked": "Your browser blocked the pop-up window. Please allow it.",
     "githubOauthNotConfigured": "GitHub OAuth is not configured on the server. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in backend/.env."
   },
+  "globalMonitoring": {
+    "loading": "Loading workspace monitoring…",
+    "errorTitle": "Monitoring could not be loaded",
+    "errorDescription": "We could not retrieve the workspace telemetry. Please try again.",
+    "retry": "Try again",
+    "refresh": "Refresh",
+    "description": "Real usage aggregated from your projects and AI agents.",
+    "last30Days": "Last 30 days",
+    "totalTokens": "Total tokens",
+    "totalCost": "Total cost",
+    "realUsage": "Recorded AI usage",
+    "projectsWithUsage": "Projects with usage",
+    "projectsWithUsageHint": "Projects with recorded telemetry",
+    "modelsInUse": "Models in use",
+    "activeAgents": "{{count}} active agent configurations",
+    "emptyTitle": "No usage has been recorded yet",
+    "emptyDescription": "Once you generate content or interact with an AI agent, your real token and cost telemetry will appear here.",
+    "costByDay": "Daily cost",
+    "dayCost": "{{date}}: {{cost}}",
+    "spendByRole": "Spend by role",
+    "distributionByProvider": "Distribution by provider",
+    "costByProject": "Cost by project",
+    "roles": {
+      "creator": "Creator",
+      "reviewer": "Reviewer",
+      "clarifier": "Clarifier",
+      "clarifier_apply": "Clarifier application",
+      "checklist": "Checklist",
+      "checklist_remediation": "Checklist remediation",
+      "audit": "Audit",
+      "audit_remediation": "Audit remediation",
+      "copilot": "AI copilot"
+    }
+  },
   "profile": {
     "title": "My Profile",
     "subtitle": "Personal settings for your KOSMO account.",
@@ -848,7 +882,18 @@
     "clarification": "Clarification",
     "copilot": "Copilot",
     "reviewer": "Reviewer",
-    "creator": "Creator"
+    "creator": "Creator",
+    "stages": {
+      "discovery": "Discovery",
+      "roadmap": "Roadmap",
+      "specs": "Specifications",
+      "overview": "Overview",
+      "requirements": "Requirements",
+      "design": "Design",
+      "tasks": "Tasks",
+      "code": "Code",
+      "transversal": "Cross-cutting"
+    }
   },
   "myWorkspace": {
     "title": "My Portfolio",

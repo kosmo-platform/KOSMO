@@ -717,6 +717,40 @@
     "popupBlocked": "El navegador bloqueó la ventana emergente. Por favor, permítela.",
     "githubOauthNotConfigured": "GitHub OAuth no está configurado en el servidor. Configura GITHUB_CLIENT_ID y GITHUB_CLIENT_SECRET en backend/.env."
   },
+  "globalMonitoring": {
+    "loading": "Cargando el monitoreo del workspace…",
+    "errorTitle": "No se pudo cargar el monitoreo",
+    "errorDescription": "No fue posible recuperar la telemetría del workspace. Inténtalo nuevamente.",
+    "retry": "Reintentar",
+    "refresh": "Actualizar",
+    "description": "Uso real agregado desde tus proyectos y agentes de IA.",
+    "last30Days": "Últimos 30 días",
+    "totalTokens": "Tokens totales",
+    "totalCost": "Costo total",
+    "realUsage": "Uso de IA registrado",
+    "projectsWithUsage": "Proyectos con consumo",
+    "projectsWithUsageHint": "Proyectos con telemetría registrada",
+    "modelsInUse": "Modelos en uso",
+    "activeAgents": "{{count}} configuraciones de agentes activas",
+    "emptyTitle": "Aún no hay consumo registrado",
+    "emptyDescription": "Cuando generes contenido o interactúes con un agente de IA, aquí aparecerán la telemetría real de tokens y costos.",
+    "costByDay": "Costo diario",
+    "dayCost": "{{date}}: {{cost}}",
+    "spendByRole": "Gasto por rol",
+    "distributionByProvider": "Distribución por proveedor",
+    "costByProject": "Costo por proyecto",
+    "roles": {
+      "creator": "Creador",
+      "reviewer": "Revisor",
+      "clarifier": "Clarificador",
+      "clarifier_apply": "Aplicación de aclaración",
+      "checklist": "Checklist",
+      "checklist_remediation": "Remediación de checklist",
+      "audit": "Auditoría",
+      "audit_remediation": "Remediación de auditoría",
+      "copilot": "Co-piloto de IA"
+    }
+  },
   "projectSettings": {
     "title": "Configuración del proyecto",
     "subtitle": "Configuración específica de {{name}}.",
@@ -848,7 +882,18 @@
     "clarification": "Aclaración",
     "copilot": "Co-piloto",
     "reviewer": "Revisor",
-    "creator": "Creador"
+    "creator": "Creador",
+    "stages": {
+      "discovery": "Descubrimiento",
+      "roadmap": "Hoja de ruta",
+      "specs": "Especificaciones",
+      "overview": "Visión general",
+      "requirements": "Requerimientos",
+      "design": "Diseño",
+      "tasks": "Tareas",
+      "code": "Código",
+      "transversal": "Transversal"
+    }
   },
   "myWorkspace": {
     "title": "Mis Proyectos",

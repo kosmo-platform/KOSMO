@@ -45,6 +45,49 @@ export type ProjectMonitoringData = {
   hasRealData: boolean;
 };
 
+export type WorkspaceTrendDay = {
+  date: string;
+  cost: number;
+  tokens: number;
+};
+
+export type WorkspaceRoleCostItem = {
+  role: string;
+  cost: number;
+  inputTokens: number;
+  outputTokens: number;
+  color: string;
+};
+
+export type WorkspaceProviderCostItem = {
+  provider: string;
+  cost: number;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+export type WorkspaceProjectCostItem = {
+  projectId: string;
+  projectName: string;
+  cost: number;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+export type WorkspaceMonitoringData = {
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCost: number;
+  projectsWithUsageCount: number;
+  activeAgentsCount: number;
+  modelsInUseCount: number;
+  trend30d: WorkspaceTrendDay[];
+  roleCosts: WorkspaceRoleCostItem[];
+  providerCosts: WorkspaceProviderCostItem[];
+  projectCosts: WorkspaceProjectCostItem[];
+  hasRealData: boolean;
+};
+
 export function useProjectMonitoring(projectId: string) {
   const { user, session } = useAuth();
   const token = session?.access_token ?? null;
@@ -55,6 +98,20 @@ export function useProjectMonitoring(projectId: string) {
     staleTime: 10_000,
     queryFn: async (): Promise<ProjectMonitoringData> => {
       return apiClient.get<ProjectMonitoringData>(`/projects/${projectId}/monitoring`, token!);
+    },
+  });
+}
+
+export function useWorkspaceMonitoring() {
+  const { user, session } = useAuth();
+  const token = session?.access_token ?? null;
+
+  return useQuery({
+    queryKey: ["workspace-monitoring", user?.id],
+    enabled: !!user && !!token,
+    staleTime: 10_000,
+    queryFn: async (): Promise<WorkspaceMonitoringData> => {
+      return apiClient.get<WorkspaceMonitoringData>("/monitoring", token!);
     },
   });
 }
