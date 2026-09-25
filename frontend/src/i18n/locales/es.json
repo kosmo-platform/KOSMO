@@ -100,6 +100,7 @@
     "goToFirstModule": "Ir al primer módulo",
     "useAiChatForMods": "Usa el chat IA para modificaciones",
     "nextPhase": "Siguiente:",
+    "completePreviousPhaseFirst": "Genera primero todas las fases anteriores de esta especificación.",
     "specsTitle": "Define las especificaciones del producto",
     "specsDesc": "La IA analizará tu documento de Descubrimiento para identificar y proponer los módulos funcionales (specs) de tu proyecto. Cada módulo pasará por las fases de Requerimientos, Diseño, Tareas y Código.",
     "specsFooter": "Puedes editar o agregar specs manualmente después de la generación.",

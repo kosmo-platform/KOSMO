@@ -1051,6 +1051,26 @@ export function Workspace({
   const nextGenerated =
     generatedLoaded && next ? !!generated[docKey(next.specId, next.doc)] : false;
 
+  // Dentro de una especificación no se puede abrir una fase hasta completar todas las previas.
+  // Overview es siempre el punto de entrada.
+  const isSpecPhaseUnlocked = (targetSpecId: string | null, targetDoc: DocKey) => {
+    if (!targetSpecId) return true;
+    const phaseIndex = SPEC_DOCS.indexOf(targetDoc);
+    if (phaseIndex <= 0) return true;
+    if (!generatedLoaded) return false;
+    return SPEC_DOCS.slice(0, phaseIndex).every((phase) =>
+      Boolean(generated[docKey(targetSpecId, phase)]),
+    );
+  };
+
+  const navigateTo = (targetSpecId: string | null, targetDoc: DocKey) => {
+    if (!isSpecPhaseUnlocked(targetSpecId, targetDoc)) {
+      toast.info(t("workspace.completePreviousPhaseFirst"));
+      return;
+    }
+    onNav(targetSpecId, targetDoc);
+  };
+
   // Si la fase es 'code' pero el servidor no tiene código generado y no hay generación en curso,
   // resetear el estado para limpiar banners/completados viejos y permitir generar de inmediato.
   useEffect(() => {
@@ -1128,6 +1148,11 @@ export function Workspace({
     mode: "generate" | "regenerate",
     navigateOnDone = false,
   ) => {
+    if (!isSpecPhaseUnlocked(target.specId, target.doc)) {
+      toast.error(t("workspace.completePreviousPhaseFirst"));
+      return;
+    }
+
     console.log(
       "[Workspace] startGenerate",
       JSON.stringify({
@@ -1397,7 +1422,7 @@ export function Workspace({
           </button>
           <ChevronRight className="h-3 w-3" />
           <button
-            onClick={() => onNav(null, "brief")}
+            onClick={() => navigateTo(null, "brief")}
             className="hover:text-indigo-600 hover:underline"
           >
             {project.name}
@@ -1406,7 +1431,7 @@ export function Workspace({
             <>
               <ChevronRight className="h-3 w-3" />
               <button
-                onClick={() => onNav(contextSpec.id, "overview")}
+                onClick={() => navigateTo(contextSpec.id, "overview")}
                 className="hover:text-indigo-600 hover:underline"
               >
                 {contextSpec.name}
@@ -1542,7 +1567,7 @@ export function Workspace({
         {isDiscovery && (
           <>
             <button
-              onClick={() => onNav(null, "brief")}
+              onClick={() => navigateTo(null, "brief")}
               className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-indigo-50 border-indigo-200 ring-1 ring-indigo-200 shadow-sm"
             >
               <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-indigo-600 text-white shadow-sm">
@@ -1572,7 +1597,7 @@ export function Workspace({
         {/* ── Roadmap Banner (project-level, only visible in Roadmap) ── */}
         {isRoadmap && (
           <button
-            onClick={() => onNav(null, "roadmap")}
+            onClick={() => navigateTo(null, "roadmap")}
             className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-sky-50 border-sky-200 ring-1 ring-sky-200 shadow-sm"
           >
             <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-sky-600 text-white shadow-sm">
@@ -1601,7 +1626,7 @@ export function Workspace({
         {/* ── Specs Banner (global, only visible in Specs view) ── */}
         {isSpecsView && (
           <button
-            onClick={() => onNav(null, "specs")}
+            onClick={() => navigateTo(null, "specs")}
             className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-violet-50 border-violet-200 ring-1 ring-violet-200 shadow-sm"
           >
             <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-violet-600 text-white shadow-sm">
@@ -1634,11 +1659,16 @@ export function Workspace({
                 const stepKey = docKey(slot.specId, dk);
                 const isGen = generatedLoaded && !!generated[stepKey];
                 const done = isGen && !active;
+                const phaseUnlocked = isSpecPhaseUnlocked(slot.specId, dk);
                 return (
                   <div key={dk} className="flex items-center flex-1">
                     <button
-                      onClick={() => onNav(slot.specId, dk)}
-                      className="flex items-center gap-2 group"
+                      onClick={() => navigateTo(slot.specId, dk)}
+                      disabled={!phaseUnlocked}
+                      title={!phaseUnlocked ? t("workspace.completePreviousPhaseFirst") : undefined}
+                      className={`flex items-center gap-2 ${
+                        phaseUnlocked ? "group" : "cursor-not-allowed opacity-60"
+                      }`}
                     >
                       <div
                         className={`grid h-9 w-9 place-items-center rounded-xl border transition ${
@@ -1649,7 +1679,13 @@ export function Workspace({
                               : "bg-card border-border text-slate-400 group-hover:border-slate-400 group-hover:text-slate-600"
                         }`}
                       >
-                        {done ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                        {done ? (
+                          <CheckCircle2 className="h-4 w-4" />
+                        ) : !phaseUnlocked && !active ? (
+                          <Lock className="h-4 w-4" />
+                        ) : (
+                          <Icon className="h-4 w-4" />
+                        )}
                       </div>
                       <div className="text-left">
                         <div
@@ -1713,7 +1749,7 @@ export function Workspace({
                   generated={generated}
                   generatedLoaded={generatedLoaded}
                   locked={lock.projectLocked}
-                  onNavigateSpec={(sId, dk) => onNav(sId, dk)}
+                  onNavigateSpec={navigateTo}
                   chatOpen={chatOpen}
                   onToggleChat={onToggleChat}
                   onGenerateSpecs={() =>
@@ -1819,7 +1855,7 @@ export function Workspace({
                   </button>
                 ) : (
                   <button
-                    onClick={() => onNav(null, "roadmap")}
+                    onClick={() => navigateTo(null, "roadmap")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
                     {t("workspace.goToRoadmap", "Ir a Hoja de Ruta")}{" "}
@@ -1838,7 +1874,7 @@ export function Workspace({
                   </button>
                 ) : (
                   <button
-                    onClick={() => onNav(null, "specs")}
+                    onClick={() => navigateTo(null, "specs")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
                     {t("workspace.goToSpecs")} <ArrowRight className="h-3.5 w-3.5" />
@@ -1862,7 +1898,7 @@ export function Workspace({
                   </button>
                 ) : (
                   <button
-                    onClick={() => onNav(specs[0].id, "overview")}
+                    onClick={() => navigateTo(specs[0].id, "overview")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                   >
                     {t("workspace.goToFirstModule")} <ArrowRight className="h-3.5 w-3.5" />
@@ -1898,7 +1934,7 @@ export function Workspace({
                   </span>
                   {next && (
                     <button
-                      onClick={() => onNav(next.specId, next.doc)}
+                      onClick={() => navigateTo(next.specId, next.doc)}
                       className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                     >
                       {t("workspace.nextPhase")} {t(`workspace.${next.doc}`, DOCS[next.doc].label)}{" "}
@@ -2109,7 +2145,7 @@ export function Workspace({
                   }
                 }
 
-                if (working.navigateOnDone) onNav(working.specId, working.doc);
+                if (working.navigateOnDone) navigateTo(working.specId, working.doc);
                 setWorking(null);
               }}
               onCancel={() => setWorking(null)}

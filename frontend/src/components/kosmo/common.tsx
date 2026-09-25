@@ -462,10 +462,15 @@ export function ProjectTree({
     }
   }, [view.kind, viewSpecId, setOpenSpecs]);
 
-  // Una fase solo es navegable si ya está generada. Brief (Discovery) es el punto de entrada.
-  const unlocked = (specId: string | null, doc: DocKey) => {
-    if (specId === null && doc === "brief") return true;
-    return generatedLoaded && !!generated[docKey(specId, doc)];
+  // Dentro de una especificación, cada fase requiere que todas las anteriores estén generadas.
+  // Overview es siempre el punto de entrada de la especificación.
+  const isSpecPhaseUnlocked = (specId: string, doc: DocKey) => {
+    const phaseIndex = SPEC_DOCS.indexOf(doc);
+    if (phaseIndex <= 0) return true;
+    if (!generatedLoaded) return false;
+    return SPEC_DOCS.slice(0, phaseIndex).every((phase) =>
+      Boolean(generated[docKey(specId, phase)]),
+    );
   };
 
   const disabledCls = "opacity-40 cursor-not-allowed pointer-events-none";
@@ -560,22 +565,33 @@ export function ProjectTree({
                         const D = DOCS[d];
                         const Icon = D.icon;
                         const active = isActive(s.id, d);
-                        const isGen = !!generated[docKey(s.id, d)];
+                        const isGen = generatedLoaded && !!generated[docKey(s.id, d)];
+                        const phaseUnlocked = isSpecPhaseUnlocked(s.id, d);
                         return (
                           <button
                             key={d}
-                            onClick={() => onPick(s.id, d)}
+                            onClick={() => phaseUnlocked && !disabled && onPick(s.id, d)}
+                            disabled={disabled || !phaseUnlocked}
+                            title={
+                              !phaseUnlocked ? t("workspace.completePreviousPhaseFirst") : undefined
+                            }
                             className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] transition-colors ${
                               active
                                 ? "bg-indigo-50 text-indigo-700 font-medium"
-                                : isGen
-                                  ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
-                                  : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                                : !phaseUnlocked
+                                  ? "cursor-not-allowed text-slate-400 opacity-60"
+                                  : isGen
+                                    ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
+                                    : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                             }`}
                           >
-                            <Icon
-                              className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}
-                            />
+                            {!phaseUnlocked && !active ? (
+                              <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            ) : (
+                              <Icon
+                                className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}
+                              />
+                            )}
                             <span className="truncate">{t(`workspace.${d}`, D.label)}</span>
                           </button>
                         );
