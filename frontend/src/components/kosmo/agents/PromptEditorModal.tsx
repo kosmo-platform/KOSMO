@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Home,
   Briefcase,
@@ -84,7 +85,7 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { AGENT_SLOT_LABELS, DEFAULT_PROMPTS } from "@/lib/constants";
+import { DEFAULT_PROMPTS } from "@/lib/constants";
 import { htmlToMd, mdToHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
@@ -139,12 +140,14 @@ export function PromptEditorModal({
   slot: AgentSlotKey;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [stored, setStored] = usePromptTemplate(scope, slot);
   const editorRef = useRef<HTMLDivElement>(null);
   const seedRef = useRef<string>("");
   const [dirty, setDirty] = useState(false);
   const [focused, setFocused] = useState(false);
   const isDefault = stored === DEFAULT_PROMPTS[slot];
+  const slotLabel = t(`agentFlow.slots.${slot}`);
 
   // Seed editor on slot/scope change
   useEffect(() => {
@@ -189,26 +192,29 @@ export function PromptEditorModal({
             <FileText className="h-4 w-4 text-muted-foreground" />
             <span className="text-sm font-semibold text-slate-800 truncate">prompt.{slot}.md</span>
             <span className="text-[11px] text-slate-400 truncate">
-              · {AGENT_SLOT_LABELS[slot]} · {scope === "global" ? "global" : `project · ${scope}`}
+              · {slotLabel} ·{" "}
+              {scope === "global"
+                ? t("globalSettings.globalScope")
+                : `${t("globalSettings.projectScope")} · ${scope}`}
             </span>
             {isDefault ? (
-              <Badge tone="slate">Default</Badge>
+              <Badge tone="slate">{t("globalSettings.default")}</Badge>
             ) : (
-              <Badge tone="indigo">Personalizado</Badge>
+              <Badge tone="indigo">{t("globalSettings.customized")}</Badge>
             )}
-            {dirty && <Badge tone="amber">Sin guardar</Badge>}
+            {dirty && <Badge tone="amber">{t("globalSettings.unsaved")}</Badge>}
           </div>
           <div className="flex items-center gap-1">
             <button
               onClick={onRestore}
-              title="Restaurar default"
+              title={t("globalSettings.restoreDefault")}
               className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
-              <RefreshCw className="h-3.5 w-3.5" /> Restaurar
+              <RefreshCw className="h-3.5 w-3.5" /> {t("common.restore")}
             </button>
             <div className="mx-1 h-5 w-px bg-slate-200" />
             <IconBtn
-              title="Copiar"
+              title={t("common.copy")}
               onClick={() => navigator.clipboard?.writeText(editorRef.current?.innerText || "")}
             >
               <Copy className="h-4 w-4" />
@@ -218,13 +224,13 @@ export function PromptEditorModal({
                 onClick={onSave}
                 className="ml-1 inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
               >
-                <Save className="h-3.5 w-3.5" /> Guardar
+                <Save className="h-3.5 w-3.5" /> {t("common.save")}
               </button>
             )}
             <div className="mx-1 h-5 w-px bg-slate-200" />
             <button
               onClick={onClose}
-              title="Cerrar"
+              title={t("common.close")}
               className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-800"
             >
               <X className="h-4 w-4" />
@@ -234,52 +240,52 @@ export function PromptEditorModal({
 
         {/* Toolbar — same as PhaseEditor */}
         <div className="flex items-center gap-0.5 border-b border-border bg-slate-50/60 px-3 py-1.5 overflow-x-auto shrink-0">
-          <ToolBtn title="Deshacer" onClick={() => exec("undo")}>
+          <ToolBtn title={t("editor.undo")} onClick={() => exec("undo")}>
             <Undo2 className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Rehacer" onClick={() => exec("redo")}>
+          <ToolBtn title={t("editor.redo")} onClick={() => exec("redo")}>
             <Redo2 className="h-4 w-4" />
           </ToolBtn>
           <ToolDiv />
-          <ToolBtn title="Negrita" onClick={() => exec("bold")}>
+          <ToolBtn title={t("editor.bold")} onClick={() => exec("bold")}>
             <Bold className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Itálica" onClick={() => exec("italic")}>
+          <ToolBtn title={t("editor.italic")} onClick={() => exec("italic")}>
             <Italic className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Tachado" onClick={() => exec("strikeThrough")}>
+          <ToolBtn title={t("editor.strikethrough")} onClick={() => exec("strikeThrough")}>
             <Strikethrough className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Código inline" onClick={() => exec("formatBlock", "pre")}>
+          <ToolBtn title={t("editor.code")} onClick={() => exec("formatBlock", "pre")}>
             <Code className="h-4 w-4" />
           </ToolBtn>
           <ToolDiv />
-          <ToolBtn title="Heading 1" onClick={() => exec("formatBlock", "h1")}>
+          <ToolBtn title={t("editor.heading1")} onClick={() => exec("formatBlock", "h1")}>
             <Heading1 className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Heading 2" onClick={() => exec("formatBlock", "h2")}>
+          <ToolBtn title={t("editor.heading2")} onClick={() => exec("formatBlock", "h2")}>
             <Heading2 className="h-4 w-4" />
           </ToolBtn>
           <ToolDiv />
-          <ToolBtn title="Lista" onClick={() => exec("insertUnorderedList")}>
+          <ToolBtn title={t("editor.bulletList")} onClick={() => exec("insertUnorderedList")}>
             <List className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Lista numerada" onClick={() => exec("insertOrderedList")}>
+          <ToolBtn title={t("editor.orderedList")} onClick={() => exec("insertOrderedList")}>
             <ListOrdered className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Cita" onClick={() => exec("formatBlock", "blockquote")}>
+          <ToolBtn title={t("editor.quote")} onClick={() => exec("formatBlock", "blockquote")}>
             <Quote className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Bloque código" onClick={() => exec("formatBlock", "pre")}>
+          <ToolBtn title={t("editor.codeBlock")} onClick={() => exec("formatBlock", "pre")}>
             <Code2 className="h-4 w-4" />
           </ToolBtn>
-          <ToolBtn title="Separador" onClick={() => exec("insertHorizontalRule")}>
+          <ToolBtn title={t("editor.divider")} onClick={() => exec("insertHorizontalRule")}>
             <Minus className="h-4 w-4" />
           </ToolBtn>
           <ToolBtn
-            title="Enlace"
+            title={t("editor.link")}
             onClick={() => {
-              const url = prompt("URL");
+              const url = prompt(t("editor.enterUrl"));
               if (url) exec("createLink", url);
             }}
           >

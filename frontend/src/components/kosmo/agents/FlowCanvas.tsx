@@ -236,20 +236,20 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
   }[] = [
     {
       key: "discovery",
-      title: "Discovery",
-      subtitle: "Contexto, problema y objetivos",
+      title: t("workspace.discovery"),
+      subtitle: t("agentFlow.discoverySubtitle"),
       icon: Compass,
     },
     {
       key: "roadmap",
-      title: "Roadmap",
-      subtitle: "Estrategia, prioridades y plan",
+      title: t("workspace.roadmap"),
+      subtitle: t("agentFlow.roadmapSubtitle"),
       icon: Map,
     },
     {
       key: "specs",
-      title: "Specs",
-      subtitle: "Especificaciones implementables",
+      title: t("workspace.specs"),
+      subtitle: t("agentFlow.specsSubtitle"),
       icon: Layers,
     },
   ];
@@ -262,32 +262,32 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
   }[] = [
     {
       key: "overview",
-      title: "Overview",
-      subtitle: "Visión y alcance",
+      title: t("workspace.overview"),
+      subtitle: t("agentFlow.overviewSubtitle"),
       icon: Search,
     },
     {
       key: "requirements",
-      title: "Requirements",
-      subtitle: "Requisitos detallados",
+      title: t("workspace.requirements"),
+      subtitle: t("agentFlow.requirementsSubtitle"),
       icon: ListChecks,
     },
     {
       key: "design",
-      title: "Design",
-      subtitle: "Solución y arquitectura",
+      title: t("workspace.design"),
+      subtitle: t("agentFlow.designSubtitle"),
       icon: Wrench,
     },
     {
       key: "tasks",
-      title: "Tasks",
-      subtitle: "Desglose ejecutable",
+      title: t("workspace.tasks"),
+      subtitle: t("agentFlow.tasksSubtitle"),
       icon: CheckSquare,
     },
     {
       key: "code",
-      title: "Code",
-      subtitle: "Implementación y pruebas",
+      title: t("workspace.code"),
+      subtitle: t("agentFlow.codeSubtitle"),
       icon: Code2,
     },
   ];
@@ -347,15 +347,13 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
       <div className="flex items-center justify-between gap-3 pb-5">
         <div>
           <h2 className="font-semibold text-sm tracking-tight text-foreground">
-            Flujo de desarrollo SDD
+            {t("agentFlow.canvasTitle")}
           </h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            De la exploración a la implementación
-          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">{t("agentFlow.canvasSubtitle")}</p>
         </div>
 
         <span className="rounded-full bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shadow-2xs">
-          8 fases
+          {t("agentFlow.phaseCount", { count: 8 })}
         </span>
       </div>
 
@@ -414,11 +412,9 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
             </div>
             <div>
               <h3 className="font-semibold text-xs tracking-tight text-foreground">
-                Dentro de cada Spec
+                {t("agentFlow.tierSubflow")}
               </h3>
-              <p className="text-[11px] text-muted-foreground">
-                Subflujo secuencial de definición y entrega
-              </p>
+              <p className="text-[11px] text-muted-foreground">{t("agentFlow.tierSubflowDesc")}</p>
             </div>
           </div>
         </div>

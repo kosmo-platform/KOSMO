@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GitBranch } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { AgentSlotKey, AgentsConfig } from "@/lib/types";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { PromptEditorModal } from "@/components/kosmo/agents/PromptEditorModal";
@@ -19,6 +20,7 @@ export function CodingAgentsTab({
   scopeId: string;
   onOpenApiKeys: () => void;
 }) {
+  const { t } = useTranslation();
   const { keys } = useApiKeys();
   const promptScope: "global" | string = scope === "global" ? "global" : scopeId;
 
@@ -43,14 +45,13 @@ export function CodingAgentsTab({
         <div>
           <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
             <GitBranch className="h-3.5 w-3.5" />
-            <span>ARQUITECTURA DE AGENTES</span>
+            <span>{t("agentFlow.architectureLabel")}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground mt-1">
-            Agentes por fase
+            {t("agentFlow.title")}
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Haz clic en cualquier fase del flujo SDD para configurar sus agentes y modelos de IA en
-            un modal dedicado.
+            {t("agentFlow.description")}
           </p>
         </div>
 
@@ -58,15 +59,15 @@ export function CodingAgentsTab({
         <div className="flex items-center gap-4 text-xs shrink-0 self-start sm:self-center">
           <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span>Configurado</span>
+            <span>{t("globalSettings.configured")}</span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
             <span className="h-2 w-2 rounded-full bg-amber-500" />
-            <span>En configuración</span>
+            <span>{t("globalSettings.inProgress")}</span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
             <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-slate-600" />
-            <span>Pendiente</span>
+            <span>{t("globalSettings.pending")}</span>
           </span>
         </div>
       </div>

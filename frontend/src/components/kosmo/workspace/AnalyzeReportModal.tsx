@@ -155,7 +155,7 @@ export function AnalyzeReportModal({
       setDecisions({});
     } catch (err) {
       console.error("Error running analysis:", err);
-      alert("Error al ejecutar el análisis. Verifica tus API Keys en Configuración.");
+      alert(t("qualityGates.analyze.runError"));
     } finally {
       setAnalyzing(false);
     }
@@ -242,7 +242,7 @@ export function AnalyzeReportModal({
       }
     } catch (err) {
       console.error("Error applying remediations:", err);
-      alert("Error al aplicar las remediaciones.");
+      alert(t("qualityGates.analyze.applyError"));
     } finally {
       setApplying(false);
     }
@@ -422,7 +422,7 @@ export function AnalyzeReportModal({
           {loading ? (
             <div className="flex flex-col items-center justify-center py-16 text-slate-400">
               <RefreshCw className="h-8 w-8 animate-spin mb-3 text-violet-500" />
-              <p className="text-sm">Cargando reporte de análisis...</p>
+              <p className="text-sm">{t("qualityGates.analyze.loading")}</p>
             </div>
           ) : analyzing ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">

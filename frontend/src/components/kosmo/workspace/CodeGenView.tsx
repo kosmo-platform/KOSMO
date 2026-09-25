@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
   Terminal,
@@ -32,9 +33,12 @@ export function CodeGenView({
   onOpenApiKeys?: () => void;
   onOpenRepository?: () => void;
 }) {
+  const { t } = useTranslation();
   const {
     isGenerating,
     activeStepTitle,
+    steps,
+    currentStepIndex,
     status,
     repoUrl,
     commitSha,
@@ -49,6 +53,10 @@ export function CodeGenView({
   // El estado global es un singleton: solo mostrar datos del run cuando pertenece a ESTE
   // proyecto (evita que un proyecto nuevo muestre commit/repo/estado de uno borrado o ajeno).
   const isThisProject = !runProjectId || runProjectId === projectId;
+  const activeStep = steps[currentStepIndex];
+  const activeStepLabel = activeStep
+    ? t(`codegen.stepLabels.${activeStep.id}`, activeStep.label)
+    : activeStepTitle;
 
   const settings = useCodegenSettings();
   const {
@@ -106,17 +114,17 @@ export function CodeGenView({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-foreground">
-                Generación de Código (Sandbox Local)
-              </h2>
+              <h2 className="text-sm font-bold text-foreground">{t("codegen.viewTitle")}</h2>
               {isGenerating && isThisProject && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/80 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-                  <Loader2 className="h-3 w-3 animate-spin" /> en curso
+                  <Loader2 className="h-3 w-3 animate-spin" /> {t("status.in_progress")}
                 </span>
               )}
             </div>
             {specName && (
-              <p className="text-[11px] text-muted-foreground">Módulo activo: {specName}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {t("codegen.activeModule", { name: specName })}
+              </p>
             )}
           </div>
         </div>
@@ -130,7 +138,7 @@ export function CodeGenView({
               <div className="flex items-center gap-2.5">
                 <Loader2 className="h-4 w-4 text-violet-600 dark:text-violet-400 animate-spin" />
                 <span className="text-xs font-bold text-violet-900 dark:text-violet-200">
-                  Generación activa en segundo plano
+                  {t("codegen.backgroundGeneration")}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -138,14 +146,14 @@ export function CodeGenView({
                   onClick={openWidget}
                   className="inline-flex items-center gap-1 text-xs font-medium text-violet-700 dark:text-violet-300 hover:underline cursor-pointer"
                 >
-                  Abrir widget flotante
+                  {t("codegen.openWidget")}
                 </button>
                 <span className="text-violet-300">·</span>
                 <button
                   onClick={openDetailModal}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-violet-800 dark:text-violet-200 hover:underline cursor-pointer"
                 >
-                  <Terminal className="h-3 w-3" /> Ver logs detallados
+                  <Terminal className="h-3 w-3" /> {t("codegen.viewDetailedLogs")}
                 </button>
               </div>
             </div>
@@ -154,7 +162,7 @@ export function CodeGenView({
               <div className="h-full w-full animate-pulse bg-gradient-to-r from-violet-500 to-indigo-600 rounded-full" />
             </div>
             <p className="text-[11px] text-violet-700 dark:text-violet-300/90 font-mono truncate">
-              {activeStepTitle || "Sintetizando estructura y validando tipos..."}
+              {activeStepLabel || t("codegen.synthesizingStructure")}
             </p>
           </div>
         )}
@@ -169,12 +177,12 @@ export function CodeGenView({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
-                    ¡Código generado correctamente!
+                    {t("codegen.successTitle")}
                   </h3>
                   <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
                     {commitSha
-                      ? `Commit ${commitSha.slice(0, 7)} sincronizado en GitHub.`
-                      : "El código quedó en el workspace del proyecto en el servidor."}
+                      ? t("codegen.commitSynced", { commit: commitSha.slice(0, 7) })
+                      : t("codegen.codeStoredOnServer")}
                   </p>
                 </div>
               </div>
@@ -188,21 +196,21 @@ export function CodeGenView({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 transition-colors"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" /> Ver commit en GitHub
+                  <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.viewCommitOnGithub")}
                 </a>
               )}
               <button
                 onClick={openDetailModal}
                 className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               >
-                <Terminal className="h-3.5 w-3.5" /> Inspeccionar Terminal y Archivos
+                <Terminal className="h-3.5 w-3.5" /> {t("codegen.inspectTerminalAndFiles")}
               </button>
               <button
                 onClick={resetState}
                 className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-100/60 dark:bg-emerald-950/60 px-4 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/60 transition-colors cursor-pointer"
-                title="Limpiar estado completado para permitir volver a generar código"
+                title={t("codegen.resetCompletedRun")}
               >
-                Volver a generar
+                {t("codegen.generateAgain")}
               </button>
             </div>
 
@@ -210,7 +218,7 @@ export function CodeGenView({
             <div className="rounded-xl border border-border bg-card p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                  <Rocket className="h-3.5 w-3.5 text-violet-500" /> Despliegue (Render)
+                  <Rocket className="h-3.5 w-3.5 text-violet-500" /> {t("codegen.deployment")}
                 </span>
                 {deployment?.status === "live" && (
                   <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -219,7 +227,7 @@ export function CodeGenView({
                 )}
                 {deployment?.status === "awaiting_blueprint" && (
                   <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                    Pendiente en Render
+                    {t("codegen.renderPendingShort")}
                   </span>
                 )}
               </div>
@@ -234,7 +242,7 @@ export function CodeGenView({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" /> Abrir app
+                        <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.openApp")}
                       </a>
                     )}
                     {deployment.urls?.api && (
@@ -249,8 +257,7 @@ export function CodeGenView({
                     )}
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    Los siguientes despliegues son automáticos: cada push a GitHub re-despliega en
-                    Render (sin hacer nada más).
+                    {t("codegen.autoDeployDescription")}
                   </p>
                 </div>
               )}
@@ -263,9 +270,7 @@ export function CodeGenView({
                     {(!deployment || deployment.status === "created") && (
                       <>
                         <p className="text-[11px] text-muted-foreground">
-                          Primer despliegue: se abre el wizard 1-Click de Render (lee el render.yaml
-                          del repo). Sin API key ni tarjeta: solo conecta tu cuenta de GitHub en
-                          Render, elige el plan Free y crea.
+                          {t("codegen.firstDeployDescription")}
                         </p>
                         <button
                           onClick={handleOpenDeploy}
@@ -277,14 +282,14 @@ export function CodeGenView({
                           ) : (
                             <Rocket className="h-3.5 w-3.5" />
                           )}
-                          Desplegar en Render
+                          {t("codegen.deployOnRender")}
                         </button>
                       </>
                     )}
 
                     {deployment?.status === "awaiting_blueprint" && (
                       <p className="text-[11px] text-muted-foreground">
-                        Completa el wizard en Render (conectar GitHub → elegir Free → Create).{" "}
+                        {t("codegen.completeRenderWizard")}{" "}
                         {deployUrl && (
                           <a
                             href={deployUrl}
@@ -292,7 +297,7 @@ export function CodeGenView({
                             rel="noopener noreferrer"
                             className="font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2"
                           >
-                            Abrir el wizard de nuevo
+                            {t("codegen.openWizardAgain")}
                           </a>
                         )}
                       </p>
@@ -301,8 +306,7 @@ export function CodeGenView({
                     {/* Confirmar URL (el usuario completó el wizard en Render) */}
                     <div className="space-y-1.5 border-t border-border pt-2">
                       <p className="text-[11px] text-muted-foreground">
-                        ¿Terminó el deploy? Confirma la URL de tu app (se pre-llena con la
-                        esperada):
+                        {t("codegen.confirmDeployUrl")}
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <input
@@ -321,7 +325,7 @@ export function CodeGenView({
                           ) : (
                             <CheckCircle2 className="h-3 w-3 text-emerald-600" />
                           )}
-                          Guardar URL
+                          {t("codegen.saveUrl")}
                         </button>
                       </div>
                       {confirmError && (
@@ -335,7 +339,7 @@ export function CodeGenView({
 
               {!commitSha && (
                 <p className="text-[11px] text-muted-foreground">
-                  Genera y sube el código antes de poder desplegar.
+                  {t("codegen.generateBeforeDeploy")}
                 </p>
               )}
             </div>
@@ -355,15 +359,15 @@ export function CodeGenView({
                 <div className="flex items-center gap-2.5">
                   <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />
                   <span className="text-xs font-bold text-red-900 dark:text-red-200">
-                    La generación no pudo ejecutarse
+                    {t("codegen.generationCouldNotRun")}
                   </span>
                 </div>
                 <button
                   onClick={resetState}
                   className="text-xs text-muted-foreground hover:text-foreground cursor-pointer px-2 py-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/30"
-                  title="Descartar mensaje de error"
+                  title={t("codegen.dismissError")}
                 >
-                  Cerrar
+                  {t("common.close")}
                 </button>
               </div>
               <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
@@ -375,7 +379,7 @@ export function CodeGenView({
                     onClick={onOpenAgents}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                   >
-                    Configurar agente de código
+                    {t("codegen.configureCodeAgent")}
                   </button>
                 )}
                 {lastErrorCode === "llm_key_missing" && onOpenApiKeys && (
@@ -383,7 +387,7 @@ export function CodeGenView({
                     onClick={onOpenApiKeys}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                   >
-                    Ir a API Keys
+                    {t("workspace.goToApiKeys")}
                   </button>
                 )}
                 {lastErrorCode === "github_repo_missing" && onOpenRepository && (
@@ -391,7 +395,7 @@ export function CodeGenView({
                     onClick={onOpenRepository}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                   >
-                    Vincular repositorio
+                    {t("projectSettings.linkRepository")}
                   </button>
                 )}
                 {lastErrorCode === "github_not_linked" && onOpenApiKeys && (
@@ -399,7 +403,7 @@ export function CodeGenView({
                     onClick={onOpenApiKeys}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                   >
-                    Conectar GitHub
+                    {t("globalSettings.connectWithGithub")}
                   </button>
                 )}
                 {lastErrorCode === "github_push_failed" && (
@@ -409,7 +413,7 @@ export function CodeGenView({
                         onClick={onOpenApiKeys}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                       >
-                        Conectar GitHub
+                        {t("globalSettings.connectWithGithub")}
                       </button>
                     )}
                     {onOpenRepository && (
@@ -417,7 +421,7 @@ export function CodeGenView({
                         onClick={onOpenRepository}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                       >
-                        Revisar repositorio
+                        {t("codegen.reviewRepository")}
                       </button>
                     )}
                   </>
@@ -427,7 +431,7 @@ export function CodeGenView({
                     onClick={onOpenSettings}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
                   >
-                    Abrir Ajustes
+                    {t("sidebar.settings")}
                   </button>
                 )}
               </div>
@@ -440,13 +444,12 @@ export function CodeGenView({
             Al terminar: los archivos{" "}
             <span className="font-semibold">
               {!settings.sync_github
-                ? "se conservan en el servidor local (modo local, sin GitHub)"
+                ? t("codegen.localRetention")
                 : settings.retention === "delete"
-                  ? "se suben a GitHub y el workspace se limpia (restaura con clone en la siguiente spec)"
-                  : "se conservan en el servidor y se sube un commit a GitHub"}
+                  ? t("codegen.deleteRetention")
+                  : t("codegen.serverRetention")}
             </span>
-            . Nivel de verificación: <span className="font-semibold">{settings.level}</span>{" "}
-            (configuración del sistema).
+            {t("codegen.verificationLevel", { level: settings.level })}
           </p>
 
           {githubMissing && (
@@ -454,14 +457,14 @@ export function CodeGenView({
               <div className="flex items-center gap-2">
                 <FileWarning className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                  GitHub es obligatorio para generar código
+                  {t("codegen.githubRequired")}
                 </span>
               </div>
               <p className="text-[11px] text-amber-800 dark:text-amber-300">
                 {!patConfigured
-                  ? "No has conectado tu cuenta de GitHub."
-                  : "El proyecto no tiene repositorio vinculado."}{" "}
-                La generación será rechazada por el servidor hasta configurarlo.
+                  ? t("codegen.githubAccountNotConnected")
+                  : t("codegen.repositoryNotLinked")}{" "}
+                {t("codegen.generationRejectedUntilConfigured")}
               </p>
               <div className="flex flex-wrap gap-2">
                 {!patConfigured && onOpenApiKeys && (
@@ -469,7 +472,7 @@ export function CodeGenView({
                     onClick={onOpenApiKeys}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                   >
-                    Conectar GitHub
+                    {t("globalSettings.connectWithGithub")}
                   </button>
                 )}
                 {!linked && onOpenRepository && (
@@ -477,7 +480,7 @@ export function CodeGenView({
                     onClick={onOpenRepository}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                   >
-                    Vincular repositorio
+                    {t("projectSettings.linkRepository")}
                   </button>
                 )}
               </div>
@@ -492,17 +495,17 @@ export function CodeGenView({
               <Cpu className="h-5 w-5" />
             </div>
             <div className="flex-1 min-w-0">
-              <h3 className="text-sm font-bold text-foreground">Stack de Generación Autónomo</h3>
+              <h3 className="text-sm font-bold text-foreground">{t("codegen.autonomousStack")}</h3>
               <p className="mt-1 text-xs text-muted-foreground max-w-xl">
-                El agente de código lee las especificaciones formales (
+                {t("codegen.stackDescriptionPrefix")} (
                 <span className="font-medium text-foreground">requirements.md</span> y{" "}
-                <span className="font-medium text-foreground">design.md</span>) y genera la solución
-                full-stack en segundo plano sin bloquear tu navegación.
+                <span className="font-medium text-foreground">design.md</span>){" "}
+                {t("codegen.stackDescriptionSuffix")}
               </p>
               <div className="mt-4 grid gap-3 md:grid-cols-3">
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Frontend
+                    {t("codegen.frontend")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
                     React · Vite · TypeScript · Tailwind v4
@@ -510,7 +513,7 @@ export function CodeGenView({
                 </div>
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Backend
+                    {t("codegen.backend")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
                     FastAPI · Python · SQLAlchemy
@@ -518,7 +521,7 @@ export function CodeGenView({
                 </div>
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Base de Datos
+                    {t("codegen.database")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
                     SQLite Sandbox (aiosqlite)

@@ -107,6 +107,7 @@ import { apiClient } from "@/lib/api/client";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import {
   useDeletedProjects,
   useGenerated,
@@ -466,7 +467,7 @@ export function PhaseEditor({
             {dirty && (
               <div
                 className="h-2.5 w-2.5 rounded-full bg-amber-500 flex-shrink-0"
-                title="Cambios sin guardar"
+                title={t("editor.unsavedChanges")}
               />
             )}
           </div>
@@ -700,52 +701,53 @@ export function PhaseEditor({
 }
 
 export function phaseInitialHtml(doc: DocKey, specName?: string | null, _variantIdx = 0) {
+  const pending = i18n.t("phaseInitial.pending");
+  const spec = specName ?? i18n.t("phaseInitial.spec");
   if (doc === "brief") {
     return `
-      <h1>Product Brief</h1>
-      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+      <h1>${i18n.t("phaseInitial.productBrief")}</h1>
+      <p><em>${pending}</em></p>
     `;
   }
-  const spec = specName ?? "Spec";
   if (doc === "overview") {
     return `
-      <h1>Overview · ${spec}</h1>
-      <p><em>Contenido pendiente de generación.</em></p>
+      <h1>${i18n.t("workspace.overview")} · ${spec}</h1>
+      <p><em>${pending}</em></p>
     `;
   }
   if (doc === "requirements") {
     return `
-      <h1>Requirements · ${spec}</h1>
-      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+      <h1>${i18n.t("workspace.requirements")} · ${spec}</h1>
+      <p><em>${pending}</em></p>
     `;
   }
   if (doc === "roadmap") {
     return `
-      <h1>Roadmap</h1>
-      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+      <h1>${i18n.t("workspace.roadmap")}</h1>
+      <p><em>${pending}</em></p>
     `;
   }
   if (doc === "design" || doc === "design_doc") {
     return `
-      <h1>Diseño Full-Stack · ${spec}</h1>
-      <p><em>Contenido pendiente de generación. Usa el botón Generar para procesar la fase.</em></p>
+      <h1>${i18n.t("phaseInitial.fullStackDesign")} · ${spec}</h1>
+      <p><em>${pending}</em></p>
     `;
   }
   if (doc === "design_research") {
     return `
-      <h1>Investigación & Decisiones (ADRs)</h1>
-      <p><em>Sin investigaciones ni decisiones de diseño alternativas registradas para ${spec}.</em></p>
+      <h1>${i18n.t("phaseInitial.researchAndDecisions")}</h1>
+      <p><em>${i18n.t("phaseInitial.noResearch", { spec })}</em></p>
     `;
   }
   if (doc === "design_json") {
     return `
-      <h1>Arquitectura Semántica (JSON)</h1>
-      <p><em>Contenido semántico pendiente de generación.</em></p>
+      <h1>${i18n.t("phaseInitial.semanticArchitecture")}</h1>
+      <p><em>${pending}</em></p>
     `;
   }
   return `
     <h1>${doc} · ${spec}</h1>
-    <p><em>Contenido pendiente de generación.</em></p>
+    <p><em>${pending}</em></p>
   `;
 }
 

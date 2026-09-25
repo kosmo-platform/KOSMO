@@ -25,6 +25,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
 import { useProjectLock } from "@/hooks/use-project-lock";
+import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -85,10 +87,10 @@ function timeAgo(dateStr: string): string {
   try {
     const d = new Date(dateStr);
     const diff = Math.floor((Date.now() - d.getTime()) / 1000);
-    if (diff < 60) return "justo ahora";
-    if (diff < 3600) return `hace ${Math.floor(diff / 60)}m`;
-    if (diff < 86400) return `hace ${Math.floor(diff / 3600)}h`;
-    return `hace ${Math.floor(diff / 86400)}d`;
+    if (diff < 60) return i18n.t("git.justNow");
+    if (diff < 3600) return i18n.t("git.minutesAgo", { count: Math.floor(diff / 60) });
+    if (diff < 86400) return i18n.t("git.hoursAgo", { count: Math.floor(diff / 3600) });
+    return i18n.t("git.daysAgo", { count: Math.floor(diff / 86400) });
   } catch {
     return "—";
   }
@@ -179,13 +181,13 @@ function pathToDoc(path: string): { docKey: string; specId: string | null } | nu
 function statusErrorToMessage(error: string | null | undefined): string {
   switch (error) {
     case "not_configured":
-      return "No tienes una cuenta de GitHub vinculada.";
+      return i18n.t("git.accountNotLinked");
     case "pat_invalid":
-      return "Tu conexión con GitHub expiró o no es válida. Vuelve a conectar.";
+      return i18n.t("git.connectionExpired");
     case "network_error":
-      return "No se pudo conectar con GitHub. Revisa tu conexión.";
+      return i18n.t("git.connectionFailedCheckNetwork");
     default:
-      return error || "No se pudo conectar con GitHub.";
+      return error || i18n.t("git.connectionFailed");
   }
 }
 
@@ -201,6 +203,7 @@ export function GitPanelModal({
   onClose: () => void;
   onOpenSettings?: () => void;
 }) {
+  const { t } = useTranslation();
   const { session, user } = useAuth();
   const qc = useQueryClient();
   const { linked, repoName, branch, linkRepo, setBranch, unlinkRepo, createAndLinkRepo } =
@@ -262,10 +265,10 @@ export function GitPanelModal({
         setView("connect_github");
       }
     } catch (e: unknown) {
-      setError((e as Error)?.message ?? "Error desconocido");
+      setError((e as Error)?.message ?? t("git.unknownError"));
       setView("connect_github");
     }
-  }, [session, linked]);
+  }, [session, linked, t]);
 
   useEffect(() => {
     checkGithubStatus();
@@ -283,12 +286,12 @@ export function GitPanelModal({
         checkGithubStatus();
       } else if (event.data?.type === "KOSMO_GITHUB_OAUTH_ERROR") {
         setConnectingOAuth(false);
-        setError(event.data.error || "Error al autorizar con GitHub");
+        setError(event.data.error || t("git.authorizationError"));
       }
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [checkGithubStatus, projectId, qc]);
+  }, [checkGithubStatus, projectId, qc, t]);
 
   const handleConnectOAuth = async () => {
     if (!session) return;
@@ -307,7 +310,7 @@ export function GitPanelModal({
       );
       if (!popup) {
         setConnectingOAuth(false);
-        setError("El navegador bloqueó la ventana emergente. Por favor permítela.");
+        setError(t("globalSettings.popupBlocked"));
         return;
       }
       const timer = setInterval(() => {
@@ -319,11 +322,9 @@ export function GitPanelModal({
       }, 800);
     } catch (err: unknown) {
       setConnectingOAuth(false);
-      const msg = (err as Error)?.message || "Error al conectar con GitHub";
+      const msg = (err as Error)?.message || t("globalSettings.githubConnectError");
       if (msg.includes("github_oauth_not_configured")) {
-        setError(
-          "GitHub OAuth no está configurado en el servidor (faltan credenciales en backend/.env).",
-        );
+        setError(t("globalSettings.githubOauthNotConfigured"));
       } else {
         setError(msg);
       }
@@ -337,7 +338,7 @@ export function GitPanelModal({
     try {
       setRepos(await listGithubRepos(session.access_token));
     } catch {
-      setError("Error cargando repositorios");
+      setError(t("projectSettings.errorLoadingRepos"));
     } finally {
       setLoading(false);
     }
@@ -357,7 +358,7 @@ export function GitPanelModal({
       await linkRepo(created.full_name);
       setView("dashboard");
     } catch (e: unknown) {
-      setError((e as Error)?.message || "Error creando repositorio");
+      setError((e as Error)?.message || t("projectSettings.errorCreatingRepo"));
     } finally {
       setLoading(false);
     }
@@ -370,7 +371,7 @@ export function GitPanelModal({
       await linkRepo(fullName);
       setView("dashboard");
     } catch (e: unknown) {
-      setError((e as Error)?.message || "Error vinculando repositorio");
+      setError((e as Error)?.message || t("projectSettings.errorLinkingRepo"));
     }
   };
 
@@ -380,7 +381,7 @@ export function GitPanelModal({
     const pushFiles = files.filter((f) => selectedFiles.has(f.path));
     if (pushFiles.length === 0) return;
     setIsPushing(true);
-    setLogs([{ text: `Preparando ${pushFiles.length} archivo(s)…`, kind: "info" }]);
+    setLogs([{ text: t("git.preparingFiles", { count: pushFiles.length }), kind: "info" }]);
     try {
       const res = await pushToGithub(session!.access_token, {
         repo_name: repoName,
@@ -390,9 +391,12 @@ export function GitPanelModal({
       });
       setLogs((l) => [
         ...l,
-        { text: `Subiendo a ${repoName}…`, kind: "progress" as const },
+        { text: t("git.pushingTo", { name: repoName }), kind: "progress" as const },
         {
-          text: `✓ Commit: ${res.commit_sha.substring(0, 7)} — "${commitMessage}"`,
+          text: t("git.commitCreated", {
+            commit: res.commit_sha.substring(0, 7),
+            message: commitMessage,
+          }),
           kind: "success" as const,
         },
       ]);
@@ -409,7 +413,7 @@ export function GitPanelModal({
   const doPull = async () => {
     if (!linked || !repoName) return;
     setIsPulling(true);
-    setLogs([{ text: `Descargando specs desde ${repoName}…`, kind: "info" }]);
+    setLogs([{ text: t("git.pullingFrom", { name: repoName }), kind: "info" }]);
     try {
       const pulledFiles = await pullFromGithub(session!.access_token, repoName, branch);
       let saved = 0;
@@ -426,7 +430,7 @@ export function GitPanelModal({
       setLogs((l) => [
         ...l,
         {
-          text: `✓ ${pulledFiles.length} archivo(s) descargados, ${saved} guardados en el workspace.`,
+          text: t("git.pullCompleted", { downloaded: pulledFiles.length, saved }),
           kind: "success" as const,
         },
       ]);
@@ -477,10 +481,10 @@ export function GitPanelModal({
     if (tab === "changes") loadFiles();
   };
 
-  const TABS: { key: TabKey; icon: typeof FileText; label: string }[] = [
-    { key: "changes", icon: FileText, label: "Cambios" },
-    { key: "history", icon: History, label: "Historial" },
-    { key: "config", icon: Settings2, label: "Repositorio" },
+  const tabs: { key: TabKey; icon: typeof FileText; label: string }[] = [
+    { key: "changes", icon: FileText, label: t("git.changes") },
+    { key: "history", icon: History, label: t("git.history") },
+    { key: "config", icon: Settings2, label: t("git.repository") },
   ];
 
   const logColor = (k: LogEntry["kind"]) => {
@@ -503,7 +507,7 @@ export function GitPanelModal({
             </div>
             <div>
               <div className="text-sm font-semibold leading-none">
-                {linked ? repoName : "GitHub Sync"}
+                {linked ? repoName : t("git.syncTitle")}
               </div>
               {linked && (
                 <div className="flex items-center gap-2 mt-1">
@@ -511,7 +515,7 @@ export function GitPanelModal({
                     <GitBranch className="h-2.5 w-2.5" /> {branch}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600">
-                    <CheckCircle2 className="h-3 w-3" /> Vinculado
+                    <CheckCircle2 className="h-3 w-3" /> {t("projectSettings.linked")}
                   </span>
                   {githubUsername && (
                     <span className="text-[10px] text-slate-400">@{githubUsername}</span>
@@ -523,6 +527,7 @@ export function GitPanelModal({
           <button
             onClick={onClose}
             className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-800 transition-colors"
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -534,7 +539,7 @@ export function GitPanelModal({
           {view === "loading" && (
             <div className="flex flex-col items-center justify-center h-full text-slate-400">
               <Loader2 className="h-8 w-8 animate-spin mb-3" />
-              <p className="text-sm">Conectando…</p>
+              <p className="text-sm">{t("git.connecting")}</p>
             </div>
           )}
 
@@ -544,11 +549,11 @@ export function GitPanelModal({
               <div className="h-16 w-16 bg-slate-100 rounded-full flex items-center justify-center mb-5">
                 <Github className="h-8 w-8 text-slate-700" />
               </div>
-              <h3 className="text-lg font-semibold mb-2">Conecta tu cuenta de GitHub</h3>
+              <h3 className="text-lg font-semibold mb-2">{t("git.connectAccount")}</h3>
               {error ? (
                 <div className="w-full max-w-sm mb-5 rounded-lg bg-red-50 border border-red-200 p-3 text-left">
                   <div className="flex items-center gap-1.5 text-red-700 text-xs font-medium mb-1">
-                    <AlertCircle className="h-3.5 w-3.5" /> Error de conexión
+                    <AlertCircle className="h-3.5 w-3.5" /> {t("git.connectionError")}
                   </div>
                   <p className="text-xs text-red-600">{error}</p>
                   <button
@@ -558,13 +563,12 @@ export function GitPanelModal({
                     }}
                     className="mt-2 text-xs text-red-700 underline"
                   >
-                    Reintentar
+                    {t("git.retry")}
                   </button>
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground mb-6 max-w-sm">
-                  Conecta tu cuenta de GitHub con un clic para sincronizar tus especificaciones y
-                  repositorios.
+                  {t("git.connectDescription")}
                 </p>
               )}
               <div className="flex flex-col items-center gap-3">
@@ -576,12 +580,12 @@ export function GitPanelModal({
                   {connectingOAuth ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Conectando con GitHub…</span>
+                      <span>{t("git.connectingGithub")}</span>
                     </>
                   ) : (
                     <>
                       <Github className="h-4 w-4" />
-                      <span>Conectar con GitHub</span>
+                      <span>{t("globalSettings.connectWithGithub")}</span>
                     </>
                   )}
                 </button>
@@ -593,7 +597,7 @@ export function GitPanelModal({
                     }}
                     className="text-xs text-slate-500 hover:text-slate-800 underline transition-colors"
                   >
-                    Ver Ajustes
+                    {t("git.viewSettings")}
                   </button>
                 )}
               </div>
@@ -606,10 +610,9 @@ export function GitPanelModal({
               <div className="h-14 w-14 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center mb-5">
                 <LinkIcon className="h-7 w-7 text-indigo-500" />
               </div>
-              <h3 className="text-lg font-semibold mb-1">Vincular un Repositorio</h3>
+              <h3 className="text-lg font-semibold mb-1">{t("git.linkRepositoryTitle")}</h3>
               <p className="text-sm text-muted-foreground mb-8 max-w-xs">
-                Conecta este proyecto con un repositorio de GitHub para sincronizar tus
-                especificaciones.
+                {t("git.linkRepositoryDescription")}
               </p>
               <div className="flex flex-col w-full max-w-xs gap-3">
                 <button
@@ -619,13 +622,13 @@ export function GitPanelModal({
                   }}
                   className={secondaryBtn + " justify-center py-2.5"}
                 >
-                  <LinkIcon className="h-4 w-4" /> Vincular Existente
+                  <LinkIcon className="h-4 w-4" /> {t("git.linkExisting")}
                 </button>
                 <button
                   onClick={() => setView("create_repo")}
                   className={primaryBtn + " justify-center py-2.5"}
                 >
-                  <Plus className="h-4 w-4" /> Crear Nuevo
+                  <Plus className="h-4 w-4" /> {t("git.createNew")}
                 </button>
               </div>
             </div>
@@ -634,14 +637,14 @@ export function GitPanelModal({
           {/* Create Repo */}
           {view === "create_repo" && (
             <div className="p-6 flex flex-col h-full overflow-y-auto">
-              <h3 className="text-base font-semibold mb-1">Crear Repositorio</h3>
+              <h3 className="text-base font-semibold mb-1">{t("projectSettings.repoCreate")}</h3>
               <p className="text-sm text-muted-foreground mb-5">
-                Crea un nuevo repositorio en GitHub para este proyecto.
+                {t("git.createRepositoryDescription")}
               </p>
               <div className="space-y-4 flex-1">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Nombre del Repositorio *
+                    {t("projectSettings.repoName")} *
                   </label>
                   <input
                     type="text"
@@ -652,7 +655,7 @@ export function GitPanelModal({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Descripción
+                    {t("projectSettings.description")}
                   </label>
                   <textarea
                     value={newRepoDesc}
@@ -668,7 +671,7 @@ export function GitPanelModal({
                     onChange={(e) => setNewRepoPrivate(e.target.checked)}
                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   />
-                  <span className="text-sm text-slate-700">Repositorio Privado</span>
+                  <span className="text-sm text-slate-700">{t("git.privateRepository")}</span>
                 </label>
                 {error && (
                   <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-md">
@@ -678,14 +681,18 @@ export function GitPanelModal({
               </div>
               <div className="mt-6 flex justify-end gap-3 shrink-0">
                 <button onClick={() => setView("select_action")} className={secondaryBtn}>
-                  Cancelar
+                  {t("common.cancel")}
                 </button>
                 <button
                   onClick={handleCreateRepo}
                   disabled={loading || !newRepoName}
                   className={primaryBtn}
                 >
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Crear Repositorio"}
+                  {loading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    t("projectSettings.repoCreate")
+                  )}
                 </button>
               </div>
             </div>
@@ -694,9 +701,11 @@ export function GitPanelModal({
           {/* Link Existing */}
           {view === "link_existing" && (
             <div className="p-6 flex flex-col h-full overflow-hidden">
-              <h3 className="text-base font-semibold mb-1 shrink-0">Vincular Repositorio</h3>
+              <h3 className="text-base font-semibold mb-1 shrink-0">
+                {t("projectSettings.linkRepository")}
+              </h3>
               <p className="text-sm text-muted-foreground mb-4 shrink-0">
-                Selecciona un repositorio existente.
+                {t("git.selectExistingRepository")}
               </p>
               {loading ? (
                 <div className="flex-1 flex items-center justify-center">
@@ -717,14 +726,16 @@ export function GitPanelModal({
                         <div className="text-sm font-medium truncate">{repo.full_name}</div>
                         <div className="text-[11px] text-slate-400">
                           {repo.updated_at ? timeAgo(repo.updated_at) : "—"}
-                          {repo.private && <span className="ml-2">· privado</span>}
+                          {repo.private && (
+                            <span className="ml-2">· {t("projectSettings.private")}</span>
+                          )}
                         </div>
                       </div>
                     </button>
                   ))}
                   {repos.length === 0 && (
                     <div className="p-8 text-center text-sm text-muted-foreground">
-                      No se encontraron repositorios.
+                      {t("git.noRepositories")}
                     </div>
                   )}
                 </div>
@@ -736,7 +747,7 @@ export function GitPanelModal({
               )}
               <div className="mt-4 flex justify-end shrink-0">
                 <button onClick={() => setView("select_action")} className={secondaryBtn}>
-                  Cancelar
+                  {t("common.cancel")}
                 </button>
               </div>
             </div>
@@ -747,19 +758,19 @@ export function GitPanelModal({
             <div className="flex flex-col h-full min-h-0">
               {/* Tabs bar */}
               <div className="flex items-center border-b border-border px-5 shrink-0 bg-card">
-                {TABS.map((t) => (
+                {tabs.map((tab) => (
                   <button
-                    key={t.key}
-                    onClick={() => switchTab(t.key)}
+                    key={tab.key}
+                    onClick={() => switchTab(tab.key)}
                     className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors ${
-                      activeTab === t.key
+                      activeTab === tab.key
                         ? "border-indigo-600 text-indigo-700"
                         : "border-transparent text-slate-500 hover:text-slate-700"
                     }`}
                   >
-                    <t.icon className="h-3.5 w-3.5" />
-                    {t.label}
-                    {t.key === "changes" && files.length > 0 && (
+                    <tab.icon className="h-3.5 w-3.5" />
+                    {tab.label}
+                    {tab.key === "changes" && files.length > 0 && (
                       <span className="ml-1 bg-indigo-100 text-indigo-700 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                         {files.length}
                       </span>
@@ -774,7 +785,7 @@ export function GitPanelModal({
                         href={deployment.urls.web}
                         target="_blank"
                         rel="noreferrer"
-                        title="Abrir app desplegada en Render"
+                        title={t("codegen.openDeployedApp")}
                         className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
                       >
                         <Rocket className="h-3 w-3 text-emerald-600" />
@@ -783,11 +794,11 @@ export function GitPanelModal({
                     ) : deployment?.status === "awaiting_blueprint" ? (
                       <button
                         disabled
-                        title="Completa el wizard de Render y confirma la URL en la pantalla de Generación de Código"
+                        title={t("git.renderWizardPending")}
                         className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 opacity-70"
                       >
                         <Rocket className="h-3 w-3 text-amber-600" />
-                        Pendiente
+                        {t("codegen.renderPendingShort")}
                       </button>
                     ) : (
                       <button
@@ -798,7 +809,7 @@ export function GitPanelModal({
                           }
                         }}
                         disabled={isOpening}
-                        title="Desplegar en Render (wizard 1-Click, sin API key)"
+                        title={t("git.deployOnRenderTooltip")}
                         className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
                       >
                         {isOpening ? (
@@ -813,9 +824,7 @@ export function GitPanelModal({
                     onClick={doPull}
                     disabled={isPulling || isPushing || projectLocked}
                     title={
-                      projectLocked
-                        ? "Solo lectura durante la generación de código"
-                        : "Pull desde GitHub"
+                      projectLocked ? t("codegen.readOnlyWhileGenerating") : t("git.pullFromGithub")
                     }
                     className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors"
                   >
@@ -831,7 +840,7 @@ export function GitPanelModal({
                     disabled={
                       isPushing || isPulling || !commitMessage.trim() || selectedFiles.size === 0
                     }
-                    title="Push a GitHub"
+                    title={t("git.pushToGithub")}
                     className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-40 transition-colors"
                   >
                     {isPushing ? (
@@ -849,8 +858,7 @@ export function GitPanelModal({
                 <div className="flex items-start gap-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-5 py-2.5">
                   <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <p className="text-[11px] text-amber-800 dark:text-amber-300 break-words">
-                    Completa el wizard de Render (conectar GitHub → elegir Free → Create) y luego
-                    confirma la URL de tu app en la pantalla de Generación de Código.{" "}
+                    {t("git.renderWizardInstructions")}{" "}
                     {deployUrl && (
                       <a
                         href={deployUrl}
@@ -858,7 +866,7 @@ export function GitPanelModal({
                         rel="noreferrer"
                         className="font-semibold underline underline-offset-2 hover:text-amber-900"
                       >
-                        Abrir el wizard de nuevo
+                        {t("git.openWizardAgain")}
                       </a>
                     )}
                   </p>
@@ -874,13 +882,13 @@ export function GitPanelModal({
                     <div className="flex-1 min-h-0 flex flex-col">
                       <div className="flex items-center justify-between mb-2 shrink-0">
                         <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                          Archivos ({files.length})
+                          {t("git.files", { count: files.length })}
                         </span>
                         <button
                           onClick={toggleAll}
                           className="text-[11px] text-indigo-600 hover:text-indigo-700 font-medium"
                         >
-                          {selectedFiles.size === files.length ? "Ninguno" : "Todos"}
+                          {selectedFiles.size === files.length ? t("git.none") : t("git.all")}
                         </button>
                       </div>
                       <div className="border border-border rounded-lg divide-y divide-border bg-card overflow-y-auto flex-1 min-h-0">
@@ -904,8 +912,7 @@ export function GitPanelModal({
                         ))}
                         {files.length === 0 && (
                           <div className="p-6 text-center text-xs text-muted-foreground">
-                            No hay documentos generados aún. Genera contenido en el workspace para
-                            verlo aquí.
+                            {t("git.noGeneratedDocuments")}
                           </div>
                         )}
                       </div>
@@ -914,7 +921,7 @@ export function GitPanelModal({
                     {/* Commit message */}
                     <div className="shrink-0">
                       <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
-                        Mensaje del commit
+                        {t("git.commitMessage")}
                       </label>
                       <input
                         type="text"
@@ -927,8 +934,10 @@ export function GitPanelModal({
                         }}
                       />
                       <p className="mt-1 text-[11px] text-slate-400">
-                        {selectedFiles.size} de {files.length} archivos · Presiona Enter o usa el
-                        botón Push
+                        {t("git.selectedFilesHint", {
+                          selected: selectedFiles.size,
+                          total: files.length,
+                        })}
                       </p>
                     </div>
 
@@ -943,7 +952,7 @@ export function GitPanelModal({
                             onClick={() => setLogs([])}
                             className="text-[10px] text-slate-500 hover:text-slate-300"
                           >
-                            Limpiar
+                            {t("codegen.clear")}
                           </button>
                         </div>
                         <div className="bg-slate-950 p-3 text-[11px] font-mono max-h-[80px] overflow-y-auto space-y-0.5">
@@ -963,7 +972,7 @@ export function GitPanelModal({
                   <div className="p-5 flex flex-col h-full">
                     <div className="flex items-center justify-between mb-3 shrink-0">
                       <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                        Commits recientes
+                        {t("git.recentCommits")}
                       </span>
                       <button
                         onClick={fetchCommits}
@@ -971,7 +980,7 @@ export function GitPanelModal({
                         className="text-[11px] text-indigo-600 hover:text-indigo-700 font-medium flex items-center gap-1"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingCommits ? "animate-spin" : ""}`} />{" "}
-                        Actualizar
+                        {t("git.refresh")}
                       </button>
                     </div>
                     {loadingCommits ? (
@@ -981,9 +990,9 @@ export function GitPanelModal({
                     ) : commits.length === 0 ? (
                       <div className="flex-1 flex flex-col items-center justify-center text-center">
                         <History className="h-12 w-12 text-slate-200 mb-3" />
-                        <p className="text-sm font-medium text-slate-600">Sin historial</p>
+                        <p className="text-sm font-medium text-slate-600">{t("git.noHistory")}</p>
                         <p className="text-xs text-slate-400 mt-1">
-                          Haz tu primer push para ver los commits aquí.
+                          {t("git.noHistoryDescription")}
                         </p>
                       </div>
                     ) : (
@@ -1060,7 +1069,7 @@ export function GitPanelModal({
                     {/* Branch */}
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                        Rama activa
+                        {t("git.activeBranch")}
                       </label>
                       <select
                         value={branch}
@@ -1076,12 +1085,9 @@ export function GitPanelModal({
                     {/* Danger zone */}
                     <div className="rounded-lg border border-red-100 bg-red-50/30 p-4">
                       <h4 className="text-xs font-semibold text-red-600 uppercase tracking-wider mb-1.5">
-                        Zona peligrosa
+                        {t("projectSettings.dangerZone")}
                       </h4>
-                      <p className="text-xs text-slate-500 mb-3">
-                        Desvincular no elimina datos en GitHub. Solo desconecta este proyecto de
-                        KOSMO.
-                      </p>
+                      <p className="text-xs text-slate-500 mb-3">{t("git.unlinkDescription")}</p>
                       <button
                         onClick={() => {
                           unlinkRepo()
@@ -1094,7 +1100,7 @@ export function GitPanelModal({
                         }}
                         className={dangerBtn}
                       >
-                        <X className="h-3.5 w-3.5" /> Desvincular Repositorio
+                        <X className="h-3.5 w-3.5" /> {t("projectSettings.unlinkRepository")}
                       </button>
                     </div>
                   </div>

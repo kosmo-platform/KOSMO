@@ -460,7 +460,7 @@ export function ApollonDesignEditor({
             {dirty && (
               <div
                 className="h-2.5 w-2.5 rounded-full bg-amber-500 flex-shrink-0"
-                title="Cambios sin guardar"
+                title={t("editor.unsavedChanges")}
               />
             )}
           </div>

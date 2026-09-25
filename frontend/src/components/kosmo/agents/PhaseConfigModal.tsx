@@ -18,6 +18,7 @@ import {
   CheckSquare,
   Code2,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { AgentsConfig, AgentSpec, AgentSlotKey, ApiKeys, StageKey } from "@/lib/types";
 import { AgentConfigCard } from "./AgentConfigCard";
 import type { FlowPhaseKey } from "./FlowCanvas";
@@ -41,6 +42,7 @@ export function PhaseConfigModal({
   onEditPrompt,
   onClose,
 }: PhaseConfigModalProps) {
+  const { t } = useTranslation();
   // Helper updaters
   const updateClarifier = (patch: Partial<AgentSpec>) => {
     setAgents({ ...agents, clarifier: { ...agents.clarifier, ...patch }, configured: true });
@@ -66,57 +68,57 @@ export function PhaseConfigModal({
     switch (phase) {
       case "discovery":
         return {
-          title: "Discovery",
-          subtitle: "Contexto, problema y objetivos de producto",
+          title: t("workspace.discovery"),
+          subtitle: t("agentFlow.discoveryModalSubtitle"),
           icon: Compass,
           assignedCount: 3,
         };
       case "roadmap":
         return {
-          title: "Roadmap",
-          subtitle: "Estrategia, prioridades y plan maestro",
+          title: t("workspace.roadmap"),
+          subtitle: t("agentFlow.roadmapModalSubtitle"),
           icon: Map,
           assignedCount: 4,
         };
       case "specs":
         return {
-          title: "Specs",
-          subtitle: "Especificaciones ejecutables por módulo",
+          title: t("workspace.specs"),
+          subtitle: t("agentFlow.specsModalSubtitle"),
           icon: Layers,
           assignedCount: 2,
         };
       case "overview":
         return {
-          title: "Overview",
-          subtitle: "Visión técnica y alcance del módulo",
+          title: t("workspace.overview"),
+          subtitle: t("agentFlow.overviewModalSubtitle"),
           icon: Search,
           assignedCount: 4,
         };
       case "requirements":
         return {
-          title: "Requirements",
-          subtitle: "Requisitos detallados y criterios formales EARS",
+          title: t("workspace.requirements"),
+          subtitle: t("agentFlow.requirementsModalSubtitle"),
           icon: ListChecks,
           assignedCount: 5,
         };
       case "design":
         return {
-          title: "Design",
-          subtitle: "Arquitectura, clases UML y contratos técnicos",
+          title: t("workspace.design"),
+          subtitle: t("agentFlow.designModalSubtitle"),
           icon: Wrench,
           assignedCount: 2,
         };
       case "tasks":
         return {
-          title: "Tasks",
-          subtitle: "Desglose ejecutable y orden de implementación",
+          title: t("workspace.tasks"),
+          subtitle: t("agentFlow.tasksModalSubtitle"),
           icon: CheckSquare,
           assignedCount: 4,
         };
       case "code":
         return {
-          title: "Code",
-          subtitle: "Generación autónoma y verificación de código",
+          title: t("workspace.code"),
+          subtitle: t("agentFlow.codeModalSubtitle"),
           icon: Code2,
           assignedCount: 3,
         };
@@ -153,7 +155,7 @@ export function PhaseConfigModal({
         <div className="border-b border-border/80 px-6 pt-5 pb-4 bg-slate-50/50 dark:bg-slate-900/40">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
-              CONFIGURACIÓN DE FASE
+              {t("agentFlow.phaseConfiguration")}
             </span>
 
             <div className="flex items-center gap-2.5">
@@ -168,12 +170,12 @@ export function PhaseConfigModal({
                 {isConfigured ? (
                   <>
                     <Check className="h-3 w-3 stroke-[2.5] text-emerald-600 dark:text-emerald-400" />
-                    <span>Configurado</span>
+                    <span>{t("globalSettings.configured")}</span>
                   </>
                 ) : (
                   <>
                     <Circle className="h-1.5 w-1.5 fill-slate-400 text-slate-400 dark:fill-slate-500" />
-                    <span>Pendiente</span>
+                    <span>{t("globalSettings.pending")}</span>
                   </>
                 )}
               </div>
@@ -182,7 +184,7 @@ export function PhaseConfigModal({
               <button
                 type="button"
                 onClick={onClose}
-                title="Cerrar modal"
+                title={t("agentFlow.closeModal")}
                 className="grid h-8 w-8 place-items-center rounded-xl text-slate-400 hover:text-foreground hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -204,11 +206,11 @@ export function PhaseConfigModal({
           {/* Subheader info */}
           <div className="flex items-center justify-between mt-4 pt-3 border-t border-border/50">
             <span className="text-xs font-medium text-muted-foreground">
-              {meta.assignedCount} agentes y modelos asignados
+              {t("agentFlow.assignedAgentsAndModels", { count: meta.assignedCount })}
             </span>
             <div className="flex items-center gap-1.5 text-xs text-violet-600 dark:text-violet-400 font-medium">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Optimización automática activa</span>
+              <span>{t("agentFlow.autoOptimization")}</span>
             </div>
           </div>
         </div>
@@ -219,9 +221,9 @@ export function PhaseConfigModal({
             <>
               {/* Creador de Código */}
               <AgentConfigCard
-                roleTitle="Creador"
+                roleTitle={t("globalSettings.creator")}
                 roleIcon={Terminal}
-                description="Genera el código ejecutable de la solución con OpenCode."
+                description={t("agentFlow.codeCreatorDescription")}
                 spec={agents.code}
                 keys={keys}
                 onChange={updateCode}
@@ -231,9 +233,9 @@ export function PhaseConfigModal({
 
               {/* Revisor de Código */}
               <AgentConfigCard
-                roleTitle="Revisor"
+                roleTitle={t("globalSettings.reviewer")}
                 roleIcon={ShieldCheck}
-                description="Valida precisión, coherencia y cobertura de pruebas."
+                description={t("agentFlow.codeReviewerDescription")}
                 spec={agents.tasks?.reviewer}
                 keys={keys}
                 onChange={(p) => updateStage("tasks", "reviewer", p)}
@@ -243,9 +245,9 @@ export function PhaseConfigModal({
 
               {/* Checklist de Entrega */}
               <AgentConfigCard
-                roleTitle="Checklist"
+                roleTitle={t("agentFlow.checklist")}
                 roleIcon={ClipboardCheck}
-                description="Genera criterios verificables de calidad y despliegue."
+                description={t("agentFlow.deliveryChecklistDescription")}
                 spec={agents.clarifier}
                 keys={keys}
                 onChange={updateClarifier}
@@ -257,9 +259,9 @@ export function PhaseConfigModal({
             <>
               {/* Creador de Fase */}
               <AgentConfigCard
-                roleTitle="Creador"
+                roleTitle={t("globalSettings.creator")}
                 roleIcon={Wand2}
-                description="Redacta el contenido inicial de la fase."
+                description={t("agentFlow.creatorDescription")}
                 spec={agents[selectedPhase]?.creator}
                 keys={keys}
                 onChange={(p) => updateStage(selectedPhase as StageKey, "creator", p)}
@@ -269,9 +271,9 @@ export function PhaseConfigModal({
 
               {/* Revisor de Fase */}
               <AgentConfigCard
-                roleTitle="Revisor"
+                roleTitle={t("globalSettings.reviewer")}
                 roleIcon={ShieldCheck}
-                description="Valida precisión, coherencia y cobertura."
+                description={t("agentFlow.reviewerDescription")}
                 spec={agents[selectedPhase]?.reviewer}
                 keys={keys}
                 onChange={(p) => updateStage(selectedPhase as StageKey, "reviewer", p)}
@@ -282,15 +284,15 @@ export function PhaseConfigModal({
               {/* Clarificador (Aclarar) para fases que lo soportan */}
               {["discovery", "roadmap", "requirements"].includes(selectedPhase) && (
                 <AgentConfigCard
-                  roleTitle="Clarificador"
+                  roleTitle={t("globalSettings.clarifier")}
                   roleIcon={HelpCircle}
                   iconBgColor="bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
                   description={
                     selectedPhase === "discovery"
-                      ? "Detecta vacíos y formula preguntas clave sobre la visión."
+                      ? t("agentFlow.discoveryClarifierDescription")
                       : selectedPhase === "roadmap"
-                        ? "Resuelve dudas tempranas de producto y prioridades."
-                        : "Resuelve ambigüedades e incertidumbres en requisitos."
+                        ? t("agentFlow.roadmapClarifierDescription")
+                        : t("agentFlow.requirementsClarifierDescription")
                   }
                   spec={agents.clarifier}
                   keys={keys}
@@ -303,17 +305,17 @@ export function PhaseConfigModal({
               {/* Analizador de Coherencia y Trazabilidad */}
               {["roadmap", "overview", "requirements", "tasks"].includes(selectedPhase) && (
                 <AgentConfigCard
-                  roleTitle="Analizador"
+                  roleTitle={t("agentFlow.analyzer")}
                   roleIcon={BarChart3}
                   iconBgColor="bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
                   description={
                     selectedPhase === "roadmap"
-                      ? "Audita consistencia y trazabilidad con Discovery."
+                      ? t("agentFlow.roadmapAnalyzerDescription")
                       : selectedPhase === "overview"
-                        ? "Audita consistencia y trazabilidad con Specs y Roadmap."
+                        ? t("agentFlow.overviewAnalyzerDescription")
                         : selectedPhase === "requirements"
-                          ? "Audita consistencia cruzada y trazabilidad EARS."
-                          : "Asegura 100% de cobertura sin tareas huérfanas."
+                          ? t("agentFlow.requirementsAnalyzerDescription")
+                          : t("agentFlow.tasksAnalyzerDescription")
                   }
                   spec={agents[selectedPhase]?.reviewer}
                   keys={keys}
@@ -326,15 +328,15 @@ export function PhaseConfigModal({
               {/* Checklist de Calidad */}
               {["overview", "requirements", "tasks"].includes(selectedPhase) && (
                 <AgentConfigCard
-                  roleTitle="Checklist"
+                  roleTitle={t("agentFlow.checklist")}
                   roleIcon={ClipboardCheck}
                   iconBgColor="bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                   description={
                     selectedPhase === "overview"
-                      ? "Valida completitud y límites del módulo."
+                      ? t("agentFlow.overviewChecklistDescription")
                       : selectedPhase === "requirements"
-                        ? "Valida calidad, completitud y criterios de aceptación."
-                        : "Valida criterios de terminado y orden de ejecución."
+                        ? t("agentFlow.requirementsChecklistDescription")
+                        : t("agentFlow.tasksChecklistDescription")
                   }
                   spec={agents[selectedPhase]?.reviewer}
                   keys={keys}
@@ -349,15 +351,13 @@ export function PhaseConfigModal({
 
         {/* Modal Footer */}
         <div className="flex items-center justify-between border-t border-border/80 px-6 py-3.5 bg-slate-50/50 dark:bg-slate-900/40">
-          <span className="text-xs text-muted-foreground">
-            Los cambios se guardan automáticamente.
-          </span>
+          <span className="text-xs text-muted-foreground">{t("agentFlow.autoSaveHint")}</span>
           <button
             type="button"
             onClick={onClose}
             className="rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-medium text-xs px-5 py-2 transition-colors cursor-pointer shadow-xs"
           >
-            Listo
+            {t("common.done")}
           </button>
         </div>
       </div>

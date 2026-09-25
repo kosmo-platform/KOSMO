@@ -55,7 +55,7 @@ export function AgentWorkingModal({
   const [sseError, setSseError] = useState<
     string | { code?: string; message?: string } | Error | null
   >(null);
-  const [liveStatus, setLiveStatus] = useState<string>("Iniciando agente y cargando contexto…");
+  const [liveStatus, setLiveStatus] = useState<string>(t("agentWorking.startingAgent"));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
@@ -90,7 +90,7 @@ export function AgentWorkingModal({
     setThinkingLogs([]);
     setSseContent("");
     setElapsedSeconds(0);
-    setLiveStatus("Iniciando agente y procesando requisitos…");
+    setLiveStatus(t("agentWorking.processingRequirements"));
 
     const ctrl = streamDiscovery(
       sseToken,
@@ -100,8 +100,8 @@ export function AgentWorkingModal({
       sseDocKey || "brief",
       (evaluation) => {
         setSseEvaluations((prev) => [...prev, evaluation]);
-        setLiveStatus("Evaluando rúbrica y criterios de calidad…");
-        setThinkingLogs((prev) => [...prev, "Evaluando rúbrica y criterios de calidad…"]);
+        setLiveStatus(t("agentWorking.evaluatingRubric"));
+        setThinkingLogs((prev) => [...prev, t("agentWorking.evaluatingRubric")]);
       },
       (data) => {
         if (data.evaluations && Array.isArray(data.evaluations) && data.evaluations.length > 0) {
@@ -119,8 +119,8 @@ export function AgentWorkingModal({
           setSseContent((data.content as string) || "");
         }
         setSseFinished(true);
-        setLiveStatus("Generación completada exitosamente.");
-        setThinkingLogs((prev) => [...prev, "✔ Generación completada exitosamente."]);
+        setLiveStatus(t("agentWorking.generationCompleted"));
+        setThinkingLogs((prev) => [...prev, `✔ ${t("agentWorking.generationCompleted")}`]);
       },
       (error) => {
         setSseError(error);
@@ -255,7 +255,7 @@ export function AgentWorkingModal({
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-[10px] uppercase font-bold tracking-wider text-emerald-400">
                     <div className="flex items-center gap-1.5">
                       <Terminal className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
-                      <span>Pensamiento del Agente en Vivo</span>
+                      <span>{t("agentWorking.liveThought")}</span>
                     </div>
                     <span className="flex h-2 w-2 relative">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -282,7 +282,7 @@ export function AgentWorkingModal({
                     ) : (
                       <div className="flex items-center gap-2 text-slate-500 italic py-1">
                         <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
-                        <span>Conectando canal de streaming de tokens...</span>
+                        <span>{t("agentWorking.connectingStream")}</span>
                       </div>
                     )}
                   </div>
@@ -312,12 +312,12 @@ export function AgentWorkingModal({
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-600 mb-0.5">
-                          Creador
+                          {t("agentWorking.creator")}
                         </div>
                         <div className="inline-block rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm border bg-card border-border text-slate-700">
                           {ev.iteration === 0
-                            ? "Generando contenido inicial…"
-                            : "Corrigiendo según feedback del revisor…"}
+                            ? t("agentWorking.generatingInitialContent")
+                            : t("agentWorking.correctingFromReviewer")}
                         </div>
                       </div>
                     </div>
@@ -340,7 +340,7 @@ export function AgentWorkingModal({
                               ev.result === "satisfied" ? "text-emerald-600" : "text-amber-600"
                             }`}
                           >
-                            Revisor
+                            {t("agentWorking.reviewer")}
                           </div>
                           <div
                             className={`inline-block rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm border ${
@@ -357,7 +357,7 @@ export function AgentWorkingModal({
                                 ) : (
                                   <AlertTriangle className="h-3 w-3 mr-0.5" />
                                 )}
-                                {passed}/{total} criterios
+                                {t("agentWorking.criteria", { passed, total })}
                               </Badge>
                             </div>
                             {ev.criteria?.filter((c) => !c.passed).length > 0 && (
@@ -397,7 +397,7 @@ export function AgentWorkingModal({
                           onClick={onOpenAgents}
                           className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
                         >
-                          <Settings2 className="h-3 w-3" /> Configurar agente
+                          <Settings2 className="h-3 w-3" /> {t("workspace.configureAgent")}
                         </button>
                       )}
                       {onOpenApiKeys && (
@@ -405,7 +405,7 @@ export function AgentWorkingModal({
                           onClick={onOpenApiKeys}
                           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                         >
-                          <KeyRound className="h-3 w-3" /> Ir a API Keys
+                          <KeyRound className="h-3 w-3" /> {t("workspace.goToApiKeys")}
                         </button>
                       )}
                     </div>
@@ -421,10 +421,10 @@ export function AgentWorkingModal({
                     <TypingDot delay={300} />
                   </span>
                   {sseEvaluations.length === 0
-                    ? "Creador escribiendo…"
+                    ? t("agentWorking.creatorWriting")
                     : sseEvaluations.length % 2 === 0
-                      ? "Creador escribiendo…"
-                      : "Revisor analizando…"}
+                      ? t("agentWorking.creatorWriting")
+                      : t("agentWorking.reviewerAnalyzing")}
                 </div>
               )}
             </>

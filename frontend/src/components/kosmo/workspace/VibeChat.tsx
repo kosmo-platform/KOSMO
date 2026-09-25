@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Sparkles,
   Bot,
@@ -66,6 +67,7 @@ export function VibeChat({
   proposalStatusUpdate?: { id: string; status: "applied" | "discarded" } | null;
   applyDisabled?: boolean;
 }) {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
@@ -408,7 +410,7 @@ export function VibeChat({
   };
 
   const handleClearHistory = () => {
-    if (confirm("¿Deseas reiniciar la conversación de esta fase?")) {
+    if (confirm(t("chat.resetConfirmation"))) {
       const reset = [initialGreeting];
       setMessages(reset);
       setActiveProposal(null);
@@ -424,7 +426,7 @@ export function VibeChat({
     if (!query || busy || !projectId) return;
 
     if (!token) {
-      alert("Debes iniciar sesión para interactuar con el asistente.");
+      alert(t("chat.signInRequired"));
       return;
     }
 
@@ -433,7 +435,7 @@ export function VibeChat({
     setInput("");
     setBusy(true);
     setStreamingText("");
-    setLiveLogs(["Iniciando análisis del asistente..."]);
+    setLiveLogs([t("chat.startingAnalysis")]);
 
     if (streamAbortRef.current) {
       try {
@@ -567,23 +569,23 @@ export function VibeChat({
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-tight">
-            Co-piloto de Fase
+            {t("chat.phaseCopilot")}
           </div>
           <div className={`text-[11px] font-medium ${stageTheme.text} dark:text-slate-300`}>
-            {docMeta.label} Agent
+            {t("chat.agentForPhase", { phase: t(`workspace.${docKey}`, docMeta.label) })}
           </div>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={handleClearHistory}
-            title="Limpiar Conversación"
+            title={t("chat.clearConversation")}
             className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={onClose}
-            title="Cerrar Asistente"
+            title={t("chat.closeAssistant")}
             className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
           >
             <X className="h-4 w-4" />
@@ -748,10 +750,12 @@ export function VibeChat({
                 className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}
               >
                 <Bot className="h-3 w-3" />
-                <span>{`Asistente de ${docMeta.label}`}</span>
+                <span>
+                  {t("chat.assistantForPhase", { phase: t(`workspace.${docKey}`, docMeta.label) })}
+                </span>
                 <span className="inline-flex items-center gap-1 ml-1.5 text-[10px] text-indigo-500 font-mono font-normal">
                   <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-ping" />{" "}
-                  escribiendo...
+                  {t("chat.typing")}
                 </span>
               </div>
               {streamingText ? (
@@ -762,7 +766,7 @@ export function VibeChat({
               ) : (
                 <div className="flex items-center gap-1.5 text-slate-400 text-xs py-0.5 animate-pulse mb-1">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Analizando solicitud...</span>
+                  <span>{t("chat.analyzingRequest")}</span>
                 </div>
               )}
 
@@ -771,7 +775,7 @@ export function VibeChat({
                 <div className="flex items-center justify-between pb-1 mb-1.5 border-b border-slate-800 text-[9px] text-slate-400 font-semibold uppercase tracking-wider">
                   <span className="flex items-center gap-1">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Streaming en Vivo (Chunk por Chunk)
+                    {t("chat.liveStreaming")}
                   </span>
                   <span className="text-slate-500 font-normal">output stream</span>
                 </div>
@@ -787,7 +791,7 @@ export function VibeChat({
                   ) : (
                     <div className="flex items-start gap-1 text-emerald-400/90 leading-tight">
                       <span className="text-slate-500 shrink-0 select-none">&gt;</span>
-                      <span>Esperando chunks del modelo...</span>
+                      <span>{t("chat.waitingForModel")}</span>
                     </div>
                   )}
 
@@ -818,11 +822,11 @@ export function VibeChat({
       {!isAtBottom && (
         <button
           onClick={() => scrollToBottom(true)}
-          title="Ir al final de la conversación"
+          title={t("chat.scrollToLatest")}
           className={`absolute bottom-16 right-5 z-30 flex items-center gap-1.5 rounded-full ${stageTheme.btnBg} text-white px-3 py-1.5 text-[11px] font-semibold shadow-lg transition-all transform hover:scale-105 animate-in fade-in zoom-in duration-200`}
         >
           <ChevronDown className="h-3.5 w-3.5" />
-          <span>Nuevos mensajes</span>
+          <span>{t("chat.newMessages")}</span>
           {unreadCount > 0 && (
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -840,7 +844,9 @@ export function VibeChat({
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && send()}
-            placeholder={`Solicita cambios en ${docMeta.label}…`}
+            placeholder={t("chat.inputPlaceholder", {
+              phase: t(`workspace.${docKey}`, docMeta.label),
+            })}
             className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-50"
           />
           <button

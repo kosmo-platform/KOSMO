@@ -25,6 +25,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { mdToHtml } from "@/lib/markdown";
+import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import type { SpecRef } from "@/lib/types";
 import { DirectoryTreeTab, parseDirectoryTree, type FileTreeNode } from "./DesignPhaseView";
 import { parseApollonDesign, type ApollonModel, type SemanticDesign } from "@/lib/apollon-parser";
@@ -81,12 +83,6 @@ type PhaseTab = {
 };
 
 export type ChangeDecision = "accepted" | "rejected" | "pending";
-
-const SUBPHASE_LABELS: Record<string, string> = {
-  overview: "Overview",
-  requirements: "Requerimientos",
-  design: "Diseño",
-};
 
 export function normalizeDesignContent(content: string): string {
   if (!content || !content.trim()) return "";
@@ -716,6 +712,7 @@ export function ApollonDiffCanvas({
   onAcceptAll?: () => void;
   onRejectAll?: () => void;
 }) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const editorRef = useRef<any>(null);
@@ -844,7 +841,7 @@ export function ApollonDiffCanvas({
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-white/80 backdrop-blur-xs">
             <Loader2 className="h-8 w-8 text-indigo-600 animate-spin mb-2" />
             <span className="text-xs font-semibold text-slate-600">
-              Cargando diagrama en lienzo Apollon…
+              {t("diff.loadingApollonCanvas")}
             </span>
           </div>
         )}
@@ -860,12 +857,16 @@ export function ApollonDiffCanvas({
             <Layers className="h-4 w-4" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-slate-800">Lienzo Apollon ({phaseLabel})</h4>
+            <h4 className="text-xs font-bold text-slate-800">
+              {t("diff.apollonCanvas", { phase: phaseLabel })}
+            </h4>
             <div className="flex items-center gap-2 text-[11px] text-slate-500">
-              <span className="font-semibold text-slate-700">{modelStats.nodes} Clases</span>
+              <span className="font-semibold text-slate-700">
+                {t("diff.classes", { count: modelStats.nodes })}
+              </span>
               <span>·</span>
               <span className="font-semibold text-indigo-600">
-                {modelStats.edges} Relaciones Conectadas
+                {t("diff.connectedRelationships", { count: modelStats.edges })}
               </span>
             </div>
           </div>
@@ -891,13 +892,13 @@ export function ApollonDiffCanvas({
                         ? "bg-rose-50 text-rose-950 border-rose-300 opacity-75"
                         : "bg-slate-50 text-slate-800 border-slate-200"
                   }`}
-                  title={`${ch.section}: ${ch.detail} (Haz clic en el nombre para enfocar en el lienzo)`}
+                  title={t("diff.focusCanvasHint", { section: ch.section, detail: ch.detail })}
                 >
                   <button
                     type="button"
                     onClick={() => handleFocusChangeNode(ch.section)}
                     className="flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition text-left"
-                    title={`Enfocar ${ch.section} en el diagrama`}
+                    title={t("diff.focusInDiagram", { section: ch.section })}
                   >
                     <span
                       className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded ${
@@ -908,7 +909,7 @@ export function ApollonDiffCanvas({
                             : "bg-slate-200 text-slate-700"
                       }`}
                     >
-                      {isAdd ? "+ ADD" : isModify ? "~ EDIT" : "CHG"}
+                      {isAdd ? "+ ADD" : isModify ? "~ EDIT" : t("diff.changeShort")}
                     </span>
                     <span className="font-bold text-xs truncate max-w-[140px] hover:underline">
                       {ch.section}
@@ -924,7 +925,7 @@ export function ApollonDiffCanvas({
                           ? "bg-emerald-600 text-white shadow-2xs font-bold"
                           : "hover:bg-emerald-100 text-emerald-700"
                       }`}
-                      title="Aceptar este cambio"
+                      title={t("diff.acceptChange")}
                     >
                       <Check className="h-3 w-3" />
                     </button>
@@ -936,7 +937,7 @@ export function ApollonDiffCanvas({
                           ? "bg-rose-600 text-white shadow-2xs font-bold"
                           : "hover:bg-rose-100 text-rose-700"
                       }`}
-                      title="Rechazar este cambio"
+                      title={t("diff.rejectChange")}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -955,7 +956,7 @@ export function ApollonDiffCanvas({
                 onClick={onAcceptAll}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
               >
-                <CheckCheck className="h-3 w-3" /> Aceptar Todos
+                <CheckCheck className="h-3 w-3" /> {t("diff.acceptAll")}
               </button>
             )}
             {onRejectAll && (
@@ -963,7 +964,7 @@ export function ApollonDiffCanvas({
                 onClick={onRejectAll}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
               >
-                <Ban className="h-3 w-3" /> Rechazar Todos
+                <Ban className="h-3 w-3" /> {t("diff.rejectAll")}
               </button>
             )}
           </div>
@@ -1059,7 +1060,7 @@ function diffHighlightHtml(
 
     changes.forEach((c, changeIdx) => {
       const num = extractNum(c.section, c.detail);
-      const resolvedSection = c.section || c.detail || "Módulo";
+      const resolvedSection = c.section || c.detail || i18n.t("diff.module");
       const subject = getCoreSubject(resolvedSection, c.detail);
 
       const group = changeGroups.find((g) => {
@@ -1182,10 +1183,10 @@ function diffHighlightHtml(
 
         const actionVerb =
           g.action === "add"
-            ? "Nuevo Módulo"
+            ? i18n.t("diff.newModule")
             : g.action === "delete"
-              ? "Módulo Eliminado"
-              : "Módulo Modificado";
+              ? i18n.t("diff.deletedModule")
+              : i18n.t("diff.modifiedModule");
 
         let statusBadgeHtml = "";
         if (isAccepted) {
@@ -1201,7 +1202,7 @@ function diffHighlightHtml(
             <div class="flex items-center gap-2 text-rose-700 font-semibold text-[11px] min-w-0">
               <span class="inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-rose-600 text-white text-[9px] font-bold">✕</span>
               <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">Rechazado: ${shortTitle}</span>
+              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">${i18n.t("diff.rejectedPrefix")}: ${shortTitle}</span>
             </div>
           `;
         } else {
@@ -1222,7 +1223,7 @@ function diffHighlightHtml(
                 ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500"
                 : "bg-slate-100 text-slate-700 hover:bg-emerald-600 hover:text-white"
             }">
-              ✓ Aceptar Módulo
+              ✓ ${i18n.t("diff.acceptModule")}
             </button>
 
             <button data-action="reject" data-idx="${primaryIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
@@ -1230,12 +1231,12 @@ function diffHighlightHtml(
                 ? "bg-rose-600 text-white shadow-xs ring-1 ring-rose-500"
                 : "bg-slate-100 text-slate-700 hover:bg-rose-600 hover:text-white"
             }">
-              ✕ Rechazar
+              ✕ ${i18n.t("diff.reject")}
             </button>
 
             ${
               decision !== "pending"
-                ? `<button data-action="reset" data-idx="${primaryIdx}" title="Restablecer estado" class="inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer">
+                ? `<button data-action="reset" data-idx="${primaryIdx}" title="${i18n.t("diff.resetStatus")}" class="inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer">
                     ↺
                   </button>`
                 : ""
@@ -1310,6 +1311,7 @@ export function DiffViewerModal({
   onDiscard?: (proposal: ProposalData) => void;
   specs?: SpecRef[];
 }) {
+  const { t } = useTranslation();
   const [viewMode, setViewMode] = useState<"split" | "proposed">("split");
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
@@ -1326,29 +1328,32 @@ export function DiffViewerModal({
   const isProposalApplied = proposal?.status === "applied";
 
   // Build Phase Tabs array (Global Phases + Downstream Impacts + Project Specs)
-  const getDocLabel = (docKey: string) => {
-    switch (docKey) {
-      case "roadmap":
-        return "Roadmap";
-      case "specs":
-        return "Especificaciones de Módulos";
-      case "brief":
-      case "discovery":
-        return "Discovery";
-      case "overview":
-        return "Overview";
-      case "requirements":
-        return "Requerimientos";
-      case "design":
-        return "Diseño";
-      case "tasks":
-        return "Tareas";
-      case "code":
-        return "Código";
-      default:
-        return "Documento Maestro";
-    }
-  };
+  const getDocLabel = useCallback(
+    (docKey: string) => {
+      switch (docKey) {
+        case "roadmap":
+          return t("workspace.roadmap");
+        case "specs":
+          return t("workspace.specs");
+        case "brief":
+        case "discovery":
+          return t("workspace.discovery");
+        case "overview":
+          return t("workspace.overview");
+        case "requirements":
+          return t("workspace.requirements");
+        case "design":
+          return t("workspace.design");
+        case "tasks":
+          return t("workspace.tasks");
+        case "code":
+          return t("workspace.code");
+        default:
+          return t("diff.masterDocument");
+      }
+    },
+    [t],
+  );
 
   const detectDocKeyFromContent = (content?: string): string | null => {
     if (!content) return null;
@@ -1419,7 +1424,7 @@ export function DiffViewerModal({
         spec_name: proposal?.spec_name,
         category: primaryCategory,
         impact_level: "source",
-        proposed_summary: proposal?.summary || "Propuesta de cambios",
+        proposed_summary: proposal?.summary || t("diff.changeProposal"),
         changes: proposal?.changes || [],
         original_content: isProposalApplied
           ? proposal?.proposed_content || ""
@@ -1447,7 +1452,16 @@ export function DiffViewerModal({
         };
       }),
     ],
-    [primaryDocKey, primarySpecId, primaryCategory, proposal, isProposalApplied, currentContent],
+    [
+      primaryDocKey,
+      primarySpecId,
+      primaryCategory,
+      proposal,
+      isProposalApplied,
+      currentContent,
+      getDocLabel,
+      t,
+    ],
   );
 
   const specSubphaseKeys = ["overview", "requirements", "design"];
@@ -1921,12 +1935,15 @@ export function DiffViewerModal({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <h3 className="text-[13px] font-bold text-slate-900 tracking-tight shrink-0">
-                  Revisión de Propuesta Multi-Fase
+                  {t("diff.multiPhaseReview")}
                 </h3>
                 <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-200/60 shrink-0">
                   {impactedSpecsCount > 0
-                    ? `${impactedSpecsCount} de ${totalSpecsCount || impactedSpecsCount} especificaciones impactadas`
-                    : `${totalPhasesWithChanges || 1} fases con cambios`}
+                    ? t("diff.impactedSpecs", {
+                        impacted: impactedSpecsCount,
+                        total: totalSpecsCount || impactedSpecsCount,
+                      })
+                    : t("diff.phasesWithChanges", { count: totalPhasesWithChanges || 1 })}
                 </span>
               </div>
               <p
@@ -1943,9 +1960,9 @@ export function DiffViewerModal({
             <button
               onClick={handleAcceptAllGlobal}
               className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition-all cursor-pointer whitespace-nowrap shrink-0"
-              title="Aceptar todos los cambios en todas las fases con un clic"
+              title={t("diff.acceptAllGlobalTitle")}
             >
-              <CheckCheck className="h-3.5 w-3.5 shrink-0" /> Aceptar Todo en Todas las Fases
+              <CheckCheck className="h-3.5 w-3.5 shrink-0" /> {t("diff.acceptAllGlobal")}
             </button>
 
             {!isNoChange && (
@@ -1958,7 +1975,7 @@ export function DiffViewerModal({
                       : "hover:text-slate-900 text-slate-500"
                   }`}
                 >
-                  <ArrowLeftRight className="h-3 w-3" /> Split-View
+                  <ArrowLeftRight className="h-3 w-3" /> {t("diff.splitView")}
                 </button>
                 <button
                   onClick={() => setViewMode("proposed")}
@@ -1968,7 +1985,7 @@ export function DiffViewerModal({
                       : "hover:text-slate-900 text-slate-500"
                   }`}
                 >
-                  <Eye className="h-3 w-3" /> Vista Previa
+                  <Eye className="h-3 w-3" /> {t("diff.preview")}
                 </button>
               </div>
             )}
@@ -1976,6 +1993,7 @@ export function DiffViewerModal({
             <button
               onClick={onClose}
               className="grid h-7.5 w-7.5 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 transition shrink-0"
+              title={t("common.close")}
             >
               <X className="h-4 w-4" />
             </button>
@@ -1998,10 +2016,10 @@ export function DiffViewerModal({
               <div className="px-3.5 py-2 border-b border-slate-200/80 bg-slate-100/60 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
                   <Layers className="h-3 w-3 text-indigo-600" />
-                  <span>Fases Impactadas</span>
+                  <span>{t("diff.impactedPhases")}</span>
                 </div>
                 <span className="text-[10px] font-medium text-indigo-700 bg-indigo-50/80 px-1.5 py-0.2 rounded border border-indigo-100">
-                  {phaseTabs.length} fases
+                  {t("diff.phasesCount", { count: phaseTabs.length })}
                 </span>
               </div>
 
@@ -2010,7 +2028,7 @@ export function DiffViewerModal({
                 <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 uppercase tracking-wider mb-1 px-1">
                     <Layers className="h-3 w-3 text-indigo-600" />
-                    <span>Fases globales</span>
+                    <span>{t("diff.globalPhases")}</span>
                   </div>
 
                   <div className="space-y-0.5">
@@ -2058,16 +2076,16 @@ export function DiffViewerModal({
                           <div className="shrink-0">
                             {tab.impact_level === "sin_cambio" ? (
                               <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.5 rounded-full">
-                                Sin cambios
+                                {t("diff.noChanges")}
                               </span>
                             ) : isTabResolved ? (
                               <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-full border border-emerald-200/60 flex items-center gap-1">
-                                <Check className="h-3 w-3 text-emerald-600" /> listo
+                                <Check className="h-3 w-3 text-emerald-600" /> {t("diff.ready")}
                               </span>
                             ) : (
                               <span className="text-[10px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-200/60 flex items-center gap-1">
                                 <AlertCircle className="h-3 w-3 text-amber-800 shrink-0" /> {tPend}{" "}
-                                pend.
+                                {t("diff.pendingShort")}
                               </span>
                             )}
                           </div>
@@ -2082,11 +2100,14 @@ export function DiffViewerModal({
                   <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 uppercase tracking-wider mb-1 px-1">
                     <div className="flex items-center gap-1.5">
                       <FolderTree className="h-3 w-3 text-indigo-600" />
-                      <span>Especificaciones</span>
+                      <span>{t("workspace.specs")}</span>
                     </div>
                     {specs && specs.length > 0 && (
                       <span className="text-[10px] text-slate-500 font-normal">
-                        {impactedSpecsCount}/{specs.length} impactadas
+                        {t("diff.impactedCount", {
+                          impacted: impactedSpecsCount,
+                          total: specs.length,
+                        })}
                       </span>
                     )}
                   </div>
@@ -2138,16 +2159,17 @@ export function DiffViewerModal({
                                   specPendingTotal > 0 ? (
                                     <span className="text-[9px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-200/60 flex items-center gap-1">
                                       <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" />{" "}
-                                      {specPendingTotal} pend.
+                                      {specPendingTotal} {t("diff.pendingShort")}
                                     </span>
                                   ) : (
                                     <span className="text-[9px] font-semibold text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-full border border-emerald-200/60 flex items-center gap-1">
-                                      <Check className="h-2.5 w-2.5 text-emerald-600" /> listo
+                                      <Check className="h-2.5 w-2.5 text-emerald-600" />{" "}
+                                      {t("diff.ready")}
                                     </span>
                                   )
                                 ) : (
                                   <span className="text-[9px] text-slate-400 font-normal">
-                                    Sin cambios
+                                    {t("diff.noChanges")}
                                   </span>
                                 )}
                               </div>
@@ -2160,7 +2182,7 @@ export function DiffViewerModal({
                                   const matchingTabKey = `${subKey}_${spec.id}`;
                                   const subTab = phaseTabs.find((t) => t.key === matchingTabKey);
                                   const isSubActive = activePhaseKey === matchingTabKey;
-                                  const subLabel = SUBPHASE_LABELS[subKey] || subKey;
+                                  const subLabel = t(`diff.subphases.${subKey}`, subKey);
 
                                   const subChanges = subTab?.changes || [];
                                   const subDecisionsMap = subTab ? decisions[subTab.key] || {} : {};
@@ -2206,11 +2228,12 @@ export function DiffViewerModal({
                                         subPend > 0 ? (
                                           <span className="text-[9px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.2 rounded-full border border-amber-200/60 flex items-center gap-0.5">
                                             <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" />{" "}
-                                            {subPend} pend.
+                                            {subPend} {t("diff.pendingShort")}
                                           </span>
                                         ) : (
                                           <span className="text-[9px] font-semibold text-emerald-800 bg-emerald-100 px-1.5 py-0.2 rounded-full border border-emerald-200/60 flex items-center gap-0.5">
-                                            <Check className="h-2.5 w-2.5 text-emerald-600" /> listo
+                                            <Check className="h-2.5 w-2.5 text-emerald-600" />{" "}
+                                            {t("diff.ready")}
                                           </span>
                                         )
                                       ) : (
@@ -2227,7 +2250,7 @@ export function DiffViewerModal({
                     </div>
                   ) : (
                     <div className="p-2 rounded-lg bg-slate-100 text-[10px] text-slate-500 italic font-normal">
-                      Las especificaciones detalladas se estructuran a partir del Roadmap Maestro.
+                      {t("diff.specificationsFromRoadmap")}
                     </div>
                   )}
                 </div>
@@ -2238,7 +2261,7 @@ export function DiffViewerModal({
             <div
               onMouseDown={startVerticalDrag}
               className="h-2.5 bg-slate-200/90 hover:bg-indigo-300 border-y border-slate-300/80 cursor-row-resize flex items-center justify-center transition-colors group select-none shrink-0"
-              title="Arrastrar para ajustar altura de paneles"
+              title={t("diff.resizeHeight")}
             >
               <GripHorizontal className="h-3 w-3 text-slate-400 group-hover:text-indigo-700" />
             </div>
@@ -2248,7 +2271,7 @@ export function DiffViewerModal({
               <div className="px-3.5 py-2 border-b border-slate-200/80 bg-slate-50/90 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
                   <Sparkles className="h-3 w-3 text-indigo-600" />
-                  <span>Cambios en esta fase</span>
+                  <span>{t("diff.changesInPhase")}</span>
                 </div>
                 <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded-full border border-slate-200">
                   {activeChanges.length}
@@ -2260,10 +2283,10 @@ export function DiffViewerModal({
                   <div className="flex flex-col items-center justify-center h-full text-center p-3 text-slate-400">
                     <CheckCircle2 className="h-5 w-5 text-emerald-500 mb-1" />
                     <span className="text-[11px] font-medium text-slate-600">
-                      Sin modificaciones en esta fase
+                      {t("diff.noChangesInPhase")}
                     </span>
                     <span className="text-[10px] text-slate-400 mt-0.5 font-normal">
-                      Esta sección se mantiene alineada con el documento actual.
+                      {t("diff.noChangesInPhaseDescription")}
                     </span>
                   </div>
                 ) : (
@@ -2292,7 +2315,7 @@ export function DiffViewerModal({
                               ? "bg-rose-50/50 border-rose-200 text-rose-950 opacity-75"
                               : "bg-white hover:bg-slate-50 border-slate-200 text-slate-800"
                         }`}
-                        title="Hacer clic para ir directamente al bloque en el editor"
+                        title={t("diff.goToEditorBlock")}
                       >
                         <span
                           className={`inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase shrink-0 border ${actionBadgeClass}`}
@@ -2336,7 +2359,7 @@ export function DiffViewerModal({
           <div
             onMouseDown={startHorizontalDrag}
             className="w-1.5 bg-slate-200/90 hover:bg-indigo-400 cursor-col-resize flex items-center justify-center transition-colors group select-none shrink-0"
-            title="Arrastrar para ajustar ancho del panel lateral"
+            title={t("diff.resizeSidebarWidth")}
           >
             <GripVertical className="h-3 w-3 text-slate-400 group-hover:text-indigo-800" />
           </div>
@@ -2349,16 +2372,21 @@ export function DiffViewerModal({
                 <div className="flex items-center gap-2 text-slate-800 min-w-0">
                   <Sparkles className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                   <span className="font-semibold text-slate-900 truncate">
-                    Secciones Afectadas ({activePhase.label}):
+                    {t("diff.affectedSections", { phase: activePhase.label })}
                   </span>
                   <span className="text-[11px] text-slate-500 font-normal shrink-0">
-                    ({activeAcceptedCount} Aceptados · {activeRejectedCount} Rechazados ·{" "}
+                    (
+                    {t("diff.decisionCounts", {
+                      accepted: activeAcceptedCount,
+                      rejected: activeRejectedCount,
+                    })}{" "}
+                    ·{" "}
                     <span
                       className={
                         activePendingCount > 0 ? "font-semibold text-amber-600" : "text-slate-500"
                       }
                     >
-                      {activePendingCount} Pendientes
+                      {t("diff.pending", { count: activePendingCount })}
                     </span>
                     )
                   </span>
@@ -2376,7 +2404,7 @@ export function DiffViewerModal({
                       }`}
                     >
                       <Layers className="h-3 w-3 text-emerald-600" />
-                      <span>Lienzo Apollon (UML)</span>
+                      <span>{t("diff.apollonCanvasShort")}</span>
                     </button>
                     <button
                       onClick={() => setDesignTab("code")}
@@ -2387,7 +2415,7 @@ export function DiffViewerModal({
                       }`}
                     >
                       <FileDiff className="h-3 w-3 text-indigo-600" />
-                      <span>Split-View Código</span>
+                      <span>{t("diff.codeSplitView")}</span>
                     </button>
                     <button
                       onClick={() => setDesignTab("structure")}
@@ -2398,7 +2426,7 @@ export function DiffViewerModal({
                       }`}
                     >
                       <FolderTree className="h-3 w-3 text-amber-600" />
-                      <span>Estructura de Directorios</span>
+                      <span>{t("diff.directoryStructure")}</span>
                     </button>
                   </div>
                 )}
@@ -2409,13 +2437,13 @@ export function DiffViewerModal({
                     onClick={() => handleAcceptAllInPhase(activePhase.key)}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
                   >
-                    <CheckCheck className="h-3 w-3" /> Aceptar Todos en esta fase
+                    <CheckCheck className="h-3 w-3" /> {t("diff.acceptAllInPhase")}
                   </button>
                   <button
                     onClick={() => handleRejectAllInPhase(activePhase.key)}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
                   >
-                    <Ban className="h-3 w-3" /> Rechazar Todos en esta fase
+                    <Ban className="h-3 w-3" /> {t("diff.rejectAllInPhase")}
                   </button>
                 </div>
               </div>
@@ -2443,10 +2471,10 @@ export function DiffViewerModal({
                   <div className="bg-slate-100/70 border-b border-slate-200 px-6 py-2.5 text-xs font-semibold text-slate-700 flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2 text-slate-700">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Contenido Actual de {activePhase.label} — Sin Cambios Necesarios</span>
+                      <span>{t("diff.currentContentNoChanges", { phase: activePhase.label })}</span>
                     </div>
                     <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.5 rounded">
-                      Evaluado por IA como Compatible
+                      {t("diff.aiCompatible")}
                     </span>
                   </div>
 
@@ -2472,11 +2500,11 @@ export function DiffViewerModal({
                       <div className="flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-slate-400" />
                         <span className="font-semibold text-slate-800">
-                          Versión Actual ({activePhase.label})
+                          {t("diff.currentVersion", { phase: activePhase.label })}
                         </span>
                       </div>
                       <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.2 rounded">
-                        Base de Datos
+                        {t("diff.database")}
                       </span>
                     </div>
                     <div
@@ -2504,7 +2532,7 @@ export function DiffViewerModal({
                       <div className="flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-emerald-600" />
                         <span className="font-semibold text-emerald-950">
-                          Versión Propuesta ({activePhase.label})
+                          {t("diff.proposedVersion", { phase: activePhase.label })}
                         </span>
                       </div>
                     </div>
@@ -2527,9 +2555,7 @@ export function DiffViewerModal({
                 <div className="h-full overflow-y-auto p-8 w-full kosmo-scroll">
                   <div className="mb-6 p-3.5 bg-indigo-50/70 border border-indigo-200/80 rounded-xl text-xs font-medium text-indigo-900 flex items-center gap-2.5 shadow-2xs">
                     <Eye className="h-4 w-4 shrink-0 text-indigo-600" />
-                    <span>
-                      Vista previa del documento {activePhase.label} con los cambios aceptados.
-                    </span>
+                    <span>{t("diff.previewDescription", { phase: activePhase.label })}</span>
                   </div>
                   <div
                     className="markdown-body prose max-w-none bg-white p-8 rounded-2xl border border-slate-200/90 shadow-sm w-full"
@@ -2552,7 +2578,7 @@ export function DiffViewerModal({
             }}
             className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-3.5 py-1.5 text-xs font-medium text-rose-700 shadow-2xs hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all duration-200 cursor-pointer"
           >
-            <X className="h-3.5 w-3.5" /> Descartar Toda la Propuesta
+            <X className="h-3.5 w-3.5" /> {t("diff.discardProposal")}
           </button>
 
           <div className="flex items-center gap-3">
@@ -2560,14 +2586,14 @@ export function DiffViewerModal({
               <div className="flex items-center gap-2.5">
                 <span className="text-xs text-amber-700 font-medium bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
                   <AlertCircle className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
-                  Resuelve todos los cambios en el texto ({totalPendingGlobal} pendientes)
+                  {t("diff.resolvePending", { count: totalPendingGlobal })}
                 </span>
                 <button
                   disabled
                   className="flex items-center gap-1.5 rounded-xl bg-slate-200 px-5 py-2 text-xs font-semibold text-slate-400 shadow-none cursor-not-allowed opacity-80"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Aplicar Propuesta Final
+                  {t("diff.applyFinalProposal")}
                 </button>
               </div>
             ) : (
@@ -2576,8 +2602,10 @@ export function DiffViewerModal({
                 className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
               >
                 <Check className="h-3.5 w-3.5" />
-                Aplicar Propuesta Final ({totalAcceptedGlobal} Aceptados / {totalRejectedGlobal}{" "}
-                Rechazados)
+                {t("diff.applyFinalProposalCounts", {
+                  accepted: totalAcceptedGlobal,
+                  rejected: totalRejectedGlobal,
+                })}
               </button>
             )}
           </div>

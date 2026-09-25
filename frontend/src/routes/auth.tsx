@@ -227,7 +227,7 @@ function AuthPage() {
                     alt="ES"
                     className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
                   />
-                  <span>Español</span>
+                  <span>{t("common.spanish")}</span>
                 </button>
                 <button
                   onClick={() => {
@@ -244,7 +244,7 @@ function AuthPage() {
                     alt="US"
                     className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
                   />
-                  <span>English</span>
+                  <span>{t("common.english")}</span>
                 </button>
               </div>
             </>

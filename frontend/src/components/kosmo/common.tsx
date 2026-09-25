@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
@@ -117,6 +118,7 @@ export function SidebarProjectRow({
   onBlockedClick?: () => void;
 }) {
   const name = useProjectDisplayName(project);
+  const { t } = useTranslation();
   return (
     <button
       onClick={() => {
@@ -131,7 +133,7 @@ export function SidebarProjectRow({
           ? "bg-amber-50/70 text-amber-900 border border-amber-200 shadow-2xs cursor-not-allowed"
           : "text-slate-700 hover:bg-white hover:shadow-sm"
       }`}
-      title={isGenerating ? `Generando código para ${name} (bloqueado)...` : name}
+      title={isGenerating ? t("codegen.projectGeneratingLocked", { name }) : name}
     >
       {isGenerating ? (
         <Loader2 className="h-3.5 w-3.5 text-amber-600 animate-spin shrink-0" />
@@ -150,7 +152,7 @@ export function SidebarProjectRow({
       <span className="truncate flex-1 text-left">{name}</span>
       {isGenerating && (
         <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/90 px-1.5 py-0.5 rounded shrink-0">
-          Gen...
+          {t("codegen.generatingShort")}
         </span>
       )}
     </button>
@@ -411,13 +413,14 @@ export function MissingKeyHint({
 }
 
 export function PromptEditButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="mt-3 flex justify-end">
       <button
         onClick={onClick}
         className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
       >
-        <FileCode2 className="h-3 w-3" /> Editar prompt
+        <FileCode2 className="h-3 w-3" /> {t("globalSettings.editPrompt")}
       </button>
     </div>
   );
@@ -590,7 +593,7 @@ export function ProjectTree({
         <div className="mt-3 mx-1 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
           <div className="flex items-center gap-1.5 text-[11px] text-amber-800 font-medium">
             <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
-            Configura los agentes para habilitar el workspace
+            {t("workspace.configureAgentsToEnable")}
           </div>
         </div>
       )}
@@ -600,7 +603,7 @@ export function ProjectTree({
         className={`mt-2 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${activeSettings ? "bg-indigo-50 text-indigo-700 font-medium" : "text-muted-foreground hover:bg-white"}`}
       >
         <Settings className="h-3.5 w-3.5" />
-        <span>Settings</span>
+        <span>{t("sidebar.settings")}</span>
       </button>
     </div>
   );
@@ -904,15 +907,16 @@ export function TerminalLog({ lines }: { lines: string[] }) {
 export function timeAgo(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
   const m = Math.round(diff / 60000);
-  if (m < 60) return `hace ${m}m`;
+  if (m < 60) return i18n.t("timeAgo.minutes", { count: m });
   const h = Math.round(m / 60);
-  if (h < 24) return `hace ${h}h`;
+  if (h < 24) return i18n.t("timeAgo.hours", { count: h });
   const d = Math.round(h / 24);
-  return `hace ${d}d`;
+  return i18n.t("timeAgo.days", { count: d });
 }
 
 export function StatusBadge({ status }: { status: ProjectStatus }) {
-  if (status === "active") return <Badge tone="green">Activo</Badge>;
-  if (status === "paused") return <Badge tone="amber">En pausa</Badge>;
-  return <Badge tone="slate">Archivado</Badge>;
+  const { t } = useTranslation();
+  if (status === "active") return <Badge tone="green">{t("projectStatus.active")}</Badge>;
+  if (status === "paused") return <Badge tone="amber">{t("projectStatus.paused")}</Badge>;
+  return <Badge tone="slate">{t("projectStatus.archived")}</Badge>;
 }

@@ -242,14 +242,14 @@ export function MyWorkspaceView({
           <button
             onClick={() => setViewMode("grid")}
             className={`grid h-7 w-7 place-items-center rounded ${view === "grid" ? "bg-slate-100 text-foreground" : "text-muted-foreground"}`}
-            title="Grid"
+            title={t("myWorkspace.gridView")}
           >
             <Box className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => setViewMode("list")}
             className={`grid h-7 w-7 place-items-center rounded ${view === "list" ? "bg-slate-100 text-foreground" : "text-muted-foreground"}`}
-            title="Lista"
+            title={t("myWorkspace.listView")}
           >
             <List className="h-3.5 w-3.5" />
           </button>
@@ -303,9 +303,7 @@ export function MyWorkspaceView({
                       <button
                         onClick={() => {
                           if (isGeneratingThis) {
-                            toast.info(
-                              "El proyecto se encuentra generando código. Sigue el progreso en el widget flotante.",
-                            );
+                            toast.info(t("codegen.projectGeneratingFollowProgress"));
                             return;
                           }
                           onOpenProject(p.id);
@@ -321,7 +319,7 @@ export function MyWorkspaceView({
                       {isGeneratingThis ? (
                         <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs">
                           <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
-                          Generando código...
+                          {t("codegen.generatingTitle")}
                         </span>
                       ) : (
                         <StatusBadge status={p.status} />
@@ -334,7 +332,7 @@ export function MyWorkspaceView({
                   <button
                     onClick={() => onSettings(p.id)}
                     className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    title="Settings"
+                    title={t("sidebar.settings")}
                   >
                     <Settings className="h-3.5 w-3.5" />
                   </button>
@@ -526,7 +524,7 @@ export function MyWorkspaceView({
                       <button
                         onClick={() => onSettings(p.id)}
                         className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        title="Settings"
+                        title={t("sidebar.settings")}
                       >
                         <Settings className="h-3.5 w-3.5" />
                       </button>

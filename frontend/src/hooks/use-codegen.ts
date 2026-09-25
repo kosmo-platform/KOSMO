@@ -8,6 +8,7 @@ import {
 } from "@/lib/api/api";
 import { apiClient } from "@/lib/api/client";
 import { supabase } from "@/integrations/supabase/client";
+import i18n from "@/i18n";
 
 export interface CodeGenStep {
   id: string;
@@ -48,33 +49,33 @@ export interface CodeGenState {
 const DEFAULT_STEPS: Omit<CodeGenStep, "status">[] = [
   {
     id: "step_1",
-    label: "Leyendo specs y verificando credenciales",
-    detail: "Preflight: keys LLM, slot code, GitHub y binario opencode",
+    label: i18n.t("codegen.stepPreflight"),
+    detail: i18n.t("codegen.stepPreflightDetail"),
   },
   {
     id: "step_2",
-    label: "Preparando workspace del proyecto",
-    detail: "AGENTS.md, opencode.json, specs/ y .gitignore",
+    label: i18n.t("codegen.stepPrepareWorkspace"),
+    detail: i18n.t("codegen.stepPrepareWorkspaceDetail"),
   },
   {
     id: "step_3",
-    label: "Generando código con opencode",
-    detail: "Bucle del agente: edición de archivos y verificación",
+    label: i18n.t("codegen.stepGenerate"),
+    detail: i18n.t("codegen.stepGenerateDetail"),
   },
   {
     id: "step_4",
-    label: "Ejecutando verificación (full)",
-    detail: "Installs, tests y correcciones dinámicas",
+    label: i18n.t("codegen.stepVerify"),
+    detail: i18n.t("codegen.stepVerifyDetail"),
   },
   {
     id: "step_5",
-    label: "Sincronizando con GitHub",
-    detail: "Commit feat(spec) — spec_id (si aplica)",
+    label: i18n.t("codegen.stepSyncGithub"),
+    detail: i18n.t("codegen.stepSyncGithubDetail"),
   },
   {
     id: "step_6",
-    label: "Persistiendo resultado",
-    detail: "doc_key=code y limpieza según retención",
+    label: i18n.t("codegen.stepPersist"),
+    detail: i18n.t("codegen.stepPersistDetail"),
   },
 ];
 
@@ -294,18 +295,20 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
         filesCount: typeof data.files_count === "number" ? data.files_count : null,
         durationMinutes: typeof data.duration_minutes === "number" ? data.duration_minutes : null,
         steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
-        activeStepTitle: "¡Código generado exitosamente!",
+        activeStepTitle: i18n.t("codegen.successTitle"),
         logs: [
           ...prev.logs,
-          "✓ Generación de código finalizada.",
+          `✓ ${i18n.t("codegen.generationCompletedLog")}`,
           ...(typeof data.duration_minutes === "number"
-            ? [`   └─ Duración total: ${formatMinutes(data.duration_minutes)}`]
+            ? [
+                `   └─ ${i18n.t("codegen.durationLog", { duration: formatMinutes(data.duration_minutes) })}`,
+              ]
             : []),
           ...(typeof data.files_count === "number"
-            ? [`   └─ Archivos generados: ${data.files_count}`]
+            ? [`   └─ ${i18n.t("codegen.filesGeneratedLog", { count: data.files_count })}`]
             : []),
           ...(typeof data.commit_sha === "string"
-            ? [`   └─ Commit: ${data.commit_sha.slice(0, 7)} en GitHub`]
+            ? [`   └─ ${i18n.t("codegen.commitLog", { commit: data.commit_sha.slice(0, 7) })}`]
             : []),
         ],
       }));
@@ -316,7 +319,7 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
     }
     case "error": {
       const code = String(data.code ?? "unknown");
-      let message = "Error desconocido";
+      let message = i18n.t("codegen.unknownError");
       const rawMsg = data.message;
       if (typeof rawMsg === "string") {
         message = rawMsg;
@@ -346,7 +349,7 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
           ...prev,
           isGenerating: false,
           status: "cancelled",
-          logs: [...prev.logs, "⚠ Generación cancelada por el usuario."],
+          logs: [...prev.logs, `⚠ ${i18n.t("codegen.cancelledByUser")}`],
         }));
         return;
       }
@@ -410,13 +413,13 @@ export async function resumeFromServer(projectId?: string): Promise<boolean> {
       specName: active.spec_name ?? null,
       runId: active.run_id,
       currentStepIndex: 2,
-      activeStepTitle: "Generando código con opencode",
+      activeStepTitle: i18n.t("codegen.stepGenerate"),
       steps: INITIAL_STATE.steps.map((s, i) => ({
         ...s,
         status:
           i < 2 ? ("completed" as const) : i === 2 ? ("running" as const) : ("pending" as const),
       })),
-      logs: ["Reanudando generación de código desde el servidor…"],
+      logs: [i18n.t("codegen.resumingFromServer")],
     });
     connect();
     return true;
@@ -452,7 +455,7 @@ async function fallbackToDocument() {
   if (!token) {
     applyEvent("error", {
       code: "auth",
-      message: "No hay sesión activa para recuperar el resultado.",
+      message: i18n.t("codegen.noSessionToRestore"),
     });
     return;
   }
@@ -478,25 +481,25 @@ async function fallbackToDocument() {
           duration_minutes: parsed.duration_minutes,
         });
       } else if (parsed.status === "cancelled") {
-        applyEvent("error", { code: "cancelled", message: "Generación cancelada." });
+        applyEvent("error", { code: "cancelled", message: i18n.t("codegen.cancelledDescription") });
       } else if (parsed.status === "running") {
         applyEvent("error", {
           code: "run_interrupted",
-          message: "El servidor se reinició durante la generación. Vuelve a generar el módulo.",
+          message: i18n.t("codegen.serverRestarted"),
         });
       } else {
         applyEvent("error", {
           code: parsed.status || "error",
-          message: parsed.error || "La generación terminó sin resultado.",
+          message: parsed.error || i18n.t("codegen.endedWithoutResult"),
         });
       }
       return;
     }
-    applyEvent("error", { code: "error", message: "No hay resultado de generación guardado." });
+    applyEvent("error", { code: "error", message: i18n.t("codegen.noStoredResult") });
   } catch {
     applyEvent("error", {
       code: "error",
-      message: "No se pudo recuperar el resultado de la generación.",
+      message: i18n.t("codegen.restoreResultError"),
     });
   }
 }
@@ -508,13 +511,13 @@ async function handleStreamClosed() {
   if (!runId) {
     applyEvent("error", {
       code: "error",
-      message: "Conexión perdida antes de iniciar la generación.",
+      message: i18n.t("codegen.connectionLostBeforeStart"),
     });
     return;
   }
   const token = await ensureToken();
   if (!token) {
-    applyEvent("error", { code: "auth", message: "Sesión expirada." });
+    applyEvent("error", { code: "auth", message: i18n.t("codegen.sessionExpired") });
     return;
   }
   try {
@@ -533,12 +536,12 @@ async function handleStreamClosed() {
       return;
     }
     if (st.status === "cancelled") {
-      applyEvent("error", { code: "cancelled", message: "Generación cancelada." });
+      applyEvent("error", { code: "cancelled", message: i18n.t("codegen.cancelledDescription") });
       return;
     }
     applyEvent("error", {
       code: st.status || "error",
-      message: "La generación terminó sin resultado.",
+      message: i18n.t("codegen.endedWithoutResult"),
     });
   } catch {
     // 404 (gracia expirada) u otra falla → documento durable.
@@ -674,7 +677,7 @@ export function useCodeGen() {
         updateGlobalState({
           isGenerating: false,
           status: "error",
-          lastError: "No hay sesión activa. Inicia sesión para generar código.",
+          lastError: i18n.t("codegen.noSessionToGenerate"),
           lastErrorCode: "auth",
         });
         return;
@@ -699,9 +702,9 @@ export function useCodeGen() {
         activeStepTitle: initialSteps[0].label,
         steps: initialSteps,
         logs: [
-          "Iniciando generación de código con opencode…",
-          `Proyecto: ${opts.projectName}`,
-          `Módulo / Spec: ${opts.specName || "Scaffold"}`,
+          i18n.t("codegen.startingWithOpencode"),
+          i18n.t("codegen.projectLog", { name: opts.projectName }),
+          i18n.t("codegen.moduleLog", { name: opts.specName || i18n.t("codegen.scaffold") }),
         ],
         projectId: opts.projectId,
         projectName: opts.projectName,
@@ -764,7 +767,7 @@ export function useCodeGen() {
       isGenerating: false,
       status: "cancelled",
       widgetOpen: false,
-      logs: [...prev.logs, "⚠ Generación de código cancelada por el usuario."],
+      logs: [...prev.logs, `⚠ ${i18n.t("codegen.cancelledByUser")}`],
     }));
   }, []);
 

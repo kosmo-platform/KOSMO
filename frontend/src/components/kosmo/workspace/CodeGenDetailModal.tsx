@@ -1,4 +1,5 @@
 import React, { useRef, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   X,
   Terminal,
@@ -16,11 +17,13 @@ import {
 import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
 
 export function CodeGenDetailModal() {
+  const { t } = useTranslation();
   const {
     showDetailModal,
     closeDetailModal,
     isGenerating,
     steps,
+    currentStepIndex,
     logs,
     activeStepTitle,
     projectName,
@@ -47,6 +50,10 @@ export function CodeGenDetailModal() {
 
   const isDone = status === "completed";
   const isError = status === "error";
+  const activeStep = steps[currentStepIndex];
+  const activeStepLabel = activeStep
+    ? t(`codegen.stepLabels.${activeStep.id}`, activeStep.label)
+    : activeStepTitle;
 
   const handleCopyLogs = () => {
     navigator.clipboard.writeText(logs.join("\n"));
@@ -65,25 +72,28 @@ export function CodeGenDetailModal() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-foreground">Generación de Código</h3>
+                <h3 className="text-base font-bold text-foreground">{t("codegen.detailTitle")}</h3>
                 {isGenerating && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/80 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
-                    <Loader2 className="h-3 w-3 animate-spin" /> En curso
+                    <Loader2 className="h-3 w-3 animate-spin" /> {t("status.in_progress")}
                   </span>
                 )}
                 {isDone && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" /> Completado
+                    <CheckCircle2 className="h-3 w-3" /> {t("status.completed")}
                   </span>
                 )}
                 {isError && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-red-100 dark:bg-red-950/80 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
-                    Error
+                    {t("status.failed")}
                   </span>
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                {projectName} {specName ? `· Módulo: ${specName}` : "· Proyecto raíz"}
+                {projectName}{" "}
+                {specName
+                  ? `· ${t("codegen.module")}: ${specName}`
+                  : `· ${t("codegen.rootProject")}`}
               </p>
             </div>
           </div>
@@ -91,11 +101,11 @@ export function CodeGenDetailModal() {
           <div className="flex items-center gap-2">
             <button
               onClick={closeDetailModal}
-              title="Minimizar modal (continuar en segundo plano)"
+              title={t("codegen.minimizeModal")}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
             >
               <Minimize2 className="h-3.5 w-3.5" />
-              <span>Minimizar</span>
+              <span>{t("codegen.minimize")}</span>
             </button>
             <button
               onClick={closeDetailModal}
@@ -114,15 +124,15 @@ export function CodeGenDetailModal() {
             <div className="p-4 border-b border-border bg-muted/20">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Fases de la generación
+                  {t("codegen.generationPhases")}
                 </span>
                 <span className="text-xs font-mono font-bold text-violet-600 dark:text-violet-400 truncate max-w-[60%]">
                   {isGenerating
-                    ? activeStepTitle || "En curso…"
+                    ? activeStepLabel || t("status.in_progress")
                     : isDone
-                      ? "Completado"
+                      ? t("status.completed")
                       : isError
-                        ? "Error"
+                        ? t("status.failed")
                         : "—"}
                 </span>
               </div>
@@ -162,7 +172,7 @@ export function CodeGenDetailModal() {
                           {idx + 1}
                         </span>
                       )}
-                      <span className="truncate">{s.label.split("(")[0]}</span>
+                      <span className="truncate">{t(`codegen.stepLabels.${s.id}`, s.label)}</span>
                     </div>
                   </div>
                 ))}
@@ -185,7 +195,7 @@ export function CodeGenDetailModal() {
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
-                  <span>{copied ? "Copiado" : "Copiar"}</span>
+                  <span>{copied ? t("common.copied") : t("common.copy")}</span>
                 </button>
               </div>
 
@@ -215,7 +225,7 @@ export function CodeGenDetailModal() {
                 ))}
                 {isGenerating && (
                   <div className="flex items-center gap-2 text-violet-400 italic mt-2 animate-pulse">
-                    <span>❯ opencode trabajando en el workspace…</span>
+                    <span>{t("codegen.opencodeWorking")}</span>
                   </div>
                 )}
               </div>
@@ -227,17 +237,17 @@ export function CodeGenDetailModal() {
             {/* Resultado */}
             <div className="space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                <Layers className="h-3.5 w-3.5 text-violet-500" /> Resultado
+                <Layers className="h-3.5 w-3.5 text-violet-500" /> {t("codegen.result")}
               </h4>
               <div className="rounded-xl border border-border bg-muted/20 p-3 text-xs text-muted-foreground space-y-1.5">
                 {isDone && filesCount !== null && (
                   <div className="font-semibold text-foreground">
-                    {filesCount} archivos generados
+                    {t("codegen.filesGenerated", { count: filesCount })}
                   </div>
                 )}
                 {isDone && durationMinutes !== null && (
                   <div className="font-semibold text-foreground">
-                    Duración total: {formatMinutes(durationMinutes)}
+                    {t("codegen.totalDuration")} {formatMinutes(durationMinutes)}
                   </div>
                 )}
                 {isDone && commitSha && (
@@ -246,9 +256,7 @@ export function CodeGenDetailModal() {
                 {isError && lastError && (
                   <div className="text-red-600 dark:text-red-400 break-words">{lastError}</div>
                 )}
-                {!isDone && !isError && (
-                  <div>La generación está en curso. Los eventos se reflejan en la terminal.</div>
-                )}
+                {!isDone && !isError && <div>{t("codegen.eventsInTerminal")}</div>}
               </div>
             </div>
 
@@ -261,7 +269,7 @@ export function CodeGenDetailModal() {
                   rel="noopener noreferrer"
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" /> Ver commit en GitHub
+                  <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.viewCommitOnGithub")}
                 </a>
               )}
               {!isDone && (
@@ -270,7 +278,7 @@ export function CodeGenDetailModal() {
                   disabled={!isGenerating}
                   className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  Cancelar Generación
+                  {t("codegen.cancelGeneration")}
                 </button>
               )}
             </div>

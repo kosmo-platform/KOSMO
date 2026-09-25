@@ -61,7 +61,7 @@ export function AgentConfigCard({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shrink-0 shadow-2xs cursor-pointer"
           >
             <FileCode2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-            <span>Prompt</span>
+            <span>{t("globalSettings.prompt")}</span>
           </button>
         )}
       </div>
@@ -73,7 +73,7 @@ export function AgentConfigCard({
             {/* Column 1: Proveedor */}
             <div>
               <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                Proveedor
+                {t("globalSettings.provider")}
               </label>
               <div className="relative flex items-center">
                 <div className="absolute left-2.5 pointer-events-none flex items-center justify-center">
@@ -91,14 +91,14 @@ export function AgentConfigCard({
                   }`}
                 >
                   <option value="" disabled>
-                    Seleccionar...
+                    {t("agentFlow.select")}
                   </option>
                   {providerKeys.map((p) => {
                     const hasPKey = Boolean(keys[p]?.trim());
                     const label = catalog[p]?.label ?? p;
                     return (
                       <option key={p} value={p} disabled={!hasPKey}>
-                        {label} {!hasPKey ? "(sin API Key)" : ""}
+                        {label} {!hasPKey ? `(${t("globalSettings.missingKey")})` : ""}
                       </option>
                     );
                   })}
@@ -110,7 +110,7 @@ export function AgentConfigCard({
             {/* Column 2: Modelo */}
             <div>
               <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                Modelo
+                {t("globalSettings.model")}
               </label>
               <div className="relative flex items-center">
                 <select
@@ -120,7 +120,7 @@ export function AgentConfigCard({
                   className="w-full appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 pr-7 py-1.5 text-xs text-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shadow-2xs truncate"
                 >
                   <option value="" disabled>
-                    Seleccionar...
+                    {t("agentFlow.select")}
                   </option>
                   {models.map((m) => (
                     <option key={m} value={m}>
@@ -139,7 +139,9 @@ export function AgentConfigCard({
               <div className="flex items-center gap-1.5 min-w-0">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span className="text-[11px] truncate">
-                  Requiere API Key de {catalog[currentProvider]?.label ?? currentProvider}
+                  {t("agentCard.missingKeyNotice", {
+                    provider: catalog[currentProvider]?.label ?? currentProvider,
+                  })}
                 </span>
               </div>
               {onOpenApiKeys && (
@@ -148,7 +150,7 @@ export function AgentConfigCard({
                   onClick={onOpenApiKeys}
                   className="inline-flex items-center gap-1 font-medium text-[11px] text-amber-900 dark:text-amber-100 hover:underline shrink-0 cursor-pointer"
                 >
-                  <span>Agregar</span>
+                  <span>{t("agentCard.addKey")}</span>
                   <ExternalLink className="h-2.5 w-2.5" />
                 </button>
               )}

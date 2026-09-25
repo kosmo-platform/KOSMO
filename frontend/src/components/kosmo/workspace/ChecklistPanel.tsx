@@ -140,7 +140,7 @@ export function ChecklistPanel({
       setSelectedForRemediation({});
     } catch (err) {
       console.error("Error generating checklist:", err);
-      alert("No se pudo generar el checklist. Verifica tus API Keys en Configuración.");
+      alert(t("qualityGates.checklist.generateError"));
     } finally {
       setGenerating(false);
     }
@@ -224,7 +224,7 @@ export function ChecklistPanel({
       }
     } catch (err) {
       console.error("Error applying checklist remediations:", err);
-      alert("Ocurrió un error al aplicar las remediaciones del checklist.");
+      alert(t("qualityGates.checklist.applyError"));
     } finally {
       setRemediating(false);
     }
@@ -627,7 +627,7 @@ export function ChecklistPanel({
               applyDisabled ||
               Object.values(selectedForRemediation).filter(Boolean).length === 0
             }
-            title={applyDisabled ? "Solo lectura durante la generación de código" : undefined}
+            title={applyDisabled ? t("codegen.readOnlyWhileGenerating") : undefined}
             className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition"
           >
             {remediating ? (

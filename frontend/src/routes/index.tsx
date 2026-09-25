@@ -57,12 +57,13 @@ export const Route = createFileRoute("/")({
 
 function KosmoApp() {
   const { user, loading, signOut } = useAuth();
+  const { t } = useTranslation();
   const navigate = useNavigate();
 
   if (loading) {
     return (
       <div className="grid h-screen place-items-center text-sm text-muted-foreground">
-        Cargando…
+        {t("common.loading")}
       </div>
     );
   }
@@ -109,10 +110,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
       codeGen.projectId === view.projectId &&
       isBlockingMode
     ) {
-      triggerToast("El proyecto se encuentra generando código. Acceso temporalmente bloqueado.");
+      triggerToast(t("codegen.projectAccessBlocked"));
       setView({ kind: "my-workspace" });
     }
-  }, [view, codeGen.isGenerating, codeGen.projectId, isBlockingMode]);
+  }, [view, codeGen.isGenerating, codeGen.projectId, isBlockingMode, t]);
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -209,7 +210,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               <button
                 onClick={toggleSidebar}
                 className="ml-auto p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
-                title="Colapsar barra lateral"
+                title={t("sidebar.collapse")}
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -218,7 +219,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
             <button
               onClick={toggleSidebar}
               className="mx-auto group flex items-center justify-center p-1 rounded-xl hover:bg-indigo-50 transition"
-              title="Expandir barra lateral"
+              title={t("sidebar.expand")}
             >
               <div className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm group-hover:scale-105 transition-transform">
                 <PanelLeftOpen className="h-4.5 w-4.5" />
@@ -286,9 +287,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                     <button
                       onClick={() => {
                         if (isProjectGenerating) {
-                          triggerToast(
-                            "El proyecto se encuentra generando código. Sigue el progreso en el widget.",
-                          );
+                          triggerToast(t("codegen.projectGeneratingFollowProgress"));
                           return;
                         }
                         setChatOpen(false);
@@ -303,7 +302,11 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                               ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
                               : "bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
                       }`}
-                      title={isProjectGenerating ? `Generando código: ${p.name}` : p.name}
+                      title={
+                        isProjectGenerating
+                          ? t("codegen.projectGenerating", { name: p.name })
+                          : p.name
+                      }
                     >
                       {isProjectGenerating ? (
                         <Loader2 className="h-4 w-4 animate-spin text-amber-600" />
@@ -386,9 +389,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                       isOpen={isOpen}
                       isGenerating={isGenerating}
                       onBlockedClick={() =>
-                        triggerToast(
-                          "El proyecto se encuentra generando código. Sigue el progreso en el widget.",
-                        )
+                        triggerToast(t("codegen.projectGeneratingFollowProgress"))
                       }
                       onToggle={() => toggleProject(p.id)}
                     />
@@ -508,7 +509,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                       alt="ES"
                       className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
                     />
-                    <span>Español</span>
+                    <span>{t("common.spanish")}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -525,7 +526,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                       alt="US"
                       className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
                     />
-                    <span>English</span>
+                    <span>{t("common.english")}</span>
                   </button>
                 </div>
               </>
@@ -559,7 +560,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           </div>
           <button
             onClick={toggleTheme}
-            aria-label="Toggle theme"
+            aria-label={theme === "light" ? t("common.dark_mode") : t("common.light_mode")}
             title={theme === "light" ? t("common.dark_mode") : t("common.light_mode")}
             className="grid h-8 w-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100 transition"
           >
@@ -612,7 +613,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
               }
               onOpenApiKeys={openApiKeys}
               onDeleted={(projName) => {
-                triggerToast(`Proyecto "${projName}" eliminado exitosamente`);
+                triggerToast(t("projectSettings.deleteSuccess", { name: projName }));
                 setView({ kind: "home" });
               }}
             />

@@ -204,7 +204,7 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
             <input
               value={tagsStr}
               onChange={(e) => setTagsStr(e.target.value)}
-              placeholder="marketplace, mobile"
+              placeholder={t("projectSettings.tagsPlaceholder")}
               className={inputCls}
             />
           </PField>

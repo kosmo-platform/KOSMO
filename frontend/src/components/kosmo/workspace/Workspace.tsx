@@ -367,10 +367,10 @@ export function Workspace({
   useEffect(() => {
     const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
     if (codeGen.isGenerating && codeGen.projectId === projectId && isBlocking) {
-      toast.info("El proyecto se encuentra generando código. Acceso temporalmente bloqueado.");
+      toast.info(t("codegen.projectAccessBlocked"));
       onHome();
     }
-  }, [codeGen.isGenerating, codeGen.projectId, projectId, settings.lock_mode, onHome]);
+  }, [codeGen.isGenerating, codeGen.projectId, projectId, settings.lock_mode, onHome, t]);
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
@@ -1145,36 +1145,32 @@ export function Workspace({
       const ordered = specs as ProjectSpecRef[];
       const firstPending = ordered.find((s) => !lock.implementedSpecIds.has(s.id));
       if (lock.projectLocked) {
-        toast.error("Ya hay una generación de código en curso en este proyecto.");
+        toast.error(t("codegen.generationAlreadyRunning"));
         return;
       }
       if (target.specId) {
         if (lock.implementedSpecIds.has(target.specId)) {
-          toast.info("Esta spec ya tiene código generado.");
+          toast.info(t("codegen.specAlreadyGenerated"));
           return;
         }
         if (firstPending && firstPending.id !== target.specId) {
-          toast.error(
-            `Genera primero la spec '${firstPending.name}' (las specs se generan en orden).`,
-          );
+          toast.error(t("codegen.generatePendingSpecFirst", { name: firstPending.name }));
           return;
         }
       } else if (lock.implementedSpecIds.size > 0) {
-        toast.error("Ya hay specs generadas: genera la siguiente spec en lugar del scaffold.");
+        toast.error(t("codegen.generateNextSpecInstead"));
         return;
       }
 
       // Política del sistema: si sync_github=true, es obligatorio tener cuenta y repo vinculados
       if (settings.sync_github && !gitLoading) {
         if (!githubConnected && !patConfigured) {
-          toast.error("Debes conectar tu cuenta de GitHub antes de generar código.");
+          toast.error(t("codegen.connectGithubBeforeGenerating"));
           if (onToggleGit) onToggleGit();
           return;
         }
         if (!gitLinked || !gitRepoName) {
-          toast.error(
-            "Debes vincular un repositorio de GitHub al proyecto antes de generar código.",
-          );
+          toast.error(t("codegen.linkRepositoryBeforeGenerating"));
           if (onToggleGit) onToggleGit();
           return;
         }
@@ -1192,18 +1188,14 @@ export function Workspace({
       });
       const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
       if (isBlocking) {
-        toast.info(
-          "Generación de código iniciada. El proyecto se mantendrá bloqueado hasta finalizar.",
-        );
+        toast.info(t("codegen.generationStartedLocked"));
         onHome();
       }
       return;
     }
 
     if (lock.projectLocked && !lock.canWriteDoc(target.specId)) {
-      toast.error(
-        "Generación de código en curso: este documento está en solo lectura hasta que termine.",
-      );
+      toast.error(t("codegen.documentReadOnlyWhileGenerating"));
       return;
     }
 
@@ -1214,9 +1206,7 @@ export function Workspace({
       const idx = ordered.findIndex((s) => s.id === target.specId);
       const prev = ordered.slice(0, idx).find((s) => !lock.implementedSpecIds.has(s.id));
       if (prev) {
-        toast.error(
-          `Termina primero todas las fases de la spec '${prev.name}' (las specs se trabajan en orden).`,
-        );
+        toast.error(t("codegen.completePreviousSpecFirst", { name: prev.name }));
         return;
       }
     }
@@ -1514,11 +1504,11 @@ export function Workspace({
                   {codeGen.isGenerating && (
                     <button
                       onClick={codeGen.openWidget}
-                      title="Ver progreso de generación de código"
+                      title={t("codegen.viewGenerationProgress")}
                       className="inline-flex items-center gap-1.5 rounded-full border border-violet-300 dark:border-violet-700 bg-violet-50/95 dark:bg-violet-950/90 px-3 py-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300 shadow-2xs hover:bg-violet-100 dark:hover:bg-violet-900 transition-all cursor-pointer animate-pulse"
                     >
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-600 dark:text-violet-400" />
-                      <span>Generando {codeGen.progress}%</span>
+                      <span>{t("codegen.generatingProgress", { progress: codeGen.progress })}</span>
                     </button>
                   )}
 
@@ -1526,7 +1516,7 @@ export function Workspace({
                     onClick={onToggleGit}
                     title={
                       repoName
-                        ? `Repositorio vinculado: ${repoName}`
+                        ? t("codegen.linkedRepository", { name: repoName })
                         : t("workspace.openGit", "Abrir panel de Git")
                     }
                     className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${

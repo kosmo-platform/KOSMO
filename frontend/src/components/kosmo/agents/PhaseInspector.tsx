@@ -10,6 +10,7 @@ import {
   Circle,
   BarChart3,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { AgentsConfig, AgentSpec, AgentSlotKey, ApiKeys, StageKey } from "@/lib/types";
 import { AgentConfigCard } from "./AgentConfigCard";
 import type { FlowPhaseKey } from "./FlowCanvas";
@@ -33,6 +34,7 @@ export function PhaseInspector({
   onEditPrompt,
   onClose,
 }: PhaseInspectorProps) {
+  const { t } = useTranslation();
   // Helper updaters
   const updateClarifier = (patch: Partial<AgentSpec>) => {
     setAgents({ ...agents, clarifier: { ...agents.clarifier, ...patch }, configured: true });
@@ -59,50 +61,50 @@ export function PhaseInspector({
     switch (phase) {
       case "discovery":
         return {
-          title: "Discovery",
-          subtitle: "Contexto, problema y objetivos",
+          title: t("workspace.discovery"),
+          subtitle: t("agentFlow.discoverySubtitle"),
           assignedCount: 3,
         };
       case "roadmap":
         return {
-          title: "Roadmap",
-          subtitle: "Estrategia, prioridades y plan",
+          title: t("workspace.roadmap"),
+          subtitle: t("agentFlow.roadmapSubtitle"),
           assignedCount: 4,
         };
       case "specs":
         return {
-          title: "Specs",
-          subtitle: "Especificaciones implementables",
+          title: t("workspace.specs"),
+          subtitle: t("agentFlow.specsSubtitle"),
           assignedCount: 2,
         };
       case "overview":
         return {
-          title: "Overview",
-          subtitle: "Visión y alcance",
+          title: t("workspace.overview"),
+          subtitle: t("agentFlow.overviewSubtitle"),
           assignedCount: 4,
         };
       case "requirements":
         return {
-          title: "Requirements",
-          subtitle: "Requisitos detallados y criterios EARS",
+          title: t("workspace.requirements"),
+          subtitle: t("agentFlow.requirementsModalSubtitle"),
           assignedCount: 5,
         };
       case "design":
         return {
-          title: "Design",
-          subtitle: "Solución y arquitectura",
+          title: t("workspace.design"),
+          subtitle: t("agentFlow.designSubtitle"),
           assignedCount: 2,
         };
       case "tasks":
         return {
-          title: "Tasks",
-          subtitle: "Desglose ejecutable",
+          title: t("workspace.tasks"),
+          subtitle: t("agentFlow.tasksSubtitle"),
           assignedCount: 4,
         };
       case "code":
         return {
-          title: "Code",
-          subtitle: "Implementación y pruebas",
+          title: t("workspace.code"),
+          subtitle: t("agentFlow.codeSubtitle"),
           assignedCount: 3,
         };
     }
@@ -133,7 +135,7 @@ export function PhaseInspector({
       <div className="border-b border-slate-100 dark:border-slate-800/80 pb-4 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
-            FASE SELECCIONADA
+            {t("phaseInspector.selectedPhase")}
           </span>
 
           <div className="flex items-center gap-2">
@@ -148,12 +150,12 @@ export function PhaseInspector({
               {isConfigured ? (
                 <>
                   <Check className="h-3 w-3 stroke-[2.5] text-emerald-600 dark:text-emerald-400" />
-                  <span>Configurado</span>
+                  <span>{t("globalSettings.configured")}</span>
                 </>
               ) : (
                 <>
                   <Circle className="h-1.5 w-1.5 fill-slate-400 text-slate-400 dark:fill-slate-500" />
-                  <span>Pendiente</span>
+                  <span>{t("globalSettings.pending")}</span>
                 </>
               )}
             </div>
@@ -163,7 +165,7 @@ export function PhaseInspector({
               <button
                 type="button"
                 onClick={onClose}
-                title="Cerrar panel"
+                title={t("common.close")}
                 className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -181,17 +183,17 @@ export function PhaseInspector({
       <div className="flex items-center justify-between pt-4 pb-3 shrink-0">
         <div>
           <h4 className="font-semibold text-xs text-foreground tracking-tight">
-            Configuración de fase
+            {t("agentFlow.phaseConfiguration")}
           </h4>
           <span className="text-[11px] text-muted-foreground">
-            {meta.assignedCount} agentes asignados
+            {t("phaseInspector.agentsAssigned", { count: meta.assignedCount })}
           </span>
         </div>
 
         <button
           type="button"
           className="grid h-7 w-7 place-items-center rounded-lg text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/50 transition-colors cursor-pointer"
-          title="Optimizar agentes"
+          title={t("agentFlow.autoOptimization")}
         >
           <Sparkles className="h-4 w-4" />
         </button>
@@ -203,9 +205,9 @@ export function PhaseInspector({
           <>
             {/* Creador de Código */}
             <AgentConfigCard
-              roleTitle="Creador"
+              roleTitle={t("globalSettings.creator")}
               roleIcon={Terminal}
-              description="Genera el código ejecutable de la solución con opencode."
+              description={t("agentFlow.codeCreatorDescription")}
               spec={agents.code}
               keys={keys}
               onChange={updateCode}
@@ -215,9 +217,9 @@ export function PhaseInspector({
 
             {/* Revisor de Código */}
             <AgentConfigCard
-              roleTitle="Revisor"
+              roleTitle={t("globalSettings.reviewer")}
               roleIcon={ShieldCheck}
-              description="Valida precisión, coherencia y cobertura de pruebas."
+              description={t("agentFlow.codeReviewerDescription")}
               spec={agents.tasks?.reviewer}
               keys={keys}
               onChange={(p) => updateStage("tasks", "reviewer", p)}
@@ -227,9 +229,9 @@ export function PhaseInspector({
 
             {/* Checklist de Entrega */}
             <AgentConfigCard
-              roleTitle="Checklist"
+              roleTitle={t("agentFlow.checklist")}
               roleIcon={ClipboardCheck}
-              description="Genera criterios verificables de calidad y despliegue."
+              description={t("agentFlow.deliveryChecklistDescription")}
               spec={agents.clarifier}
               keys={keys}
               onChange={updateClarifier}
@@ -241,9 +243,9 @@ export function PhaseInspector({
           <>
             {/* Creador de Fase */}
             <AgentConfigCard
-              roleTitle="Creador"
+              roleTitle={t("globalSettings.creator")}
               roleIcon={Wand2}
-              description="Redacta el contenido inicial de la fase."
+              description={t("agentFlow.creatorDescription")}
               spec={agents[selectedPhase]?.creator}
               keys={keys}
               onChange={(p) => updateStage(selectedPhase as StageKey, "creator", p)}
@@ -253,9 +255,9 @@ export function PhaseInspector({
 
             {/* Revisor de Fase */}
             <AgentConfigCard
-              roleTitle="Revisor"
+              roleTitle={t("globalSettings.reviewer")}
               roleIcon={ShieldCheck}
-              description="Valida precisión, coherencia y cobertura."
+              description={t("agentFlow.reviewerDescription")}
               spec={agents[selectedPhase]?.reviewer}
               keys={keys}
               onChange={(p) => updateStage(selectedPhase as StageKey, "reviewer", p)}
@@ -266,15 +268,15 @@ export function PhaseInspector({
             {/* Clarificador (Aclarar) para fases que lo soportan */}
             {["discovery", "roadmap", "requirements"].includes(selectedPhase) && (
               <AgentConfigCard
-                roleTitle="Clarificador"
+                roleTitle={t("globalSettings.clarifier")}
                 roleIcon={HelpCircle}
                 iconBgColor="bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
                 description={
                   selectedPhase === "discovery"
-                    ? "Detecta vacíos y formula preguntas clave sobre la visión."
+                    ? t("agentFlow.discoveryClarifierDescription")
                     : selectedPhase === "roadmap"
-                      ? "Resuelve dudas tempranas de producto y prioridades."
-                      : "Resuelve ambigüedades e incertidumbres en requisitos."
+                      ? t("agentFlow.roadmapClarifierDescription")
+                      : t("agentFlow.requirementsClarifierDescription")
                 }
                 spec={agents.clarifier}
                 keys={keys}
@@ -287,17 +289,17 @@ export function PhaseInspector({
             {/* Analizador de Coherencia y Trazabilidad */}
             {["roadmap", "overview", "requirements", "tasks"].includes(selectedPhase) && (
               <AgentConfigCard
-                roleTitle="Analizador"
+                roleTitle={t("agentFlow.analyzer")}
                 roleIcon={BarChart3}
                 iconBgColor="bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
                 description={
                   selectedPhase === "roadmap"
-                    ? "Audita consistencia y trazabilidad con Discovery."
+                    ? t("agentFlow.roadmapAnalyzerDescription")
                     : selectedPhase === "overview"
-                      ? "Audita consistencia y trazabilidad con Specs y Roadmap."
+                      ? t("agentFlow.overviewAnalyzerDescription")
                       : selectedPhase === "requirements"
-                        ? "Audita consistencia cruzada y trazabilidad EARS."
-                        : "Asegura 100% de cobertura sin tareas huérfanas."
+                        ? t("agentFlow.requirementsAnalyzerDescription")
+                        : t("agentFlow.tasksAnalyzerDescription")
                 }
                 spec={agents[selectedPhase]?.reviewer}
                 keys={keys}
@@ -310,15 +312,15 @@ export function PhaseInspector({
             {/* Checklist de Calidad */}
             {["overview", "requirements", "tasks"].includes(selectedPhase) && (
               <AgentConfigCard
-                roleTitle="Checklist"
+                roleTitle={t("agentFlow.checklist")}
                 roleIcon={ClipboardCheck}
                 iconBgColor="bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                 description={
                   selectedPhase === "overview"
-                    ? "Valida completitud y límites del módulo."
+                    ? t("agentFlow.overviewChecklistDescription")
                     : selectedPhase === "requirements"
-                      ? "Valida calidad, completitud y criterios de aceptación."
-                      : "Valida criterios de terminado y orden de ejecución."
+                      ? t("agentFlow.requirementsChecklistDescription")
+                      : t("agentFlow.tasksChecklistDescription")
                 }
                 spec={agents[selectedPhase]?.reviewer}
                 keys={keys}

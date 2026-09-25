@@ -1,4 +1,5 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
 import {
   ChevronUp,
   ChevronDown,
@@ -13,6 +14,7 @@ import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
 import { useDeployment } from "@/hooks/use-deployment";
 
 export function CodeGenerationWidget() {
+  const { t } = useTranslation();
   const {
     isGenerating,
     activeStepTitle,
@@ -85,12 +87,12 @@ export function CodeGenerationWidget() {
             <div className="min-w-0 flex-1">
               <h4 className="text-sm font-bold text-foreground truncate">
                 {isDone
-                  ? "¡Código generado con éxito!"
+                  ? t("codegen.successTitle")
                   : isCancelled
-                    ? "Generación cancelada"
+                    ? t("codegen.cancelledTitle")
                     : isError
-                      ? "La generación falló"
-                      : "Generando código..."}
+                      ? t("codegen.failedTitle")
+                      : t("codegen.generatingTitle")}
               </h4>
               <p className="text-xs text-muted-foreground truncate">
                 {projectName} {specName ? `· ${specName}` : ""}
@@ -102,7 +104,7 @@ export function CodeGenerationWidget() {
           <div className="flex items-center gap-1 shrink-0 text-muted-foreground">
             <button
               onClick={toggleMinimize}
-              title={isMinimized ? "Expandir detalles" : "Minimizar"}
+              title={isMinimized ? t("codegen.expandDetails") : t("codegen.minimize")}
               className="grid h-7 w-7 place-items-center rounded-lg hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             >
               {isMinimized ? (
@@ -113,7 +115,7 @@ export function CodeGenerationWidget() {
             </button>
             <button
               onClick={closeWidget}
-              title="Ocultar widget (continuará en segundo plano)"
+              title={t("codegen.hideWidget")}
               className="grid h-7 w-7 place-items-center rounded-lg hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -145,13 +147,19 @@ export function CodeGenerationWidget() {
                     : ""
               }
             >
-              {isDone ? "Completado" : isCancelled ? "Cancelado" : isError ? "Error" : "En curso…"}
+              {isDone
+                ? t("status.completed")
+                : isCancelled
+                  ? t("codegen.cancelled")
+                  : isError
+                    ? t("status.failed")
+                    : t("status.in_progress")}
             </span>
             <span className="truncate max-w-[60%]">
               {isDone
                 ? filesCount !== null
-                  ? `${filesCount} archivos generados`
-                  : "Archivos en el workspace del servidor"
+                  ? t("codegen.filesGenerated", { count: filesCount })
+                  : t("codegen.filesInServerWorkspace")
                 : isError
                   ? (lastError ?? "").slice(0, 80)
                   : activeStepTitle || ""}
@@ -191,7 +199,7 @@ export function CodeGenerationWidget() {
               <div className="space-y-2.5 pt-1">
                 {durationMinutes !== null && (
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Duración total de la generación:{" "}
+                    {t("codegen.totalDuration")}{" "}
                     <span className="font-semibold text-foreground">
                       {formatMinutes(durationMinutes)}
                     </span>
@@ -199,8 +207,8 @@ export function CodeGenerationWidget() {
                 )}
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   {commitSha
-                    ? `Commit ${commitSha.slice(0, 7)} sincronizado en GitHub.`
-                    : "El código quedó en el workspace del proyecto en el servidor."}
+                    ? t("codegen.commitSynced", { commit: commitSha.slice(0, 7) })
+                    : t("codegen.codeStoredOnServer")}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   {deployment?.status === "live" && deployment.urls?.web && (
@@ -210,7 +218,7 @@ export function CodeGenerationWidget() {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 transition-colors"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" /> Abrir app desplegada
+                      <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.openDeployedApp")}
                     </a>
                   )}
                   {repoUrl && commitSha && (
@@ -220,19 +228,19 @@ export function CodeGenerationWidget() {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 transition-colors"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" /> Ver commit en GitHub
+                      <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.viewCommitOnGithub")}
                     </a>
                   )}
                   <button
                     onClick={openDetailModal}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/80 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
                   >
-                    <FileCode className="h-3.5 w-3.5 text-violet-500" /> Ver terminal
+                    <FileCode className="h-3.5 w-3.5 text-violet-500" /> {t("codegen.viewTerminal")}
                   </button>
                 </div>
                 {deployment?.status === "awaiting_blueprint" && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                    Pendiente en Render: completa el wizard y confirma la URL en CodeGenView.
+                    {t("codegen.renderPending")}
                   </p>
                 )}
               </div>
@@ -247,13 +255,13 @@ export function CodeGenerationWidget() {
                     {lastError?.toLowerCase().includes("saldo") ||
                     lastError?.toLowerCase().includes("balance") ||
                     lastError?.includes("402")
-                      ? "Créditos Insuficientes en el Proveedor de IA"
-                      : "Error en la Generación"}
+                      ? t("codegen.insufficientProviderCredits")
+                      : t("codegen.generationError")}
                   </span>
                 </div>
                 <p>
                   {lastError?.toLowerCase().includes("balance") || lastError?.includes("402")
-                    ? "El proveedor de inteligencia artificial (DeepSeek) agotó su saldo disponible. Por favor recarga créditos en la consola del proveedor para continuar la generación."
+                    ? t("codegen.providerBalanceDepleted")
                     : lastError}
                 </p>
               </div>
@@ -262,7 +270,7 @@ export function CodeGenerationWidget() {
             {/* Cancelled state */}
             {isCancelled && (
               <div className="text-xs text-muted-foreground">
-                La tarea fue detenida. Puedes iniciar una nueva generación en cualquier momento.
+                {t("codegen.cancelledDescription")}
               </div>
             )}
 
@@ -272,7 +280,7 @@ export function CodeGenerationWidget() {
                 onClick={openDetailModal}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-2xs hover:bg-accent transition-colors cursor-pointer"
               >
-                <span>Ver detalle</span>
+                <span>{t("codegen.viewDetails")}</span>
               </button>
 
               {!isDone && !isCancelled ? (
@@ -280,14 +288,14 @@ export function CodeGenerationWidget() {
                   onClick={cancelGeneration}
                   className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 px-2 py-1.5 cursor-pointer transition-colors"
                 >
-                  Cancelar
+                  {t("common.cancel")}
                 </button>
               ) : (
                 <button
                   onClick={resetState}
                   className="text-xs font-medium text-muted-foreground hover:text-foreground px-2 py-1.5 cursor-pointer"
                 >
-                  Limpiar
+                  {t("codegen.clear")}
                 </button>
               )}
             </div>

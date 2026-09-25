@@ -343,12 +343,12 @@ export function RepositoryTab({
               {connectingGithub ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Conectando...</span>
+                  <span>{t("globalSettings.authorizing")}</span>
                 </>
               ) : (
                 <>
                   <Github className="h-4 w-4" />
-                  <span>Conectar con GitHub</span>
+                  <span>{t("globalSettings.connectWithGithub")}</span>
                 </>
               )}
             </button>

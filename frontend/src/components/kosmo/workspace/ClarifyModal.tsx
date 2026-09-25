@@ -239,7 +239,7 @@ export function ClarifyModal({
       .map(([id]) => id);
 
     if (approvedQuestionIds.length === 0) {
-      alert("No has seleccionado ninguna decisión para aplicar.");
+      alert(t("qualityGates.clarify.noDecisionSelected"));
       return;
     }
 
@@ -276,7 +276,7 @@ export function ClarifyModal({
       }
     } catch (err) {
       console.error("Error applying batch clarify proposals:", err);
-      alert("Ocurrió un error al guardar los cambios en la especificación.");
+      alert(t("qualityGates.clarify.applyError"));
     } finally {
       setApplyingBatch(false);
     }
@@ -285,7 +285,7 @@ export function ClarifyModal({
   // 7. Reset session from scratch
   const handleReset = async () => {
     if (!token || !projectId) return;
-    if (!confirm("¿Deseas reiniciar la sesión de aclaración desde cero?")) return;
+    if (!confirm(t("qualityGates.clarify.resetConfirmation"))) return;
 
     setLoading(true);
     setAppliedSuccess(false);
@@ -606,7 +606,7 @@ export function ClarifyModal({
               {currentQ.why_it_matters && (
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                   <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1 flex items-center gap-1.5">
-                    <span>💡 ¿Por qué importa esta decisión?</span>
+                    <span>{t("qualityGates.clarify.whyItMatters")}</span>
                   </div>
                   {currentQ.why_it_matters}
                 </div>

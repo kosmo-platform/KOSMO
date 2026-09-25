@@ -1,4 +1,5 @@
 import { CheckCircle2, Loader2, Sparkles, FileText, AlertCircle, ArrowRight } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 export interface ApplyStepItem {
   id: string;
@@ -21,6 +22,7 @@ export function ApplyingProposalModal({
   isFinished: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   if (!isOpen) return null;
 
   return (
@@ -47,12 +49,12 @@ export function ApplyingProposalModal({
 
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
-              {isFinished ? "¡Cambios Aplicados con Éxito!" : "Aplicando Propuesta de Cambios"}
+              {isFinished ? t("proposalApply.successTitle") : t("proposalApply.applyingTitle")}
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
               {isFinished
-                ? "Las fases y subfases han sido actualizadas y sincronizadas."
-                : "Sincronizando documentos y propagando trazabilidad SDD..."}
+                ? t("proposalApply.successDescription")
+                : t("proposalApply.applyingDescription")}
             </p>
           </div>
         </div>
@@ -60,7 +62,7 @@ export function ApplyingProposalModal({
         {/* Progress Bar */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-400">
-            <span>Progreso de actualización</span>
+            <span>{t("proposalApply.progress")}</span>
             <span className="font-mono text-indigo-600 dark:text-indigo-300 font-semibold">
               {Math.round(progress)}%
             </span>
@@ -138,14 +140,14 @@ export function ApplyingProposalModal({
               onClick={onClose}
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-xs font-semibold shadow-md shadow-indigo-600/25 transition-all cursor-pointer"
             >
-              <span>Continuar al Documento</span>
+              <span>{t("proposalApply.continueToDocument")}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
             <div className="flex justify-center">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/60 text-[10.5px] text-slate-600 dark:text-slate-400 font-medium">
                 <Loader2 className="h-3 w-3 animate-spin text-indigo-600 dark:text-indigo-400" />
-                <span>Guardando en base de datos y memoria local...</span>
+                <span>{t("proposalApply.saving")}</span>
               </div>
             </div>
           )}

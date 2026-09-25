@@ -8,6 +8,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { mdToHtml } from "@/lib/markdown";
+import { useTranslation } from "react-i18next";
 
 export type ArchitectureAlertData = {
   title: string;
@@ -36,6 +37,7 @@ export function ArchitecturalAuditModal({
   onClose: () => void;
   onAskAlternative?: (prompt: string) => void;
 }) {
+  const { t } = useTranslation();
   if (!alert) return null;
 
   return (
@@ -50,11 +52,11 @@ export function ArchitecturalAuditModal({
             <div>
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                  Auditoría de Arquitectura
+                  {t("architectureAudit.badge")}
                 </span>
               </div>
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                {alert.title || "Conflicto Detectado en la Solicitud"}
+                {alert.title || t("architectureAudit.defaultTitle")}
               </h3>
             </div>
           </div>
@@ -62,7 +64,7 @@ export function ArchitecturalAuditModal({
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
-            aria-label="Cerrar modal"
+            aria-label={t("common.close")}
           >
             <X className="h-5 w-5" />
           </button>
@@ -74,7 +76,7 @@ export function ArchitecturalAuditModal({
           <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/40 bg-amber-50/40 dark:bg-amber-950/20 p-4 transition-colors">
             <div className="flex items-center gap-2 mb-2 text-amber-900 dark:text-amber-300 font-semibold text-xs uppercase tracking-wider">
               <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              1. Conflicto de Dominio Detectado
+              {t("architectureAudit.conflictTitle")}
             </div>
             <div
               className="prose prose-sm max-w-none text-slate-700 dark:text-slate-300 dark:prose-invert leading-relaxed"
@@ -86,7 +88,7 @@ export function ArchitecturalAuditModal({
           <div className="rounded-xl border border-rose-200/80 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/20 p-4 transition-colors">
             <div className="flex items-center gap-2 mb-2 text-rose-900 dark:text-rose-300 font-semibold text-xs uppercase tracking-wider">
               <Layers className="h-4 w-4 text-rose-600 dark:text-rose-400" />
-              2. Impacto en el Producto y Módulos
+              {t("architectureAudit.impactTitle")}
             </div>
             <div
               className="prose prose-sm max-w-none text-slate-700 dark:text-slate-300 dark:prose-invert leading-relaxed"
@@ -98,7 +100,7 @@ export function ArchitecturalAuditModal({
           <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 transition-colors">
             <div className="flex items-center gap-2 mb-2 text-emerald-900 dark:text-emerald-300 font-semibold text-xs uppercase tracking-wider">
               <Lightbulb className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              3. Solución / Alternativa Arquitectónica Recomendada
+              {t("architectureAudit.recommendationTitle")}
             </div>
             <div
               className="prose prose-sm max-w-none text-slate-700 dark:text-slate-300 dark:prose-invert leading-relaxed"
@@ -113,7 +115,7 @@ export function ArchitecturalAuditModal({
             onClick={onClose}
             className="rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
           >
-            Entendido / Cerrar
+            {t("architectureAudit.close")}
           </button>
 
           {onAskAlternative && (
@@ -121,13 +123,15 @@ export function ArchitecturalAuditModal({
               onClick={() => {
                 onClose();
                 onAskAlternative(
-                  `Explícame más detalles sobre la alternativa recomendada: "${alert.recommendation.slice(0, 100)}..."`,
+                  t("architectureAudit.askAlternativePrompt", {
+                    recommendation: alert.recommendation.slice(0, 100),
+                  }),
                 );
               }}
               className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 dark:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-600 shadow-sm transition-all"
             >
               <MessageSquare className="h-3.5 w-3.5" />
-              Preguntar sobre esta alternativa
+              {t("architectureAudit.askAlternative")}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
