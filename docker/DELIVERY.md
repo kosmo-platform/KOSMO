@@ -19,9 +19,12 @@
 2. Habilitar GitHub Actions si está desactivado. Las políticas del repositorio/organización
    deben permitir `packages: write` y los runners `ubuntu-24.04`/`ubuntu-24.04-arm`.
 3. El workflow utiliza `GITHUB_TOKEN`; no necesita un PAT personal para publicar.
-4. Esperar el primer workflow completo. En Packages, abrir `kosmo-frontend`,
+4. Esperar que el primer workflow haya creado las imágenes. En Packages, abrir `kosmo-frontend`,
    `kosmo-backend` y `kosmo-codegen-runner` y cambiar su visibilidad a **Public**.
    La visibilidad del repositorio no convierte automáticamente las imágenes en públicas.
+   Si `publish` falla en la comprobación de descarga pública, cambiar las tres
+   visibilidades y usar **Re-run failed jobs**. Los paquetes ya estarán creados;
+   el ZIP se genera después de que esta comprobación pase.
 5. Para la primera entrega estable, crear/push un tag `v1.0.0`. Esperar que termine
    el workflow de ese tag antes de distribuir su instalador.
 6. Descargar el artefacto `kosmo-installer-v1.0.0` de Actions. Dentro están el ZIP
@@ -33,6 +36,32 @@ versión estable correspondiente. Los PR solo ejecutan las verificaciones y no
 publican imágenes. No se actualizan automáticamente las instalaciones de usuarios.
 El ZIP referencia una versión exacta común a las tres imágenes. Un fallo de build
 o smoke test impide publicar esa entrega y su paquete.
+
+## Repositorio privado e imágenes públicas
+
+El repositorio puede ser privado y los tres paquetes de GHCR públicos. GitHub
+separa la visibilidad del paquete de los permisos heredados del repositorio.
+Configurar **Public** una sola vez para cada paquete; los nuevos tags del CD
+pertenecen a esos mismos paquetes y conservan esa visibilidad. No eliminar los
+paquetes ni cambiar sus nombres en cada publicación.
+
+El cambio inicial a Public se realiza en **Package settings > Change visibility**.
+La API REST documentada de Packages no ofrece una operación para cambiar esa
+visibilidad. El workflow usa `GITHUB_TOKEN` para publicar y comprueba por separado,
+sin credenciales de GitHub/Docker, que la versión se puede descargar anónimamente
+y tiene AMD64/ARM64. Si falla, no genera el ZIP de entrega.
+
+Conservar el vínculo de los paquetes al repositorio para que su workflow tenga
+permisos de publicación. Si aparece un error de permisos en Actions, revisar
+**Package settings > Manage Actions access** y conceder acceso al repositorio.
+Los artefactos de Actions de un repositorio privado no son una descarga pública;
+el responsable descarga el ZIP y lo comparte mediante el canal de distribución.
+
+Mantener Git privado restringe el acceso al repositorio y su historial. Las imágenes
+públicas contienen los archivos que se copian al contenedor; en particular, la
+imagen backend incluye el código Python de la aplicación y este puede extraerse.
+
+Referencia: [Visibilidad y acceso en GitHub Packages](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
 
 Los seis builds son jobs independientes, con caché separada por imagen y arquitectura.
 El workflow permite hasta seis construcciones simultáneas; los límites de concurrencia
