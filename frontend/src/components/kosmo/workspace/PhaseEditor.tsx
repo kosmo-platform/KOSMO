@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef, useCallback } from "react";
 import type { ReactNode } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -304,7 +305,7 @@ export function PhaseEditor({
       let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${doc}`;
       if (specId) url += `?spec_id=${specId}`;
 
-      fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      authenticatedFetch(url, { headers: { Authorization: `Bearer ${token}` } })
         .then((r) => r.json())
         .then((data) => {
           if (data?.content && !editor.isDestroyed) {

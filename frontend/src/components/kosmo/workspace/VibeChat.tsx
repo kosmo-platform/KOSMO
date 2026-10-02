@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -191,7 +192,7 @@ export function VibeChat({
     let url = `${backendUrl}/api/v1/agents/projects/${projectId}/chat-history?doc_key=${docKey}`;
     if (specId) url += `&spec_id=${specId}`;
 
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    authenticatedFetch(url, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
@@ -355,7 +356,7 @@ export function VibeChat({
         const backendUrl =
           (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
           "http://localhost:8000";
-        await fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+        await authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -395,7 +396,7 @@ export function VibeChat({
         const backendUrl =
           (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
           "http://localhost:8000";
-        await fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+        await authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",

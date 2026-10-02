@@ -2,59 +2,11 @@
  * Typed API functions for the KOSMO FastAPI backend.
  * Import these instead of calling Supabase directly for business logic.
  *
- * Auth (signup / login) still goes through the Supabase JS client in
- * use-auth.tsx because we need the Supabase session for real-time & storage.
- * The backend mirrors those operations and handles DB-level business rules.
+ * JSON requests and SSE handshakes share the session-aware HTTP transport.
  */
 
-import { apiClient } from "./client";
-import { supabase } from "@/integrations/supabase/client";
-
-const BACKEND_URL =
-  (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "http://localhost:8000";
-
-async function tryRefreshToken(): Promise<string | null> {
-  if (typeof window !== "undefined") {
-    try {
-      const stored = localStorage.getItem("kosmo_auth_session");
-      const refreshToken = stored ? JSON.parse(stored)?.refresh_token : null;
-      if (refreshToken) {
-        const res = await fetch(`${BACKEND_URL}/api/v1/auth/refresh`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-        if (res.ok) {
-          const fresh = await res.json();
-          if (fresh.access_token) {
-            localStorage.setItem(
-              "kosmo_auth_session",
-              JSON.stringify({
-                ...JSON.parse(stored!),
-                access_token: fresh.access_token,
-                refresh_token: fresh.refresh_token || refreshToken,
-              }),
-            );
-            return fresh.access_token;
-          }
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-
-  if (import.meta.env.VITE_AUTH_PROVIDER === "supabase") {
-    try {
-      const { data } = await supabase.auth.refreshSession();
-      if (data.session?.access_token) return data.session.access_token;
-    } catch {
-      /* ignore */
-    }
-  }
-
-  return null;
-}
+import { apiClient, authenticatedFetch } from "./client";
+import { BACKEND_URL } from "./transport";
 
 // ─── Types (mirror backend Pydantic schemas) ──────────────────────────────
 
@@ -219,7 +171,7 @@ export function streamDiscovery(
 
   async function startStream(authToken: string) {
     try {
-      const response = await fetch(url, {
+      const response = await authenticatedFetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,
@@ -230,10 +182,6 @@ export function streamDiscovery(
       });
 
       if (response.status === 401) {
-        const freshToken = await tryRefreshToken();
-        if (freshToken) {
-          return startStream(freshToken);
-        }
         onError("La sesión ha expirado o el token es inválido. Por favor vuelve a iniciar sesión.");
         return;
       }
@@ -336,7 +284,7 @@ export function streamChatMessage(
 
   async function startStream(authToken: string) {
     try {
-      const response = await fetch(url, {
+      const response = await authenticatedFetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,
@@ -354,10 +302,6 @@ export function streamChatMessage(
       });
 
       if (response.status === 401) {
-        const freshToken = await tryRefreshToken();
-        if (freshToken) {
-          return startStream(freshToken);
-        }
         onError("La sesión ha expirado o el token es inválido.");
         return;
       }
@@ -479,7 +423,7 @@ export async function generateChecklist(
   focus: string = "general",
 ): Promise<ChecklistResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/checklist/generate`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -507,7 +451,7 @@ export async function getLatestChecklist(
   let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/checklist?doc_key=${docKey}`;
   if (specId) url += `&spec_id=${specId}`;
 
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) return null;
@@ -520,7 +464,7 @@ export async function updateChecklistItems(
   items: ChecklistItem[],
 ): Promise<ChecklistResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/checklist/${checklistId}`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "PATCH",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -544,7 +488,7 @@ export async function applyChecklistRemediations(
   failedItemIds?: string[],
 ): Promise<ChecklistResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/checklist/remediate`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -574,7 +518,7 @@ export async function clarifyTurn(
   finishEarly?: boolean,
 ): Promise<ClarifySessionResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -604,7 +548,7 @@ export async function resetClarifySession(
   let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify/reset?doc_key=${docKey}`;
   if (specId) url += `&spec_id=${specId}`;
 
-  await fetch(url, {
+  await authenticatedFetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -620,7 +564,7 @@ export async function applyClarifyBatch(
   answers?: Record<string, string>,
 ): Promise<ClarifySessionResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify/apply`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -648,7 +592,7 @@ export async function runAnalyze(
   specId?: string | null,
 ): Promise<AnalysisReportResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/analyze`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -675,7 +619,7 @@ export async function getLatestAnalyzeReport(
   let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/analyze?doc_key=${docKey}`;
   if (specId) url += `&spec_id=${specId}`;
 
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) return null;
@@ -688,7 +632,7 @@ export async function updateFindingStatus(
   status: FindingStatus,
 ): Promise<void> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/analyze/findings/${findingId}`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "PATCH",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -712,7 +656,7 @@ export async function applyAnalyzeRemediations(
   remediations?: Record<string, string>,
 ): Promise<AnalysisReportResponse> {
   const url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/analyze/apply`;
-  const res = await fetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1051,7 +995,7 @@ export function streamCodegenEvents(
 
   async function startStream(authToken: string) {
     try {
-      const response = await fetch(url, {
+      const response = await authenticatedFetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,
@@ -1062,10 +1006,6 @@ export function streamCodegenEvents(
       });
 
       if (response.status === 401) {
-        const freshToken = await tryRefreshToken();
-        if (freshToken) {
-          return startStream(freshToken);
-        }
         handlers.onError?.({
           code: "auth",
           message: "La sesión ha expirado. Vuelve a iniciar sesión.",
@@ -1111,16 +1051,12 @@ export function attachCodegenStream(
 
   async function startStream(authToken: string) {
     try {
-      const response = await fetch(url, {
+      const response = await authenticatedFetch(url, {
         headers: { Authorization: `Bearer ${authToken}` },
         signal: controller.signal,
       });
 
       if (response.status === 401) {
-        const freshToken = await tryRefreshToken();
-        if (freshToken) {
-          return startStream(freshToken);
-        }
         handlers.onError?.({ code: "auth", message: "Sesión expirada." });
         return;
       }

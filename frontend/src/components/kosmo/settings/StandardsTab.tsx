@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -161,7 +162,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
         (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
         "http://localhost:8000";
 
-      fetch(`${backendUrl}/api/v1/projects/${projectId}/documents/steering`, {
+      authenticatedFetch(`${backendUrl}/api/v1/projects/${projectId}/documents/steering`, {
         headers: { Authorization: `Bearer ${token}` },
       })
         .then((r) => (r.ok ? r.json() : null))

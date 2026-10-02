@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
@@ -460,14 +461,17 @@ export function Workspace({
             (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
             "http://localhost:8000";
           try {
-            const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
+            const res = await authenticatedFetch(
+              `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ specs: parsedSpecs }),
               },
-              body: JSON.stringify({ specs: parsedSpecs }),
-            });
+            );
             if (res.ok) {
               const data = await res.json();
               const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
@@ -566,14 +570,17 @@ export function Workspace({
               (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
               "http://localhost:8000";
             try {
-              const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
+              const res = await authenticatedFetch(
+                `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({ specs: parsedSpecs }),
                 },
-                body: JSON.stringify({ specs: parsedSpecs }),
-              });
+              );
               if (res.ok) {
                 const data = await res.json();
                 const updatedSpecs =
@@ -654,7 +661,7 @@ export function Workspace({
         const backendUrl =
           (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
           "http://localhost:8000";
-        fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+        authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -691,7 +698,7 @@ export function Workspace({
         const backendUrl =
           (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
           "http://localhost:8000";
-        fetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
+        authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -1103,14 +1110,17 @@ export function Workspace({
             (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
             "http://localhost:8000";
           try {
-            const res = await fetch(`${backendUrl}/api/v1/projects/${projectId}/specs/sync`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
+            const res = await authenticatedFetch(
+              `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ specs: parsedSpecs }),
               },
-              body: JSON.stringify({ specs: parsedSpecs }),
-            });
+            );
             if (res.ok) {
               const data = await res.json();
               const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
@@ -1291,7 +1301,7 @@ export function Workspace({
       let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${slot.doc}`;
       if (slot.specId) url += `?spec_id=${slot.specId}`;
 
-      fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      authenticatedFetch(url, { headers: { Authorization: `Bearer ${token}` } })
         .then((r) => r.json())
         .then((data) => {
           const c = data.content || "";

@@ -45,3 +45,6 @@ benchmarks/.run_logs/
 benchmarks/.env
 benchmarks/**/.run.pid
 benchmarks/**/opencode_execution.log
+
+# informe
+informe/

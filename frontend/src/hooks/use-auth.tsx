@@ -1,8 +1,22 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { clearUserSessionStorage } from "@/lib/storage";
+import {
+  AUTH_CHANGE_EVENT,
+  AUTH_SESSION_KEY,
+  readAuthSession,
+  saveAuthSession,
+} from "@/lib/api/session";
 import { resetCodeGenState, hydrate } from "./use-codegen";
 
 type AuthCtx = {
@@ -21,34 +35,20 @@ const Ctx = createContext<AuthCtx>({
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const loadLocalSession = (): Session | null => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = localStorage.getItem("kosmo_auth_session");
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (parsed?.access_token && parsed?.user?.id) {
-        return parsed as Session;
-      }
-    } catch {
-      /* ignore */
-    }
-    return null;
-  };
-
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const prevUserIdRef = useRef<string | null>(null);
+  const signingOutRef = useRef(false);
 
-  const cleanupSession = () => {
+  const cleanupSession = useCallback(() => {
     clearUserSessionStorage();
     resetCodeGenState();
     queryClient.clear();
-  };
+  }, [queryClient]);
 
   useEffect(() => {
     // 1. Synchronize from local storage if available
-    const local = loadLocalSession();
+    const local = readAuthSession();
     if (local) {
       prevUserIdRef.current = local.user.id;
       hydrate(local.user.id);
@@ -58,51 +58,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // 2. Listen for custom auth change event from auth.tsx
     const handleAuthChange = () => {
-      const fresh = loadLocalSession();
-      if (fresh) {
-        prevUserIdRef.current = fresh.user.id;
-        hydrate(fresh.user.id);
-        setSession(fresh);
-        setLoading(false);
+      const fresh = readAuthSession();
+      const currentUserId = fresh?.user.id ?? null;
+      if (prevUserIdRef.current !== currentUserId) {
+        if (prevUserIdRef.current) {
+          cleanupSession();
+          // Preserve the new login while purging the previous user's data.
+          if (fresh) localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(fresh));
+        }
+        if (currentUserId) hydrate(currentUserId);
       }
+      prevUserIdRef.current = currentUserId;
+      setSession(fresh);
+      setLoading(false);
     };
-    window.addEventListener("kosmo:auth_change", handleAuthChange);
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key === AUTH_SESSION_KEY || event.key === null) handleAuthChange();
+    };
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+    window.addEventListener("storage", handleStorageChange);
 
     // 3. Only query Supabase client if explicitly running in Supabase mode
     const isSupabaseMode = import.meta.env.VITE_AUTH_PROVIDER === "supabase";
     if (!isSupabaseMode) {
       setLoading(false);
       return () => {
-        window.removeEventListener("kosmo:auth_change", handleAuthChange);
+        window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+        window.removeEventListener("storage", handleStorageChange);
       };
     }
 
     let unsubscribe: (() => void) | undefined;
     try {
       const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-        const currentUserId = s?.user?.id ?? null;
-        const prevUserId = prevUserIdRef.current;
-
+        if (signingOutRef.current) return;
         if (event === "SIGNED_OUT") {
-          if (!localStorage.getItem("kosmo_auth_session")) {
-            cleanupSession();
-            setSession(null);
-          }
+          if (!readAuthSession()) handleAuthChange();
           setLoading(false);
           return;
         }
-
-        if (prevUserId && currentUserId && prevUserId !== currentUserId) {
-          cleanupSession();
-        }
-
-        if (currentUserId) {
-          hydrate(currentUserId);
-        }
-
-        prevUserIdRef.current = currentUserId;
         if (s) {
-          setSession(s);
+          saveAuthSession(s);
         }
         setLoading(false);
       });
@@ -111,15 +107,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       supabase.auth
         .getSession()
         .then(({ data }) => {
+          if (signingOutRef.current) return;
           if (data.session) {
-            const currentUserId = data.session.user?.id ?? null;
-            prevUserIdRef.current = currentUserId;
-            if (currentUserId) {
-              hydrate(currentUserId);
-            }
-            setSession(data.session);
-          } else if (!loadLocalSession()) {
-            cleanupSession();
+            saveAuthSession(data.session);
+          } else if (!readAuthSession()) {
+            handleAuthChange();
           }
           setLoading(false);
         })
@@ -131,13 +123,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     return () => {
-      window.removeEventListener("kosmo:auth_change", handleAuthChange);
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+      window.removeEventListener("storage", handleStorageChange);
       if (unsubscribe) unsubscribe();
     };
-  }, [queryClient]);
+  }, [cleanupSession]);
 
   const signOut = async () => {
-    localStorage.removeItem("kosmo_auth_session");
+    signingOutRef.current = true;
+    saveAuthSession(null);
     cleanupSession();
     setSession(null);
     if (import.meta.env.VITE_AUTH_PROVIDER === "supabase") {
