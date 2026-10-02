@@ -10,7 +10,7 @@
    detener, consultar, respaldar y actualizar por versión.
 4. Pipeline: lint/pruebas, builds nativos AMD64/ARM64 en paralelo, pruebas de instalación
    por arquitectura, manifiestos multiplataforma y paquete ZIP con checksum.
-5. Manual y video: `install/README.md` e `install/VIDEO.md`.
+5. Manual de instalación: `install/README.md`.
 
 ## Activación en GitHub (una vez)
 

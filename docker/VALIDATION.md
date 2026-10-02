@@ -39,7 +39,7 @@ El workflow está configurado para construir y ejecutar la instalación en AMD64
 ARM64 Linux nativos. Estos jobs se ejecutarán cuando se suban los cambios a GitHub;
 no se consideran completados por la validación local.
 
-Antes de grabar la entrega definitiva, completar la lista de `install/VIDEO.md` en
+Antes de grabar la entrega definitiva, seguir el manual `install/README.md` en
 otro equipo. Confirmar las imágenes públicas, la primera descarga con el comando
 `start`, el sistema operativo y CPU del participante y una generación real con
 su proveedor de IA. No se ha ejecutado una generación con LLM ni una prueba física

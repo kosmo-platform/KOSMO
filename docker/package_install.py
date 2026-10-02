@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "compose.yaml", ".env.example", "configure.py", "kosmo.ps1", "kosmo.sh",
-    "README.md", "VIDEO.md",
+    "README.md",
 )
 
 
