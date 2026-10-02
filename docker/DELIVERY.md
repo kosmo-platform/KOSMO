@@ -8,7 +8,8 @@
    comprobaciones de salud y daemon dedicado para generación de código.
 3. Instalador: scripts Windows/Unix; generan secretos una sola vez y permiten iniciar,
    detener, consultar, respaldar y actualizar por versión.
-4. Pipeline: lint/pruebas, builds nativos AMD64/ARM64 en paralelo, pruebas de instalación
+4. Pipeline: lint/pruebas, seis builds en paralelo (frontend, backend y runner, cada
+   uno en AMD64 y ARM64 nativos), pruebas de instalación
    por arquitectura, manifiestos multiplataforma y paquete ZIP con checksum.
 5. Manual de instalación: `install/README.md`.
 
@@ -32,6 +33,12 @@ versión estable correspondiente. Los PR solo ejecutan las verificaciones y no
 publican imágenes. No se actualizan automáticamente las instalaciones de usuarios.
 El ZIP referencia una versión exacta común a las tres imágenes. Un fallo de build
 o smoke test impide publicar esa entrega y su paquete.
+
+Los seis builds son jobs independientes, con caché separada por imagen y arquitectura.
+El workflow permite hasta seis construcciones simultáneas; los límites de concurrencia
+y la disponibilidad de runners de la cuenta pueden dejar algunos jobs en cola.
+Las pruebas de instalación esperan a que terminen todos los builds y la publicación
+de manifiestos/ZIP espera a que pasen ambas arquitecturas.
 
 Para otro propietario de repositorio, el workflow calcula su registro automáticamente.
 Cambiar también `KOSMO_REGISTRY` en `install/.env.example` antes de distribuir; este
