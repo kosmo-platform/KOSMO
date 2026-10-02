@@ -35,7 +35,10 @@ function bearer(init?: RequestInit) {
 
 beforeEach(() => {
   const values = new Map<string, string>();
-  Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { location: { origin: "http://localhost:3100" } }),
+  });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
@@ -54,6 +57,17 @@ afterEach(() => {
 });
 
 describe("shared session renewal", () => {
+  test("resolves the API URL with a custom frontend port and preserves query parameters", async () => {
+    globalThis.fetch = (async (input, init) => {
+      expect(String(input)).toBe(
+        new URL(`${API_URL}/projects?limit=2`, window.location.origin).href,
+      );
+      expect(bearer(init)).toBe("Bearer expired");
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    expect((await authenticatedFetch(`${API_URL}/projects?limit=2`)).status).toBe(200);
+  });
+
   test("parallel JSON and SSE requests renew once and notify session consumers", async () => {
     const releaseRefresh = deferred<Response>();
     const refreshStarted = deferred<void>();
@@ -143,7 +157,7 @@ describe("shared session renewal", () => {
   test("invalid login credentials do not renew an existing session", async () => {
     let requests = 0;
     globalThis.fetch = (async (input, init) => {
-      expect(String(input)).toBe(`${API_URL}/auth/login`);
+      expect(String(input)).toBe(new URL(`${API_URL}/auth/login`, window.location.origin).href);
       expect(bearer(init)).toBeNull();
       requests++;
       return Response.json({ detail: "Credenciales incorrectas" }, { status: 401 });

@@ -1,0 +1,201 @@
+name: Build, verify and deliver KOSMO
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kosmo-delivery-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - name: Verify installer and scripts
+        run: |
+          python -m unittest discover -s docker/tests -v
+          bash -n install/kosmo.sh
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: bun install --frozen-lockfile
+      - name: Lint and session regression tests
+        working-directory: frontend
+        run: |
+          bun run lint
+          bun test
+          VITE_BACKEND_URL='' VITE_AUTH_PROVIDER=local bun test
+
+  prepare:
+    if: github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    outputs:
+      registry: ${{ steps.names.outputs.registry }}
+      version: ${{ steps.names.outputs.version }}
+      commit_tag: ${{ steps.names.outputs.commit_tag }}
+    steps:
+      - id: names
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          echo "registry=ghcr.io/${OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "commit_tag=sha-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          version="sha-$GITHUB_SHA"
+          if [ "$REF_TYPE" = tag ]; then
+            [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || { echo 'Use vMAJOR.MINOR.PATCH'; exit 1; }
+            version="$REF_NAME"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - name: Build runner
+        uses: docker/build-push-action@v7
+        with:
+          context: backend/app/modules/codegen/runner
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ needs.prepare.outputs.registry }}/kosmo-codegen-runner:${{ needs.prepare.outputs.commit_tag }}-${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=runner-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.arch }}
+      - name: Build backend
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ needs.prepare.outputs.registry }}/kosmo-backend:${{ needs.prepare.outputs.commit_tag }}-${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=backend-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=backend-${{ matrix.arch }}
+      - name: Build frontend (SSR and same-origin API)
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          target: prod
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ needs.prepare.outputs.registry }}/kosmo-frontend:${{ needs.prepare.outputs.commit_tag }}-${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=frontend-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=frontend-${{ matrix.arch }}
+
+  smoke:
+    needs: [prepare, build]
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download the matching platform
+        env:
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
+          VERSION: ${{ needs.prepare.outputs.commit_tag }}-${{ matrix.arch }}
+        run: |
+          for service in frontend backend codegen-runner; do
+            docker pull "$REGISTRY/kosmo-$service:$VERSION"
+          done
+      - name: Test installation on an empty database
+        env:
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
+          VERSION: ${{ needs.prepare.outputs.commit_tag }}-${{ matrix.arch }}
+        run: python docker/smoke_install.py --version "$VERSION" --registry "$REGISTRY"
+
+  publish:
+    needs: [prepare, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - name: Publish manifests only after both platforms pass
+        env:
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
+          COMMIT_TAG: ${{ needs.prepare.outputs.commit_tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          for service in frontend backend codegen-runner; do
+            image="$REGISTRY/kosmo-$service"
+            tags=(-t "$image:$VERSION")
+            if [ "$REF_TYPE" != tag ]; then tags+=(-t "$image:edge"); fi
+            docker buildx imagetools create "${tags[@]}" "$image:$COMMIT_TAG-amd64" "$image:$COMMIT_TAG-arm64"
+            docker buildx imagetools inspect "$image:$VERSION"
+          done
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Package the tested installation
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python docker/package_install.py --version "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kosmo-installer-${{ needs.prepare.outputs.version }}
+          path: |
+            dist-install/*.zip
+            dist-install/*.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -149,7 +149,15 @@ def resolve_volume_binding(
         # En DooD, si se especificó host_root explícito (p.ej. bind mount del host)
         host_root = host_workspace_root or os.environ.get("CODEGEN_HOST_WORKSPACE_ROOT")
         if host_root:
-            host_path = f"{host_root.rstrip('/')}/{resolved_path.name}"
+            # A dedicated Docker daemon sees /workspaces too. Preserve the user /
+            # project hierarchy, and bind only the project's workspace to its runner.
+            generated_root = os.environ.get("GENERATED_CODE_ROOT")
+            relative = (
+                resolved_path.relative_to(Path(generated_root).resolve()).as_posix()
+                if generated_root
+                else resolved_path.name
+            )
+            host_path = f"{host_root.rstrip('/')}/{relative}"
             return {
                 host_path: {
                     "bind": "/workspace",

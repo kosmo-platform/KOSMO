@@ -48,3 +48,8 @@ benchmarks/**/opencode_execution.log
 
 # informe
 informe/
+
+# Paquetes de instalación y respaldos privados
+dist-install/
+install/.env.docker*
+install/backups/

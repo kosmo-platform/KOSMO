@@ -1,4 +1,5 @@
 FROM python:3.12-slim
+ARG OPENCODE_VERSION=1.18.34
 
 # Evitar generación de archivos .pyc y forzar salida inmediata en logs
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -19,9 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
-    && curl -fsSL https://bun.sh/install | bash \
+    && curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2" \
     && curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && npm install -g opencode-ai \
+    && npm install -g opencode-ai@${OPENCODE_VERSION} \
     && rm -rf /var/lib/apt/lists/*
 
 # Instalar dependencias de Python (cacheando la capa)

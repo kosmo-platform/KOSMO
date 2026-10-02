@@ -37,6 +37,13 @@ React 19 + TanStack Start/Router ── JWT / Sesión ──> FastAPI (SQLAlchem
 
 ## Modos de Instalación Disponibles
 
+Para usuarios finales y evaluación en Windows, macOS, Linux o Kali, utiliza el
+**[paquete de instalación con imágenes publicadas](install/README.md)**. Incluye
+scripts de inicio y actualización, configuración privada automática y persistencia
+en volúmenes. El **[plan de entrega continua](docker/DELIVERY.md)** explica cómo
+publicar las imágenes y crear el ZIP. El **[guion del video](install/VIDEO.md)**
+acompaña el manual. Las opciones siguientes corresponden al entorno de desarrollo.
+
 KOSMO ofrece **4 formas de instalación** según tu entorno y preferencias:
 
 | Modo | ¿Requiere Docker? | ¿Requiere Supabase? | Ideal para |

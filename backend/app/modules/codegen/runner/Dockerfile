@@ -5,6 +5,7 @@
 # ==============================================================================
 
 FROM python:3.12-slim-bookworm
+ARG OPENCODE_VERSION=1.18.34
 
 LABEL maintainer="Kosmo Team <dev@kosmo.ai>"
 LABEL description="Contenedor runner multi-runtime para generación de código con OpenCode"
@@ -37,13 +38,13 @@ RUN mkdir -p /etc/apt/keyrings \
     && rm -rf /var/lib/apt/lists/*
 
 # 3. Instalar Bun (runtime ultrarrápido de JS/TS)
-RUN curl -fsSL https://bun.sh/install | bash
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"
 
 # 4. Instalar uv (gestor ultrarrápido de paquetes Python)
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # 5. Instalar OpenCode CLI globalmente
-RUN npm install -g opencode-ai
+RUN npm install -g opencode-ai@${OPENCODE_VERSION}
 
 # 6. Directorio de trabajo
 WORKDIR /workspace

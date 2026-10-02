@@ -127,8 +127,10 @@ async function renewSession(original: Session): Promise<string | null> {
  * Retry authentication once; never replay a successfully opened stream.
  */
 export async function authenticatedFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const target = new URL(url);
-  const api = new URL(API_URL);
+  const origin =
+    (typeof window !== "undefined" ? window.location?.origin : undefined) ?? "http://backend:8000";
+  const target = new URL(url, origin);
+  const api = new URL(API_URL, origin);
   if (target.origin !== api.origin || !target.pathname.startsWith(`${api.pathname}/`)) {
     throw new Error("La solicitud debe dirigirse a la API de KOSMO.");
   }
@@ -146,7 +148,7 @@ export async function authenticatedFetch(url: string, init: RequestInit = {}): P
   const sentToken = headers.get("Authorization");
   const send = () => {
     init.signal?.throwIfAborted();
-    return fetch(url, { ...init, headers });
+    return fetch(target.href, { ...init, headers });
   };
   const response = await send();
   if (response.status !== 401 || publicRequest || !original?.refresh_token) return response;

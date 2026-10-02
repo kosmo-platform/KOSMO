@@ -1,0 +1,120 @@
+name: ${KOSMO_PROJECT:-kosmo-app}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ejecuta el instalador para generar .env.docker}
+      POSTGRES_DB: kosmo_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-auth.sql:/docker-entrypoint-initdb.d/01-init-auth.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d kosmo_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [app]
+
+  codegen-daemon:
+    image: docker:29-dind
+    # Dedicated daemon: no host Docker socket, and no published Docker API port.
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command: [dockerd, --host=tcp://0.0.0.0:2375, --host=unix:///var/run/docker.sock, --tls=false]
+    volumes:
+      - runner_cache:/var/lib/docker
+      - workspaces:/workspaces
+    healthcheck:
+      test: [CMD, docker, info]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    networks: [codegen]
+
+  codegen-init:
+    image: docker:29-cli
+    environment:
+      DOCKER_HOST: tcp://codegen-daemon:2375
+      DOCKER_TLS_CERTDIR: ""
+      RUNNER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION:?Falta KOSMO_VERSION}
+    command:
+      - sh
+      - -ec
+      - 'docker image inspect "$$RUNNER_IMAGE" >/dev/null 2>&1 || docker pull "$$RUNNER_IMAGE"; docker run --rm "$$RUNNER_IMAGE" --version'
+    depends_on:
+      codegen-daemon:
+        condition: service_healthy
+    networks: [codegen]
+
+  backend:
+    image: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-backend:${KOSMO_VERSION:?Falta KOSMO_VERSION}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      UVICORN_RELOAD: "false"
+      AUTH_PROVIDER: local
+      DB_PROVIDER: postgres
+      DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/kosmo_db
+      DATABASE_URL_SYNC: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/kosmo_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Falta JWT_SECRET_KEY}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Falta ENCRYPTION_KEY}
+      BACKEND_CORS_ORIGINS: http://localhost:${KOSMO_PORT:-3000},http://127.0.0.1:${KOSMO_PORT:-3000}
+      ACCESS_TOKEN_EXPIRE_MINUTES: "60"
+      REFRESH_TOKEN_EXPIRE_DAYS: "7"
+      GENERATED_CODE_ROOT: /workspaces
+      KOSMO_IN_CONTAINER: "true"
+      DOCKER_HOST: tcp://codegen-daemon:2375
+      CODEGEN_HOST_WORKSPACE_ROOT: /workspaces
+      CODEGEN_STRATEGY: container
+      CODEGEN_CONTAINER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION}
+      CODEGEN_CONTAINER_CPUS: ${CODEGEN_CONTAINER_CPUS:-2}
+      CODEGEN_CONTAINER_MEMORY: ${CODEGEN_CONTAINER_MEMORY:-3g}
+      CODEGEN_MAX_CONCURRENT: "1"
+      CODEGEN_TIMEOUT_MINUTES: "45"
+      CODEGEN_RETENTION: keep
+      CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-false}
+      CODEGEN_LEVEL: full
+      CODEGEN_STACK: fastapi-react
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+    volumes:
+      - workspaces:/workspaces
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      db:
+        condition: service_healthy
+      codegen-init:
+        condition: service_completed_successfully
+    networks: [app, codegen]
+
+  frontend:
+    image: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-frontend:${KOSMO_VERSION}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KOSMO_PORT:-3000}:3000"
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [app]
+
+volumes:
+  postgres_data:
+  workspaces:
+  runner_cache:
+
+networks:
+  app:
+  codegen:

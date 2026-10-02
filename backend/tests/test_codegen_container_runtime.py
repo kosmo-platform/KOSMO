@@ -43,18 +43,38 @@ class TestContainerRuntime(unittest.TestCase):
 
     def test_resolve_volume_binding_dood(self) -> None:
         p = Path("generated_projects/proj123/run_abc")
-        binding = resolve_volume_binding(
-            p,
-            is_dood=True,
-            host_workspace_root="/opt/kosmo/generated_projects",
-        )
+        with patch.dict(os.environ, {"GENERATED_CODE_ROOT": ""}):
+            binding = resolve_volume_binding(
+                p,
+                is_dood=True,
+                host_workspace_root="/opt/kosmo/generated_projects",
+            )
         expected_key = "/opt/kosmo/generated_projects/run_abc"
         self.assertIn(expected_key, binding)
         self.assertEqual(binding[expected_key], {"bind": "/workspace", "mode": "rw"})
 
+    def test_dedicated_daemon_preserves_user_project_path(self) -> None:
+        root = Path("/workspaces")
+        workspace = root / "user123" / "project456"
+        with patch.dict(os.environ, {"GENERATED_CODE_ROOT": str(root)}):
+            binding = resolve_volume_binding(
+                workspace, is_dood=True, host_workspace_root="/workspaces"
+            )
+        self.assertEqual(binding, {
+            "/workspaces/user123/project456": {"bind": "/workspace", "mode": "rw"}
+        })
+
+    def test_dedicated_daemon_rejects_workspace_outside_root(self) -> None:
+        with patch.dict(os.environ, {"GENERATED_CODE_ROOT": "/workspaces"}):
+            with self.assertRaises(ValueError):
+                resolve_volume_binding(
+                    Path("/outside/project456"), is_dood=True,
+                    host_workspace_root="/workspaces"
+                )
+
     def test_resolve_volume_binding_dood_named_volume(self) -> None:
         p = Path("/app/generated_projects/usr123/proj456")
-        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "true", "CODEGEN_DOCKER_VOLUME": "kosmo_generated_projects"}):
+        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "true", "CODEGEN_DOCKER_VOLUME": "kosmo_generated_projects", "GENERATED_CODE_ROOT": "/app/generated_projects"}):
             binding = resolve_volume_binding(p, is_dood=True)
             self.assertIn("kosmo_generated_projects", binding)
             self.assertEqual(binding["kosmo_generated_projects"], {"bind": "/app/generated_projects", "mode": "rw"})
@@ -205,8 +225,9 @@ class TestContainerRuntime(unittest.TestCase):
         self.assertFalse(test_dir.exists())
 
     def test_default_codegen_strategy_is_docker_or_container(self) -> None:
-        from app.core.config import settings
-        self.assertIn(settings.codegen_strategy, {"docker", "container"})
+        from app.core.config import Settings
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIn(Settings(_env_file=None).codegen_strategy, {"docker", "container"})
 
 
 if __name__ == "__main__":

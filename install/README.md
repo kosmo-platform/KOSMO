@@ -1,0 +1,152 @@
+# Instalar KOSMO
+
+Este paquete descarga imágenes preparadas y levanta KOSMO localmente. No requiere
+Git, Python, Node, Bun ni Supabase en tu equipo. Necesitas conexión a Internet para
+la primera descarga y para utilizar los proveedores de IA.
+
+## 1. Preparar Docker
+
+| Equipo | Instalar | Arquitectura de las imágenes |
+| --- | --- | --- |
+| Windows 10/11 compatible con Docker Desktop | Docker Desktop, WSL 2 y contenedores Linux | `linux/amd64` o `linux/arm64`, según el procesador |
+| macOS Intel | Docker Desktop para Intel | `linux/amd64` |
+| macOS Apple Silicon | Docker Desktop para Apple Silicon | `linux/arm64` |
+| Linux (Ubuntu, Debian, Fedora, etc.) | Docker Engine y plugin Docker Compose | `linux/amd64` o `linux/arm64` |
+| Kali Linux | Docker Engine para Debian y plugin Compose; seguir la indicación de Docker para distribuciones derivadas | `linux/amd64` o `linux/arm64` |
+
+Docker selecciona la arquitectura automáticamente. No añadir `platform: linux/amd64`
+para los Mac ARM. No se distribuyen imágenes de 32 bits. La compatibilidad requiere
+que Docker y los contenedores Linux funcionen en ese sistema; no depende de la marca
+de la laptop. Windows debe tener habilitada la virtualización. Si Linux/Kali corre
+dentro de otra VM, revisar también los recursos y permisos de esa VM.
+
+Como presupuesto inicial, recomendamos 16 GB de RAM en la laptop, al menos 6 GB
+asignados a Docker, 2 CPU disponibles y 15 GB libres. Son recomendaciones para
+pruebas, no una garantía para cualquier proyecto generado. El runner tiene un
+límite inicial de 3 GB y permite una generación simultánea. Puedes ajustar sus
+recursos en `.env.docker` y volver a ejecutar el inicio.
+
+Instalación oficial:
+
+- [Docker Desktop en Windows](https://docs.docker.com/desktop/setup/install/windows-install/)
+- [Docker Desktop en Mac](https://docs.docker.com/desktop/setup/install/mac-install/)
+- [Docker Engine en Linux](https://docs.docker.com/engine/install/)
+- [Debian y derivados como Kali](https://docs.docker.com/engine/install/debian/)
+- [Plugin Compose en Linux](https://docs.docker.com/compose/install/linux/)
+
+Abre Docker Desktop y espera a que esté listo. En Linux, el usuario que ejecuta el
+instalador debe poder usar `docker info`; configura los permisos según la guía
+oficial. Si usas Docker con restricciones que impiden contenedores privilegiados,
+este paquete no podrá iniciar el daemon dedicado de generación.
+
+Comprueba:
+
+```text
+docker version
+docker compose version
+docker info
+```
+
+Usa Compose v2.24 o posterior. No uses el antiguo comando `docker-compose`.
+
+## 2. Descargar y extraer
+
+Descarga el ZIP de una versión publicada y extráelo en una carpeta propia, por
+ejemplo `Documentos/kosmo`. No ejecutes los scripts dentro del ZIP. Mantén juntos
+`compose.yaml`, `VERSION`, `.env.example`, `configure.py` y `postgres/`.
+
+El ZIP usa una versión concreta para frontend, backend y runner. La primera
+publicación necesita que el responsable haya publicado esa versión en GHCR y haya
+hecho públicas las tres imágenes. Si aparece `denied` o `manifest unknown`, consulta
+al responsable; no se soluciona instalando Python ni construyendo el código.
+
+## 3. Iniciar
+
+En Windows, abre PowerShell dentro de la carpeta extraída:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\kosmo.ps1 -Action start
+```
+
+La opción `Bypass` se aplica solo a ese proceso para ejecutar el script descargado.
+Revisa el contenido del script antes de ejecutarlo si tu organización lo exige.
+
+En Linux, Kali o macOS, abre una terminal en la carpeta extraída:
+
+```bash
+bash kosmo.sh start
+```
+
+El primer inicio:
+
+1. Genera `.env.docker` con contraseña de BD, secreto JWT y clave de cifrado nuevos.
+2. Descarga las imágenes correspondientes a tu CPU.
+3. Inicializa PostgreSQL y aplica las migraciones incluidas en el backend.
+4. Prepara el runner en un daemon Docker dedicado y comprueba su arranque.
+5. Espera a que el backend y el frontend estén saludables.
+
+La primera descarga puede tardar varios minutos. El script conserva la configuración
+en los siguientes inicios y nunca regenera los secretos de una instalación existente.
+En los siguientes inicios reutiliza las imágenes que ya están descargadas.
+
+Abre **http://localhost:3000**, registra tu cuenta y accede. Cada instalación tiene
+usuarios, proyectos y datos propios. No incluye cuentas ni proyectos de otras personas.
+Si el puerto está ocupado, cambia `KOSMO_PORT=3000` en `.env.docker` por otro puerto
+libre, por ejemplo `3100`, y vuelve a iniciar. Usa entonces `http://localhost:3100`.
+
+## 4. Probar la aplicación
+
+1. Registra una cuenta e inicia sesión.
+2. Crea un proyecto y vuelve a abrirlo.
+3. En Ajustes → API Keys, configura tu clave de un proveedor de IA.
+4. Selecciona proveedor/modelo para los agentes de las fases y para el agente de código.
+5. Genera las fases en orden. La generación de código necesita sus documentos previos.
+6. Ejecuta la generación de código. El código se conserva en el volumen `workspaces`.
+
+Las llamadas de IA usan la cuota de tu proveedor. El paquete no incluye claves de IA.
+La configuración inicial permite generar código localmente sin vincular GitHub
+(`CODEGEN_SYNC_GITHUB=false`). Para sincronizarlo, el responsable de la instalación
+debe configurar su propia GitHub OAuth App en `.env.docker`, con callback
+`http://localhost:3000/api/v1/github/oauth/callback` (ajusta el puerto), y luego
+conectar la cuenta y el repositorio desde KOSMO. Conserva `CODEGEN_RETENTION=keep`.
+
+## Operaciones habituales
+
+| Acción | Windows, después de `powershell -NoProfile -ExecutionPolicy Bypass -File` | Linux/macOS/Kali |
+| --- | --- | --- |
+| Iniciar | `.\kosmo.ps1 -Action start` | `bash kosmo.sh start` |
+| Ver estado | `.\kosmo.ps1 -Action status` | `bash kosmo.sh status` |
+| Ver logs | `.\kosmo.ps1 -Action logs` | `bash kosmo.sh logs` |
+| Detener conservando datos | `.\kosmo.ps1 -Action stop` | `bash kosmo.sh stop` |
+| Respaldar | `.\kosmo.ps1 -Action backup` | `bash kosmo.sh backup` |
+| Actualizar a una versión publicada | `.\kosmo.ps1 -Action update -Version v1.0.1` | `bash kosmo.sh update v1.0.1` |
+
+Espera a que terminen las generaciones antes de detener, respaldar o actualizar.
+La actualización realiza un respaldo, verifica las nuevas imágenes y recrea los
+contenedores conservando los volúmenes. Las migraciones nuevas pueden cambiar el
+esquema: volver a una imagen anterior no garantiza revertir la base de datos.
+
+El respaldo contiene `database.dump`, `workspaces.tar.gz` y una copia de `.env.docker`.
+Consérvalo en un lugar privado. Para una recuperación, deben restaurarse los datos y
+la configuración original juntos; solicita ayuda al responsable antes de reemplazar
+una instalación existente. **No compartas tus respaldos como instalador.**
+
+No borres ni reemplaces `ENCRYPTION_KEY`: las API keys guardadas dependen de ella.
+No uses `docker compose down -v` para detener normalmente: elimina los volúmenes.
+No compartas `.env.docker`, `.env.docker.previous` ni el directorio `backups`.
+
+## Diagnóstico
+
+- **Docker no responde:** abre Docker Desktop o inicia Docker Engine y revisa permisos.
+- **`denied` / `manifest unknown`:** comprobar que la versión existe y las imágenes son públicas.
+- **Puerto ocupado:** cambia `KOSMO_PORT` y vuelve a iniciar.
+- **Error de recursos del runner:** aumenta la memoria de Docker o ajusta el límite del runner.
+- **Tiempo de espera agotado:** usa la acción `logs` y `status`; revisa descarga, migraciones y daemon.
+- **Generación sin proveedor:** configura tu clave y los agentes dentro de la aplicación.
+- **Fallo del daemon en Linux rootless / entornos restringidos:** usar un Engine que permita el daemon dedicado privilegiado.
+
+La aplicación se publica únicamente en la interfaz local de tu equipo. El backend,
+PostgreSQL y la API del daemon Docker no se exponen como puertos del host. El daemon
+de generación es un contenedor privilegiado independiente; no utiliza el socket del
+Docker del equipo. Esta arquitectura está destinada a una instalación local de
+evaluación, no a alojar un servicio abierto a Internet sin una configuración adicional.

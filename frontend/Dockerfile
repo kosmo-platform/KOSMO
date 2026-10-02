@@ -1,11 +1,11 @@
 # ── Stage 1: Base de dependencias con Bun ────────────────────────────────────
-FROM oven/bun:1-alpine AS base
+FROM oven/bun:1.4.2-alpine AS base
 
 WORKDIR /app
 
 # Instalar dependencias respetando lockfile y configuración
 COPY package.json bun.lock bunfig.toml ./
-RUN bun install --frozen-lockfile || bun install
+RUN bun install --frozen-lockfile
 
 # ── Stage 2: Entorno de Desarrollo (HMR / Live Reload) ──────────────────────
 FROM base AS dev
@@ -19,15 +19,24 @@ CMD ["bun", "run", "dev", "--host", "0.0.0.0", "--port", "5173"]
 # ── Stage 3: Build de Producción ───────────────────────────────────────────
 FROM base AS builder
 
+ARG VITE_BACKEND_URL=""
+ARG VITE_AUTH_PROVIDER=local
+ENV VITE_BACKEND_URL=$VITE_BACKEND_URL VITE_AUTH_PROVIDER=$VITE_AUTH_PROVIDER
 COPY . .
 RUN bun run build
 
-# ── Stage 4: Servidor Nginx Estático (Producción) ───────────────────────────
-FROM nginx:alpine AS prod
+# ── Stage 4: Servidor Bun SSR y proxy de API (Producción) ──────────────────
+FROM oven/bun:1.4.2-alpine AS prod
 
-COPY --from=builder /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+WORKDIR /app
+ENV NODE_ENV=production PORT=3000 BACKEND_INTERNAL_URL=http://backend:8000
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/node_modules ./node_modules
+COPY package.json serve.mjs ./
+USER bun
 
-EXPOSE 80
+EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=6 \
+  CMD bun -e 'fetch("http://localhost:3000/healthz").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["bun", "serve.mjs"]

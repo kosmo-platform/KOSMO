@@ -125,9 +125,11 @@ services:
     profiles:
       - prod
     ports:
-      - "3000:80"
+      - "3000:3000"
     depends_on:
       - backend
+    networks:
+      - kosmo_network
   # ── 5. Runner de Generación de Código (Sandbox OpenCode) ─────────────────
   codegen-runner:
     build:
