@@ -33,27 +33,62 @@ backup() {
   cp .env.docker "$backup_dir/.env.docker"
   printf 'Respaldo privado: %s\n' "$backup_dir"
 }
+config_value() { sed -n "s/^$1=//p" .env.docker | tr -d '\r' | tail -n 1; }
+start_kosmo() {
+  local requested="${1:-}" channel="${2:-}" target current changing=false daemon runners volume_name
+  local release_args=()
+  [[ -z "$requested" ]] || release_args=(--version "$requested")
+  target="$(docker run --rm --mount "type=bind,source=$INSTALL_DIR,target=/installer,readonly" python:3.12-alpine python /installer/release.py "${release_args[@]}")"
+  [[ "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || fail 'El CD no devolvió una versión válida.'
+  current="$(config_value KOSMO_VERSION)"
+  [[ "$target" == "$current" ]] || changing=true
+  if [[ "$changing" == true ]]; then
+    daemon="$(compose ps --status running -q codegen-daemon)"
+    if [[ -n "$daemon" ]]; then
+      runners="$(compose exec -T codegen-daemon docker ps -q)"
+      [[ -z "$runners" ]] || fail 'Hay una generación en curso. Espera a que termine y vuelve a iniciar.'
+    fi
+    # Compose's project name is validated by configure.py and stable across updates.
+    volume_name="$(config_value KOSMO_PROJECT)_postgres_data"
+    if docker volume ls --format '{{.Name}}' | { found=false; while IFS= read -r name; do [[ "$name" != "$volume_name" ]] || found=true; done; [[ "$found" == true ]]; }; then
+      compose up -d --wait --wait-timeout 180 db codegen-daemon backend
+      backup
+    fi
+    printf 'Actualizando KOSMO a %s...\n' "$target"
+  fi
+  KOSMO_VERSION="$target" compose pull --policy missing
+  KOSMO_VERSION="$target" compose up -d --wait --wait-timeout 180 db codegen-daemon
+  KOSMO_VERSION="$target" compose run --rm --no-deps codegen-init
+  if [[ "$changing" == true || -n "$channel" ]]; then
+    cp .env.docker .env.docker.previous
+    sed "s/^KOSMO_VERSION=.*/KOSMO_VERSION=$target/" .env.docker.previous > .env.docker
+    if [[ -n "$channel" ]]; then
+      if [[ -n "$(config_value KOSMO_UPDATE_CHANNEL)" ]]; then
+        sed "s/^KOSMO_UPDATE_CHANNEL=.*/KOSMO_UPDATE_CHANNEL=$channel/" .env.docker > .env.docker.tmp
+        mv .env.docker.tmp .env.docker
+      else
+        printf 'KOSMO_UPDATE_CHANNEL=%s\n' "$channel" >> .env.docker
+      fi
+    fi
+    chmod 600 .env.docker
+  fi
+  compose up -d --wait --wait-timeout 600
+  printf 'Versión instalada: %s\n' "$target"
+}
 
 case "$ACTION" in
   start)
-    compose pull --policy missing
-    compose up -d --wait --wait-timeout 600
+    start_kosmo
     ;;
   stop) compose down ;;
   status) compose ps -a ;;
   logs) compose logs --tail 100 --follow frontend backend codegen-init ;;
   backup) backup ;;
   update)
-    VERSION="${2:-}"
-    [[ "$VERSION" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || fail 'Uso: bash kosmo.sh update v1.0.1'
-    backup
-    # Download first; keep the old config if a version does not exist.
-    KOSMO_VERSION="$VERSION" compose pull
-    KOSMO_VERSION="$VERSION" compose run --rm --no-deps codegen-init
-    cp .env.docker .env.docker.previous
-    sed "s/^KOSMO_VERSION=.*/KOSMO_VERSION=$VERSION/" .env.docker.previous > .env.docker
-    chmod 600 .env.docker
-    compose up -d --wait --wait-timeout 600 --force-recreate
+    VERSION="${2:-latest}"
+    CHANNEL=pinned
+    [[ "$VERSION" != latest && "$VERSION" != edge ]] || CHANNEL="$VERSION"
+    start_kosmo "$VERSION" "$CHANNEL"
     ;;
   *) fail 'Acciones: start, stop, status, logs, backup, update VERSION' ;;
 esac

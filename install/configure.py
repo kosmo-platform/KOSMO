@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 
 
-def validate_config(config: str) -> None:
+def config_values(config: str) -> dict[str, str]:
     values = {}
     for line in config.splitlines():
         line = line.strip()
@@ -14,6 +14,11 @@ def validate_config(config: str) -> None:
             continue
         key, value = line.split("=", 1)
         values[key.strip()] = value.strip().strip("\"'")
+    return values
+
+
+def validate_config(config: str) -> None:
+    values = config_values(config)
     unresolved = [key for key, value in values.items() if re.search(r"__[A-Z][A-Z0-9_]*__", value)]
     if unresolved:
         raise ValueError(
@@ -27,6 +32,8 @@ def validate_config(config: str) -> None:
         raise ValueError("KOSMO_VERSION no es una etiqueta válida de Docker")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", values["KOSMO_PROJECT"]):
         raise ValueError("KOSMO_PROJECT no es un nombre válido de Docker Compose")
+    if values.get("KOSMO_UPDATE_CHANNEL", "latest") not in ("latest", "edge", "pinned"):
+        raise ValueError("KOSMO_UPDATE_CHANNEL debe ser latest, edge o pinned")
 
 
 def generate_config(directory: Path) -> str:

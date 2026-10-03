@@ -55,10 +55,10 @@ Descarga el ZIP de una versión publicada y extráelo en una carpeta propia, por
 ejemplo `Documentos/kosmo`. No ejecutes los scripts dentro del ZIP. Mantén juntos
 `compose.yaml`, `VERSION`, `.env.example`, `configure.py` y `postgres/`.
 
-El ZIP usa una versión concreta para frontend, backend y runner. La primera
-publicación necesita que el responsable haya publicado esa versión en GHCR y haya
-hecho públicas las tres imágenes. Si aparece `denied` o `manifest unknown`, consulta
-al responsable; no se soluciona instalando Python ni construyendo el código.
+El ZIP incluye una versión inicial y sigue el canal `latest`. En cada inicio,
+comprueba la última entrega publicada por el CD y elige el mismo commit para
+frontend, backend y runner. El responsable debe haber hecho públicas las tres
+imágenes. Si aparece `denied` o `manifest unknown`, consulta al responsable.
 
 ## 3. Iniciar
 
@@ -92,7 +92,12 @@ marcadores pendientes produce un mensaje de configuración incompleta.
 
 La primera descarga puede tardar varios minutos. El script conserva la configuración
 en los siguientes inicios y nunca regenera los secretos de una instalación existente.
-En los siguientes inicios reutiliza las imágenes que ya están descargadas.
+En los siguientes inicios consulta `latest`. Si hay otra entrega, descarga las
+imágenes, respalda la instalación y actualiza los contenedores conservando datos y
+claves. Si no cambió la entrega, reutiliza las imágenes y no crea otro respaldo ni
+reinicia los servicios saludables. El runner también se actualiza en el daemon
+dedicado. No ejecutes el inicio durante una generación; si detecta un runner activo,
+la actualización se detiene y puedes repetirla al terminar.
 
 Cada instalación nueva recibe su propio nombre de proyecto Docker y sus propios
 volúmenes. Así, extraer el paquete en otra carpeta no reutiliza por accidente la
@@ -131,11 +136,24 @@ conectar la cuenta y el repositorio desde KOSMO. Conserva `CODEGEN_RETENTION=kee
 | Detener conservando datos | `.\kosmo.ps1 -Action stop` | `bash kosmo.sh stop` |
 | Respaldar | `.\kosmo.ps1 -Action backup` | `bash kosmo.sh backup` |
 | Actualizar a una versión publicada | `.\kosmo.ps1 -Action update -Version v1.0.1` | `bash kosmo.sh update v1.0.1` |
+| Volver a seguir la última entrega | `.\kosmo.ps1 -Action update` | `bash kosmo.sh update` |
 
 Espera a que terminen las generaciones antes de detener, respaldar o actualizar.
 La actualización realiza un respaldo, verifica las nuevas imágenes y recrea los
 contenedores conservando los volúmenes. Las migraciones nuevas pueden cambiar el
 esquema: volver a una imagen anterior no garantiza revertir la base de datos.
+
+No necesitas descargar otro ZIP ni escribir hashes para las próximas entregas:
+ejecuta `start` cada vez que quieras abrir la aplicación y buscar actualizaciones.
+La actualización ocurre al ejecutar el script; no permanece comprobando en segundo
+plano. Si GHCR no está disponible, el script informa el fallo y conserva los
+contenedores actuales. Antes de la primera publicación de `latest`, utiliza la
+versión inicial del ZIP, también comprobada en GHCR.
+
+Para mantener una versión concreta, configura `KOSMO_UPDATE_CHANNEL=pinned` en
+`.env.docker`, o utiliza `update -Version v1.0.1`. `update` sin versión vuelve al
+canal `latest`. `KOSMO_VERSION` muestra el commit realmente instalado; que muestre
+un hash es normal aunque estés siguiendo automáticamente `latest`.
 
 El respaldo contiene `database.dump`, `workspaces.tar.gz` y una copia de `.env.docker`.
 Consérvalo en un lugar privado. Para una recuperación, deben restaurarse los datos y

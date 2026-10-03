@@ -25,17 +25,25 @@
    Si `publish` falla en la comprobación de descarga pública, cambiar las tres
    visibilidades y usar **Re-run failed jobs**. Los paquetes ya estarán creados;
    el ZIP se genera después de que esta comprobación pase.
-5. Para la primera entrega estable, crear/push un tag `v1.0.0`. Esperar que termine
-   el workflow de ese tag antes de distribuir su instalador.
-6. Descargar el artefacto `kosmo-installer-v1.0.0` de Actions. Dentro están el ZIP
+5. Esperar a que termine el workflow de `main`. No hace falta crear tags manuales:
+   cada push genera el hash de la entrega y promueve `latest` cuando pasa las pruebas.
+6. Descargar el artefacto `kosmo-installer-sha-COMMIT` de Actions. Dentro están el ZIP
    distribuible y su checksum. El ZIP de artefactos de GitHub puede envolver estos
-   dos archivos: compartir el ZIP `kosmo-v1.0.0.zip` contenido, no confundir ambos.
+   dos archivos: compartir el ZIP `kosmo-sha-COMMIT.zip` contenido, no confundir ambos.
 
-Los pushes a `main` producen `sha-COMMIT` y `edge`. Los tags `vX.Y.Z` producen la
-versión estable correspondiente. Los PR solo ejecutan las verificaciones y no
-publican imágenes. No se actualizan automáticamente las instalaciones de usuarios.
-El ZIP referencia una versión exacta común a las tres imágenes. Un fallo de build
-o smoke test impide publicar esa entrega y su paquete.
+Los pushes a `main` producen `sha-COMMIT`, `latest` y `edge`. Los tags `vX.Y.Z`
+producen además su versión estable. Los PR solo verifican. El ZIP sigue `latest`:
+cada ejecución de `start` consulta el canal, respalda y actualiza si cambió el commit.
+El instalador conserva claves y volúmenes. No hay comprobaciones en segundo plano.
+Los usuarios pueden seleccionar `KOSMO_UPDATE_CHANNEL=pinned` para fijar una versión.
+
+El CD publica primero las tres imágenes inmutables y verifica su descarga pública.
+Después promueve los canales, publicando backend al final como indicador de entrega.
+El índice OCI lleva `org.opencontainers.image.revision`; `install/release.py` consulta
+ese indicador sin credenciales de GitHub, verifica las tres imágenes del commit y
+selecciona el mismo `sha-COMMIT` para todas. No mezcla etiquetas móviles de entregas
+distintas ni mantiene un runner antiguo bajo una etiqueta reutilizada. Un fallo de
+build, smoke o descarga pública impide promover una nueva entrega.
 
 ## Repositorio privado e imágenes públicas
 
