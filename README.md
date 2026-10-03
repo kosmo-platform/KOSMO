@@ -4,80 +4,121 @@
 
 # KOSMO — Plataforma de Desarrollo Guiada por Especificaciones (SDD)
 
-Plataforma web para diseñar software modular (Requisitos, Arquitectura, Tareas) y generar código ejecutable con modelos de IA (OpenAI, Anthropic, Google Gemini, DeepSeek).
+KOSMO es una plataforma web para diseñar software modular (Requisitos, Arquitectura, Tareas) y generar código fuente funcional con asistencia de Inteligencia Artificial (OpenAI, Anthropic, Google Gemini, DeepSeek).
 
 ---
 
-## 1. Preparación Automática (Comando Único)
+## Elige tu Método de Instalación
 
-Antes de iniciar por primera vez, ejecuta el asistente desde la raíz del proyecto:
+| Método | ¿Qué necesitas tener instalado? | Ideal para |
+| :--- | :--- | :--- |
+| **Opción 1: Con Docker (Recomendada)** | Docker Desktop (o Docker Engine + Compose) | La forma más rápida. No tienes que instalar Python ni PostgreSQL en tu equipo. |
+| **Opción 2: 100% Local (Sin Docker)** | Python 3.11+, PostgreSQL 15+, Bun (o Node 20+) y Git | Para editar código fuente directamente con recarga rápida sin contenedores. |
+
+---
+
+## Opción 1: Instalación Rápida con Docker (Recomendada)
+
+Levanta toda la aplicación (Base de Datos, Backend y Frontend) con dos comandos:
+
+### 1. Requisitos
+* **Docker Desktop** (en Windows o macOS) o **Docker Engine + Docker Compose** (en Linux) instalado y en ejecución.
+
+### 2. Preparar configuración
+Abre tu terminal en la raíz del proyecto y ejecuta:
 
 ```bash
 python prepare.py
 ```
+> *Este comando genera automáticamente el archivo `.env.docker` con contraseñas y claves de seguridad únicas.*
 
-> **¿Qué hace este comando automáticamente en cualquier sistema operativo?**
-> * Detecta si estás en Windows, macOS o Linux.
-> * Genera todos los archivos de entorno (`.env.docker`, `backend/.env`, `frontend/.env`) si no existen.
-> * Calcula claves criptográficas seguras (JWT y Fernet de 256 bits) y contraseñas de BD únicas.
-> * Prepara o verifica la base de datos `kosmo_db` si tienes PostgreSQL instalado.
-> * Conserva intactas tus configuraciones si ya las tenías creadas.
-
----
-
-## 2. Iniciar la Aplicación
-
-Elige cómo deseas ejecutar KOSMO:
-
-### Opción A: Con Docker (Recomendado)
-Levanta todo el stack (PostgreSQL, Backend y Frontend) en un solo comando:
-
+### 3. Iniciar servicios
 ```bash
 docker compose up -d --build
 ```
 
+### 4. Puntos de Acceso
 * **Frontend Web:** [http://localhost:5173](http://localhost:5173)
 * **Documentación API (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
-* **Para detener:** `docker compose down`
+* **Salud del Sistema:** [http://localhost:8000/health](http://localhost:8000/health)
+
+Para apagar la aplicación cuando termines:
+```bash
+docker compose down
+```
 
 ---
 
-### Opción B: En Local (Sin Docker)
-Ejecuta KOSMO de forma nativa directamente en tu máquina:
+## Opción 2: Instalación 100% Local (Sin Docker)
 
-1. **Backend (Terminal 1):**
-   ```bash
-   cd backend
-   python -m venv .venv
-   source .venv/bin/activate       # En Windows: .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   python scripts/apply_migrations.py
-   uvicorn app.main:app --reload --port 8000
-   ```
+Ejecuta KOSMO de forma directa en tu sistema operativo:
 
-2. **Frontend (Terminal 2):**
-   ```bash
-   cd frontend
-   bun install && bun run dev
-   ```
+### 1. Requisitos previos en tu equipo
+Debes tener instaladas las siguientes herramientas:
+* **Git:** Para clonar y gestionar el repositorio.
+* **Python 3.11 o superior:** Para el backend con FastAPI y Uvicorn (debe incluir `pip` y `venv`).
+* **PostgreSQL 15 o superior:** Servidor de base de datos instalado y corriendo en tu equipo (puerto 5432).
+* **Bun** (recomendado, `bun.sh`) o **Node.js 20+**: Para el frontend en React y Vite.
+
+### 2. Preparar archivos de entorno
+En la raíz del proyecto ejecuta:
+
+```bash
+python prepare.py
+```
+> *Detecta tu sistema operativo, crea los archivos `backend/.env` y `frontend/.env` con claves criptográficas seguras y verifica o crea la base de datos `kosmo_db` si tienes PostgreSQL activo.*
+
+### 3. Iniciar el Backend (FastAPI)
+En tu primera terminal:
+
+```bash
+cd backend
+
+# 1. Crear y activar el entorno virtual
+python -m venv .venv
+source .venv/bin/activate       # En Windows: .\.venv\Scripts\Activate.ps1
+
+# 2. Instalar dependencias
+pip install --upgrade pip
+pip install -r requirements.txt
+
+# 3. Aplicar migraciones a la base de datos
+python scripts/apply_migrations.py
+
+# 4. Iniciar el servidor
+uvicorn app.main:app --reload --port 8000
+```
+
+### 4. Iniciar el Frontend (React + Vite)
+En una segunda terminal:
+
+```bash
+cd frontend
+
+# Instalar librerías e iniciar servidor de desarrollo
+bun install
+bun run dev
+```
+*(Si usas Node.js, ejecuta `npm install` y luego `npm run dev`).*
 
 Abre tu navegador en [http://localhost:5173](http://localhost:5173).
 
 ---
 
-## Primeros Pasos tras Iniciar
+## Primeros Pasos tras la Instalación
 
-1. **Crear tu cuenta:** En [http://localhost:5173](http://localhost:5173), haz clic en **Registrarse** para crear tu usuario.
-2. **Configurar tu API Key de IA:** Ve a **Ajustes → API Keys** y registra tu clave de OpenAI, Gemini, Anthropic o DeepSeek.
-3. **Crear un Proyecto:** Haz clic en **Nuevo Proyecto** y comienza a definir tu software fase por fase.
+1. **Crear tu cuenta:** En [http://localhost:5173](http://localhost:5173), haz clic en **Registrarse** para crear tu primer usuario local.
+2. **Configurar tu API Key de IA:** Inicia sesión, entra a **Ajustes → API Keys** y registra tu clave de OpenAI, Gemini, Anthropic o DeepSeek.
+3. **Crear tu Proyecto:** Haz clic en **Nuevo Proyecto** y comienza a generar especificaciones y código guiado por agentes.
 
 ---
 
 ## Comandos Útiles
 
-| Tarea | Comando |
+| Acción | Comando |
 | :--- | :--- |
-| **Verificar estado de configuración** | `python prepare.py --check` |
-| **Regenerar claves seguras** | `python prepare.py --force` |
-| **Pruebas de Backend** | `cd backend && pytest` |
-| **Linter de Frontend** | `cd frontend && bun run lint` |
+| **Verificar archivos de configuración** | `python prepare.py --check` |
+| **Regenerar claves y archivos .env** | `python prepare.py --force` |
+| **Pruebas automáticas del backend** | `cd backend && pytest` |
+| **Revisión de código del frontend** | `cd frontend && bun run lint` |
+| **Guía del paquete ZIP para evaluadores** | Consulta [install/README.md](install/README.md) |
