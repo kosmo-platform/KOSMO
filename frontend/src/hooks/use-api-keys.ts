@@ -8,19 +8,42 @@ import type { ApiKeys, ProviderKey } from "@/lib/types";
 type TestResult = { ok: boolean; provider: string; error?: string | null };
 const QUERY_KEY = ["api_keys"] as const;
 
+function getCachedKeys(userId?: string): ApiKeys {
+  if (typeof window === "undefined" || !userId) return DEFAULT_KEYS;
+  try {
+    const raw = localStorage.getItem(`kosmo_keys_cache_${userId}`);
+    if (raw) {
+      return { ...DEFAULT_KEYS, ...JSON.parse(raw) };
+    }
+  } catch {}
+  return DEFAULT_KEYS;
+}
+
+function setCachedKeys(userId: string, keys: ApiKeys) {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    localStorage.setItem(`kosmo_keys_cache_${userId}`, JSON.stringify(keys));
+  } catch {}
+}
+
 export function useApiKeys() {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const qc = useQueryClient();
+  const userId = session?.user?.id;
 
   const { data, isLoading } = useQuery({
-    queryKey: QUERY_KEY,
+    queryKey: [QUERY_KEY[0], userId],
     enabled: !!token,
     queryFn: async (): Promise<ApiKeys> => {
       const res = await apiClient.get<{ keys: ApiKeys }>("/auth/me/api-keys", token);
-      return { ...DEFAULT_KEYS, ...res.keys };
+      const next = { ...DEFAULT_KEYS, ...res.keys };
+      if (userId) {
+        setCachedKeys(userId, next);
+      }
+      return next;
     },
-    initialData: DEFAULT_KEYS,
+    initialData: () => getCachedKeys(userId),
   });
 
   const saveKey = useCallback(
@@ -31,12 +54,15 @@ export function useApiKeys() {
         token,
       );
       const next = { ...DEFAULT_KEYS, ...res.keys };
-      qc.setQueryData(QUERY_KEY, next);
+      qc.setQueryData([QUERY_KEY[0], userId], next);
+      if (userId) {
+        setCachedKeys(userId, next);
+      }
       // Invalidate agent configs so UI reflects any auto-completed changes
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
       return next;
     },
-    [token, qc],
+    [token, qc, userId],
   );
 
   const deleteKey = useCallback(
@@ -46,12 +72,15 @@ export function useApiKeys() {
         token,
       );
       const next = { ...DEFAULT_KEYS, ...res.keys };
-      qc.setQueryData(QUERY_KEY, next);
+      qc.setQueryData([QUERY_KEY[0], userId], next);
+      if (userId) {
+        setCachedKeys(userId, next);
+      }
       // Invalidate agent configs so UI reflects any deleted dependencies
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
       return next;
     },
-    [token, qc],
+    [token, qc, userId],
   );
 
   const testKey = useCallback(

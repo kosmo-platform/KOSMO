@@ -129,10 +129,16 @@ import {
   ProjectTree,
 } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
-import { useProviderCatalog } from "@/hooks/use-provider-catalog";
+import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
 import type { TFunction } from "i18next";
 
-type CatalogEntry = { label: string; models?: string[]; keyUrl: string; keyPrefix: string };
+type CatalogEntry = {
+  label: string;
+  models?: string[];
+  keyUrl: string;
+  keyPrefix: string;
+  isLlm?: boolean;
+};
 
 export function buildProviderOptions(
   keys: ApiKeys,
@@ -140,10 +146,10 @@ export function buildProviderOptions(
   t: TFunction,
   catalog: Record<string, CatalogEntry> = PROVIDERS,
 ) {
-  const all = Object.keys(catalog) as ProviderKey[];
+  const all = getModelProviderKeys(catalog);
   const withKeys = all.filter((k) => !!keys[k]?.trim());
-  const currentHasKey = currentProvider ? !!keys[currentProvider]?.trim() : false;
-  const withKeysSet = new Set(withKeys);
+  const currentHasKey =
+    currentProvider && currentProvider !== "github" ? !!keys[currentProvider]?.trim() : false;
 
   const options = [
     <option key="empty" value="" disabled>
@@ -160,7 +166,7 @@ export function buildProviderOptions(
     );
   }
 
-  if (currentProvider && !currentHasKey) {
+  if (currentProvider && currentProvider !== "github" && !currentHasKey) {
     seen.add(currentProvider);
     options.push(
       <option key={currentProvider} value={currentProvider} disabled>
@@ -215,9 +221,10 @@ export function AgentPickerInner({
 }) {
   const { t } = useTranslation();
   const catalog = useProviderCatalog();
-  const hasKey = spec.provider ? !!keys[spec.provider]?.trim() : false;
+  const isLlm = spec.provider && spec.provider !== "github";
+  const hasKey = isLlm ? !!keys[spec.provider]?.trim() : false;
   const models: string[] =
-    spec.provider && catalog[spec.provider]?.models ? catalog[spec.provider].models! : [];
+    isLlm && catalog[spec.provider]?.models ? catalog[spec.provider].models! : [];
   return (
     <div>
       <div className="grid gap-3 md:grid-cols-2">

@@ -65,12 +65,14 @@ class TestContainerRuntime(unittest.TestCase):
         })
 
     def test_dedicated_daemon_rejects_workspace_outside_root(self) -> None:
-        with patch.dict(os.environ, {"GENERATED_CODE_ROOT": "/workspaces"}):
-            with self.assertRaises(ValueError):
-                resolve_volume_binding(
-                    Path("/outside/project456"), is_dood=True,
-                    host_workspace_root="/workspaces"
-                )
+        with (
+            patch.dict(os.environ, {"GENERATED_CODE_ROOT": "/workspaces"}),
+            self.assertRaises(ValueError),
+        ):
+            resolve_volume_binding(
+                Path("/outside/project456"), is_dood=True,
+                host_workspace_root="/workspaces"
+            )
 
     def test_resolve_volume_binding_dood_named_volume(self) -> None:
         p = Path("/app/generated_projects/usr123/proj456")

@@ -4,10 +4,19 @@ import { PROVIDERS } from "@/lib/constants";
 import { fetchProviderCatalog } from "@/lib/api/api";
 import type { ProviderKey } from "@/lib/types";
 
-type CatalogEntry = { label: string; models?: string[]; keyUrl: string; keyPrefix: string };
+export type CatalogEntry = {
+  label: string;
+  models?: string[];
+  keyUrl: string;
+  keyPrefix: string;
+  isLlm?: boolean;
+};
 
 function toCatalog(
-  raw: Record<string, { label: string; models: string[]; key_url: string; key_prefix: string }>,
+  raw: Record<
+    string,
+    { label: string; models: string[]; key_url: string; key_prefix: string; is_llm?: boolean }
+  >,
 ) {
   const merged: Record<string, CatalogEntry> = { ...PROVIDERS };
   for (const [provider, entry] of Object.entries(raw ?? {})) {
@@ -16,6 +25,7 @@ function toCatalog(
       models: entry.models ?? [],
       keyUrl: entry.key_url,
       keyPrefix: entry.key_prefix,
+      isLlm: entry.is_llm ?? (provider !== "github" && (entry.models?.length ?? 0) > 0),
     };
   }
   return merged;
@@ -36,9 +46,29 @@ export function useProviderCatalog(): Record<string, CatalogEntry> {
   return useMemo(() => toCatalog(data ?? {}), [data]);
 }
 
+/**
+ * Determines whether a given provider is an AI/LLM provider (not a service integration like GitHub).
+ */
+export function isLlmProvider(
+  provider: string,
+  entry?: { models?: string[]; isLlm?: boolean },
+): boolean {
+  if (provider === "github") return false;
+  if (entry?.isLlm !== undefined) return entry.isLlm;
+  return (entry?.models?.length ?? 0) > 0;
+}
+
+/**
+ * Returns only the keys of AI/LLM providers (filtering out integrations like GitHub).
+ */
+export function getModelProviderKeys(catalog: Record<string, CatalogEntry>): ProviderKey[] {
+  return (Object.keys(catalog) as ProviderKey[]).filter((k) => isLlmProvider(k, catalog[k]));
+}
+
 export function modelsForProvider(
   catalog: Record<string, CatalogEntry>,
   provider: ProviderKey,
 ): string[] {
+  if (provider === "github") return [];
   return catalog[provider]?.models ?? [];
 }

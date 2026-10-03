@@ -329,10 +329,7 @@ def build_workspace_monitoring_response(
 
     for log in logs:
         created_at = log.get("created_at")
-        if isinstance(created_at, datetime):
-            day = created_at.astimezone(UTC).date()
-        else:
-            day = now.date()
+        day = created_at.astimezone(UTC).date() if isinstance(created_at, datetime) else now.date()
         if day < window_start or day > now.date():
             continue
 

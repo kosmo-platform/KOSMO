@@ -136,8 +136,13 @@ class AgentConfigService:
                 continue
 
             if sk in merged:
-                merged[sk]["provider"] = row.provider
-                merged[sk]["model"] = row.model
+                from app.core.provider_catalog import LLM_PROVIDERS
+                if row.provider and row.provider in LLM_PROVIDERS:
+                    merged[sk]["provider"] = row.provider
+                    merged[sk]["model"] = row.model
+                elif not row.provider:
+                    merged[sk]["provider"] = ""
+                    merged[sk]["model"] = ""
                 merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
                     sk, {}
                 ).get("system_prompt", "")
@@ -147,8 +152,13 @@ class AgentConfigService:
             for row in local_overrides:
                 base_sk = row.slot_key.replace(prefix, "")
                 if base_sk in merged:
-                    merged[base_sk]["provider"] = row.provider
-                    merged[base_sk]["model"] = row.model
+                    from app.core.provider_catalog import LLM_PROVIDERS
+                    if row.provider and row.provider in LLM_PROVIDERS:
+                        merged[base_sk]["provider"] = row.provider
+                        merged[base_sk]["model"] = row.model
+                    elif not row.provider:
+                        merged[base_sk]["provider"] = ""
+                        merged[base_sk]["model"] = ""
                     if row.system_prompt:
                         merged[base_sk]["system_prompt"] = row.system_prompt
 
@@ -165,6 +175,11 @@ class AgentConfigService:
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
         clean_prompt = system_prompt.strip() if system_prompt else ""
+
+        from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
+        if provider and provider not in LLM_PROVIDERS:
+            provider = "deepseek"
+            model = default_model_for(provider)
 
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(

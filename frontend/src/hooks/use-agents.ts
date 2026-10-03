@@ -8,34 +8,80 @@ import { useApiKeys } from "./use-api-keys";
 
 type BackendConfig = { provider: string; model: string; system_prompt: string };
 
+function getCachedAgentConfigs(
+  userId?: string,
+  projectId?: string,
+): { configs: Record<string, BackendConfig> } | undefined {
+  if (typeof window === "undefined" || !userId) return undefined;
+  try {
+    const storageKey = projectId
+      ? `kosmo_agent_configs_${userId}_${projectId}`
+      : `kosmo_agent_configs_${userId}`;
+    const raw = localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
+        return { configs: parsed };
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
+function setCachedAgentConfigs(
+  userId: string,
+  configs: Record<string, BackendConfig>,
+  projectId?: string,
+) {
+  if (typeof window === "undefined" || !userId) return;
+  try {
+    const storageKey = projectId
+      ? `kosmo_agent_configs_${userId}_${projectId}`
+      : `kosmo_agent_configs_${userId}`;
+    localStorage.setItem(storageKey, JSON.stringify(configs));
+  } catch {}
+}
+
 export function useAgentPrefs() {
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const userId = session?.user?.id;
   const { keys } = useApiKeys();
 
-  // Load agent configs from backend
-  const { data: backendData } = useQuery({
-    queryKey: ["agent_configs", session?.user?.id],
+  // Load agent configs from backend with instant cache hydration
+  const { data: backendData, isLoading } = useQuery({
+    queryKey: ["agent_configs", userId],
     enabled: !!token,
     staleTime: 60_000,
     queryFn: async () => {
-      return apiClient.get<{ configs: Record<string, BackendConfig> }>("/agents/configs", token);
+      const res = await apiClient.get<{ configs: Record<string, BackendConfig> }>(
+        "/agents/configs",
+        token,
+      );
+      if (userId && res?.configs) {
+        setCachedAgentConfigs(userId, res.configs);
+      }
+      return res;
     },
-    initialData: { configs: {} },
+    initialData: () => getCachedAgentConfigs(userId),
   });
 
-  // Derive AgentsConfig reactively from backend data (no disabled query needed)
+  // Derive AgentsConfig reactively from backend data
   const agents = useMemo<AgentsConfig>(() => {
     return mergeBackendToAgents(backendData?.configs ?? {}, keys);
   }, [backendData, keys]);
 
   const setPrefs = useCallback(
     async (next: AgentsConfig) => {
-      const queryKey = ["agent_configs", session?.user?.id];
+      const queryKey = ["agent_configs", userId];
+      const nextBackendConfigs = agentsToBackendConfigs(next);
 
       // 1. Optimistic: update cache immediately so UI reacts instantly
-      qc.setQueryData(queryKey, agentsToBackendConfigs(next));
+      qc.setQueryData(queryKey, nextBackendConfigs);
+      if (userId) {
+        setCachedAgentConfigs(userId, nextBackendConfigs.configs);
+      }
 
       // 2. Sync changed slots to backend
       if (token) {
@@ -58,29 +104,35 @@ export function useAgentPrefs() {
         }
       }
     },
-    [qc, session?.user?.id, token, agents],
+    [qc, userId, token, agents],
   );
 
-  return [agents, setPrefs] as const;
+  return [agents, setPrefs, isLoading] as const;
 }
 
 export function useProjectAgents(projectId: string) {
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const userId = session?.user?.id;
   const { keys } = useApiKeys();
   const key = useMemo(() => ["project_agents", projectId], [projectId]);
 
-  const { data: backendData } = useQuery({
+  const { data: backendData, isLoading } = useQuery({
     queryKey: key,
     enabled: !!token && !!projectId,
     staleTime: 60_000,
     queryFn: async () => {
-      return apiClient.get<{ configs: Record<string, BackendConfig> }>(
+      const res = await apiClient.get<{ configs: Record<string, BackendConfig> }>(
         `/agents/configs?project_id=${projectId}`,
         token,
       );
+      if (userId && res?.configs) {
+        setCachedAgentConfigs(userId, res.configs, projectId);
+      }
+      return res;
     },
+    initialData: () => getCachedAgentConfigs(userId, projectId),
   });
 
   const agents = useMemo<AgentsConfig>(() => {
@@ -89,7 +141,11 @@ export function useProjectAgents(projectId: string) {
 
   const setAgents = useCallback(
     async (next: AgentsConfig) => {
-      qc.setQueryData(key, agentsToBackendConfigs(next));
+      const nextBackendConfigs = agentsToBackendConfigs(next);
+      qc.setQueryData(key, nextBackendConfigs);
+      if (userId) {
+        setCachedAgentConfigs(userId, nextBackendConfigs.configs, projectId);
+      }
 
       if (token && projectId) {
         try {
@@ -110,10 +166,10 @@ export function useProjectAgents(projectId: string) {
         }
       }
     },
-    [qc, projectId, token, agents, key],
+    [qc, projectId, token, agents, key, userId],
   );
 
-  return [agents, setAgents] as const;
+  return [agents, setAgents, isLoading] as const;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -124,7 +180,7 @@ function mergeBackendToAgents(configs: Record<string, BackendConfig>, keys: ApiK
   let allHaveKeys = true;
 
   for (const [slotKey, cfg] of Object.entries(configs)) {
-    if (!cfg?.provider) continue;
+    if (!cfg?.provider || cfg.provider === "github") continue;
     if (!cfg?.model && slotKey !== "code") continue;
     hasAny = true;
     if (!keys[cfg.provider as keyof ApiKeys]) {

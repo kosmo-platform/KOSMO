@@ -130,7 +130,7 @@ import {
 } from "@/components/kosmo/common";
 import type { TFunction } from "i18next";
 
-import { useProviderCatalog } from "@/hooks/use-provider-catalog";
+import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
 
 function buildProviderOptions(
   keys: ApiKeys,
@@ -138,9 +138,10 @@ function buildProviderOptions(
   t: TFunction,
   catalog: Record<string, { label: string; models?: string[]; keyUrl: string; keyPrefix: string }>,
 ) {
-  const all = Object.keys(catalog) as ProviderKey[];
+  const all = getModelProviderKeys(catalog as any);
   const withKeys = all.filter((k) => !!keys[k]?.trim());
-  const currentHasKey = currentProvider ? !!keys[currentProvider]?.trim() : false;
+  const currentHasKey =
+    currentProvider && currentProvider !== "github" ? !!keys[currentProvider]?.trim() : false;
   const seen = new Set(withKeys);
 
   const options = [
@@ -157,7 +158,7 @@ function buildProviderOptions(
     );
   }
 
-  if (currentProvider && !currentHasKey) {
+  if (currentProvider && currentProvider !== "github" && !currentHasKey) {
     seen.add(currentProvider);
     options.push(
       <option key={currentProvider} value={currentProvider} disabled>
@@ -199,9 +200,10 @@ export function AgentRow({
 }) {
   const { t } = useTranslation();
   const catalog = useProviderCatalog();
-  const hasKey = spec.provider ? !!keys[spec.provider]?.trim() : false;
+  const isLlm = spec.provider && spec.provider !== "github";
+  const hasKey = isLlm ? !!keys[spec.provider]?.trim() : false;
   const models: string[] =
-    spec.provider && catalog[spec.provider]?.models ? catalog[spec.provider].models! : [];
+    isLlm && catalog[spec.provider]?.models ? catalog[spec.provider].models! : [];
   return (
     <div className="rounded-lg border border-border p-4">
       <div className="flex items-center gap-3">
