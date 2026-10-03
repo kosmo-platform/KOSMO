@@ -79,15 +79,26 @@ bash kosmo.sh start
 
 El primer inicio:
 
-1. Genera `.env.docker` con contraseña de BD, secreto JWT y clave de cifrado nuevos.
+1. Genera `.env.docker` con un nombre de proyecto Docker único, contraseña de BD, secreto JWT y clave de cifrado nuevos.
 2. Descarga las imágenes correspondientes a tu CPU.
 3. Inicializa PostgreSQL y aplica las migraciones incluidas en el backend.
 4. Prepara el runner en un daemon Docker dedicado y comprueba su arranque.
 5. Espera a que el backend y el frontend estén saludables.
 
+No copies ni renombres `.env.example` como `.env.docker`: contiene marcadores que
+el instalador sustituye automáticamente. Si `.env.docker` ya existe, se conserva y
+se valida antes de descargar imágenes. Un archivo copiado con `__VERSION__` u otros
+marcadores pendientes produce un mensaje de configuración incompleta.
+
 La primera descarga puede tardar varios minutos. El script conserva la configuración
 en los siguientes inicios y nunca regenera los secretos de una instalación existente.
 En los siguientes inicios reutiliza las imágenes que ya están descargadas.
+
+Cada instalación nueva recibe su propio nombre de proyecto Docker y sus propios
+volúmenes. Así, extraer el paquete en otra carpeta no reutiliza por accidente la
+base de datos de una prueba anterior con una contraseña diferente. Para actualizar
+una instalación existente, conserva su `.env.docker` y utiliza la acción `update`.
+No cambies `KOSMO_PROJECT` para actualizar: identifica los volúmenes de esa instalación.
 
 Abre **http://localhost:3000**, registra tu cuenta y accede. Cada instalación tiene
 usuarios, proyectos y datos propios. No incluye cuentas ni proyectos de otras personas.
@@ -143,6 +154,7 @@ No compartas `.env.docker`, `.env.docker.previous` ni el directorio `backups`.
 - **Error de recursos del runner:** aumenta la memoria de Docker o ajusta el límite del runner.
 - **Tiempo de espera agotado:** usa la acción `logs` y `status`; revisa descarga, migraciones y daemon.
 - **Generación sin proveedor:** configura tu clave y los agentes dentro de la aplicación.
+- **`password authentication failed for user "postgres"`:** la contraseña de `.env.docker` no coincide con la que conserva el volumen de PostgreSQL. Esto puede ocurrir si se regeneró el archivo o se reutilizó el mismo `KOSMO_PROJECT` en otra carpeta. Recupera la configuración original o solicita ayuda para sincronizar la contraseña conservando los datos. Reiniciar PostgreSQL no cambia la contraseña almacenada.
 - **Fallo del daemon en Linux rootless / entornos restringidos:** usar un Engine que permita el daemon dedicado privilegiado.
 
 La aplicación se publica únicamente en la interfaz local de tu equipo. El backend,

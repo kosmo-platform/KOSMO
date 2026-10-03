@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import importlib.util
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,8 @@ class InstallerTests(unittest.TestCase):
         b = dict(line.split("=", 1) for line in configure.generate_config(ROOT / "install").splitlines() if line and not line.startswith("#"))
         for key in ("POSTGRES_PASSWORD", "JWT_SECRET_KEY", "ENCRYPTION_KEY"):
             self.assertNotEqual(a[key], b[key])
+        self.assertRegex(a["KOSMO_PROJECT"], r"^kosmo-[0-9a-f]{12}$")
+        self.assertNotEqual(a["KOSMO_PROJECT"], b["KOSMO_PROJECT"])
         self.assertEqual(len(a["JWT_SECRET_KEY"]), 64)
         self.assertEqual(len(base64.urlsafe_b64decode(a["ENCRYPTION_KEY"])), 32)
 
@@ -36,6 +39,31 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(bundle.read("kosmo/postgres/init-auth.sql"), (ROOT / "docker/postgres/init-auth.sql").read_bytes().replace(b"\r\n", b"\n"))
             self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(), archive.with_suffix(".zip.sha256").read_text())
 
+    def test_copied_template_is_rejected_before_docker_pull(self):
+        template = (ROOT / "install/.env.example").read_text(encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "marcadores sin generar"):
+            configure.validate_config(template)
+
+    def test_existing_generated_config_is_valid_without_rotating_secrets(self):
+        config = configure.generate_config(ROOT / "install")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "configure.py").write_bytes((ROOT / "install/configure.py").read_bytes())
+            path = directory / ".env.docker"
+            path.write_text(config, encoding="utf-8")
+            before = path.read_bytes()
+            result = subprocess.run([sys.executable, str(directory / "configure.py"), "--validate"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertNotIn("JWT_SECRET_KEY=", result.stdout + result.stderr)
+
+    def test_version_file_cannot_contain_a_placeholder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "VERSION").write_text("__VERSION__\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "VERSION"):
+                configure.generate_config(directory)
+
     def test_packaging_is_reproducible(self):
         with tempfile.TemporaryDirectory() as tmp:
             first = package_install("sha-test", Path(tmp)).read_bytes()
@@ -43,7 +71,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(first, second)
 
     def test_version_cannot_escape_output_directory(self):
-        for value in ("../../personal", "v1.0.0; echo unsafe", "", "invalid tag"):
+        for value in ("../../personal", "v1.0.0; echo unsafe", "", "invalid tag", "__VERSION__"):
             with self.assertRaises(ValueError):
                 package_install(value, ROOT / "dist-install")
 

@@ -19,6 +19,8 @@ if [[ ! -f .env.docker ]]; then
   unset CONFIG
 fi
 
+docker run --rm --mount "type=bind,source=$INSTALL_DIR,target=/installer,readonly" python:3.12-alpine python /installer/configure.py --validate
+
 compose() { docker compose --env-file .env.docker -f compose.yaml "$@"; }
 backup() {
   local backup_dir="backups/$(date +%Y%m%d-%H%M%S)"

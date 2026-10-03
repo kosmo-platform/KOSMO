@@ -39,6 +39,7 @@ try {
         [IO.File]::WriteAllLines((Join-Path $PSScriptRoot '.env.docker'), [string[]]$config, [Text.UTF8Encoding]::new($false))
         $config = $null
     }
+    Invoke-Docker run --rm --mount "type=bind,source=$PSScriptRoot,target=/installer,readonly" python:3.12-alpine python /installer/configure.py --validate
     switch ($Action) {
         start { Invoke-Compose pull --policy missing; Invoke-Compose up -d --wait --wait-timeout 600 }
         stop { Invoke-Compose down }

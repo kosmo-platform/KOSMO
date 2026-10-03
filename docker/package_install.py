@@ -13,7 +13,7 @@ FILES = (
 
 
 def package_install(version: str, output: Path) -> Path:
-    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", version):
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", version) or re.fullmatch(r"__[A-Z][A-Z0-9_]*__", version):
         raise ValueError("La versión debe ser una etiqueta válida de Docker")
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"kosmo-{version}.zip"
