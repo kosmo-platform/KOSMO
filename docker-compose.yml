@@ -78,6 +78,7 @@ services:
       CODEGEN_LOCK_MODE: ${CODEGEN_LOCK_MODE:-blocking}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://localhost:8000/api/v1/github/oauth/callback}
     volumes:
       # Montaje para recarga en caliente del código en desarrollo
       - ./backend:/app

@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -400,6 +400,33 @@ class GitHubService:
 
     # ── OAuth ─────────────────────────────────────────────────────────────
 
+    def _oauth_redirect_uri(self) -> str:
+        redirect_uri = settings.github_redirect_uri.strip()
+        # Older installation ZIPs already supply the public origin through CORS.
+        # Keep them working when they update only the backend image.
+        if not redirect_uri and settings.app_env.lower() in ("production", "prod"):
+            if not settings.cors_origins:
+                raise http_error("github_oauth_invalid_callback: configura GITHUB_REDIRECT_URI", status_code=400)
+            redirect_uri = (
+                settings.cors_origins[0].rstrip("/")
+                + settings.api_v1_prefix.rstrip("/")
+                + "/github/oauth/callback"
+            )
+        if redirect_uri:
+            try:
+                parsed = urlsplit(redirect_uri)
+                valid = (
+                    parsed.scheme in ("http", "https") and parsed.hostname and parsed.port != 0
+                    and not parsed.username and not parsed.password
+                    and not parsed.query and not parsed.fragment
+                    and parsed.path == settings.api_v1_prefix.rstrip("/") + "/github/oauth/callback"
+                )
+            except ValueError:
+                valid = False
+            if not valid:
+                raise http_error("github_oauth_invalid_callback: revisa GITHUB_REDIRECT_URI", status_code=400)
+        return redirect_uri
+
     def get_oauth_authorize_url(self, user_id: str, access_token: str = "") -> str:
         if not settings.github_client_id or not settings.github_client_secret:
             raise http_error(
@@ -407,12 +434,17 @@ class GitHubService:
                 status_code=400,
             )
         state_payload = {"user_id": user_id, "nonce": secrets.token_urlsafe(16), "ts": time.time()}
+        redirect_uri = self._oauth_redirect_uri()
+        if redirect_uri:
+            state_payload["redirect_uri"] = redirect_uri
         state = _fernet().encrypt(json.dumps(state_payload).encode()).decode()
         params = {
             "client_id": settings.github_client_id,
             "scope": "repo,read:user",
             "state": state,
         }
+        if redirect_uri:
+            params["redirect_uri"] = redirect_uri
         return f"https://github.com/login/oauth/authorize?{urlencode(params)}"
 
     def handle_oauth_callback(self, code: str, state: str) -> str:
@@ -428,6 +460,10 @@ class GitHubService:
                 "client_secret": settings.github_client_secret,
                 "code": code,
             }
+            # Exchange using the same callback that initiated this flow, even if
+            # the administrator changed the configuration while the popup was open.
+            if payload.get("redirect_uri"):
+                data["redirect_uri"] = payload["redirect_uri"]
             headers = {"Accept": "application/json"}
             resp = httpx.post(token_url, data=data, headers=headers, timeout=15.0)
             resp.raise_for_status()

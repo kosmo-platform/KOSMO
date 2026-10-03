@@ -7,7 +7,7 @@ validar accesos y enviar o recuperar archivos mediante la API REST v3 de GitHub 
 ## Autenticación OAuth 2.0 y estado
 
 - El usuario se autentica vía 1-Click GitHub OAuth 2.0 (`scope=repo,read:user`):
-  - `GET /github/oauth/authorize`: genera la URL de autorización con `state` firmado/cifrado (Fernet, TTL 15m) con `user_id` y `access_token` de Supabase para prevenir CSRF.
+  - `GET /github/oauth/authorize`: genera la URL de autorización con `state` cifrado (Fernet, TTL 15m), `user_id`, nonce y callback, sin JWT de sesión. Envía `GITHUB_REDIRECT_URI` explícitamente; en producción, los instaladores anteriores usan el primer origen CORS como respaldo.
   - `GET /github/oauth/callback`: valida el `state`, intercambia `code` por `access_token` (`gho_...`) ante GitHub, lo persiste en `api_keys.encrypted_keys["github"]` (Fernet) y responde HTML con `postMessage("KOSMO_GITHUB_OAUTH_SUCCESS")` cerrando el popup.
   - `DELETE /github/disconnect`: elimina la credencial de GitHub de `api_keys`.
 - El token de GitHub vive en `api_keys.encrypted_keys` (Fernet); se obtiene **solo** con `ApiKeysService`. No se requiere migración de BD ya que reutiliza el almacenamiento cifrado existente.

@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import urllib.error
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 import zipfile
 from pathlib import Path
 
@@ -36,10 +37,16 @@ def smoke(version: str, registry: str) -> None:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
+            with socket.socket() as api_listener:
+                api_listener.bind(("127.0.0.1", 0))
+                api_port = api_listener.getsockname()[1]
         config = config.replace("KOSMO_REGISTRY=ghcr.io/cesarpantoja1", f"KOSMO_REGISTRY={registry}")
         config = config.replace("KOSMO_PORT=3000", f"KOSMO_PORT={port}")
+        config = config.replace("KOSMO_API_PORT=8000", f"KOSMO_API_PORT={api_port}")
         config = re.sub(r"^KOSMO_PROJECT=.*$", f"KOSMO_PROJECT={project}", config, flags=re.MULTILINE)
         config = config.replace("KOSMO_UPDATE_CHANNEL=latest", "KOSMO_UPDATE_CHANNEL=pinned")
+        config = config.replace("GITHUB_CLIENT_ID=\n", "GITHUB_CLIENT_ID=smoke-client\n")
+        config = config.replace("GITHUB_CLIENT_SECRET=\n", "GITHUB_CLIENT_SECRET=smoke-secret\n")
         env_file = install / ".env.docker"
         env_file.write_text(config, encoding="utf-8")
         prefix = ["docker", "compose", "-p", project, "--env-file", str(env_file), "-f", str(install / "compose.yaml")]
@@ -56,6 +63,7 @@ def smoke(version: str, registry: str) -> None:
 
         try:
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_container_runtime.py")
+            run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_github_oauth.py")
             run(*prefix, "up", "-d", "--wait", "--wait-timeout", "180", "db", "codegen-daemon")
             # Load the runner into the dedicated daemon. Also works before GHCR
             # packages have been made public, and never copies registry credentials.
@@ -81,6 +89,14 @@ def smoke(version: str, registry: str) -> None:
                 assert "localhost:8000" not in javascript, "El bundle conserva la URL de desarrollo"
             user = api("/auth/register", {"email": "smoke@example.com", "password": "Test-install-2026!", "display_name": "Smoke"})
             token = user["access_token"]
+            authorize = api("/github/oauth/authorize", token=token)
+            callback = parse_qs(urlsplit(authorize["url"]).query)["redirect_uri"][0]
+            assert callback == f"http://localhost:{api_port}/api/v1/github/oauth/callback"
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{api_port}/api/v1/github/oauth/callback?code=smoke&state=invalid",
+                timeout=30,
+            ) as response:
+                assert response.status == 200 and "KOSMO_GITHUB_OAUTH_ERROR" in response.read().decode()
             created = api("/projects", {"name": "Smoke installation", "description": "Prueba sin LLM"}, token)
             project_id = created["id"]
             api(f"/projects/{project_id}/documents/brief", {"content": "# Smoke\nPersistencia verificada", "generated": True}, token, "PUT")
@@ -118,7 +134,7 @@ def smoke(version: str, registry: str) -> None:
             installer("start")
             assert api(f"/projects/{project_id}/documents/brief", token=token)["content"] == document["content"]
             run(*prefix, "exec", "-T", "backend", "python", "-c", f"from pathlib import Path; assert Path('{probe}/result.txt').read_text().strip() == 'runner-ok'")
-            print("PASS: SSR, assets, API, register, refresh, CRUD, ownership, runner toolchain, shared workspace, installer backup/stop and persistence")
+            print("PASS: SSR, assets, API, OAuth callback, register, refresh, CRUD, ownership, runner toolchain, shared workspace, installer backup/stop and persistence")
         except Exception:
             # Do not dump environment or login responses containing secrets.
             run(*prefix, "logs", "--tail", "60", "backend", "frontend", "codegen-init")
