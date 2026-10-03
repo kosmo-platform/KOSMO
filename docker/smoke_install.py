@@ -39,6 +39,7 @@ def smoke(version: str, registry: str) -> None:
         config = config.replace("KOSMO_REGISTRY=ghcr.io/cesarpantoja1", f"KOSMO_REGISTRY={registry}")
         config = config.replace("KOSMO_PORT=3000", f"KOSMO_PORT={port}")
         config = re.sub(r"^KOSMO_PROJECT=.*$", f"KOSMO_PROJECT={project}", config, flags=re.MULTILINE)
+        config = config.replace("KOSMO_UPDATE_CHANNEL=latest", "KOSMO_UPDATE_CHANNEL=pinned")
         env_file = install / ".env.docker"
         env_file.write_text(config, encoding="utf-8")
         prefix = ["docker", "compose", "-p", project, "--env-file", str(env_file), "-f", str(install / "compose.yaml")]

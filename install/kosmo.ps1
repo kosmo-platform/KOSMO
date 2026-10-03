@@ -23,6 +23,56 @@ function Backup-Kosmo {
     Copy-Item -LiteralPath .env.docker -Destination (Join-Path $backupDir '.env.docker')
     Write-Host "Respaldo privado: $backupDir"
 }
+function Get-ConfigValue([string]$Key, [string]$Default) {
+    $line = Get-Content -LiteralPath .env.docker | Where-Object { $_ -match "^$Key=" } | Select-Object -Last 1
+    if ($null -eq $line) { return $Default }
+    return ($line -split '=', 2)[1].Trim().Trim('"').Trim("'")
+}
+function Start-Kosmo([string]$Requested, [string]$Channel) {
+    $releaseArgs = @('run', '--rm', '--mount', "type=bind,source=$PSScriptRoot,target=/installer,readonly", 'python:3.12-alpine', 'python', '/installer/release.py')
+    if ($Requested) { $releaseArgs += @('--version', $Requested) }
+    $target = (Invoke-Docker @releaseArgs | Select-Object -Last 1).Trim()
+    if ($target -notmatch '^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$') { throw 'El CD no devolvió una versión válida.' }
+    $current = Get-ConfigValue 'KOSMO_VERSION' ''
+    $changing = $target -ne $current
+    if ($changing) {
+        $daemon = Invoke-Compose ps --status running -q codegen-daemon
+        if ($daemon) {
+            $runners = Invoke-Compose exec -T codegen-daemon docker ps -q
+            if ($runners) { throw 'Hay una generación en curso. Espera a que termine y vuelve a iniciar.' }
+        }
+        $composeConfig = (Invoke-Compose config --format json | Out-String) | ConvertFrom-Json
+        $volumeName = $composeConfig.volumes.postgres_data.name
+        $volumes = @(Invoke-Docker volume ls --format '{{.Name}}')
+        if ($volumes -contains $volumeName) {
+            # Bring up the existing delivery to make a backup even after stop/down.
+            Invoke-Compose up -d --wait --wait-timeout 180 db codegen-daemon backend
+            Backup-Kosmo
+        }
+        Write-Host "Actualizando KOSMO a $target..."
+    }
+    $previousVersion = $env:KOSMO_VERSION
+    try {
+        $env:KOSMO_VERSION = $target
+        Invoke-Compose pull --policy missing
+        Invoke-Compose up -d --wait --wait-timeout 180 db codegen-daemon
+        # Load the immutable runner before switching the backend to the new delivery.
+        Invoke-Compose run --rm --no-deps codegen-init
+    } finally { $env:KOSMO_VERSION = $previousVersion }
+    if ($changing -or $Channel) {
+        Copy-Item -LiteralPath .env.docker -Destination .env.docker.previous
+        $config = (Get-Content -LiteralPath .env.docker) -replace '^KOSMO_VERSION=.*$', "KOSMO_VERSION=$target"
+        if ($Channel) {
+            if ($config -match '^KOSMO_UPDATE_CHANNEL=') {
+                $config = $config -replace '^KOSMO_UPDATE_CHANNEL=.*$', "KOSMO_UPDATE_CHANNEL=$Channel"
+            } else { $config += "KOSMO_UPDATE_CHANNEL=$Channel" }
+        }
+        [IO.File]::WriteAllLines((Join-Path $PSScriptRoot '.env.docker'), [string[]]$config, [Text.UTF8Encoding]::new($false))
+        $config = $null
+    }
+    Invoke-Compose up -d --wait --wait-timeout 600
+    Write-Host "Versión instalada: $target"
+}
 
 try {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Instala e inicia Docker Desktop.' }
@@ -41,24 +91,16 @@ try {
     }
     Invoke-Docker run --rm --mount "type=bind,source=$PSScriptRoot,target=/installer,readonly" python:3.12-alpine python /installer/configure.py --validate
     switch ($Action) {
-        start { Invoke-Compose pull --policy missing; Invoke-Compose up -d --wait --wait-timeout 600 }
+        start { Start-Kosmo '' '' }
         stop { Invoke-Compose down }
         status { Invoke-Compose ps -a }
         logs { Invoke-Compose logs --tail 100 --follow frontend backend codegen-init }
         backup { Backup-Kosmo }
         update {
-            if ($Version -notmatch '^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$') { throw 'Uso: .\kosmo.ps1 -Action update -Version v1.0.1' }
-            Backup-Kosmo
-            $previousVersion = $env:KOSMO_VERSION
-            try {
-                $env:KOSMO_VERSION = $Version
-                Invoke-Compose pull
-                Invoke-Compose run --rm --no-deps codegen-init
-            } finally { $env:KOSMO_VERSION = $previousVersion }
-            Copy-Item -LiteralPath .env.docker -Destination .env.docker.previous
-            $config = (Get-Content -LiteralPath .env.docker.previous) -replace '^KOSMO_VERSION=.*$', "KOSMO_VERSION=$Version"
-            [IO.File]::WriteAllLines((Join-Path $PSScriptRoot '.env.docker'), [string[]]$config, [Text.UTF8Encoding]::new($false))
-            Invoke-Compose up -d --wait --wait-timeout 600 --force-recreate
+            if (-not $Version) { $Version = 'latest' }
+            $channel = 'pinned'
+            if ($Version -in @('latest', 'edge')) { $channel = $Version }
+            Start-Kosmo $Version $channel
         }
     }
     if ($Action -in @('start', 'update')) {
