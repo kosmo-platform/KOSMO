@@ -96,6 +96,7 @@ def catalog_public() -> dict[str, dict[str, Any]]:
             "models": list(entry["models"]),
             "key_url": entry["key_url"],
             "key_prefix": entry["key_prefix"],
+            "is_llm": provider in LLM_PROVIDERS,
         }
         for provider, entry in PROVIDER_CATALOG.items()
     }

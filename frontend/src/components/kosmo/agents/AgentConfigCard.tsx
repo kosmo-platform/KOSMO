@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { FileCode2, AlertCircle, ExternalLink, ChevronDown } from "lucide-react";
 import type { AgentSpec, ApiKeys, ProviderKey } from "@/lib/types";
-import { useProviderCatalog } from "@/hooks/use-provider-catalog";
+import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
 import { ProviderIcon } from "./ProviderIcons";
 import { useTranslation } from "react-i18next";
 
@@ -32,10 +32,11 @@ export function AgentConfigCard({
   const catalog = useProviderCatalog();
 
   const currentProvider = (spec?.provider || "") as ProviderKey | "";
-  const hasKey = currentProvider ? Boolean(keys[currentProvider]?.trim()) : false;
+  const isLlm = currentProvider && currentProvider !== "github";
+  const hasKey = isLlm ? Boolean(keys[currentProvider]?.trim()) : false;
   const models =
-    currentProvider && catalog[currentProvider]?.models ? catalog[currentProvider].models : [];
-  const providerKeys = Object.keys(catalog) as ProviderKey[];
+    isLlm && catalog[currentProvider]?.models ? catalog[currentProvider].models : [];
+  const providerKeys = getModelProviderKeys(catalog);
 
   return (
     <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-card p-4 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all">
@@ -116,7 +117,7 @@ export function AgentConfigCard({
                 <select
                   value={spec.model || ""}
                   onChange={(e) => onChange({ model: e.target.value })}
-                  disabled={!hasKey || !currentProvider}
+                  disabled={!hasKey || !isLlm}
                   className="w-full appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 pr-7 py-1.5 text-xs text-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shadow-2xs truncate"
                 >
                   <option value="" disabled>
@@ -134,7 +135,7 @@ export function AgentConfigCard({
           </div>
 
           {/* Missing Key Warning */}
-          {Boolean(currentProvider) && !hasKey && (
+          {Boolean(currentProvider) && isLlm && !hasKey && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/40 p-2 text-xs text-amber-800 dark:text-amber-200">
               <div className="flex items-center gap-1.5 min-w-0">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />

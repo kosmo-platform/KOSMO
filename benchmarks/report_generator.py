@@ -469,13 +469,38 @@ def generate_html_report(
                         borderWidth: 2,
                         fill: true,
                         tension: 0.2,
-                        pointRadius: 0
+                        pointRadius: 0,
+                        pointHoverRadius: 5,
+                        pointHitRadius: 10
+                    }},
+                    {{
+                        label: 'RAM Contenedores Docker (GB)',
+                        data: {json.dumps(ram_docker)},
+                        borderColor: '#2563eb',
+                        backgroundColor: 'rgba(37, 99, 235, 0.12)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 5,
+                        pointHitRadius: 10
                     }}
                 ]
             }},
             options: {{
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: {{
+                    mode: 'index',
+                    intersect: false,
+                }},
+                plugins: {{
+                    tooltip: {{
+                        enabled: true,
+                        mode: 'index',
+                        intersect: false,
+                    }}
+                }},
                 scales: {{
                     y: {{ beginAtZero: true, title: {{ display: true, text: 'Gigabytes' }} }}
                 }}
@@ -494,6 +519,8 @@ def generate_html_report(
                         borderColor: '#1e3a8a',
                         borderWidth: 1.5,
                         pointRadius: 0,
+                        pointHoverRadius: 5,
+                        pointHitRadius: 10,
                         tension: 0.2,
                         yAxisID: 'y'
                     }},
@@ -505,6 +532,8 @@ def generate_html_report(
                         borderWidth: 2,
                         fill: true,
                         pointRadius: 0,
+                        pointHoverRadius: 5,
+                        pointHitRadius: 10,
                         stepped: true,
                         yAxisID: 'y1'
                     }}
@@ -513,6 +542,17 @@ def generate_html_report(
             options: {{
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: {{
+                    mode: 'index',
+                    intersect: false,
+                }},
+                plugins: {{
+                    tooltip: {{
+                        enabled: true,
+                        mode: 'index',
+                        intersect: false,
+                    }}
+                }},
                 scales: {{
                     y: {{ beginAtZero: true, max: 100, title: {{ display: true, text: '% CPU' }} }},
                     y1: {{ beginAtZero: true, position: 'right', grid: {{ drawOnChartArea: false }}, title: {{ display: true, text: 'Runners' }} }}
@@ -532,6 +572,8 @@ def generate_html_report(
                         borderColor: '#d97706',
                         borderWidth: 1.5,
                         pointRadius: 0,
+                        pointHoverRadius: 5,
+                        pointHitRadius: 10,
                         tension: 0.1
                     }},
                     {{
@@ -540,6 +582,8 @@ def generate_html_report(
                         borderColor: '#6366f1',
                         borderWidth: 1.5,
                         pointRadius: 0,
+                        pointHoverRadius: 5,
+                        pointHitRadius: 10,
                         tension: 0.1
                     }}
                 ]
@@ -547,6 +591,17 @@ def generate_html_report(
             options: {{
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: {{
+                    mode: 'index',
+                    intersect: false,
+                }},
+                plugins: {{
+                    tooltip: {{
+                        enabled: true,
+                        mode: 'index',
+                        intersect: false,
+                    }}
+                }},
                 scales: {{
                     y: {{ beginAtZero: true, title: {{ display: true, text: 'MB / s' }} }}
                 }}
