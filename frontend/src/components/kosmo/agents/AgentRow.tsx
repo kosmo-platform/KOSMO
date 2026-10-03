@@ -140,7 +140,8 @@ function buildProviderOptions(
 ) {
   const all = getModelProviderKeys(catalog as any);
   const withKeys = all.filter((k) => !!keys[k]?.trim());
-  const currentHasKey = currentProvider && currentProvider !== "github" ? !!keys[currentProvider]?.trim() : false;
+  const currentHasKey =
+    currentProvider && currentProvider !== "github" ? !!keys[currentProvider]?.trim() : false;
   const seen = new Set(withKeys);
 
   const options = [

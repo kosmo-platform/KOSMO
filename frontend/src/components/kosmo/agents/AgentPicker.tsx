@@ -132,7 +132,13 @@ import { useTranslation } from "react-i18next";
 import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
 import type { TFunction } from "i18next";
 
-type CatalogEntry = { label: string; models?: string[]; keyUrl: string; keyPrefix: string; isLlm?: boolean };
+type CatalogEntry = {
+  label: string;
+  models?: string[];
+  keyUrl: string;
+  keyPrefix: string;
+  isLlm?: boolean;
+};
 
 export function buildProviderOptions(
   keys: ApiKeys,
@@ -142,7 +148,8 @@ export function buildProviderOptions(
 ) {
   const all = getModelProviderKeys(catalog);
   const withKeys = all.filter((k) => !!keys[k]?.trim());
-  const currentHasKey = currentProvider && currentProvider !== "github" ? !!keys[currentProvider]?.trim() : false;
+  const currentHasKey =
+    currentProvider && currentProvider !== "github" ? !!keys[currentProvider]?.trim() : false;
 
   const options = [
     <option key="empty" value="" disabled>

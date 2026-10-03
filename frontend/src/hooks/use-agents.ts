@@ -55,7 +55,10 @@ export function useAgentPrefs() {
     enabled: !!token,
     staleTime: 60_000,
     queryFn: async () => {
-      const res = await apiClient.get<{ configs: Record<string, BackendConfig> }>("/agents/configs", token);
+      const res = await apiClient.get<{ configs: Record<string, BackendConfig> }>(
+        "/agents/configs",
+        token,
+      );
       if (userId && res?.configs) {
         setCachedAgentConfigs(userId, res.configs);
       }

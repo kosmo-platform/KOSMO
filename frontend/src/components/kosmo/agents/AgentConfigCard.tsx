@@ -34,8 +34,7 @@ export function AgentConfigCard({
   const currentProvider = (spec?.provider || "") as ProviderKey | "";
   const isLlm = currentProvider && currentProvider !== "github";
   const hasKey = isLlm ? Boolean(keys[currentProvider]?.trim()) : false;
-  const models =
-    isLlm && catalog[currentProvider]?.models ? catalog[currentProvider].models : [];
+  const models = isLlm && catalog[currentProvider]?.models ? catalog[currentProvider].models : [];
   const providerKeys = getModelProviderKeys(catalog);
 
   return (

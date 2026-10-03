@@ -62,9 +62,7 @@ export function isLlmProvider(
  * Returns only the keys of AI/LLM providers (filtering out integrations like GitHub).
  */
 export function getModelProviderKeys(catalog: Record<string, CatalogEntry>): ProviderKey[] {
-  return (Object.keys(catalog) as ProviderKey[]).filter((k) =>
-    isLlmProvider(k, catalog[k]),
-  );
+  return (Object.keys(catalog) as ProviderKey[]).filter((k) => isLlmProvider(k, catalog[k]));
 }
 
 export function modelsForProvider(
