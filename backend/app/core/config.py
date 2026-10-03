@@ -29,6 +29,7 @@ class Settings(BaseSettings):
 
     github_client_id: str | None = None
     github_client_secret: str | None = None
+    github_redirect_uri: str = ""
 
     # Code generation (opencode)
     generated_code_root: str = "generated_projects"
