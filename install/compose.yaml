@@ -55,6 +55,8 @@ services:
   backend:
     image: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-backend:${KOSMO_VERSION:?Falta KOSMO_VERSION}
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KOSMO_API_PORT:-8000}:8000"
     environment:
       APP_ENV: production
       UVICORN_RELOAD: "false"
@@ -83,6 +85,7 @@ services:
       CODEGEN_STACK: fastapi-react
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://localhost:${KOSMO_API_PORT:-8000}/api/v1/github/oauth/callback}
     volumes:
       - workspaces:/workspaces
     healthcheck:
