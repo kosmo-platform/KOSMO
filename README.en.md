@@ -12,12 +12,12 @@ KOSMO is a web platform designed to build modular software (Requirements, Archit
 
 | Method | What needs to be installed? | Best for |
 | :--- | :--- | :--- |
-| **Option 1: With Docker (Recommended)** | Docker Desktop (or Docker Engine + Compose) | The fastest way. You do not need to install Python or PostgreSQL on your computer. |
-| **Option 2: 100% Local (Without Docker)** | Python 3.11+, PostgreSQL 15+, Bun (or Node 20+), and Git | Direct source code development with fast hot-reload without containers. |
+| **Option 1: With Docker** | Docker Desktop (or Docker Engine + Compose) | Quick start. The entire system runs inside containers. |
+| **Option 2: Local Setup** | Python 3.11+, PostgreSQL 15+, Bun (or Node 20+), Git, and Docker | Direct development and code editing on your system. Requires Docker to isolate code generation. |
 
 ---
 
-## Option 1: Quick Start with Docker (Recommended)
+## Option 1: Installation with Docker
 
 Run the entire application (Database, Backend, and Frontend) with two simple commands:
 
@@ -49,9 +49,9 @@ docker compose down
 
 ---
 
-## Option 2: 100% Local Setup (Without Docker)
+## Option 2: Local Setup
 
-Run KOSMO natively on your operating system:
+Run KOSMO directly on your operating system:
 
 ### 1. Host Requirements
 Make sure the following tools are installed on your machine:
@@ -59,6 +59,7 @@ Make sure the following tools are installed on your machine:
 * **Python 3.11 or newer:** To run the backend with FastAPI and Uvicorn (must include `pip` and `venv`).
 * **PostgreSQL 15 or newer:** Database server installed and running locally on port 5432.
 * **Bun** (recommended, `bun.sh`) or **Node.js 20+**: To run the frontend with React and Vite.
+* **Docker:** Required to isolate code generation in secure containers.
 
 ### 2. Prepare environment files
 From the root directory of the project, run:

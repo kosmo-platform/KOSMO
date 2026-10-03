@@ -12,12 +12,12 @@ KOSMO es una plataforma web para diseñar software modular (Requisitos, Arquitec
 
 | Método | ¿Qué necesitas tener instalado? | Ideal para |
 | :--- | :--- | :--- |
-| **Opción 1: Con Docker (Recomendada)** | Docker Desktop (o Docker Engine + Compose) | La forma más rápida. No tienes que instalar Python ni PostgreSQL en tu equipo. |
-| **Opción 2: 100% Local (Sin Docker)** | Python 3.11+, PostgreSQL 15+, Bun (o Node 20+) y Git | Para editar código fuente directamente con recarga rápida sin contenedores. |
+| **Opción 1: Con Docker** | Docker Desktop (o Docker Engine + Compose) | Inicio rápido. Todo el sistema corre dentro de contenedores. |
+| **Opción 2: Instalación Local** | Python 3.11+, PostgreSQL 15+, Bun (o Node 20+), Git y Docker | Para desarrollar y editar código directamente en tu sistema. Requiere Docker para aislar la generación de código. |
 
 ---
 
-## Opción 1: Instalación Rápida con Docker (Recomendada)
+## Opción 1: Instalación con Docker
 
 Levanta toda la aplicación (Base de Datos, Backend y Frontend) con dos comandos:
 
@@ -49,7 +49,7 @@ docker compose down
 
 ---
 
-## Opción 2: Instalación 100% Local (Sin Docker)
+## Opción 2: Instalación Local
 
 Ejecuta KOSMO de forma directa en tu sistema operativo:
 
@@ -59,6 +59,7 @@ Debes tener instaladas las siguientes herramientas:
 * **Python 3.11 o superior:** Para el backend con FastAPI y Uvicorn (debe incluir `pip` y `venv`).
 * **PostgreSQL 15 o superior:** Servidor de base de datos instalado y corriendo en tu equipo (puerto 5432).
 * **Bun** (recomendado, `bun.sh`) o **Node.js 20+**: Para el frontend en React y Vite.
+* **Docker:** Necesario para aislar la generación de código en contenedores seguros.
 
 ### 2. Preparar archivos de entorno
 En la raíz del proyecto ejecuta:
