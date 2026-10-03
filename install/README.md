@@ -123,8 +123,19 @@ Las llamadas de IA usan la cuota de tu proveedor. El paquete no incluye claves d
 La configuración inicial permite generar código localmente sin vincular GitHub
 (`CODEGEN_SYNC_GITHUB=false`). Para sincronizarlo, el responsable de la instalación
 debe configurar su propia GitHub OAuth App en `.env.docker`, con callback
-`http://localhost:3000/api/v1/github/oauth/callback` (ajusta el puerto), y luego
+`http://localhost:8000/api/v1/github/oauth/callback` (ajusta el puerto), y luego
 conectar la cuenta y el repositorio desde KOSMO. Conserva `CODEGEN_RETENTION=keep`.
+
+El instalador calcula `GITHUB_REDIRECT_URI` a partir de `KOSMO_API_PORT` y el backend
+envía ese callback explícitamente a GitHub. Para una URL externa puedes configurar
+`GITHUB_REDIRECT_URI` en `.env.docker`. El campo **Authorization callback URL** de
+la OAuth App correspondiente al `GITHUB_CLIENT_ID` debe coincidir con esa dirección;
+cambiar el `.env` no modifica la configuración de GitHub. La interfaz Docker usa
+`KOSMO_PORT=3000`, mientras que la API y el callback usan `KOSMO_API_PORT=8000`.
+Ambos puertos se publican solo en `127.0.0.1`. Esto conserva la dirección OAuth
+del manual de consola sin cambiar el puerto de la interfaz. Si hay conflicto en
+8000, cambia `KOSMO_API_PORT` y registra ese callback en la OAuth App.
+Si cambias la dirección, cierra el popup anterior e inicia una nueva conexión.
 
 ## Operaciones habituales
 
