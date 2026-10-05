@@ -1270,6 +1270,7 @@
     "copy": "Copiar código",
     "copied": "Copiado",
     "open": "Abrir GitHub para autorizar",
+    "popupBlocked": "El navegador bloqueó la ventana. Permite ventanas emergentes para KOSMO y vuelve a pulsar el botón.",
     "waiting": "KOSMO detectará la autorización automáticamente. El código es válido durante {{minutes}} minutos.",
     "cancel": "Cancelar conexión",
     "expired": "El código ha expirado. Vuelve a pulsar Conectar con GitHub.",

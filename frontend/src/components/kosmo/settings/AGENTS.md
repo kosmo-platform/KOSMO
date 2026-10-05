@@ -14,4 +14,4 @@ Esta área reúne los ajustes del workspace/proyecto, estándares y administraci
   (GitHub gestionado mediante `GitHubOAuthCard` con OAuth Device Flow, sin campos de entrada manual de token; el despliegue a Render usa el flujo Blueprint
   sin API key, no hay slot render).
 - `useGithubOAuth` coordina inicio, polling secuencial con intervalo, cancelación y limpieza al cerrar sesión/cambiar usuario o desmontar. Renovar el JWT del mismo usuario conserva el intento.
-- `GitHubDevicePrompt` muestra el código y el enlace a GitHub. No hay popups ni `postMessage`. Al aprobar se invalidan `github_status`, `api_keys` y todos los vínculos `project_github`.
+- `GitHubDevicePrompt` muestra el código y un botón que abre GitHub en una ventana emergente centrada, sin navegar la pestaña de KOSMO. La ventana se abre desde el clic, se elimina su `opener` antes de navegar y se cierra al terminar/cancelar/desmontar. Si el navegador la bloquea, muestra cómo permitirla y reintentar. No hay `postMessage`: la autorización sigue usando Device Flow y polling. Al aprobar se invalidan `github_status`, `api_keys` y todos los vínculos `project_github`.
