@@ -83,9 +83,7 @@ services:
       CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-false}
       CODEGEN_LEVEL: full
       CODEGEN_STACK: fastapi-react
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
-      GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://localhost:${KOSMO_API_PORT:-8000}/api/v1/github/oauth/callback}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-Ov23liVKBmHHgKKF9vld}
     volumes:
       - workspaces:/workspaces
     healthcheck:

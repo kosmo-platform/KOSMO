@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Session } from "@supabase/supabase-js";
 import { apiClient } from "../src/lib/api/client";
+import {
+  startGithubDeviceFlow,
+  pollGithubDeviceFlow,
+  cancelGithubDeviceFlow,
+} from "../src/lib/api/api";
 import { API_URL, ApiError, authenticatedFetch } from "../src/lib/api/transport";
 import { AUTH_CHANGE_EVENT, readAuthSession, saveAuthSession } from "../src/lib/api/session";
 
@@ -57,6 +62,51 @@ afterEach(() => {
 });
 
 describe("shared session renewal", () => {
+  test("Device Flow polling survives KOSMO renewal and keeps authorization data out of URLs", async () => {
+    const authorizationId = "owner-bound-authorization-id";
+    let exchanges = 0;
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).endsWith("/auth/refresh")) return renewed();
+      expect(String(input)).toBe(
+        new URL(`${API_URL}/github/oauth/device/poll`, window.location.origin).href,
+      );
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ authorization_id: authorizationId });
+      expect(String(input)).not.toContain(authorizationId);
+      exchanges++;
+      return bearer(init) === "Bearer fresh"
+        ? Response.json({ status: "authorized", interval: 5 })
+        : new Response(null, { status: 401 });
+    }) as typeof fetch;
+    expect(await pollGithubDeviceFlow("expired", authorizationId)).toEqual({
+      status: "authorized",
+      interval: 5,
+    });
+    expect(exchanges).toBe(2);
+  });
+
+  test("starting and cancelling Device Flow never sends an OAuth client secret or callback", async () => {
+    const device = {
+      authorization_id: "owner-bound-authorization-id",
+      user_code: "ABCD-EFGH",
+      verification_uri: "https://github.com/login/device",
+      expires_in: 900,
+      interval: 5,
+    };
+    globalThis.fetch = (async (input, init) => {
+      expect(bearer(init)).toBe("Bearer expired");
+      const body = JSON.parse(String(init?.body));
+      expect(body).not.toHaveProperty("client_secret");
+      expect(body).not.toHaveProperty("redirect_uri");
+      if (String(input).endsWith("/device/start")) return Response.json(device);
+      expect(String(input)).toEndWith("/github/oauth/device/cancel");
+      expect(body).toEqual({ authorization_id: device.authorization_id });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    expect(await startGithubDeviceFlow("expired")).toEqual(device);
+    await cancelGithubDeviceFlow("expired", device.authorization_id);
+  });
+
   test("resolves the API URL with a custom frontend port and preserves query parameters", async () => {
     globalThis.fetch = (async (input, init) => {
       expect(String(input)).toBe(

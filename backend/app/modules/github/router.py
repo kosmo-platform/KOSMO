@@ -1,11 +1,12 @@
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Request, Response
 
 from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.schemas import (
+    GitHubDevicePollRequest,
+    GitHubDevicePollResponse,
+    GitHubDeviceStartResponse,
     GitHubDisconnectResponse,
-    GitHubOAuthAuthorizeResponse,
     GitHubStatusResponse,
     GitPullRequest,
     GitPushRequest,
@@ -79,21 +80,34 @@ def pull_from_github(
     )
 
 
-# ── OAuth 2.0 ─────────────────────────────────────────────────────────────────
+# OAuth Device Flow: no client secret, callback or browser token exchange.
+@router.post("/oauth/device/start", response_model=GitHubDeviceStartResponse)
+@rate_limit("5/minute")
+def start_device_flow(request: Request, current_user: CurrentUser = Depends(get_current_user)):
+    return service.device_flow.start(current_user.id)
 
 
-@router.get("/oauth/authorize", response_model=GitHubOAuthAuthorizeResponse)
-@rate_limit("10/minute")
-def get_oauth_authorize(request: Request, current_user: CurrentUser = Depends(get_current_user)):
-    url = service.get_oauth_authorize_url(current_user.id, current_user.access_token)
-    return GitHubOAuthAuthorizeResponse(url=url)
+@router.post("/oauth/device/poll", response_model=GitHubDevicePollResponse)
+@rate_limit("60/minute")
+def poll_device_flow(
+    request: Request,
+    payload: GitHubDevicePollRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    return service.device_flow.poll(
+        current_user.access_token, current_user.id, payload.authorization_id
+    )
 
 
-@router.get("/oauth/callback", response_class=HTMLResponse)
+@router.post("/oauth/device/cancel", status_code=204)
 @rate_limit("15/minute")
-def oauth_callback(request: Request, code: str, state: str):
-    html_content = service.handle_oauth_callback(code, state)
-    return HTMLResponse(content=html_content)
+def cancel_device_flow(
+    request: Request,
+    payload: GitHubDevicePollRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    service.device_flow.cancel(current_user.id, payload.authorization_id)
+    return Response(status_code=204)
 
 
 @router.delete("/disconnect", response_model=GitHubDisconnectResponse)

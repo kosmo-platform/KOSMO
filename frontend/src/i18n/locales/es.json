@@ -404,7 +404,7 @@
     "connectAccount": "Conecta tu cuenta de GitHub",
     "connectionError": "Error de conexión",
     "retry": "Reintentar",
-    "connectDescription": "Conecta tu cuenta de GitHub con un clic para sincronizar tus especificaciones y repositorios.",
+    "connectDescription": "Conecta tu cuenta mediante un código de autorización de GitHub para sincronizar especificaciones y código generado.",
     "connectingGithub": "Conectando con GitHub...",
     "viewSettings": "Ver ajustes",
     "linkRepositoryTitle": "Vincular un repositorio",
@@ -710,12 +710,12 @@
     "missingKeyAlert": "Falta la API Key de {{provider}}",
     "githubIntegrationSubtitle": "Integración OAuth 2.0 para repositorios y código generado.",
     "oauthLinkedAccount": "Cuenta vinculada mediante OAuth",
-    "githubOauthDescription": "Vincula tu cuenta de GitHub con un clic. KOSMO sincronizará tus especificaciones y subirá el código generado automáticamente sin requerir tokens manuales.",
+    "githubOauthDescription": "Conecta tu cuenta con un código de GitHub. KOSMO sincronizará tus especificaciones y subirá el código generado automáticamente, sin pedir tokens manuales.",
     "authorizing": "Esperando autorización...",
     "connectWithGithub": "Conectar con GitHub",
     "githubConnectError": "Error al conectar con GitHub",
     "popupBlocked": "El navegador bloqueó la ventana emergente. Por favor, permítela.",
-    "githubOauthNotConfigured": "GitHub OAuth no está configurado en el servidor. Configura GITHUB_CLIENT_ID y GITHUB_CLIENT_SECRET en backend/.env."
+    "githubOauthNotConfigured": "La conexión de GitHub no está disponible. Contacta al administrador de KOSMO."
   },
   "globalMonitoring": {
     "loading": "Cargando el monitoreo del workspace…",
@@ -804,7 +804,7 @@
     "deletingProject": "Eliminando proyecto...",
     "deletingProjectDesc": "Se están eliminando los documentos, especificaciones y datos de",
     "projectFallbackName": "Proyecto",
-    "oauthConnectDesc": "Vincula tu cuenta mediante GitHub OAuth con un clic para seleccionar repositorios o crear uno nuevo.",
+    "oauthConnectDesc": "Autoriza KOSMO con el código de GitHub para seleccionar repositorios o crear uno nuevo.",
     "deleteSuccess": "Proyecto \"{{name}}\" eliminado exitosamente"
   },
   "constitution": {
@@ -1184,18 +1184,30 @@
         "creator": "Descubrimiento · Creador",
         "reviewer": "Descubrimiento · Revisor"
       },
-      "roadmap": { "creator": "Hoja de Ruta · Creador", "reviewer": "Hoja de Ruta · Revisor" },
+      "roadmap": {
+        "creator": "Hoja de Ruta · Creador",
+        "reviewer": "Hoja de Ruta · Revisor"
+      },
       "specs": {
         "creator": "Especificaciones · Creador",
         "reviewer": "Especificaciones · Revisor"
       },
-      "overview": { "creator": "Visión General · Creador", "reviewer": "Visión General · Revisor" },
+      "overview": {
+        "creator": "Visión General · Creador",
+        "reviewer": "Visión General · Revisor"
+      },
       "requirements": {
         "creator": "Requerimientos · Creador",
         "reviewer": "Requerimientos · Revisor"
       },
-      "design": { "creator": "Diseño · Creador", "reviewer": "Diseño · Revisor" },
-      "tasks": { "creator": "Tareas · Creador", "reviewer": "Tareas · Revisor" },
+      "design": {
+        "creator": "Diseño · Creador",
+        "reviewer": "Diseño · Revisor"
+      },
+      "tasks": {
+        "creator": "Tareas · Creador",
+        "reviewer": "Tareas · Revisor"
+      },
       "code": "Generador de Código"
     }
   },
@@ -1248,5 +1260,16 @@
     "spec_locked_generating": "Esta spec está en solo lectura durante la generación de código.",
     "project_busy": "Ya hay una generación de código en curso en este proyecto.",
     "spec_out_of_order": "Las specs se generan en orden: genera primero la spec pendiente."
+  },
+  "githubDevice": {
+    "title": "Autoriza KOSMO en GitHub",
+    "instructions": "Copia este código, abre GitHub e introdúcelo para autorizar tu cuenta.",
+    "copy": "Copiar código",
+    "copied": "Copiado",
+    "open": "Abrir GitHub para autorizar",
+    "waiting": "KOSMO detectará la autorización automáticamente. El código es válido durante {{minutes}} minutos.",
+    "cancel": "Cancelar conexión",
+    "expired": "El código ha expirado. Vuelve a pulsar Conectar con GitHub.",
+    "denied": "Cancelaste la autorización en GitHub. Puedes iniciar una nueva conexión."
   }
 }

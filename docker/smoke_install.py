@@ -8,7 +8,6 @@ import subprocess
 import tempfile
 import urllib.error
 import urllib.request
-from urllib.parse import parse_qs, urlsplit
 import zipfile
 from pathlib import Path
 
@@ -45,8 +44,6 @@ def smoke(version: str, registry: str) -> None:
         config = config.replace("KOSMO_API_PORT=8000", f"KOSMO_API_PORT={api_port}")
         config = re.sub(r"^KOSMO_PROJECT=.*$", f"KOSMO_PROJECT={project}", config, flags=re.MULTILINE)
         config = config.replace("KOSMO_UPDATE_CHANNEL=latest", "KOSMO_UPDATE_CHANNEL=pinned")
-        config = config.replace("GITHUB_CLIENT_ID=\n", "GITHUB_CLIENT_ID=smoke-client\n")
-        config = config.replace("GITHUB_CLIENT_SECRET=\n", "GITHUB_CLIENT_SECRET=smoke-secret\n")
         env_file = install / ".env.docker"
         env_file.write_text(config, encoding="utf-8")
         prefix = ["docker", "compose", "-p", project, "--env-file", str(env_file), "-f", str(install / "compose.yaml")]
@@ -89,14 +86,19 @@ def smoke(version: str, registry: str) -> None:
                 assert "localhost:8000" not in javascript, "El bundle conserva la URL de desarrollo"
             user = api("/auth/register", {"email": "smoke@example.com", "password": "Test-install-2026!", "display_name": "Smoke"})
             token = user["access_token"]
-            authorize = api("/github/oauth/authorize", token=token)
-            callback = parse_qs(urlsplit(authorize["url"]).query)["redirect_uri"][0]
-            assert callback == f"http://localhost:{api_port}/api/v1/github/oauth/callback"
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{api_port}/api/v1/github/oauth/callback?code=smoke&state=invalid",
-                timeout=30,
-            ) as response:
-                assert response.status == 200 and "KOSMO_GITHUB_OAUTH_ERROR" in response.read().decode()
+            assert api("/github/status", token=token)["connected"] is False
+            # Exercise Device Flow through the frontend proxy without contacting GitHub.
+            # Real start/poll exchanges and persistence are covered with HTTP doubles above.
+            try:
+                api("/github/oauth/device/poll", {"authorization_id": "smoke-nonexistent-authorization-id"}, token)
+                raise AssertionError("Una autorización inexistente fue aceptada")
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
+            try:
+                api("/github/oauth/device/start", {})
+                raise AssertionError("Device Flow no exige sesión de KOSMO")
+            except urllib.error.HTTPError as error:
+                assert error.code == 401
             created = api("/projects", {"name": "Smoke installation", "description": "Prueba sin LLM"}, token)
             project_id = created["id"]
             api(f"/projects/{project_id}/documents/brief", {"content": "# Smoke\nPersistencia verificada", "generated": True}, token, "PUT")

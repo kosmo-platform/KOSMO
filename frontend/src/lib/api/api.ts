@@ -716,9 +716,36 @@ export async function getGithubStatus(token: string): Promise<GithubStatus> {
   return apiClient.get<GithubStatus>("/github/status", token);
 }
 
-/** GET /github/oauth/authorize – get GitHub OAuth authorize URL */
-export async function getGithubOAuthUrl(token: string): Promise<{ url: string }> {
-  return apiClient.get<{ url: string }>("/github/oauth/authorize", token);
+export type GithubDeviceAuthorization = {
+  authorization_id: string;
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+  interval: number;
+};
+
+export type GithubDevicePoll = {
+  status: "pending" | "authorized" | "denied" | "expired";
+  interval: number;
+};
+
+export function startGithubDeviceFlow(token: string): Promise<GithubDeviceAuthorization> {
+  return apiClient.post("/github/oauth/device/start", {}, token);
+}
+
+export function pollGithubDeviceFlow(
+  token: string,
+  authorizationId: string,
+): Promise<GithubDevicePoll> {
+  return apiClient.post("/github/oauth/device/poll", { authorization_id: authorizationId }, token);
+}
+
+export function cancelGithubDeviceFlow(token: string, authorizationId: string): Promise<void> {
+  return apiClient.post(
+    "/github/oauth/device/cancel",
+    { authorization_id: authorizationId },
+    token,
+  );
 }
 
 /** DELETE /github/disconnect – disconnect GitHub account */

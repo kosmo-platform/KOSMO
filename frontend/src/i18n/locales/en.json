@@ -418,7 +418,7 @@
     "connectAccount": "Connect your GitHub account",
     "connectionError": "Connection error",
     "retry": "Retry",
-    "connectDescription": "Connect your GitHub account in one click to synchronize your specifications and repositories.",
+    "connectDescription": "Connect your account using a GitHub authorization code to sync specifications and generated code.",
     "connectingGithub": "Connecting to GitHub...",
     "viewSettings": "View settings",
     "linkRepositoryTitle": "Link a repository",
@@ -687,12 +687,12 @@
     "missingKeyAlert": "{{provider}} API key is missing",
     "githubIntegrationSubtitle": "OAuth 2.0 integration for repositories and generated code.",
     "oauthLinkedAccount": "Account linked through OAuth",
-    "githubOauthDescription": "Link your GitHub account in one click. KOSMO will synchronize your specifications and push generated code automatically without manual tokens.",
+    "githubOauthDescription": "Connect your account with a GitHub code. KOSMO will sync specifications and publish generated code automatically, without manual tokens.",
     "authorizing": "Waiting for authorization...",
     "connectWithGithub": "Connect with GitHub",
     "githubConnectError": "Error connecting to GitHub",
     "popupBlocked": "Your browser blocked the pop-up window. Please allow it.",
-    "githubOauthNotConfigured": "GitHub OAuth is not configured on the server. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in backend/.env."
+    "githubOauthNotConfigured": "GitHub connection is unavailable. Contact the KOSMO administrator."
   },
   "globalMonitoring": {
     "loading": "Loading workspace monitoring…",
@@ -804,7 +804,7 @@
     "deletingProject": "Deleting project...",
     "deletingProjectDesc": "Deleting documents, specifications, and data for",
     "projectFallbackName": "Project",
-    "oauthConnectDesc": "Link your account through GitHub OAuth in one click to select repositories or create a new one.",
+    "oauthConnectDesc": "Authorize KOSMO using the GitHub code to select repositories or create a new one.",
     "deleteSuccess": "Project \"{{name}}\" deleted successfully"
   },
   "constitution": {
@@ -1180,16 +1180,34 @@
     "tasksChecklistDescription": "Validates definition-of-done criteria and execution order.",
     "slots": {
       "clarifier": "Clarifier",
-      "discovery": { "creator": "Discovery · Creator", "reviewer": "Discovery · Reviewer" },
-      "roadmap": { "creator": "Roadmap · Creator", "reviewer": "Roadmap · Reviewer" },
-      "specs": { "creator": "Specifications · Creator", "reviewer": "Specifications · Reviewer" },
-      "overview": { "creator": "Overview · Creator", "reviewer": "Overview · Reviewer" },
+      "discovery": {
+        "creator": "Discovery · Creator",
+        "reviewer": "Discovery · Reviewer"
+      },
+      "roadmap": {
+        "creator": "Roadmap · Creator",
+        "reviewer": "Roadmap · Reviewer"
+      },
+      "specs": {
+        "creator": "Specifications · Creator",
+        "reviewer": "Specifications · Reviewer"
+      },
+      "overview": {
+        "creator": "Overview · Creator",
+        "reviewer": "Overview · Reviewer"
+      },
       "requirements": {
         "creator": "Requirements · Creator",
         "reviewer": "Requirements · Reviewer"
       },
-      "design": { "creator": "Design · Creator", "reviewer": "Design · Reviewer" },
-      "tasks": { "creator": "Tasks · Creator", "reviewer": "Tasks · Reviewer" },
+      "design": {
+        "creator": "Design · Creator",
+        "reviewer": "Design · Reviewer"
+      },
+      "tasks": {
+        "creator": "Tasks · Creator",
+        "reviewer": "Tasks · Reviewer"
+      },
       "code": "Code Generator"
     }
   },
@@ -1242,5 +1260,16 @@
     "spec_locked_generating": "This spec is read-only while code generation is in progress.",
     "project_busy": "A code generation is already in progress for this project.",
     "spec_out_of_order": "Specs are generated in order: generate the pending spec first."
+  },
+  "githubDevice": {
+    "title": "Authorize KOSMO on GitHub",
+    "instructions": "Copy this code, open GitHub and enter it to authorize your account.",
+    "copy": "Copy code",
+    "copied": "Copied",
+    "open": "Open GitHub to authorize",
+    "waiting": "KOSMO will detect authorization automatically. This code is valid for {{minutes}} minutes.",
+    "cancel": "Cancel connection",
+    "expired": "This code has expired. Click Connect with GitHub again.",
+    "denied": "You cancelled authorization on GitHub. You can start a new connection."
   }
 }

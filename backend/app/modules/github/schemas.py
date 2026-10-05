@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -41,8 +43,21 @@ class GitHubStatusResponse(BaseModel):
     error: str | None = None
 
 
-class GitHubOAuthAuthorizeResponse(BaseModel):
-    url: str
+class GitHubDeviceStartResponse(BaseModel):
+    authorization_id: str
+    user_code: str
+    verification_uri: str
+    expires_in: int
+    interval: int
+
+
+class GitHubDevicePollRequest(BaseModel):
+    authorization_id: str = Field(min_length=20, max_length=128)
+
+
+class GitHubDevicePollResponse(BaseModel):
+    status: Literal["pending", "authorized", "denied", "expired"]
+    interval: int = 5
 
 
 class GitHubDisconnectResponse(BaseModel):

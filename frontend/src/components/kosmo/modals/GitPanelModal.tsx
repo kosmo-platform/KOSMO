@@ -22,6 +22,8 @@ import {
   Rocket,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { useGithubOAuth } from "@/hooks/use-github-oauth";
+import { GitHubDevicePrompt } from "@/components/kosmo/settings/GitHubDevicePrompt";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
 import { useProjectLock } from "@/hooks/use-project-lock";
@@ -33,7 +35,6 @@ import {
   fetchDocuments,
   fetchSpecs,
   getGithubStatus,
-  getGithubOAuthUrl,
   listGithubRepos,
   listGithubCommits,
   createGithubRepo,
@@ -212,7 +213,14 @@ export function GitPanelModal({
   const { projectLocked } = useProjectLock(projectId, []);
   const [view, setView] = useState<ViewState>("loading");
   const [githubUsername, setGithubUsername] = useState("");
-  const [connectingOAuth, setConnectingOAuth] = useState(false);
+  const {
+    connect: handleConnectOAuth,
+    cancel: cancelOAuth,
+    authorization,
+    connecting: connectingOAuth,
+    error: oauthError,
+    isConnected: oauthConnected,
+  } = useGithubOAuth();
 
   const [repos, setRepos] = useState<GitRepoInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -274,62 +282,9 @@ export function GitPanelModal({
     checkGithubStatus();
   }, [checkGithubStatus]);
 
-  // Listen for OAuth completion message from popup
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.data?.type === "KOSMO_GITHUB_OAUTH_SUCCESS") {
-        setConnectingOAuth(false);
-        setError(null);
-        qc.invalidateQueries({ queryKey: ["github_status"] });
-        qc.invalidateQueries({ queryKey: ["api_keys"] });
-        qc.invalidateQueries({ queryKey: ["project_github", projectId] });
-        checkGithubStatus();
-      } else if (event.data?.type === "KOSMO_GITHUB_OAUTH_ERROR") {
-        setConnectingOAuth(false);
-        setError(event.data.error || t("git.authorizationError"));
-      }
-    };
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, [checkGithubStatus, projectId, qc, t]);
-
-  const handleConnectOAuth = async () => {
-    if (!session) return;
-    setConnectingOAuth(true);
-    setError(null);
-    try {
-      const res = await getGithubOAuthUrl(session.access_token);
-      const width = 600;
-      const height = 700;
-      const left = window.screenX + (window.outerWidth - width) / 2;
-      const top = window.screenY + (window.outerHeight - height) / 2;
-      const popup = window.open(
-        res.url,
-        "github_oauth",
-        `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,status=yes`,
-      );
-      if (!popup) {
-        setConnectingOAuth(false);
-        setError(t("globalSettings.popupBlocked"));
-        return;
-      }
-      const timer = setInterval(() => {
-        if (popup.closed) {
-          clearInterval(timer);
-          setConnectingOAuth(false);
-          checkGithubStatus();
-        }
-      }, 800);
-    } catch (err: unknown) {
-      setConnectingOAuth(false);
-      const msg = (err as Error)?.message || t("globalSettings.githubConnectError");
-      if (msg.includes("github_oauth_not_configured")) {
-        setError(t("globalSettings.githubOauthNotConfigured"));
-      } else {
-        setError(msg);
-      }
-    }
-  };
+    if (oauthConnected) void checkGithubStatus();
+  }, [oauthConnected, checkGithubStatus]);
 
   /* ─── Fetch repos ─── */
   const fetchRepos = async () => {
@@ -550,12 +505,12 @@ export function GitPanelModal({
                 <Github className="h-8 w-8 text-slate-700" />
               </div>
               <h3 className="text-lg font-semibold mb-2">{t("git.connectAccount")}</h3>
-              {error ? (
+              {error || oauthError ? (
                 <div className="w-full max-w-sm mb-5 rounded-lg bg-red-50 border border-red-200 p-3 text-left">
                   <div className="flex items-center gap-1.5 text-red-700 text-xs font-medium mb-1">
                     <AlertCircle className="h-3.5 w-3.5" /> {t("git.connectionError")}
                   </div>
-                  <p className="text-xs text-red-600">{error}</p>
+                  <p className="text-xs text-red-600">{oauthError || error}</p>
                   <button
                     onClick={() => {
                       setError(null);
@@ -573,6 +528,7 @@ export function GitPanelModal({
               )}
               <div className="flex flex-col items-center gap-3">
                 <button
+                  id="github-git-panel-connect"
                   onClick={handleConnectOAuth}
                   disabled={connectingOAuth}
                   className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 text-white font-medium text-sm hover:bg-slate-800 disabled:opacity-50 transition-colors shadow-sm"
@@ -589,6 +545,7 @@ export function GitPanelModal({
                     </>
                   )}
                 </button>
+                <GitHubDevicePrompt authorization={authorization} onCancel={cancelOAuth} />
                 {onOpenSettings && (
                   <button
                     onClick={() => {

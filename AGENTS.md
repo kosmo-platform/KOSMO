@@ -135,9 +135,9 @@ La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para
    - *Amenaza:* Inyección de etiquetas maliciosas HTML/SVG/JavaScript en mensajes de chat del asistente, notas de revisión o documentos markdown procesados por `dangerouslySetInnerHTML`.
    - *Prevención e Implementación:* En `frontend/src/lib/markdown.ts` y `VibeChat.tsx`, todo el contenido Markdown generado o recibido pasa por `DOMPurify.sanitize()` con listas blancas estrictas de etiquetas y atributos. Se elimina cualquier bypass que retorne HTML crudo no saneado. Además, el servidor web en `frontend/nginx.conf` inyecta encabezados de seguridad: `Content-Security-Policy`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff` y `Referrer-Policy: strict-origin-when-cross-origin`.
 
-5. **Protección en OAuth 2.0 y Comunicación Popup:**
-   - *Amenaza:* Fuga de tokens JWT en URLs de callback o intercepción de mensajes de ventana `window.opener.postMessage` con comodín `*`.
-   - *Prevención e Implementación:* El parámetro `state` de GitHub OAuth en `app.modules.github.service` contiene un nonce criptográfico de un solo uso y el `user_id` cifrados con Fernet, sin incluir jamás el JWT de sesión del usuario. La ventana emergente de callback emite `postMessage` restringido exclusivamente a los orígenes autorizados en `BACKEND_CORS_ORIGINS` y escapa cualquier mensaje de error mediante `html.escape()`.
+5. **Protección en OAuth Device Flow:**
+   - *Amenaza:* Exposición del Client Secret en instalaciones descargables o intercambio de códigos/tokens entre usuarios.
+   - *Prevención e Implementación:* GitHub usa únicamente el Client ID público compartido. Los endpoints autenticados de `app.modules.github.device_flow` vinculan cada intento al usuario, conservan el `device_code` en el backend, respetan el intervalo/`slow_down` y descartan intentos cancelados o consumidos. El token se guarda cifrado con `ApiKeysService`, sin devolverlo al navegador. No hay callback ni `postMessage`.
 
 6. **Hardening de Infraestructura y Contenedores:**
    - *Amenaza:* Fuga de claves por defecto en producción o escalada de privilegios en el host mediante el montaje del socket de Docker.

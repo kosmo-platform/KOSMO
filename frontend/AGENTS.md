@@ -85,6 +85,5 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
 3. **Manejo Seguro de Sesiones y Almacenamiento:**
    - *Amenaza:* Exfiltración de tokens JWT mediante código de terceros o plugins del navegador.
    - *Prevención:* `apiClient` maneja los tokens en memoria y en almacenamiento local de forma estrictamente acotada a la API de KOSMO. Los tokens nunca se imprimen en consola ni se incluyen en parámetros de búsqueda en la barra de direcciones URL.
-4. **Validación de Origen en Comunicaciones PostMessage:**
-   - *Amenaza:* Intercepción o falsificación de eventos de autenticación OAuth emergente (`KOSMO_GITHUB_OAUTH_SUCCESS`) por parte de sitios maliciosos en la misma pestaña o ventanas padre.
-   - *Prevención:* Los escuchadores de eventos `window.addEventListener("message", ...)` en componentes y hooks (`use-project-github.ts`) deben validar explícitamente que el `event.origin` coincida con el origen esperado de la API antes de procesar el payload.
+4. **Autorización GitHub Device Flow:**
+   - La conexión usa el código visible y un enlace a GitHub, con polling autenticado en `useGithubOAuth`. El backend valida la URL de verificación y mantiene las credenciales; el frontend no recibe tokens GitHub ni usa `postMessage`. Cancela intentos al cambiar usuario/desmontar y respeta intervalos de polling.

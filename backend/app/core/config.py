@@ -1,7 +1,10 @@
 from functools import lru_cache
 
-from pydantic import AnyHttpUrl, Field
+from pydantic import AnyHttpUrl, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Public identifier for the shared KOSMO OAuth App; this is not a credential.
+DEFAULT_GITHUB_CLIENT_ID = "Ov23liVKBmHHgKKF9vld"
 
 
 class Settings(BaseSettings):
@@ -27,9 +30,13 @@ class Settings(BaseSettings):
 
     encryption_key: str = ""
 
-    github_client_id: str | None = None
-    github_client_secret: str | None = None
-    github_redirect_uri: str = ""
+    github_client_id: str = DEFAULT_GITHUB_CLIENT_ID
+
+    @field_validator("github_client_id", mode="before")
+    @classmethod
+    def default_github_app(cls, value):
+        # Older installers send an empty environment variable; use the shared app.
+        return value.strip() if isinstance(value, str) and value.strip() else DEFAULT_GITHUB_CLIENT_ID
 
     # Code generation (opencode)
     generated_code_root: str = "generated_projects"

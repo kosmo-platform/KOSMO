@@ -11,6 +11,7 @@ Esta área reúne los ajustes del workspace/proyecto, estándares y administraci
   Los metadatos de proveedor (label, keyUrl, keyPrefix) se leen de `useProviderCatalog`.
 - El vínculo GitHub por proyecto vive en la BD (`useProjectGithub`); no uses localStorage para repo/branch.
 - `ApiKeysTab` separa "Proveedores de modelos" (`MODEL_PROVIDER_KEYS`, con inputs de API key mediante `ProviderKeyCard`) de "Integraciones"
-  (GitHub gestionado mediante `GitHubOAuthCard` con flujo 1-Click OAuth 2.0, sin campos de entrada manual de token; el despliegue a Render usa el flujo Blueprint
+  (GitHub gestionado mediante `GitHubOAuthCard` con OAuth Device Flow, sin campos de entrada manual de token; el despliegue a Render usa el flujo Blueprint
   sin API key, no hay slot render).
-- En GitHub OAuth, el frontend abre una ventana emergente (`window.open`), escucha `postMessage` (`KOSMO_GITHUB_OAUTH_SUCCESS`/`KOSMO_GITHUB_OAUTH_ERROR`), e invalida las queries de React Query (`["github_status"]`, `["api_keys"]`).
+- `useGithubOAuth` coordina inicio, polling secuencial con intervalo, cancelación y limpieza al cerrar sesión/cambiar usuario o desmontar. Renovar el JWT del mismo usuario conserva el intento.
+- `GitHubDevicePrompt` muestra el código y el enlace a GitHub. No hay popups ni `postMessage`. Al aprobar se invalidan `github_status`, `api_keys` y todos los vínculos `project_github`.

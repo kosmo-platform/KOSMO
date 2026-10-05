@@ -116,8 +116,7 @@ La base de datos y autenticación residen en Supabase, mientras que el backend c
 | `SUPABASE_ANON_KEY` | Secret | Solo si `supabase` | `""` | Llave pública anónima de Supabase. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Secret | Opcional | `""` | Llave de superadministrador (bypassa RLS). Uso restringido a scripts. |
 | **`ENCRYPTION_KEY`** | Secret | **Sí** | `""` | Llave Fernet de 32 bytes en base64 para cifrar las API Keys de LLM (BYOK). |
-| `GITHUB_CLIENT_ID` | String | Opcional | `""` | Client ID de la GitHub OAuth App para vinculación de repos. |
-| `GITHUB_CLIENT_SECRET` | Secret | Opcional | `""` | Client Secret de la GitHub OAuth App. |
+| `GITHUB_CLIENT_ID` | String | Opcional | `""` | Client ID público de la OAuth App de KOSMO para Device Flow. Incluido por defecto; no requiere Client Secret ni callback. |
 | `CODEGEN_STRATEGY` | String | No | `container` | Estrategia de aislamiento: `'container'` (Docker), `'local'`, o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.0` | Cuota máxima de núcleos asignados por contenedor de generación. |

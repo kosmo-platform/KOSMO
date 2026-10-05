@@ -143,6 +143,8 @@ class TestDiscoveryPropagation(unittest.TestCase):
             project_id="00000000-0000-0000-0000-000000000001",
             doc_key="roadmap",
             payload=DocumentUpdateRequest(content="# Updated Roadmap Content", spec_id=None),
+            request=None,
+            project=MagicMock(id="00000000-0000-0000-0000-000000000001"),
             current_user=user_mock,
         )
 

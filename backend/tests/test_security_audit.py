@@ -51,6 +51,7 @@ def test_project_owner_guard_prevents_idor():
     mock_project = MagicMock(spec=Project)
     mock_project.id = uuid.UUID(project_id)
     mock_project.owner_id = owner_id
+    mock_project.deleted_at = None
 
     with patch("app.modules.projects.guards.get_sync_session") as mock_session_ctx:
         mock_session = MagicMock()
@@ -139,6 +140,7 @@ def test_get_configs_project_scoping_guard():
     mock_project = MagicMock(spec=Project)
     mock_project.id = uuid.UUID(project_id)
     mock_project.owner_id = uuid.UUID(owner_id)
+    mock_project.deleted_at = None
 
     with patch("app.modules.projects.guards.get_sync_session") as mock_session_ctx:
         mock_session = MagicMock()

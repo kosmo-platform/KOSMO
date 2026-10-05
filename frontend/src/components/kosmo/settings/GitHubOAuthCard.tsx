@@ -1,11 +1,22 @@
 import { Github, Loader2, CheckCircle2, AlertCircle, Unlink } from "lucide-react";
 import { useGithubOAuth } from "@/hooks/use-github-oauth";
 import { useTranslation } from "react-i18next";
+import { GitHubDevicePrompt } from "./GitHubDevicePrompt";
 
-export function GitHubOAuthCard({ projectId }: { projectId?: string }) {
+export function GitHubOAuthCard() {
   const { t } = useTranslation();
-  const { connect, disconnect, connecting, disconnecting, status, isConnected, isLoading, error } =
-    useGithubOAuth(projectId);
+  const {
+    connect,
+    cancel,
+    authorization,
+    disconnect,
+    connecting,
+    disconnecting,
+    status,
+    isConnected,
+    isLoading,
+    error,
+  } = useGithubOAuth();
 
   return (
     <div className="rounded-xl border border-border bg-card p-5 shadow-sm transition">
@@ -80,12 +91,13 @@ export function GitHubOAuthCard({ projectId }: { projectId?: string }) {
           <p className="text-xs text-muted-foreground leading-relaxed">
             {t(
               "globalSettings.githubOauthDescription",
-              "Vincula tu cuenta de GitHub con un solo clic. KOSMO sincronizará tus especificaciones y subirá el código generado automáticamente sin requerir tokens manuales.",
+              "Conecta GitHub, copia el código y autoriza KOSMO. Tus repositorios y el código generado se sincronizarán automáticamente.",
             )}
           </p>
 
           <div>
             <button
+              id="github-settings-connect"
               onClick={connect}
               disabled={connecting}
               className="inline-flex items-center gap-2 rounded-md bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-semibold text-white dark:text-slate-900 shadow-sm hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 transition"
@@ -103,6 +115,7 @@ export function GitHubOAuthCard({ projectId }: { projectId?: string }) {
               )}
             </button>
           </div>
+          <GitHubDevicePrompt authorization={authorization} onCancel={cancel} />
         </div>
       )}
 

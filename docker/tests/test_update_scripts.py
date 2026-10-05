@@ -62,7 +62,8 @@ class UpdateScriptTests(unittest.TestCase):
         shell = directory / "bin/docker"
         shell.write_text('#!/usr/bin/env bash\nexec "' + sys.executable.replace('\\', '/') + '" "' + str(driver).replace('\\', '/') + '" "$@"\n')
         shell.chmod(0o755)
-        (directory / "bin/docker.cmd").write_text('@echo off\n"' + sys.executable + '" "' + str(driver) + '" %*\n')
+        # Keep the batch file ASCII: cmd.exe can misread UTF-8 workspace paths.
+        (directory / "bin/docker.cmd").write_text('@echo off\n"%KOSMO_TEST_PYTHON%" "%KOSMO_TEST_DRIVER%" %*\n')
         for name in ("kosmo.sh", "kosmo.ps1"):
             content = (ROOT / "install" / name).read_bytes().replace(b"\r\n", b"\n")
             if name.endswith(".ps1"):
@@ -74,6 +75,8 @@ class UpdateScriptTests(unittest.TestCase):
         if flag:
             (directory / flag).touch()
         environment = dict(os.environ, KOSMO_MOCK_STATE=str(directory))
+        environment["KOSMO_TEST_PYTHON"] = sys.executable
+        environment["KOSMO_TEST_DRIVER"] = str(driver)
         # Git Bash otherwise rewrites container script paths as Windows host paths.
         environment["MSYS2_ARG_CONV_EXCL"] = "/installer/"
         environment["PATH"] = str(directory / "bin") + os.pathsep + environment.get("PATH", "")

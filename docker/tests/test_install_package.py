@@ -18,6 +18,19 @@ spec.loader.exec_module(configure)
 
 
 class InstallerTests(unittest.TestCase):
+    def test_distributed_github_connection_only_contains_the_public_client_id(self):
+        config = configure.config_values(configure.generate_config(ROOT / "install"))
+        self.assertEqual(config["GITHUB_CLIENT_ID"], "Ov23liVKBmHHgKKF9vld")
+        self.assertNotIn("GITHUB_CLIENT_SECRET", config)
+        self.assertNotIn("GITHUB_REDIRECT_URI", config)
+        with tempfile.TemporaryDirectory() as tmp:
+            with zipfile.ZipFile(package_install("device-test", Path(tmp))) as bundle:
+                for filename in ["kosmo/.env.example", "kosmo/compose.yaml"]:
+                    data = bundle.read(filename)
+                    self.assertIn(b"Ov23liVKBmHHgKKF9vld", data)
+                    self.assertNotIn(b"GITHUB_CLIENT_SECRET", data)
+                    self.assertNotIn(b"GITHUB_REDIRECT_URI", data)
+
     def test_generated_secrets_are_unique_and_valid(self):
         a = dict(line.split("=", 1) for line in configure.generate_config(ROOT / "install").splitlines() if line and not line.startswith("#"))
         b = dict(line.split("=", 1) for line in configure.generate_config(ROOT / "install").splitlines() if line and not line.startswith("#"))

@@ -6,10 +6,14 @@ validar accesos y enviar o recuperar archivos mediante la API REST v3 de GitHub 
 
 ## Autenticación OAuth 2.0 y estado
 
-- El usuario se autentica vía 1-Click GitHub OAuth 2.0 (`scope=repo,read:user`):
-  - `GET /github/oauth/authorize`: genera la URL de autorización con `state` cifrado (Fernet, TTL 15m), `user_id`, nonce y callback, sin JWT de sesión. Envía `GITHUB_REDIRECT_URI` explícitamente; en producción, los instaladores anteriores usan el primer origen CORS como respaldo.
-  - `GET /github/oauth/callback`: valida el `state`, intercambia `code` por `access_token` (`gho_...`) ante GitHub, lo persiste en `api_keys.encrypted_keys["github"]` (Fernet) y responde HTML con `postMessage("KOSMO_GITHUB_OAUTH_SUCCESS")` cerrando el popup.
-  - `DELETE /github/disconnect`: elimina la credencial de GitHub de `api_keys`.
+- El usuario se conecta mediante OAuth Device Flow (`scope=repo read:user workflow`):
+  - `POST /github/oauth/device/start`: pide los códigos a GitHub usando únicamente el Client ID público. Devuelve `authorization_id`, `user_code`, URL, expiración e intervalo; el `device_code` queda en el backend.
+  - `POST /github/oauth/device/poll`: exige el mismo usuario, evita polling simultáneo y anticipado, respeta `slow_down`, valida permisos y guarda el token en `api_keys` sin devolverlo al navegador.
+  - `POST /github/oauth/device/cancel`: cancela únicamente la autorización del usuario. Un nuevo inicio reemplaza el anterior.
+  - `DELETE /github/disconnect`: cancela intentos pendientes y elimina la credencial de GitHub.
+- `device_flow.py` conserva una autorización temporal por usuario en memoria con bloqueo de concurrencia. La instalación usa un único worker; tras reiniciar hay que pedir otro código. Antes de escalar a réplicas, compartir estado y bloqueo en almacenamiento común.
+- No hay Client Secret, callback, `state`, popup ni `postMessage`. La app compartida se configura mediante `GITHUB_CLIENT_ID`; detalles en `docker/GITHUB_DEVICE_FLOW.md`.
+- La OAuth App debe tener Device Flow activado y expiración de tokens desactivada; no se almacena un token temporal sin poder renovarlo.
 - El token de GitHub vive en `api_keys.encrypted_keys` (Fernet); se obtiene **solo** con `ApiKeysService`. No se requiere migración de BD ya que reutiliza el almacenamiento cifrado existente.
 - El vínculo repo↔proyecto vive en la BD: `projects.github_repo_name` + `projects.github_branch`
   (protegidos por RLS). Sus endpoints son `GET/PUT /projects/{id}/github-config` en
@@ -51,15 +55,13 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
 
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
-1. **Protección del Flujo OAuth 2.0 y Estado (State Nonce):**
-   - *Amenaza:* Fuga de tokens de sesión JWT en logs de servidores proxy, historial de navegación o URLs de retorno de GitHub OAuth.
-   - *Prevención:* El parámetro `state` en `service.py` (`get_oauth_authorize_url`) contiene exclusivamente un nonce criptográfico de alta entropía (`secrets.token_urlsafe(16)`), el `user_id` y marca de tiempo. No contiene el token de acceso JWT del usuario. El estado es validado y descifrado con Fernet imponiendo un TTL estricto de 15 minutos (900 segundos).
-2. **Mitigación de Cross-Site Scripting (XSS) y PostMessage Spoofing:**
-   - *Amenaza:* Inyección de HTML arbitrario mediante mensajes de error no saneados en la ventana emergente de callback (`/oauth/callback`) o captura de eventos por ventanas maliciosas debido al uso de `postMessage(..., "*")`.
-   - *Prevención:* En `handle_oauth_callback`, todo mensaje de error se sanea con `html.escape()` en el árbol DOM y con `json.dumps()` en los scripts de JavaScript. El mensaje emitido a `window.opener` se envía explícitamente a los orígenes autorizados definidos en `settings.cors_origins` (restringiendo el uso de comodines abiertos `*`).
+1. **Autorización Device Flow y aislamiento:**
+   - Todas las rutas exigen sesión de KOSMO y vinculan el intento al `CurrentUser.id`. Códigos de otro usuario, cancelados o consumidos no se aceptan. Una respuesta tardía no puede reconectar después de cancelar o desconectar.
+2. **Protección de credenciales:**
+   - `device_code` y token OAuth no se devuelven al frontend ni se incluyen en URLs/logs. La URL de verificación se valida contra `https://github.com/login/device`; los errores externos se convierten en mensajes locales controlados.
 3. **Aislamiento de Tokens en Operaciones Git de Línea de Comandos:**
    - *Amenaza:* Exposición del Personal Access Token (PAT) de GitHub en la tabla global de procesos del sistema operativo (`ps aux`, Process Explorer) o en URLs remotas de Git.
    - *Prevención:* La función `_run_git` jamás inyecta el token en la URL ni en los argumentos de invocación (argv). Configura la variable de entorno `GIT_CONFIG_KEY_0="http.extraHeader"` y `GIT_CONFIG_VALUE_0="Authorization: Basic <base64>"` para que Git consuma la credencial de forma segura directamente de la memoria del proceso.
 4. **Control de Frecuencia y Rate Limiting:**
    - *Amenaza:* Saturación de peticiones a la API de GitHub (agotamiento del límite por hora de 5,000 req/hr) y ataques de DoS.
-   - *Prevención:* El router aplica cuotas de **10 peticiones por minuto** para autorizaciones OAuth, creación de repositorios, pushes y pulls; y **15 peticiones por minuto** para el procesamiento del callback y desconexión.
+   - *Prevención:* El router aplica cuotas de **10 peticiones por minuto** para creación de repositorios, pushes y pulls; **5 por minuto** para iniciar Device Flow, **60 por minuto** para consultar (con intervalo adicional por intento) y **15 por minuto** para cancelar o desconectar.

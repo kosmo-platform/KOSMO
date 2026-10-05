@@ -131,11 +131,13 @@ El Compose raíz sigue siendo el entorno de desarrollo. El paquete de instalaci�
 usa `install/compose.yaml` y no monta código del repositorio. Frontend y backend
 comparten una versión de publicación; PostgreSQL conserva su versión mayor 16.
 
-La interfaz se publica en `127.0.0.1:3000` (`KOSMO_PORT`) y la API/callback OAuth
-en `127.0.0.1:8000` (`KOSMO_API_PORT`). El callback predeterminado coincide con
-el de desarrollo: `http://localhost:8000/api/v1/github/oauth/callback`.
-`GITHUB_REDIRECT_URI` permite sobrescribirlo. El backend lo envía a GitHub y lo
-conserva en el estado cifrado para usar la misma URL al intercambiar el código.
+La interfaz se publica en `127.0.0.1:3000` (`KOSMO_PORT`) y la API en
+`127.0.0.1:8000` (`KOSMO_API_PORT`). GitHub utiliza OAuth Device Flow, sin callback
+ni Client Secret, en Docker y consola. El Client ID público de KOSMO está incluido
+en el backend y las plantillas; se puede sobrescribir con `GITHUB_CLIENT_ID`.
+La configuración única de la OAuth App se documenta en `docker/GITHUB_DEVICE_FLOW.md`.
+Los cambios de nombre del repositorio no cambian el Client ID de la OAuth App; el
+workflow obtiene el nombre actual desde `github.repository` para etiquetar imágenes.
 
 El daemon `docker:29-dind` guarda su cache en un volumen propio y comparte
 `/workspaces` con el backend. El runner recibe únicamente el subdirectorio del

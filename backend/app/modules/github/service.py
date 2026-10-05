@@ -1,21 +1,16 @@
 import base64
-import html
-import json
 import os
-import secrets
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException
 
-from app.core.config import settings
-from app.core.crypto import _fernet
 from app.core.errors import http_error
 from app.modules.api_keys.service import ApiKeysService
+from app.modules.github.device_flow import GitHubDeviceFlow
 from app.modules.github.schemas import GitHubStatusResponse, GitPushRequest, GitRepoInfo
 
 GITHUB_API = "https://api.github.com"
@@ -27,6 +22,7 @@ MAX_PUSH_RETRIES = 3
 class GitHubService:
     def __init__(self):
         self.api_keys_service = ApiKeysService()
+        self.device_flow = GitHubDeviceFlow(self.api_keys_service)
 
     # ── Status ────────────────────────────────────────────────────────────
 
@@ -49,7 +45,7 @@ class GitHubService:
                     username=data.get("login"),
                     avatar_url=data.get("avatar_url"),
                 )
-            if response.status_code in (401, 403):
+            if response.status_code == 401:
                 self.api_keys_service.delete_key(access_token, user_id, "github")
                 return GitHubStatusResponse(connected=False, error="not_configured")
             return GitHubStatusResponse(connected=False, error="unknown")
@@ -75,7 +71,7 @@ class GitHubService:
                 url = response.links.get("next", {}).get("url", "") if response.links else ""
             return repos
         except httpx.HTTPStatusError as e:
-            if e.response.status_code in (401, 403):
+            if e.response.status_code == 401:
                 self.api_keys_service.delete_key(access_token, user_id, "github")
                 raise http_error("github_unauthorized: Tu sesión de GitHub OAuth no es válida o expiró. Conéctate nuevamente con OAuth.", status_code=401) from e
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
@@ -111,7 +107,7 @@ class GitHubService:
     # ── Validation ────────────────────────────────────────────────────────
 
     def validate_repo(self, access_token: str, user_id: str, repo_name: str) -> GitRepoInfo:
-        """Verify the PAT is valid and the repo exists and is accessible.
+        """Verify the GitHub access token is valid and the repo exists and is accessible.
 
         Raises typed HTTP errors: pat_not_configured, pat_invalid, pat_scopes_missing,
         repo_not_found, repo_forbidden.
@@ -120,14 +116,14 @@ class GitHubService:
         headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
 
         user_resp = httpx.get(f"{GITHUB_API}/user", headers=headers, timeout=10.0)
-        if user_resp.status_code in (401, 403):
+        if user_resp.status_code == 401:
             self.api_keys_service.delete_key(access_token, user_id, "github")
             raise http_error("github_unauthorized: Tu sesión de GitHub OAuth no es válida o expiró", status_code=401)
         if user_resp.status_code != 200:
             raise http_error("github_unauthorized: No se pudo validar tu cuenta de GitHub", status_code=502)
 
-        scopes = (user_resp.headers.get("x-oauth-scopes") or "").lower()
-        if scopes and "repo" not in scopes and "write" not in scopes:
+        scopes = set((user_resp.headers.get("x-oauth-scopes") or "").lower().replace(",", " ").split())
+        if scopes and "repo" not in scopes:
             raise http_error(
                 "github_scopes_missing: La conexión de GitHub necesita permisos de repositorio (repo / contents:write)",
                 status_code=403,
@@ -398,170 +394,8 @@ class GitHubService:
             "commit_url": f"https://github.com/{repo_name}/commit/{sha}",
         }
 
-    # ── OAuth ─────────────────────────────────────────────────────────────
-
-    def _oauth_redirect_uri(self) -> str:
-        redirect_uri = settings.github_redirect_uri.strip()
-        # Older installation ZIPs already supply the public origin through CORS.
-        # Keep them working when they update only the backend image.
-        if not redirect_uri and settings.app_env.lower() in ("production", "prod"):
-            if not settings.cors_origins:
-                raise http_error("github_oauth_invalid_callback: configura GITHUB_REDIRECT_URI", status_code=400)
-            redirect_uri = (
-                settings.cors_origins[0].rstrip("/")
-                + settings.api_v1_prefix.rstrip("/")
-                + "/github/oauth/callback"
-            )
-        if redirect_uri:
-            try:
-                parsed = urlsplit(redirect_uri)
-                valid = (
-                    parsed.scheme in ("http", "https") and parsed.hostname and parsed.port != 0
-                    and not parsed.username and not parsed.password
-                    and not parsed.query and not parsed.fragment
-                    and parsed.path == settings.api_v1_prefix.rstrip("/") + "/github/oauth/callback"
-                )
-            except ValueError:
-                valid = False
-            if not valid:
-                raise http_error("github_oauth_invalid_callback: revisa GITHUB_REDIRECT_URI", status_code=400)
-        return redirect_uri
-
-    def get_oauth_authorize_url(self, user_id: str, access_token: str = "") -> str:
-        if not settings.github_client_id or not settings.github_client_secret:
-            raise http_error(
-                "github_oauth_not_configured: GITHUB_CLIENT_ID o GITHUB_CLIENT_SECRET no están configurados en backend/.env",
-                status_code=400,
-            )
-        state_payload = {"user_id": user_id, "nonce": secrets.token_urlsafe(16), "ts": time.time()}
-        redirect_uri = self._oauth_redirect_uri()
-        if redirect_uri:
-            state_payload["redirect_uri"] = redirect_uri
-        state = _fernet().encrypt(json.dumps(state_payload).encode()).decode()
-        params = {
-            "client_id": settings.github_client_id,
-            "scope": "repo,read:user",
-            "state": state,
-        }
-        if redirect_uri:
-            params["redirect_uri"] = redirect_uri
-        return f"https://github.com/login/oauth/authorize?{urlencode(params)}"
-
-    def handle_oauth_callback(self, code: str, state: str) -> str:
-        try:
-            payload = json.loads(_fernet().decrypt(state.encode(), ttl=900).decode())
-            user_id = payload.get("user_id")
-            if not user_id:
-                raise ValueError("State no contiene un identificador de usuario válido")
-
-            token_url = "https://github.com/login/oauth/access_token"
-            data = {
-                "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret,
-                "code": code,
-            }
-            # Exchange using the same callback that initiated this flow, even if
-            # the administrator changed the configuration while the popup was open.
-            if payload.get("redirect_uri"):
-                data["redirect_uri"] = payload["redirect_uri"]
-            headers = {"Accept": "application/json"}
-            resp = httpx.post(token_url, data=data, headers=headers, timeout=15.0)
-            resp.raise_for_status()
-            token_data = resp.json()
-            gh_token = token_data.get("access_token")
-            if not gh_token:
-                err_msg = token_data.get(
-                    "error_description", token_data.get("error", "No se recibió access_token de GitHub")
-                )
-                raise ValueError(err_msg)
-
-            # Guardar el token obtenido por OAuth en api_keys con el user_id
-            self.api_keys_service.save_key("", user_id, "github", gh_token)
-
-            allowed_origins_json = json.dumps(settings.cors_origins)
-            return f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <title>GitHub Conectado - KOSMO</title>
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f8fafc; }}
-    .card {{ background: white; padding: 2rem; border-radius: 0.75rem; border: 1px solid #e2e8f0; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 380px; width: 90%; }}
-    .check {{ color: #16a34a; font-size: 2.5rem; line-height: 1; margin-bottom: 0.75rem; }}
-    h2 {{ margin: 0 0 0.5rem; font-size: 1.15rem; color: #0f172a; }}
-    p {{ margin: 0; font-size: 0.875rem; color: #64748b; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="check">✓</div>
-    <h2>¡Conexión Exitosa con GitHub!</h2>
-    <p>Tu cuenta ha sido vinculada correctamente. Cerrando ventana...</p>
-  </div>
-  <script>
-    (function() {{
-      try {{
-        if (window.opener) {{
-          var origins = {allowed_origins_json};
-          if (!origins || origins.length === 0) {{
-            window.opener.postMessage({{ type: "KOSMO_GITHUB_OAUTH_SUCCESS" }}, window.location.origin);
-          }} else {{
-            for (var i = 0; i < origins.length; i++) {{
-              window.opener.postMessage({{ type: "KOSMO_GITHUB_OAUTH_SUCCESS" }}, origins[i]);
-            }}
-          }}
-        }}
-      }} catch (e) {{}}
-      setTimeout(function() {{ window.close(); }}, 800);
-    }})();
-  </script>
-</body>
-</html>"""
-        except Exception as e:
-            err_msg_safe = html.escape(str(e))
-            err_json = json.dumps(str(e))
-            allowed_origins_json = json.dumps(settings.cors_origins)
-            return f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <title>Error de Conexión - KOSMO</title>
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #fef2f2; }}
-    .card {{ background: white; padding: 2rem; border-radius: 0.75rem; border: 1px solid #fecaca; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 380px; width: 90%; }}
-    .cross {{ color: #dc2626; font-size: 2.5rem; line-height: 1; margin-bottom: 0.75rem; }}
-    h2 {{ margin: 0 0 0.5rem; font-size: 1.15rem; color: #991b1b; }}
-    p {{ margin: 0; font-size: 0.875rem; color: #b91c1c; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="cross">✕</div>
-    <h2>Error al vincular con GitHub</h2>
-    <p>{err_msg_safe}</p>
-  </div>
-  <script>
-    (function() {{
-      try {{
-        if (window.opener) {{
-          var origins = {allowed_origins_json};
-          var payload = {{ type: "KOSMO_GITHUB_OAUTH_ERROR", error: {err_json} }};
-          if (!origins || origins.length === 0) {{
-            window.opener.postMessage(payload, window.location.origin);
-          }} else {{
-            for (var i = 0; i < origins.length; i++) {{
-              window.opener.postMessage(payload, origins[i]);
-            }}
-          }}
-        }}
-      }} catch (e) {{}}
-    }})();
-  </script>
-</body>
-</html>"""
-
     def disconnect(self, access_token: str, user_id: str) -> None:
-        self.api_keys_service.delete_key(access_token, user_id, "github")
+        self.device_flow.disconnect(access_token, user_id)
 
     # ── Internal ──────────────────────────────────────────────────────────
 
@@ -574,7 +408,7 @@ class GitHubService:
 
 
 def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:
-    """Ejecuta git con el PAT como http.extraHeader vía variables de entorno.
+    """Ejecuta git con el token OAuth como http.extraHeader vía variables de entorno.
 
     GIT_CONFIG_COUNT/KEY_0/VALUE_0 evita exponer el token en argv (visible en ps).
     """
