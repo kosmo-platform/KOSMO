@@ -22,13 +22,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nodejs \
     && curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2" \
     && curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && (cp /root/.local/bin/uv* /usr/local/bin/ 2>/dev/null || cp /root/.cargo/bin/uv* /usr/local/bin/ 2>/dev/null || true) \
-    && npm install -g opencode-ai@${OPENCODE_VERSION} \
+    && (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION} \
+        && cp /root/.opencode/bin/opencode /usr/local/bin/opencode \
+        || npm install -g opencode-ai@${OPENCODE_VERSION}) \
     && rm -rf /var/lib/apt/lists/*
 
 # Instalar dependencias de Python con uv (10x-20x más rápido en paralelo) con fallback a pip estándar
 COPY requirements.txt /app/requirements.txt
-RUN uv pip install --system --no-cache -r requirements.txt || pip install --no-cache-dir -r requirements.txt
+RUN uv pip install --system --break-system-packages --no-cache -r requirements.txt || pip install --no-cache-dir -r requirements.txt
 
 # Copiar script de arranque y normalizar saltos de línea (CRLF -> LF)
 COPY entrypoint.sh /entrypoint.sh

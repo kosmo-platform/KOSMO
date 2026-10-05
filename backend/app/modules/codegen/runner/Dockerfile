@@ -43,8 +43,10 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"
 # 4. Instalar uv (gestor ultrarrápido de paquetes Python)
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# 5. Instalar OpenCode CLI globalmente
-RUN npm install -g opencode-ai@${OPENCODE_VERSION}
+# 5. Instalar OpenCode CLI globalmente (binario oficial directo con fallback a npm)
+RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION} \
+    && cp /root/.opencode/bin/opencode /usr/local/bin/opencode \
+    || npm install -g opencode-ai@${OPENCODE_VERSION})
 
 # 6. Directorio de trabajo
 WORKDIR /workspace
