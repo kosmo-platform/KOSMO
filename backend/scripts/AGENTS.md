@@ -1,6 +1,7 @@
 # `backend/scripts` — herramientas operativas
 
-`apply_migrations.py` aplica las migraciones SQL de `../migrations` y requiere `DATABASE_URL`.
+`init_db.py` inicializa el esquema completo de tablas e índices directamente desde los modelos ORM de SQLAlchemy 2.0 (`Base.metadata.create_all()`), desacoplado de Supabase.
+`apply_migrations.py` aplica las migraciones SQL legacy de `../migrations` y requiere `DATABASE_URL`.
 
 ## Reglas
 
