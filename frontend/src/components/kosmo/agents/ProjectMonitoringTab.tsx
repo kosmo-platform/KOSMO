@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { PricingNotice } from "./PricingNotice";
 import type { ReactNode } from "react";
 import {
   Home,
@@ -719,6 +720,7 @@ export function ProjectMonitoring({
 
   return (
     <div className="space-y-6">
+      <PricingNotice />
       {/* KPI cards */}
       <div className="grid gap-4 md:grid-cols-4">
         <KpiCard

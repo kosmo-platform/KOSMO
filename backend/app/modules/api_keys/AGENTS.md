@@ -18,8 +18,12 @@ Este módulo almacena por usuario un conjunto cifrado de API keys, permite proba
 
 Los clientes usan `/auth/me/api-keys`; si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
 
-- La lista de proveedores y el modelo "pequeño" de auto-asignación provienen de
-  `app/core/provider_catalog.py` (`small_model_for`); no dupliques listas de modelos aquí.
+- La lista de proveedores y el modelo de auto-asignación provienen de
+  `app/core/provider_catalog.py` (`default_model_for`); no dupliques listas de modelos aquí.
+- Una clave LLM validada completa los slots globales ausentes de `DEFAULT_CONFIGS`,
+  incluyendo código. GitHub no es proveedor LLM. Preserva elecciones y prompts existentes;
+  los proyectos heredan la configuración global salvo sobrescritura propia.
+- Serializa las escrituras de claves por usuario para evitar pérdidas en guardados concurrentes.
 - Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.
 
 ---

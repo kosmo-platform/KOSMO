@@ -29,7 +29,6 @@ app/modules/agents/
 ├── models.py                    # Entidades SQLAlchemy (AgentConfig, ChatMessage, TokenUsageLog)
 ├── repository.py                # Repositorios de acceso a datos para configuración, chat y telemetría
 ├── token_tracking_service.py    # Servicio de cálculo y registro asíncrono de consumo y costes de tokens
-├── cost_catalog.py              # Tarifario por millón de tokens según proveedor y modelo
 ├── config_service.py            # Jerarquía y resolución de configuraciones de agentes por proyecto y usuario
 └── propagation/                 # Submódulo para análisis y propagación de impactos downstream
     ├── AGENTS.md                # Guía de orquestación de propagación
@@ -96,8 +95,13 @@ app/modules/agents/
   - `ChatRepository`: Gestión del historial conversacional.
   - `TelemetryRepository`: Métricas analíticas de consumo y costes agregados.
 
-### 7. `token_tracking_service.py` y `cost_catalog.py`
-- Registra el consumo de tokens y calcula los costos en base a `PRICING_TABLE` (`cost_catalog.py`) para OpenAI, Anthropic, DeepSeek, Google y Groq.
+### 7. `token_tracking_service.py` y `app/core/model_metadata.py`
+- Registra consumo y estima costos con el catálogo central de tarifas verificadas de OpenAI,
+  Anthropic, DeepSeek y Google; incluye descuentos de caché y contexto largo.
+- Los metadatos normalizados y crudos del SDK son alternativas: nunca sumes ambos.
+- No inventes tarifas para modelos desconocidos ni recalcules el historial con tarifas nuevas.
+- La configuración efectiva combina valores base, globales y de proyecto. Completa slots
+  heredados con la primera clave LLM disponible; omitir un prompt al cambiar modelo lo conserva.
 
 ---
 

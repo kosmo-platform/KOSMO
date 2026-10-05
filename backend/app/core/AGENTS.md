@@ -18,7 +18,8 @@
 - **Modelos/proveedores**: no dupliques listas ni fallbacks de modelos en routers/servicios; usa el catálogo.
   El catálogo se expone públicamente en `GET /api/v1/providers/catalog` y el frontend lo consume vía
   `useProviderCatalog` (`constants.ts` solo es fallback de carga). Los precios viven aparte en
-  `token_tracking_service.py` (solo modelos vigentes).
+  `model_metadata.py` (tarifas USD por millón, caché, contexto largo, fuente y fecha de verificación).
+  Las categorías de capacidad son orientación por tarea, no rankings universales.
 
 ---
 

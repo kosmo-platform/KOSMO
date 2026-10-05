@@ -59,6 +59,10 @@ def smoke(version: str, registry: str) -> None:
                 return json.load(response) if response.status != 204 else None
 
         try:
+            # Test dependencies live only in this disposable container, never in
+            # the published runtime image or a user's installation.
+            run("docker", "run", "--rm", "--entrypoint", "sh", f"{registry}/kosmo-backend:{version}", "-ec",
+                "python -m pip install --quiet --target /tmp/kosmo-tests pytest==9.1.1 && PYTHONPATH=/tmp/kosmo-tests python -m pytest tests/test_agent_initialization.py tests/test_model_pricing.py -q")
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_container_runtime.py")
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_github_oauth.py")
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_publication.py")

@@ -823,11 +823,29 @@ export async function saveProjectGithub(
 
 // ─── Provider catalog (single source of truth, served by the backend) ─────
 
+export type ModelDetails = {
+  tier: "basic" | "balanced" | "advanced";
+  input_price: number;
+  output_price: number;
+  cached_input_price: number;
+  verified_at: string;
+  source_url: string;
+  alias_for?: string;
+  off_peak_input_price?: number;
+  off_peak_output_price?: number;
+  long_context_threshold?: number;
+  long_input_price?: number;
+  long_output_price?: number;
+};
+
 export type ProviderCatalogEntry = {
   label: string;
   models: string[];
   key_url: string;
   key_prefix: string;
+  is_llm?: boolean;
+  default_model?: string;
+  model_details?: Record<string, ModelDetails>;
 };
 
 export type ProviderCatalog = Record<string, ProviderCatalogEntry>;

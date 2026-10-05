@@ -60,6 +60,7 @@ export function useApiKeys() {
       }
       // Invalidate agent configs so UI reflects any auto-completed changes
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
+      qc.invalidateQueries({ queryKey: ["project_agents"] });
       return next;
     },
     [token, qc, userId],
@@ -78,6 +79,7 @@ export function useApiKeys() {
       }
       // Invalidate agent configs so UI reflects any deleted dependencies
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
+      qc.invalidateQueries({ queryKey: ["project_agents"] });
       return next;
     },
     [token, qc, userId],

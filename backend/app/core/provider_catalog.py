@@ -7,6 +7,8 @@ user choices (provider/model per slot), not catalog data.
 
 from typing import Any
 
+from app.core.model_metadata import model_metadata_for
+
 
 class _Entry(dict):
     def __getattr__(self, name: str) -> Any:
@@ -50,9 +52,9 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     },
     "deepseek": {
         "label": "DeepSeek",
-        "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
-        "default_model": "deepseek-v4-flash",
-        "small_model": "deepseek-v4-flash",
+        "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"],
+        "default_model": "deepseek-flash",
+        "small_model": "deepseek-flash",
         "key_url": "https://platform.deepseek.com/api_keys",
         "key_prefix": "sk-",
     },
@@ -97,6 +99,8 @@ def catalog_public() -> dict[str, dict[str, Any]]:
             "key_url": entry["key_url"],
             "key_prefix": entry["key_prefix"],
             "is_llm": provider in LLM_PROVIDERS,
+            "default_model": entry["default_model"],
+            "model_details": model_metadata_for(provider),
         }
         for provider, entry in PROVIDER_CATALOG.items()
     }

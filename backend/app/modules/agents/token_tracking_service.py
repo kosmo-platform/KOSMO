@@ -12,44 +12,22 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
+from app.core.model_metadata import MODEL_METADATA
+from app.core.provider_catalog import default_model_for
+
 logger = logging.getLogger(__name__)
 
-# Prices per 1 Million (1,000,000) tokens in USD (current catalog only)
-MODEL_PRICING: dict[str, dict[str, dict[str, float]]] = {
-    "deepseek": {
-        "deepseek-v4-flash": {"in": 0.14, "out": 0.28},
-        "deepseek-v4-pro": {"in": 0.435, "out": 0.87},
-        "_default": {"in": 0.14, "out": 0.28},
-    },
-    "google": {
-        "gemini-2.5-pro": {"in": 1.25, "out": 10.00},
-        "gemini-2.5-flash": {"in": 0.30, "out": 2.50},
-        "gemini-2.5-flash-lite": {"in": 0.10, "out": 0.40},
-        "gemini-3.1-flash-lite": {"in": 0.25, "out": 1.50},
-        "_default": {"in": 0.30, "out": 2.50},
-    },
-    "google_genai": {
-        "gemini-2.5-pro": {"in": 1.25, "out": 10.00},
-        "gemini-2.5-flash": {"in": 0.30, "out": 2.50},
-        "gemini-2.5-flash-lite": {"in": 0.10, "out": 0.40},
-        "gemini-3.1-flash-lite": {"in": 0.25, "out": 1.50},
-        "_default": {"in": 0.30, "out": 2.50},
-    },
-    "openai": {
-        "gpt-4o": {"in": 2.50, "out": 10.00},
-        "gpt-4o-mini": {"in": 0.15, "out": 0.60},
-        "o3": {"in": 2.00, "out": 8.00},
-        "gpt-5-mini": {"in": 0.25, "out": 2.00},
-        "_default": {"in": 2.50, "out": 10.00},
-    },
-    "anthropic": {
-        "claude-sonnet-4-5": {"in": 3.00, "out": 15.00},
-        "claude-haiku-4-5": {"in": 1.00, "out": 5.00},
-        "claude-opus-4-5": {"in": 5.00, "out": 25.00},
-        "claude-sonnet-5": {"in": 2.00, "out": 10.00},
-        "_default": {"in": 3.00, "out": 15.00},
-    },
+# Compatibility export; rates and selector metadata share one source of truth.
+MODEL_PRICING = {
+    provider: {
+        **{model: {"in": item["input_price"], "out": item["output_price"]}
+           for model, item in models.items()},
+        "_default": {"in": models[default_model_for(provider)]["input_price"],
+                     "out": models[default_model_for(provider)]["output_price"]},
+    }
+    for provider, models in MODEL_METADATA.items()
 }
+MODEL_PRICING["google_genai"] = MODEL_PRICING["google"]
 
 
 def calculate_token_cost(
@@ -57,23 +35,60 @@ def calculate_token_cost(
     model: str,
     input_tokens: int,
     output_tokens: int,
+    *,
+    cached_input_tokens: int = 0,
+    cache_creation_tokens: int = 0,
 ) -> dict[str, float]:
-    """Calculate input, output, and total costs based on model provider pricing."""
-    p_rates = MODEL_PRICING.get(provider.lower())
-    if not p_rates:
-        # Fallback to OpenAI default rates if provider is unknown
-        p_rates = MODEL_PRICING["openai"]
+    """Estimate standard text API cost; DeepSeek uses conservative peak rates."""
+    provider = "google" if provider.lower() == "google_genai" else provider.lower()
+    models = MODEL_METADATA.get(provider, {})
+    rates = models.get(model.lower())
+    if rates is None:
+        logger.warning("No verified token tariff available for this provider/model")
+        return {"input_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0}
+    tokens_in, tokens_out = max(0, int(input_tokens)), max(0, int(output_tokens))
+    cached = min(tokens_in, max(0, int(cached_input_tokens)))
+    created = min(tokens_in - cached, max(0, int(cache_creation_tokens)))
+    long_context = tokens_in > rates.get("long_context_threshold", float("inf"))
+    in_rate = rates.get("long_input_price", rates["input_price"]) if long_context else rates["input_price"]
+    out_rate = rates.get("long_output_price", rates["output_price"]) if long_context else rates["output_price"]
+    cache_rate = rates.get("long_cached_input_price", rates["cached_input_price"]) if long_context else rates["cached_input_price"]
+    # Five-minute Anthropic cache writes; longer retention/tools/storage remain estimates.
+    create_rate = in_rate * 1.25 if provider == "anthropic" else in_rate
+    input_cost = round(((tokens_in - cached - created) * in_rate + cached * cache_rate + created * create_rate) / 1_000_000, 6)
+    output_cost = round(tokens_out * out_rate / 1_000_000, 6)
+    return {"input_cost": input_cost, "output_cost": output_cost,
+            "total_cost": round(input_cost + output_cost, 6)}
 
-    m_rates = p_rates.get(model.lower()) or p_rates.get("_default") or {"in": 2.50, "out": 10.00}
 
-    input_cost = round((input_tokens / 1_000_000.0) * m_rates["in"], 6)
-    output_cost = round((output_tokens / 1_000_000.0) * m_rates["out"], 6)
-    total_cost = round(input_cost + output_cost, 6)
+def extract_message_usage(message: Any) -> dict[str, int]:
+    """Read one authoritative metadata representation, never add duplicate copies."""
+    usage = getattr(message, "usage_metadata", None)
+    if isinstance(usage, dict) and ("input_tokens" in usage or "output_tokens" in usage):
+        details = usage.get("input_token_details") or {}
+        return {
+            "input_tokens": int(usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            "cached_input_tokens": int(details.get("cache_read") or 0),
+            "cache_creation_tokens": int(details.get("cache_creation") or 0),
+        }
+    metadata = getattr(message, "response_metadata", None) or {}
+    usage = metadata.get("token_usage") or metadata.get("usage") or {}
+    return extract_raw_usage(usage)
 
+
+def extract_raw_usage(usage: dict) -> dict[str, int]:
+    cached = usage.get("prompt_cache_hit_tokens") or usage.get("cache_read_input_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+    created = usage.get("cache_creation_input_tokens") or 0
+    inputs = usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0
+    # Anthropic raw input_tokens excludes cached reads and cache writes.
+    if "cache_read_input_tokens" in usage or "cache_creation_input_tokens" in usage:
+        inputs += cached + created
     return {
-        "input_cost": input_cost,
-        "output_cost": output_cost,
-        "total_cost": total_cost,
+        "input_tokens": int(inputs),
+        "output_tokens": int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0),
+        "cached_input_tokens": int(cached),
+        "cache_creation_tokens": int(created),
     }
 
 
@@ -88,6 +103,9 @@ def record_token_usage(
     input_tokens: int,
     output_tokens: int,
     access_token: str | None = None,
+    *,
+    cached_input_tokens: int = 0,
+    cache_creation_tokens: int = 0,
 ) -> dict[str, Any]:
     """
     Log token usage entry into public.token_usage_logs.
@@ -97,7 +115,7 @@ def record_token_usage(
         logger.warning("Cannot log token usage: missing project_id or user_id")
         return {}
 
-    costs = calculate_token_cost(provider, model, input_tokens, output_tokens)
+    costs = calculate_token_cost(provider, model, input_tokens, output_tokens, cached_input_tokens=cached_input_tokens, cache_creation_tokens=cache_creation_tokens)
 
     log_entry = {
         "project_id": project_id,
@@ -190,43 +208,22 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         """Called when an LLM finishes execution."""
         try:
-            in_tokens = 0
-            out_tokens = 0
-
-            # 1. Try retrieving usage metadata from response.llm_output (standard LangChain dictionary)
-            if response.llm_output and isinstance(response.llm_output, dict):
-                token_usage = response.llm_output.get("token_usage") or response.llm_output.get(
-                    "usage"
-                )
-                if isinstance(token_usage, dict):
-                    in_tokens = token_usage.get("prompt_tokens") or token_usage.get(
-                        "input_tokens", 0
-                    )
-                    out_tokens = token_usage.get("completion_tokens") or token_usage.get(
-                        "output_tokens", 0
-                    )
-
-            # 2. If not found in llm_output, inspect individual generations
-            if not in_tokens and not out_tokens and response.generations:
-                for gen_list in response.generations:
-                    for gen in gen_list:
-                        msg = getattr(gen, "message", None)
-                        if msg:
-                            usage_meta = getattr(msg, "usage_metadata", None)
-                            if usage_meta and isinstance(usage_meta, dict):
-                                in_tokens += usage_meta.get("input_tokens", 0)
-                                out_tokens += usage_meta.get("output_tokens", 0)
-
-                            resp_meta = getattr(msg, "response_metadata", None)
-                            if resp_meta and isinstance(resp_meta, dict):
-                                tu = resp_meta.get("token_usage") or resp_meta.get("usage")
-                                if isinstance(tu, dict):
-                                    in_tokens += tu.get("prompt_tokens") or tu.get(
-                                        "input_tokens", 0
-                                    )
-                                    out_tokens += tu.get("completion_tokens") or tu.get(
-                                        "output_tokens", 0
-                                    )
+            in_tokens = out_tokens = cached = created = 0
+            raw = (response.llm_output or {}).get("token_usage") or (response.llm_output or {}).get("usage")
+            if isinstance(raw, dict) and raw:
+                usage = extract_raw_usage(raw)
+                in_tokens, out_tokens = usage["input_tokens"], usage["output_tokens"]
+                cached, created = usage["cached_input_tokens"], usage["cache_creation_tokens"]
+            elif response.generations:
+                for group in response.generations:
+                    for generation in group:
+                        message = getattr(generation, "message", None)
+                        if message is not None:
+                            usage = extract_message_usage(message)
+                            in_tokens += usage["input_tokens"]
+                            out_tokens += usage["output_tokens"]
+                            cached += usage["cached_input_tokens"]
+                            created += usage["cache_creation_tokens"]
 
             # 3. Fallback character heuristic estimation if provider did not return token metadata
             if in_tokens == 0 and out_tokens == 0:
@@ -255,6 +252,8 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
                     input_tokens=in_tokens,
                     output_tokens=out_tokens,
                     access_token=self.access_token,
+                    cached_input_tokens=cached,
+                    cache_creation_tokens=created,
                 )
         except Exception as e:
             logger.error(f"Error in TokenUsageLoggerCallback on_llm_end: {e}")

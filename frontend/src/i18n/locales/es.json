@@ -1275,5 +1275,22 @@
     "cancel": "Cancelar conexión",
     "expired": "El código ha expirado. Vuelve a pulsar Conectar con GitHub.",
     "denied": "Cancelaste la autorización en GitHub. Puedes iniciar una nueva conexión."
+  },
+  "modelGuide": {
+    "basic": "Básico · rápido y económico",
+    "balanced": "Equilibrado · uso general",
+    "advanced": "Avanzado · tareas complejas",
+    "unclassified": "Sin clasificación",
+    "basicDescription": "Para tareas sencillas, extracción de datos y respuestas breves.",
+    "balancedDescription": "Para documentos, programación habitual y un equilibrio entre capacidad y costo.",
+    "advancedDescription": "Para razonamiento complejo, arquitectura y programación exigente.",
+    "guide": "Guía orientativa por tipo de tarea; no es un ranking universal de calidad.",
+    "rates": "USD por millón de tokens: entrada {{input}} · salida {{output}}.",
+    "verified": "Tarifas verificadas: {{date}} · fuente oficial",
+    "longContext": "Los precios aumentan cuando la entrada supera {{threshold}} tokens.",
+    "alias": "alias compatible",
+    "savedModel": "modelo guardado",
+    "autoConfiguration": "Al guardar una API key válida de IA se completan automáticamente todos los agentes globales pendientes, incluido código. Los proyectos heredan estos ajustes; tus modelos y prompts personalizados se conservan.",
+    "pricingNotice": "Costos estimados con tarifas estándar de pago verificadas el {{date}}. DeepSeek se estima con la tarifa máxima de hora punta; se aplican descuentos de caché cuando el proveedor informa esos tokens. La caché de Anthropic se estima a 5 minutos. Promociones, herramientas, almacenamiento, impuestos y tarifas de modelos desconocidos no están incluidos. El historial conserva los costos registrados."
   }
 }

@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import ClassVar
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
-from app.core.provider_catalog import small_model_for
+from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.db.session import get_sync_session
+from app.modules.agents.config_service import DEFAULT_CONFIGS
 from app.modules.agents.models import AgentConfig
 from app.modules.api_keys.models import ApiKey
 
@@ -73,23 +75,14 @@ def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
 
 
 class ApiKeysService:
-    SLOTS: ClassVar[list[str]] = [
-        "clarifier",
-        "discovery.creator",
-        "discovery.reviewer",
-        "roadmap.creator",
-        "roadmap.reviewer",
-        "specs.creator",
-        "specs.reviewer",
-        "overview.creator",
-        "overview.reviewer",
-        "requirements.creator",
-        "requirements.reviewer",
-        "design.creator",
-        "design.reviewer",
-        "tasks.creator",
-        "tasks.reviewer",
-    ]
+    SLOTS = tuple(DEFAULT_CONFIGS)
+
+    @staticmethod
+    def _locked_record(session, user_uuid: uuid.UUID) -> ApiKey:
+        # Serialize first-key creation as well as subsequent updates per tenant.
+        insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+        session.execute(insert(ApiKey).values(user_id=user_uuid, encrypted_keys="").on_conflict_do_nothing(index_elements=["user_id"]))
+        return session.get(ApiKey, user_uuid, with_for_update=True)
 
     def get_keys(self, access_token: str, user_id: str) -> dict[str, str]:
         user_uuid = uuid.UUID(user_id)
@@ -107,13 +100,12 @@ class ApiKeysService:
         if not ok:
             raise http_error(error or "API Key inválida", status_code=400)
 
-        current = self.get_keys(access_token, user_id)
-        current[provider] = key
-        ciphertext = encrypt_keys(current, user_id=user_id)
-
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
-            record = session.get(ApiKey, user_uuid)
+            record = self._locked_record(session, user_uuid)
+            current = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
+            current[provider] = key
+            ciphertext = encrypt_keys(current, user_id=user_id)
             if record:
                 record.encrypted_keys = ciphertext
                 record.updated_at = datetime.now(UTC)
@@ -122,10 +114,10 @@ class ApiKeysService:
                 session.add(record)
             session.flush()
 
-            # Hook: Auto-complete if it's the first key
-            active_providers = [p for p, v in current.items() if v]
-            if len(active_providers) == 1:
-                model = small_model_for(provider)
+            # Only validated LLM credentials initialize missing global slots.
+            # GitHub is an integration, and existing choices/prompts are preserved.
+            if provider in LLM_PROVIDERS:
+                model = default_model_for(provider)
                 if model:
                     stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
                     existing_configs = {c.slot_key: c for c in session.execute(stmt).scalars().all()}
@@ -133,6 +125,8 @@ class ApiKeysService:
                     for slot in self.SLOTS:
                         if slot in existing_configs:
                             cfg = existing_configs[slot]
+                            if cfg.provider and cfg.model:
+                                continue
                             cfg.provider = provider
                             cfg.model = model
                             cfg.updated_at = datetime.now(UTC)
@@ -149,14 +143,15 @@ class ApiKeysService:
         return {p: mask_key(v) for p, v in current.items()}
 
     def delete_key(self, access_token: str, user_id: str, provider: str) -> dict[str, str]:
-        current = self.get_keys(access_token, user_id)
-        current[provider] = ""
-
-        ciphertext = encrypt_keys(current, user_id=user_id) if any(current.values()) else ""
+        if provider not in VALID_PROVIDERS:
+            raise http_error("Proveedor no soportado", status_code=400)
         user_uuid = uuid.UUID(user_id)
 
         with get_sync_session() as session:
-            record = session.get(ApiKey, user_uuid)
+            record = self._locked_record(session, user_uuid)
+            current = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
+            current[provider] = ""
+            ciphertext = encrypt_keys(current, user_id=user_id) if any(current.values()) else ""
             if record:
                 record.encrypted_keys = ciphertext
                 record.updated_at = datetime.now(UTC)
@@ -166,9 +161,9 @@ class ApiKeysService:
             session.flush()
 
             # Hook: Handle deleted key dependencies
-            active_providers = [p for p, v in current.items() if v]
+            active_providers = [p for p, v in current.items() if v and p in LLM_PROVIDERS]
             fallback_provider = active_providers[0] if active_providers else None
-            fallback_model = small_model_for(fallback_provider) if fallback_provider else ""
+            fallback_model = default_model_for(fallback_provider) if fallback_provider else ""
 
             stmt = select(AgentConfig).where(
                 AgentConfig.user_id == user_uuid,
@@ -183,7 +178,9 @@ class ApiKeysService:
                     cfg.updated_at = datetime.now(UTC)
             else:
                 for cfg in affected:
-                    session.delete(cfg)
+                    cfg.provider = ""
+                    cfg.model = ""
+                    cfg.updated_at = datetime.now(UTC)
 
         return {p: mask_key(v) for p, v in current.items()}
 

@@ -112,7 +112,7 @@ async def generate_discovery_stream(
 
     # Load user config
     keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
-    configs = AgentConfigService().get_or_default(current_user.access_token, current_user.id)
+    configs = AgentConfigService().get_or_default(current_user.access_token, current_user.id, project_id)
 
     # Choose agent function and config
     if doc_key == "roadmap":

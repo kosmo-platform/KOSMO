@@ -1275,5 +1275,22 @@
     "cancel": "Cancel connection",
     "expired": "This code has expired. Click Connect with GitHub again.",
     "denied": "You cancelled authorization on GitHub. You can start a new connection."
+  },
+  "modelGuide": {
+    "basic": "Basic · fast and affordable",
+    "balanced": "Balanced · general use",
+    "advanced": "Advanced · complex tasks",
+    "unclassified": "Unclassified",
+    "basicDescription": "For simple tasks, data extraction and short responses.",
+    "balancedDescription": "For documents, everyday coding and a balance between capability and cost.",
+    "advancedDescription": "For complex reasoning, architecture and demanding coding tasks.",
+    "guide": "Task selection guidance, not a universal quality ranking.",
+    "rates": "USD per million tokens: input {{input}} · output {{output}}.",
+    "verified": "Rates checked: {{date}} · official source",
+    "longContext": "Rates increase when the input exceeds {{threshold}} tokens.",
+    "alias": "compatible alias",
+    "savedModel": "saved model",
+    "autoConfiguration": "Saving a valid AI API key automatically fills every unconfigured global agent, including code. Projects inherit these settings; your custom models and prompts are preserved.",
+    "pricingNotice": "Estimated costs using standard paid rates checked on {{date}}. DeepSeek uses the maximum peak rate; cache discounts apply when the provider reports cached tokens. Anthropic cache writes use the 5-minute rate. Promotions, tools, storage, taxes and unknown model rates are excluded. Historical usage retains its recorded costs."
   }
 }

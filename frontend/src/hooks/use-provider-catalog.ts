@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PROVIDERS } from "@/lib/constants";
 import { fetchProviderCatalog } from "@/lib/api/api";
+import type { ModelDetails, ProviderCatalog } from "@/lib/api/api";
 import type { ProviderKey } from "@/lib/types";
 
 export type CatalogEntry = {
@@ -10,14 +11,11 @@ export type CatalogEntry = {
   keyUrl: string;
   keyPrefix: string;
   isLlm?: boolean;
+  defaultModel?: string;
+  modelDetails?: Record<string, ModelDetails>;
 };
 
-function toCatalog(
-  raw: Record<
-    string,
-    { label: string; models: string[]; key_url: string; key_prefix: string; is_llm?: boolean }
-  >,
-) {
+function toCatalog(raw: ProviderCatalog) {
   const merged: Record<string, CatalogEntry> = { ...PROVIDERS };
   for (const [provider, entry] of Object.entries(raw ?? {})) {
     merged[provider] = {
@@ -26,6 +24,8 @@ function toCatalog(
       keyUrl: entry.key_url,
       keyPrefix: entry.key_prefix,
       isLlm: entry.is_llm ?? (provider !== "github" && (entry.models?.length ?? 0) > 0),
+      defaultModel: entry.default_model,
+      modelDetails: entry.model_details,
     };
   }
   return merged;

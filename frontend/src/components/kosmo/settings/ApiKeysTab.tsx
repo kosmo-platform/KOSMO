@@ -48,6 +48,9 @@ export function ApiKeysTab() {
   return (
     <div className="max-w-2xl space-y-6">
       <Card>
+        <p className="mb-4 rounded-lg bg-indigo-50 p-3 text-xs text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
+          {t("modelGuide.autoConfiguration")}
+        </p>
         <ProviderSection
           title={t("globalSettings.modelProviders", "Proveedores de modelos")}
           description={t(

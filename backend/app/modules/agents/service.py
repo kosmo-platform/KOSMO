@@ -23,7 +23,11 @@ from sqlalchemy import delete, select
 from app.db.session import get_sync_session
 from app.db.supabase import get_supabase_user_client
 from app.modules.agents.models import ChatMessage
-from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback, record_token_usage
+from app.modules.agents.token_tracking_service import (
+    TokenUsageLoggerCallback,
+    extract_message_usage,
+    record_token_usage,
+)
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 
 logger = logging.getLogger(__name__)
@@ -1760,16 +1764,8 @@ def _log_chat_token_usage(
     agent_role: str = "Co-piloto Chat",
 ):
     try:
-        in_t = 0
-        out_t = 0
-        if hasattr(res_ai_message, "usage_metadata") and isinstance(res_ai_message.usage_metadata, dict):
-            in_t = res_ai_message.usage_metadata.get("input_tokens", 0)
-            out_t = res_ai_message.usage_metadata.get("output_tokens", 0)
-        elif hasattr(res_ai_message, "response_metadata") and isinstance(res_ai_message.response_metadata, dict):
-            tu = res_ai_message.response_metadata.get("token_usage") or res_ai_message.response_metadata.get("usage")
-            if isinstance(tu, dict):
-                in_t = tu.get("prompt_tokens") or tu.get("input_tokens", 0)
-                out_t = tu.get("completion_tokens") or tu.get("output_tokens", 0)
+        usage = extract_message_usage(res_ai_message)
+        in_t, out_t = usage["input_tokens"], usage["output_tokens"]
 
         if in_t == 0 and out_t == 0:
             content_str = str(getattr(res_ai_message, "content", ""))
@@ -1787,6 +1783,8 @@ def _log_chat_token_usage(
             input_tokens=in_t,
             output_tokens=out_t,
             access_token=access_token,
+            cached_input_tokens=usage["cached_input_tokens"],
+            cache_creation_tokens=usage["cache_creation_tokens"],
         )
     except Exception as e:
         logger.error("[_log_chat_token_usage] Error: %s", e)

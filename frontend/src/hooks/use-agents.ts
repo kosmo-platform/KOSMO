@@ -92,13 +92,14 @@ export function useAgentPrefs() {
             if (spec) {
               await apiClient.put(
                 `/agents/configs/${slotKey}`,
-                { provider: spec.provider, model: spec.model, system_prompt: "" },
+                { provider: spec.provider, model: spec.model },
                 token,
               );
             }
           }
           // Re-fetch to confirm server state
           qc.invalidateQueries({ queryKey });
+          qc.invalidateQueries({ queryKey: ["project_agents"] });
         } catch {
           /* sync failed; next fetch will restore correct state */
         }
@@ -116,7 +117,7 @@ export function useProjectAgents(projectId: string) {
   const token = session?.access_token ?? null;
   const userId = session?.user?.id;
   const { keys } = useApiKeys();
-  const key = useMemo(() => ["project_agents", projectId], [projectId]);
+  const key = useMemo(() => ["project_agents", userId, projectId], [userId, projectId]);
 
   const { data: backendData, isLoading } = useQuery({
     queryKey: key,
@@ -155,7 +156,7 @@ export function useProjectAgents(projectId: string) {
             if (spec) {
               await apiClient.put(
                 `/agents/configs/project_${projectId}.${slotKey}`,
-                { provider: spec.provider, model: spec.model, system_prompt: "" },
+                { provider: spec.provider, model: spec.model },
                 token,
               );
             }
@@ -174,8 +175,11 @@ export function useProjectAgents(projectId: string) {
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-function mergeBackendToAgents(configs: Record<string, BackendConfig>, keys: ApiKeys): AgentsConfig {
-  const result = { ...DEFAULT_AGENTS, configured: false };
+export function mergeBackendToAgents(
+  configs: Record<string, BackendConfig>,
+  keys: ApiKeys,
+): AgentsConfig {
+  const result = structuredClone(DEFAULT_AGENTS);
   let hasAny = false;
   let allHaveKeys = true;
 
@@ -208,7 +212,11 @@ function mergeBackendToAgents(configs: Record<string, BackendConfig>, keys: ApiK
     }
   }
 
-  result.configured = hasAny && allHaveKeys;
+  const specs = Object.values(result)
+    .filter((value) => typeof value === "object")
+    .flatMap((value) => ("provider" in value ? [value] : Object.values(value)));
+  result.configured =
+    hasAny && allHaveKeys && specs.every((spec) => Boolean(spec.provider && spec.model));
   return result;
 }
 

@@ -35,7 +35,7 @@ export const PROVIDERS: Record<
 > = {
   deepseek: {
     label: "DeepSeek",
-    models: ["deepseek-v4-flash", "deepseek-v4-pro"],
+    models: ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"],
     keyUrl: "https://platform.deepseek.com/api_keys",
     keyPrefix: "sk-",
   },

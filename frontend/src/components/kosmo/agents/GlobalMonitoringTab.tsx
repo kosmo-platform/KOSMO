@@ -2,6 +2,7 @@ import { AlertTriangle, BarChart3, Bot, Briefcase, Cpu, RefreshCw, Zap } from "l
 import { useTranslation } from "react-i18next";
 import { Card, CardHeader, KpiCard, fmtCost, fmtTokens } from "@/components/kosmo/common";
 import { useWorkspaceMonitoring } from "@/hooks/use-monitoring";
+import { PricingNotice } from "./PricingNotice";
 
 const PROVIDER_LABELS: Record<string, string> = {
   openai: "OpenAI",
@@ -69,6 +70,7 @@ export function GlobalMonitoringTab() {
 
   return (
     <div className="space-y-6">
+      <PricingNotice />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm text-muted-foreground">{t("globalMonitoring.description")}</p>

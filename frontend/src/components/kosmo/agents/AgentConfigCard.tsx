@@ -4,6 +4,7 @@ import type { AgentSpec, ApiKeys, ProviderKey } from "@/lib/types";
 import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
 import { ProviderIcon } from "./ProviderIcons";
 import { useTranslation } from "react-i18next";
+import { ModelSelector } from "./ModelSelector";
 
 interface AgentConfigCardProps {
   roleTitle: string;
@@ -34,7 +35,6 @@ export function AgentConfigCard({
   const currentProvider = (spec?.provider || "") as ProviderKey | "";
   const isLlm = currentProvider && currentProvider !== "github";
   const hasKey = isLlm ? Boolean(keys[currentProvider]?.trim()) : false;
-  const models = isLlm && catalog[currentProvider]?.models ? catalog[currentProvider].models : [];
   const providerKeys = getModelProviderKeys(catalog);
 
   return (
@@ -83,7 +83,7 @@ export function AgentConfigCard({
                   value={currentProvider}
                   onChange={(e) => {
                     const p = e.target.value as ProviderKey;
-                    const nextModel = (p && catalog[p]?.models?.[0]) || "";
+                    const nextModel = catalog[p]?.defaultModel ?? catalog[p]?.models?.[0] ?? "";
                     onChange({ provider: p, model: nextModel });
                   }}
                   className={`w-full appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-xs text-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 transition-colors cursor-pointer shadow-2xs ${
@@ -108,29 +108,12 @@ export function AgentConfigCard({
             </div>
 
             {/* Column 2: Modelo */}
-            <div>
-              <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                {t("globalSettings.model")}
-              </label>
-              <div className="relative flex items-center">
-                <select
-                  value={spec.model || ""}
-                  onChange={(e) => onChange({ model: e.target.value })}
-                  disabled={!hasKey || !isLlm}
-                  className="w-full appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 pr-7 py-1.5 text-xs text-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shadow-2xs truncate"
-                >
-                  <option value="" disabled>
-                    {t("agentFlow.select")}
-                  </option>
-                  {models.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-              </div>
-            </div>
+            <ModelSelector
+              entry={catalog[currentProvider]}
+              value={spec.model || ""}
+              disabled={!hasKey}
+              onChange={(model) => onChange({ model })}
+            />
           </div>
 
           {/* Missing Key Warning */}

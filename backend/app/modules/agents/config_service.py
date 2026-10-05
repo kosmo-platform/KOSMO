@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from app.core.crypto import decrypt_keys
+from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.db.session import get_sync_session
 from app.modules.agents.models import AgentConfig
 from app.modules.agents.prompts import (
@@ -22,6 +24,7 @@ from app.modules.agents.prompts import (
     SPECS_CREATOR_TEMPLATE,
     SPECS_RUBRIC,
 )
+from app.modules.api_keys.models import ApiKey
 
 DEFAULT_CONFIGS: dict[str, dict] = {
     "code": {
@@ -124,8 +127,16 @@ class AgentConfigService:
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
             rows = list(session.execute(stmt).scalars().all())
+            record = session.get(ApiKey, user_uuid)
+            keys = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
 
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
+        # Repair legacy/missing slots without overwriting saved global/project choices.
+        provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
+        if provider:
+            for cfg in merged.values():
+                cfg["provider"] = provider
+                cfg["model"] = default_model_for(provider)
         local_overrides = []
 
         for row in rows:
@@ -136,13 +147,9 @@ class AgentConfigService:
                 continue
 
             if sk in merged:
-                from app.core.provider_catalog import LLM_PROVIDERS
                 if row.provider and row.provider in LLM_PROVIDERS:
                     merged[sk]["provider"] = row.provider
-                    merged[sk]["model"] = row.model
-                elif not row.provider:
-                    merged[sk]["provider"] = ""
-                    merged[sk]["model"] = ""
+                    merged[sk]["model"] = row.model or default_model_for(row.provider)
                 merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
                     sk, {}
                 ).get("system_prompt", "")
@@ -152,13 +159,10 @@ class AgentConfigService:
             for row in local_overrides:
                 base_sk = row.slot_key.replace(prefix, "")
                 if base_sk in merged:
-                    from app.core.provider_catalog import LLM_PROVIDERS
                     if row.provider and row.provider in LLM_PROVIDERS:
                         merged[base_sk]["provider"] = row.provider
-                        merged[base_sk]["model"] = row.model
-                    elif not row.provider:
-                        merged[base_sk]["provider"] = ""
-                        merged[base_sk]["model"] = ""
+                        merged[base_sk]["model"] = row.model or default_model_for(row.provider)
+                    # A prompt-only/unconfigured project slot inherits global LLM settings.
                     if row.system_prompt:
                         merged[base_sk]["system_prompt"] = row.system_prompt
 
@@ -171,10 +175,10 @@ class AgentConfigService:
         slot_key: str,
         provider: str,
         model: str,
-        system_prompt: str,
+        system_prompt: str | None,
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
-        clean_prompt = system_prompt.strip() if system_prompt else ""
+        clean_prompt = system_prompt.strip() if system_prompt is not None else None
 
         from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
         if provider and provider not in LLM_PROVIDERS:
@@ -190,7 +194,8 @@ class AgentConfigService:
             if cfg:
                 cfg.provider = provider
                 cfg.model = model
-                cfg.system_prompt = clean_prompt
+                if clean_prompt is not None:
+                    cfg.system_prompt = clean_prompt
                 cfg.updated_at = datetime.now(UTC)
             else:
                 cfg = AgentConfig(
@@ -198,7 +203,7 @@ class AgentConfigService:
                     slot_key=slot_key,
                     provider=provider,
                     model=model,
-                    system_prompt=clean_prompt,
+                    system_prompt=clean_prompt or "",
                 )
                 session.add(cfg)
 
