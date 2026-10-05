@@ -2,6 +2,7 @@ import uuid
 from contextlib import contextmanager
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -17,6 +18,8 @@ from app.modules.api_keys.service import ApiKeysService
 
 @pytest.fixture
 def store(monkeypatch):
+    # Tests must run without a developer's .env or any deployment secrets.
+    monkeypatch.setattr("app.core.crypto.settings.encryption_key", Fernet.generate_key().decode())
     engine = create_engine("sqlite://")
     ApiKey.__table__.create(engine)
     AgentConfig.__table__.create(engine)
