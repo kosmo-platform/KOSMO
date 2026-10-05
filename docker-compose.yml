@@ -34,7 +34,7 @@ services:
       dockerfile: Dockerfile
     container_name: kosmo_backend
     restart: unless-stopped
-    entrypoint: ["/app/entrypoint.sh"]
+    entrypoint: ["sh", "/entrypoint.sh"]
     ports:
       - "8000:8000"
     depends_on:
