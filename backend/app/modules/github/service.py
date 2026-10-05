@@ -337,11 +337,19 @@ class GitHubService:
         """
         gh_token = self._get_gh_token(access_token, user_id)
         ws = Path(workspace_dir)
-        if (ws / ".git").exists():
-            return False
+        url = f"https://github.com/{repo_name}"
+        initialized = (ws / ".git").exists()
+        if initialized:
+            remote = _run_git(["remote", "get-url", "origin"], cwd=ws)
+            if remote.removesuffix(".git") != url:
+                raise http_error("El workspace está vinculado a otro repositorio; revisa la configuración", status_code=409)
+            try:
+                _run_git(["rev-parse", "--verify", "HEAD"], cwd=ws)
+                return False
+            except HTTPException:
+                pass  # Reintentar un init/fetch interrumpido sin sobrescribir archivos.
 
         ws.mkdir(parents=True, exist_ok=True)
-        url = f"https://github.com/{repo_name}"
 
         if not any(ws.iterdir()):
             try:
@@ -350,8 +358,16 @@ class GitHubService:
             except HTTPException:
                 pass  # repo vacío (sin commits) → init + primer commit
 
-        _run_git(["init", "-b", branch], cwd=ws)
-        _run_git(["remote", "add", "origin", url], cwd=ws)
+        # Consultar antes de crear .git: una credencial inválida no deja un repo parcial.
+        remote_head = _run_git(["ls-remote", "--heads", url, f"refs/heads/{branch}"], cwd=ws, token=gh_token)
+        if not initialized:
+            _run_git(["init", "-b", branch], cwd=ws)
+            _run_git(["remote", "add", "origin", url], cwd=ws)
+        # Vinculación tardía: conservar archivos locales y basar el primer commit
+        # en la rama remota existente (por ejemplo, el push previo de specs).
+        if remote_head:
+            _run_git(["fetch", "--depth", "1", "origin", branch], cwd=ws, token=gh_token)
+            _run_git(["reset", "--mixed", "FETCH_HEAD"], cwd=ws)
         return True
 
     def commit_and_push_workspace(
@@ -373,13 +389,12 @@ class GitHubService:
         ws = Path(workspace_dir)
 
         _run_git(["add", "-A"], cwd=ws)
-        if not _run_git(["status", "--porcelain"], cwd=ws):
-            return {"success": True, "commit_sha": None, "commit_url": None, "no_changes": True}
-
-        _run_git(
-            ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "-m", message],
-            cwd=ws,
-        )
+        no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
+        if not no_changes:
+            _run_git(
+                ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "-m", message],
+                cwd=ws,
+            )
         sha = _run_git(["rev-parse", "HEAD"], cwd=ws)
         try:
             _run_git(["push", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
@@ -392,6 +407,7 @@ class GitHubService:
             "success": True,
             "commit_sha": sha,
             "commit_url": f"https://github.com/{repo_name}/commit/{sha}",
+            "no_changes": no_changes,
         }
 
     def disconnect(self, access_token: str, user_id: str) -> None:

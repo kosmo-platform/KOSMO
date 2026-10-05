@@ -351,3 +351,12 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 4. **Protección de Credenciales en Invocaciones de Subprocesos:**
    - *Amenaza:* Filtración de API keys o tokens de GitHub en la tabla de procesos (`ps aux` / línea de comandos).
    - *Prevención:* Las credenciales jamás se pasan en argumentos de línea de comandos (argv). Se inyectan únicamente a través del entorno seguro del subproceso (`env_extra`) y mediante variables transitorias `GIT_CONFIG_KEY_*` para operaciones Git.
+
+## Publicar código ya generado
+
+`CodegenRequest.publish_only=true` reutiliza el SSE y los locks del proyecto, pero
+no provisiona ni ejecuta el agente de IA. Exige un documento `code` generado con
+`status=completed|push_failed` de la spec solicitada, un workspace local con archivos
+y GitHub conectado. Revalida el contrato/toolchain, hace commit+push y guarda el
+commit en el documento durable. Ignora retención delete y sync false del request;
+un error o cancelación conserva el resultado anterior y los archivos.

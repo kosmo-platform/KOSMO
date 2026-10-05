@@ -61,6 +61,7 @@ def smoke(version: str, registry: str) -> None:
         try:
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_container_runtime.py")
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_github_oauth.py")
+            run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_publication.py")
             run(*prefix, "up", "-d", "--wait", "--wait-timeout", "180", "db", "codegen-daemon")
             # Load the runner into the dedicated daemon. Also works before GHCR
             # packages have been made public, and never copies registry credentials.
@@ -136,7 +137,7 @@ def smoke(version: str, registry: str) -> None:
             installer("start")
             assert api(f"/projects/{project_id}/documents/brief", token=token)["content"] == document["content"]
             run(*prefix, "exec", "-T", "backend", "python", "-c", f"from pathlib import Path; assert Path('{probe}/result.txt').read_text().strip() == 'runner-ok'")
-            print("PASS: SSR, assets, API, OAuth callback, register, refresh, CRUD, ownership, runner toolchain, shared workspace, installer backup/stop and persistence")
+            print("PASS: SSR, assets, API, GitHub Device Flow, register, refresh, CRUD, ownership, runner toolchain, shared workspace, installer backup/stop and persistence")
         except Exception:
             # Do not dump environment or login responses containing secrets.
             run(*prefix, "logs", "--tail", "60", "backend", "frontend", "codegen-init")

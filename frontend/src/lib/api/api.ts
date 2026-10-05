@@ -1014,7 +1014,13 @@ export function formatApiErrorDetail(raw: unknown): string {
 export function streamCodegenEvents(
   token: string,
   projectId: string,
-  body: { spec_id?: string | null; level?: string; retention?: string; sync_github?: boolean },
+  body: {
+    spec_id?: string | null;
+    level?: string;
+    retention?: string;
+    sync_github?: boolean;
+    publish_only?: boolean;
+  },
   handlers: CodegenStreamHandlers,
 ): AbortController {
   const controller = new AbortController();

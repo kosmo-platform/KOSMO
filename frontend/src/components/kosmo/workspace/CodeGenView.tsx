@@ -13,11 +13,15 @@ import { useCodeGen } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
+import { useCodegenResult } from "@/hooks/use-codegen-result";
+import { useAuth } from "@/hooks/use-auth";
 
 export function CodeGenView({
   projectId,
   specId,
   specName,
+  projectName,
+  onGenerated,
   onOpenSettings,
   onOpenAgents,
   onOpenApiKeys,
@@ -40,19 +44,33 @@ export function CodeGenView({
     steps,
     currentStepIndex,
     status,
-    repoUrl,
-    commitSha,
+    repoUrl: runRepoUrl,
+    commitSha: runCommitSha,
     lastError,
     lastErrorCode,
     openWidget,
     openDetailModal,
     resetState,
     projectId: runProjectId,
+    specId: runSpecId,
+    startGeneration,
   } = useCodeGen();
 
   // El estado global es un singleton: solo mostrar datos del run cuando pertenece a ESTE
   // proyecto (evita que un proyecto nuevo muestre commit/repo/estado de uno borrado o ajeno).
   const isThisProject = !runProjectId || runProjectId === projectId;
+  const isThisSpec = runProjectId === projectId && runSpecId === specId;
+  const { user, session } = useAuth();
+  const { data: storedResult } = useCodegenResult(
+    projectId,
+    specId,
+    !(isGenerating && isThisProject),
+    isThisSpec ? status : "idle",
+  );
+  const completed =
+    !(isGenerating && isThisProject) && (!!storedResult || (status === "completed" && isThisSpec));
+  const commitSha = isThisSpec && status === "completed" ? runCommitSha : storedResult?.commit_sha;
+  const repoUrl = isThisSpec && status === "completed" ? runRepoUrl : storedResult?.repo_url;
   const activeStep = steps[currentStepIndex];
   const activeStepLabel = activeStep
     ? t(`codegen.stepLabels.${activeStep.id}`, activeStep.label)
@@ -103,6 +121,17 @@ export function CodeGenView({
     if (!web) return;
     confirmUrls({ web, api: expectedUrls.api ?? "" });
   };
+  const handlePublish = () =>
+    startGeneration({
+      projectId,
+      projectName: projectName ?? "",
+      specId,
+      specName,
+      userId: user?.id,
+      token: session?.access_token,
+      publishOnly: true,
+      onDone: onGenerated,
+    });
 
   return (
     <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden space-y-6">
@@ -168,7 +197,7 @@ export function CodeGenView({
         )}
 
         {/* Completed Output Card */}
-        {status === "completed" && isThisProject && (
+        {completed && (
           <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 shadow-sm space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -338,9 +367,37 @@ export function CodeGenView({
                 )}
 
               {!commitSha && (
-                <p className="text-[11px] text-muted-foreground">
-                  {t("codegen.generateBeforeDeploy")}
-                </p>
+                <div className="space-y-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("codegen.publishBeforeDeploy")}
+                  </p>
+                  {githubChecked && !patConfigured && onOpenApiKeys && (
+                    <button
+                      id="codegen-connect-github"
+                      onClick={onOpenApiKeys}
+                      className="text-xs font-semibold text-indigo-600"
+                    >
+                      {t("globalSettings.connectWithGithub")}
+                    </button>
+                  )}
+                  {githubChecked && patConfigured && !linked && onOpenRepository && (
+                    <button
+                      id="codegen-link-repository"
+                      onClick={onOpenRepository}
+                      className="text-xs font-semibold text-indigo-600"
+                    >
+                      {t("projectSettings.linkRepository")}
+                    </button>
+                  )}
+                  <button
+                    id="codegen-publish-existing"
+                    onClick={handlePublish}
+                    disabled={!githubChecked || !patConfigured || !linked || isGenerating}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {t("codegen.publishExisting")}
+                  </button>
+                </div>
               )}
             </div>
           </div>

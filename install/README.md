@@ -120,12 +120,14 @@ libre, por ejemplo `3100`, y vuelve a iniciar. Usa entonces `http://localhost:31
 6. Ejecuta la generación de código. El código se conserva en el volumen `workspaces`.
 
 Las llamadas de IA usan la cuota de tu proveedor. El paquete no incluye claves de IA.
-La configuración inicial permite generar código localmente sin vincular GitHub
-(`CODEGEN_SYNC_GITHUB=false`). Para sincronizarlo, abre Ajustes → Integraciones →
+La configuración inicial sincroniza el código con GitHub (`CODEGEN_SYNC_GITHUB=true`)
+para poder desplegarlo en Render. Antes de generar, abre Ajustes → Integraciones →
 Conectar con GitHub. Copia el código que muestra KOSMO, pulsa **Abrir GitHub para
 autorizar**, introduce el código y autoriza la aplicación KOSMO. La conexión se
 confirmará automáticamente. Después selecciona o crea un repositorio en los ajustes
-del proyecto y activa la sincronización de GitHub si deseas publicar el código.
+del proyecto. Si ya generaste código con `CODEGEN_SYNC_GITHUB=false`, utiliza
+**Publicar código en GitHub** en la fase Código: verifica y sube los archivos existentes
+sin ejecutar de nuevo el agente de IA. El modo local sigue disponible con `false`.
 Conserva `CODEGEN_RETENTION=keep`.
 
 El paquete ya incluye el Client ID público de la OAuth App de KOSMO. No tienes que

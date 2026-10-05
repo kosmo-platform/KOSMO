@@ -125,9 +125,13 @@ class CodegenService:
 
         documents: dict[str, Any] = {"project": {}, "specs": {}}
         implemented_spec_ids: set[str] = set()
+        publishable = False
         for doc_key, spec_id_uuid, content, generated in docs_rows:
             spec_id_str = str(spec_id_uuid) if spec_id_uuid else None
             if doc_key == "code" and generated:
+                if spec_id_str == payload.spec_id:
+                    with contextlib.suppress(ValueError, AttributeError, TypeError):
+                        publishable = json.loads(content).get("status") in ("completed", "push_failed")
                 if spec_id_str:
                     implemented_spec_ids.add(spec_id_str)
                 continue
@@ -140,7 +144,9 @@ class CodegenService:
                 documents["specs"].setdefault(spec_id_str, {})[doc_key] = content
 
         api_keys = ApiKeysService().get_keys(token, user_id)
-        provider, model = self._resolve_slot(token, user_id, project_id, api_keys)
+        if payload.publish_only and not publishable:
+            raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
+        provider, model = ("", "") if payload.publish_only else self._resolve_slot(token, user_id, project_id, api_keys)
 
         task = CodegenTask(
             user_id=user_id,
@@ -149,9 +155,9 @@ class CodegenService:
             project_name=project_name,
             spec_id=payload.spec_id,
             spec_name=spec_name,
-            level=payload.level or settings.codegen_level,
-            retention=payload.retention or settings.codegen_retention,
-            sync_github=payload.sync_github if payload.sync_github is not None else settings.codegen_sync_github,
+            level=settings.codegen_level if payload.publish_only else payload.level or settings.codegen_level,
+            retention="keep" if payload.publish_only else payload.retention or settings.codegen_retention,
+            sync_github=True if payload.publish_only else payload.sync_github if payload.sync_github is not None else settings.codegen_sync_github,
             stack=settings.codegen_stack,
             prompt="",
             provider=provider,
@@ -165,6 +171,7 @@ class CodegenService:
             timeout_minutes=settings.codegen_timeout_minutes,
             implemented_spec_ids=implemented_spec_ids,
             started_at=datetime.now(UTC).isoformat(),
+            publish_only=payload.publish_only,
         )
         return task
 
@@ -189,14 +196,17 @@ class CodegenService:
     # ── Preflight ────────────────────────────────────────────────────────
 
     def _preflight(self, task: CodegenTask) -> None:
-        if settings.codegen_strategy == "local" and resolve_binary() is None:
+        if task.publish_only:
+            if not (task.workspace_dir / "src").is_dir():
+                raise CodegenError("workspace_missing", "El código local ya no está disponible para publicar", 409)
+        elif settings.codegen_strategy == "local" and resolve_binary() is None:
             raise CodegenError("opencode_not_found", "opencode no está instalado ni configurado (opencode_binary)")
 
         llm_keys = {p: k for p, k in task.api_keys.items() if p in LLM_PROVIDERS and k}
-        if not llm_keys:
+        if not task.publish_only and not llm_keys:
             raise CodegenError("llm_key_missing", "Configura una API key de un proveedor LLM en Ajustes → API Keys")
 
-        if not task.provider:
+        if not task.publish_only and not task.provider:
             raise CodegenError("agent_code_not_configured", "Configura el agente de código en Ajustes → Coding Agents")
 
         if task.requires_github:
@@ -250,6 +260,8 @@ class CodegenService:
 
         other = CodegenService.active_run(task.project_id)
         busy = other is not None and other.run_id != task.run_id
+        if task.publish_only:
+            return ("project_busy", "Hay otra ejecución activa en este proyecto") if busy else None
         try:
             CodegenLock(task.access_token, task.project_id).assert_codegen_allowed(task.spec_id, busy)
             return None
@@ -275,6 +287,9 @@ class CodegenService:
 
     async def _pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
+        if task.publish_only:
+            await self._publish_existing(task)
+            return
         started_monotonic = time.monotonic()
         engine = OpenCodeEngine()
         strategy = strategy_for(settings.codegen_strategy)
@@ -416,6 +431,49 @@ class CodegenService:
                 "duration_minutes": duration_minutes,
             })
             # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
+            self._schedule_eviction(task)
+
+    async def _publish_existing(self, task: CodegenTask) -> None:
+        """Publica el workspace verificado sin invocar IA ni borrar sus archivos/documentos."""
+        started = time.monotonic()
+        outcome = "error"
+        info: dict[str, Any] = {}
+        try:
+            guard = self._guard_violation(task)
+            if guard:
+                raise CodegenError(*guard, status_code=409)
+            self._publish(task, status_event("queued"))
+            lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
+            async with lock, self._semaphore:
+                self._preflight(task)
+                artifacts = OpenCodeEngine().collect(task.workspace_dir)
+                if not artifacts.files:
+                    raise CodegenError("workspace_missing", "No hay archivos de código local para publicar", 409)
+                await self._verify_artifact_contract(task)
+                if task.cancel_requested:
+                    raise CodegenError("cancelled", "Publicación cancelada; el código local se conserva")
+                self._publish(task, status_event("pushing", "publicando código existente en GitHub"))
+                info = await asyncio.to_thread(
+                    GitHubService().commit_and_push_workspace,
+                    task.access_token, task.user_id, task.repo_name, task.branch,
+                    str(task.workspace_dir), self._commit_message(task),
+                )
+                duration = round((time.monotonic() - started) / 60, 2)
+                self._persist_code_doc(task, artifacts, info, status="completed", generated=True, duration_minutes=duration)
+                info.update(files_count=len(artifacts.files), repo_url=f"https://github.com/{task.repo_name}", duration_minutes=duration)
+                outcome = "completed"
+                self._publish(task, done_event("ok", files_count=len(artifacts.files), summary="", commit_sha=info.get("commit_sha"), repo_url=info["repo_url"], duration_minutes=duration))
+        except CodegenError as exc:
+            outcome = "cancelled" if exc.code == "cancelled" else "error"
+            self._publish(task, error_event(exc.code, exc.message))
+        except HTTPException as exc:
+            self._publish(task, error_event("github_push_failed", f"GitHub: {exc.detail}"))
+        except Exception:
+            logger.exception("No se pudo publicar el código existente del run %s", task.run_id)
+            self._publish(task, error_event("internal", "No se pudo completar la publicación; el código local se conserva"))
+        finally:
+            # Un fallo de publicación nunca invalida la generación anterior ni borra el workspace.
+            self._finish(task, outcome, info)
             self._schedule_eviction(task)
 
     def cancel(self, run_id: str) -> None:

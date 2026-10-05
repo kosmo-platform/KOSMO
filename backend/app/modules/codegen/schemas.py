@@ -16,6 +16,7 @@ class CodegenRequest(BaseModel):
     level: str | None = Field(default=None, pattern="^(static-pure|static-lint|full)$")
     retention: str | None = Field(default=None, pattern="^(keep|delete)$")
     sync_github: bool | None = None
+    publish_only: bool = False
 
 
 class CodegenCancelRequest(BaseModel):
@@ -67,6 +68,7 @@ class CodegenTask:
     finished: bool = False
     final_info: dict[str, Any] = field(default_factory=dict)
     subscribers: set[Any] = field(default_factory=set, repr=False)
+    publish_only: bool = False
 
     @property
     def env_extra(self) -> dict[str, str]:

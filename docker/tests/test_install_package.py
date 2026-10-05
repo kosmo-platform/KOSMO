@@ -23,6 +23,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(config["GITHUB_CLIENT_ID"], "Ov23liVKBmHHgKKF9vld")
         self.assertNotIn("GITHUB_CLIENT_SECRET", config)
         self.assertNotIn("GITHUB_REDIRECT_URI", config)
+        self.assertEqual(config["CODEGEN_SYNC_GITHUB"], "true")
         with tempfile.TemporaryDirectory() as tmp:
             with zipfile.ZipFile(package_install("device-test", Path(tmp))) as bundle:
                 for filename in ["kosmo/.env.example", "kosmo/compose.yaml"]:

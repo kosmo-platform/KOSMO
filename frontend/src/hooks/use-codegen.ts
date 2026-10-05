@@ -668,6 +668,7 @@ export function useCodeGen() {
       level?: string;
       retention?: string;
       syncGithub?: boolean;
+      publishOnly?: boolean;
       durationSeconds?: number; // ignorado (compat con el mock)
       onDone?: () => void;
     }) => {
@@ -702,7 +703,7 @@ export function useCodeGen() {
         activeStepTitle: initialSteps[0].label,
         steps: initialSteps,
         logs: [
-          i18n.t("codegen.startingWithOpencode"),
+          i18n.t(opts.publishOnly ? "codegen.publishingExisting" : "codegen.startingWithOpencode"),
           i18n.t("codegen.projectLog", { name: opts.projectName }),
           i18n.t("codegen.moduleLog", { name: opts.specName || i18n.t("codegen.scaffold") }),
         ],
@@ -734,6 +735,7 @@ export function useCodeGen() {
           level: opts.level,
           retention: opts.retention,
           sync_github: opts.syncGithub,
+          publish_only: opts.publishOnly,
         },
         {
           onRun: (runId) => {

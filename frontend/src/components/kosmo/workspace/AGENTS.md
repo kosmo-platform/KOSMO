@@ -106,3 +106,12 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 3. **Respeto a Cuotas de Rate Limiting en la UI:**
    - *Amenaza:* Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
    - *Prevención:* Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).
+
+## Resultado durable y publicación
+
+`CodeGenView` consulta `useCodegenResult` por usuario/proyecto/spec; el singleton
+solo aporta datos cuando coinciden proyecto y spec. Código local sin commit muestra
+"Publicar código en GitHub", que usa `publishOnly` en `useCodeGen`, sin generar de
+nuevo ni consumir IA. Un commit confirmado habilita Render y sobrevive recargas.
+La publicación exige conexión GitHub y repositorio; el backend revalida permisos,
+archivos y exclusión mutua.
