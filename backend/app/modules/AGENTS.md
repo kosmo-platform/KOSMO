@@ -49,8 +49,8 @@ app/modules/
 - **Entidades**: `Checklist`, `AnalysisReport`, `ClarifySession`.
 - **Servicios**: Generación de listas de comprobación automáticas, matrices de trazabilidad y entrevistas interactivas de clarificación.
 
-### 5. `auth/` — Autenticación y Autorización Desacoplada
-- **Responsabilidad**: Proporciona el contexto de usuario autenticado (`CurrentUser`) mediante una interfaz agnóstica de proveedor (`LocalAuthProvider` con JWT/Bcrypt o `SupabaseAuthProvider` con GoTrue).
+### 5. `auth/` — Autenticación y Autorización
+- **Responsabilidad**: Proporciona el contexto de usuario autenticado (`CurrentUser`) mediante `LocalAuthProvider` (PostgreSQL + JWT nativo con Bcrypt).
 - **Entidades**: `User` (credenciales locales, rol y estado) y `Profile` (perfil público de usuario).
 
 ### 6. `deployments/` — Despliegues Cloud 1-Click

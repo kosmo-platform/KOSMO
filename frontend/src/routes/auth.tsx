@@ -12,7 +12,6 @@ import {
   ChevronDown,
   AlertCircle,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
@@ -76,22 +75,6 @@ function AuthPage() {
       };
       localStorage.setItem("kosmo_auth_session", JSON.stringify(localSession));
 
-      // Also sync into Supabase client ONLY if explicitly using Supabase auth provider
-      if (
-        import.meta.env.VITE_AUTH_PROVIDER === "supabase" &&
-        session.access_token &&
-        session.refresh_token
-      ) {
-        try {
-          await supabase.auth.setSession({
-            access_token: session.access_token,
-            refresh_token: session.refresh_token,
-          });
-        } catch {
-          // Gracefully continue in local mode
-        }
-      }
-
       window.dispatchEvent(new Event("kosmo:auth_change"));
       window.location.replace("/");
     } catch (e: unknown) {
@@ -115,20 +98,12 @@ function AuthPage() {
       setErr(t("auth.enterEmailToReset", "Ingresa tu correo para recuperar la contraseña."));
       return;
     }
-    if (import.meta.env.VITE_AUTH_PROVIDER !== "supabase") {
-      setInfo(
-        t(
-          "auth.localResetNotice",
-          "En el entorno local actual, el restablecimiento de contraseñas se gestiona con el administrador del sistema.",
-        ),
-      );
-      return;
-    }
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin,
-    });
-    if (error) setErr(error.message);
-    else setInfo(t("auth.resetLinkSent", "Te enviamos un enlace para restablecer tu contraseña."));
+    setInfo(
+      t(
+        "auth.localResetNotice",
+        "El restablecimiento de contraseñas se gestiona directamente con el administrador del sistema o desde tu perfil.",
+      ),
+    );
   };
 
   return (

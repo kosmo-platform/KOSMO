@@ -171,7 +171,6 @@ import {
   applyAnalyzeRemediations,
   applyChecklistRemediations,
 } from "@/lib/api/api";
-import { supabase } from "@/integrations/supabase/client";
 import { apiClient } from "@/lib/api/client";
 
 export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
@@ -735,7 +734,7 @@ export function Workspace({
       },
       {
         id: "clarify_3",
-        label: "Persistiendo especificación refinada en Supabase",
+        label: "Persistiendo especificación refinada en la base de datos",
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -835,7 +834,7 @@ export function Workspace({
       },
       {
         id: "analyze_3",
-        label: "Persistiendo especificación corregida en Supabase",
+        label: "Persistiendo especificación corregida en la base de datos",
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -931,7 +930,7 @@ export function Workspace({
       },
       {
         id: "checklist_3",
-        label: "Persistiendo especificación corregida en Supabase",
+        label: "Persistiendo especificación corregida en la base de datos",
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",

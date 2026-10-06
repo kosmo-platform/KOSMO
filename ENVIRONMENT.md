@@ -31,7 +31,7 @@ SDD-PIIF-24-01/
 
 ## 2. Perfiles Canónicos de Despliegue (Recetas Rápidas)
 
-### Perfil A: 100% Local y Autónomo (Sin Supabase, Sin Docker)
+### Perfil A: 100% Local y Autónomo (Sin Docker)
 Ideal para desarrollo ágil en tu máquina sin dependencias externas:
 
 * **`backend/.env`**:
@@ -47,13 +47,12 @@ Ideal para desarrollo ágil en tu máquina sin dependencias externas:
 * **`frontend/.env`**:
   ```ini
   VITE_BACKEND_URL=http://localhost:8000
-  VITE_AUTH_PROVIDER=local
   ```
 
 ---
 
 ### Perfil B: Contenedores con Docker Compose
-Tanto la base de datos como el backend y el frontend corren orquestados en Docker:
+Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestados en Docker:
 
 * Copiar plantilla en la raíz:
   ```bash
@@ -64,32 +63,6 @@ Tanto la base de datos como el backend y el frontend corren orquestados en Docke
   * `DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/kosmo_db`
   * `DATABASE_URL_SYNC=postgresql://postgres:postgres@db:5432/kosmo_db`
   * El puerto `5432` queda expuesto hacia tu máquina local (`localhost:5432`).
-
----
-
-### Perfil C: Nube Híbrida con Supabase Cloud
-La base de datos y autenticación residen en Supabase, mientras que el backend corre local o en servidor:
-
-* **`backend/.env`**:
-  ```ini
-  AUTH_PROVIDER=supabase
-  DB_PROVIDER=supabase
-  # Transaction Pooler de Supavisor (OBLIGATORIO puerto 6543):
-  DATABASE_URL=postgresql+asyncpg://postgres.[REF]:[PASS]@aws-0-[REGION].pooler.supabase.com:6543/postgres
-  DATABASE_URL_SYNC=postgresql://postgres.[REF]:[PASS]@aws-0-[REGION].pooler.supabase.com:6543/postgres
-  SUPABASE_URL=https://[REF].supabase.co
-  SUPABASE_ANON_KEY=[TU_ANON_KEY]
-  SUPABASE_SERVICE_ROLE_KEY=[TU_SERVICE_ROLE_KEY]
-  ENCRYPTION_KEY=tu-clave-fernet-generada
-  ```
-* **`frontend/.env`**:
-  ```ini
-  VITE_BACKEND_URL=http://localhost:8000
-  VITE_AUTH_PROVIDER=supabase
-  VITE_SUPABASE_URL=https://[REF].supabase.co
-  VITE_SUPABASE_PUBLISHABLE_KEY=[TU_ANON_KEY]
-  VITE_SUPABASE_PROJECT_ID=[REF]
-  ```
 
 ---
 
@@ -104,19 +77,16 @@ La base de datos y autenticación residen en Supabase, mientras que el backend c
 | `API_V1_PREFIX` | String | No | `/api/v1` | Prefijo global para las rutas REST de la API. |
 | `BACKEND_CORS_ORIGINS` | String | Sí | `http://localhost:3000,...` | URLs permitidas separadas por coma para peticiones de navegadores. |
 | `UVICORN_RELOAD` | Bool | No | `true` | Habilita recarga automática al modificar código Python. |
-| **`AUTH_PROVIDER`** | String | **Sí** | `local` | Proveedor de identidad: `'local'` (JWT nativo) o `'supabase'` (GoTrue). |
-| **`DB_PROVIDER`** | String | **Sí** | `postgres` | Motor de BD: `'postgres'` (PostgreSQL estándar/Docker) o `'supabase'`. |
-| **`DATABASE_URL`** | String | **Sí** | `postgresql+asyncpg://...` | Cadena **asíncrona** utilizada por FastAPI y SQLAlchemy AsyncEngine. |
-| **`DATABASE_URL_SYNC`** | String | **Sí** | `postgresql://...` | Cadena **síncrona** requerida por Alembic, migraciones y subprocesos. |
-| `JWT_SECRET_KEY` | Secret | Solo si `local` | `""` | Llave secreta HMAC para firmar y validar tokens (mínimo 32 caracteres). |
+| `AUTH_PROVIDER` | String | Sí | `local` | Proveedor de identidad: `'local'` (PostgreSQL + JWT nativo + Bcrypt). |
+| `DB_PROVIDER` | String | Sí | `postgres` | Motor de BD: `'postgres'` (PostgreSQL estándar / Docker / Cloud RDS). |
+| `DATABASE_URL` | String | Sí | `postgresql+asyncpg://...` | Cadena **asíncrona** utilizada por FastAPI y SQLAlchemy AsyncEngine. |
+| `DATABASE_URL_SYNC` | String | Sí | `postgresql://...` | Cadena **síncrona** requerida por Alembic, migraciones y subprocesos. |
+| `JWT_SECRET_KEY` | Secret | Sí | `""` | Llave secreta HMAC para firmar y validar tokens (mínimo 32 caracteres). |
 | `JWT_ALGORITHM` | String | No | `HS256` | Algoritmo criptográfico de tokens JWT. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Int | No | `60` | Duración del token de acceso (en minutos). |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | Int | No | `7` | Duración del token de refresco (en días). |
-| `SUPABASE_URL` | URL | Solo si `supabase` | `""` | URL del proyecto Supabase (`https://xxx.supabase.co`). |
-| `SUPABASE_ANON_KEY` | Secret | Solo si `supabase` | `""` | Llave pública anónima de Supabase. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Secret | Opcional | `""` | Llave de superadministrador (bypassa RLS). Uso restringido a scripts. |
-| **`ENCRYPTION_KEY`** | Secret | **Sí** | `""` | Llave Fernet de 32 bytes en base64 para cifrar las API Keys de LLM (BYOK). |
-| `GITHUB_CLIENT_ID` | String | Opcional | `""` | Client ID público de la OAuth App de KOSMO para Device Flow. Incluido por defecto; no requiere Client Secret ni callback. |
+| `ENCRYPTION_KEY` | Secret | Sí | `""` | Llave Fernet de 32 bytes en base64 para cifrar las API Keys de LLM (BYOK). |
+| `GITHUB_CLIENT_ID` | String | Opcional | `""` | Client ID público de la OAuth App de KOSMO para Device Flow. |
 | `CODEGEN_STRATEGY` | String | No | `container` | Estrategia de aislamiento: `'container'` (Docker), `'local'`, o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.0` | Cuota máxima de núcleos asignados por contenedor de generación. |
@@ -133,10 +103,6 @@ La base de datos y autenticación residen en Supabase, mientras que el backend c
 | Variable | Tipo | Requerida | Propósito y Reglas |
 | :--- | :---: | :---: | :--- |
 | **`VITE_BACKEND_URL`** | URL | **Sí** | URL base del backend FastAPI (ej. `http://localhost:8000`). |
-| **`VITE_AUTH_PROVIDER`** | String | **Sí** | Modo de autenticación: `'local'` o `'supabase'`. Debe coincidir con el backend. |
-| `VITE_SUPABASE_URL` | URL | Solo si `supabase` | URL pública de Supabase requerida por el SDK `@supabase/supabase-js`. |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | String | Solo si `supabase` | Llave anónima o publicable de Supabase. |
-| `VITE_SUPABASE_PROJECT_ID` | String | Solo si `supabase` | ID de referencia del proyecto en Supabase. |
 
 ---
 
@@ -173,11 +139,7 @@ La base de datos y autenticación residen en Supabase, mientras que el backend c
 * Alembic (migraciones) y scripts de terminal corren de forma sincrónica con `psycopg` (`postgresql://...`).
 * Mantén ambas URLs apuntando a la misma base de datos, cambiando únicamente el esquema del driver.
 
-### 4. Puerto de Supabase: `6543` (Pooler) vs `5432` (Directo)
-* Supabase en la nube tiene un límite estricto de conexiones directas (puerto 5432).
-* Si configuras `DB_PROVIDER=supabase`, conecta siempre al **Transaction Pooler de Supavisor en el puerto 6543** con `statement_cache_size=0` para evitar agotar las conexiones disponibles.
-
-### 5. Generación de Secretos Seguros para JWT
+### 4. Generación de Secretos Seguros para JWT
 Genera un secreto criptográfico de 32 bytes para `JWT_SECRET_KEY`:
 ```bash
 # En Linux / Mac / Git Bash / PowerShell:

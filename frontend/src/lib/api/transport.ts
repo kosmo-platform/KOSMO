@@ -1,6 +1,4 @@
-import type { Session } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
-import { readAuthSession, saveAuthSession } from "./session";
+import { readAuthSession, saveAuthSession, type Session } from "./session";
 
 export const BACKEND_URL = import.meta.env?.VITE_BACKEND_URL ?? "http://localhost:8000";
 export const API_URL = `${BACKEND_URL}/api/v1`;
@@ -44,48 +42,30 @@ async function renewSession(original: Session): Promise<string | null> {
 
   const renewal = (async () => {
     try {
-      let fresh: Session;
-      if (import.meta.env?.VITE_AUTH_PROVIDER === "supabase") {
-        // The SDK also performs automatic renewal. Keep it as the sole authority
-        // for Supabase refresh-token rotation instead of racing the backend.
-        const { data, error } = await supabase.auth.refreshSession();
-        if (error) {
-          const status = error.status === 400 ? 401 : (error.status ?? 503);
-          throw new ApiError(
-            status === 401
-              ? "La sesión ha expirado."
-              : "No se pudo renovar la sesión. Intenta de nuevo.",
-            status,
-          );
-        }
-        if (!data.session) throw new ApiError("La sesión ha expirado.", 401);
-        fresh = data.session;
-      } else {
-        const response = await fetch(`${API_URL}/auth/refresh`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: original.refresh_token }),
-        });
-        if (!response.ok) {
-          const retryAfter = retryAfterSeconds(response);
-          throw new ApiError(
-            response.status === 429
-              ? `Demasiadas solicitudes. Intenta de nuevo en ${retryAfter ?? 60} segundos.`
-              : "No se pudo renovar la sesión. Intenta de nuevo.",
-            response.status,
-            retryAfter,
-          );
-        }
-        const tokens = await response.json();
-        if (!tokens.access_token) throw new ApiError("Respuesta de sesión inválida.", 502);
-        fresh = {
-          ...original,
-          access_token: tokens.access_token,
-          refresh_token: tokens.refresh_token || original.refresh_token,
-          expires_in: tokens.expires_in,
-          expires_at: Math.floor(Date.now() / 1000) + tokens.expires_in,
-        };
+      const response = await fetch(`${API_URL}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: original.refresh_token }),
+      });
+      if (!response.ok) {
+        const retryAfter = retryAfterSeconds(response);
+        throw new ApiError(
+          response.status === 429
+            ? `Demasiadas solicitudes. Intenta de nuevo en ${retryAfter ?? 60} segundos.`
+            : "No se pudo renovar la sesión. Intenta de nuevo.",
+          response.status,
+          retryAfter,
+        );
       }
+      const tokens = await response.json();
+      if (!tokens.access_token) throw new ApiError("Respuesta de sesión inválida.", 502);
+      const fresh: Session = {
+        ...original,
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token || original.refresh_token,
+        expires_in: tokens.expires_in,
+        expires_at: Math.floor(Date.now() / 1000) + tokens.expires_in,
+      };
 
       // Never restore a signed-out session or overwrite a different login.
       if (!isSameSession(original)) {

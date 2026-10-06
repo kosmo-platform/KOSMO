@@ -193,13 +193,9 @@ class OpenCodeEngine:
         env.pop("PYTHONHOME", None)
         env.pop("PYTHONPATH", None)
         env.pop("VIRTUAL_ENV", None)
-        # Prevenir contaminación de bases de datos externas / Supabase en proyectos generados
+        # Prevenir contaminación de bases de datos externas en proyectos generados
         env.pop("DATABASE_URL", None)
         env.pop("DATABASE_URL_SYNC", None)
-        env.pop("SUPABASE_URL", None)
-        env.pop("SUPABASE_ANON_KEY", None)
-        env.pop("SUPABASE_SERVICE_KEY", None)
-        env.pop("SUPABASE_JWT_SECRET", None)
         skills_path = getattr(settings, "codegen_skills_path", "")
         if skills_path:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})

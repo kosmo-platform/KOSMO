@@ -21,7 +21,6 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from sqlalchemy import delete, select
 
 from app.db.session import get_sync_session
-from app.db.supabase import get_supabase_user_client
 from app.modules.agents.models import ChatMessage
 from app.modules.agents.token_tracking_service import (
     TokenUsageLoggerCallback,
@@ -816,24 +815,7 @@ def _read_requirements_from_db(access_token: str, project_id: str, spec_id: str 
 def _read_design_from_db(access_token: str, project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
-    res = _read_document(project_id, "design", spec_id)
-    if res is not None:
-        return res
-    try:
-        client = get_supabase_user_client(access_token)
-        resp = (
-            client.table("documents")
-            .select("content")
-            .eq("project_id", project_id)
-            .eq("spec_id", spec_id)
-            .eq("doc_key", "design")
-            .execute()
-        )
-        if resp.data and len(resp.data) > 0:
-            return resp.data[0].get("content")
-    except Exception:
-        pass
-    return None
+    return _read_document(project_id, "design", spec_id)
 
 
 def _eval_requirements_mechanically(content: str) -> dict | None:

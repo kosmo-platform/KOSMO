@@ -16,13 +16,11 @@ Este subdirectorio gestiona la infraestructura de persistencia relacional en Pos
   Gestiona los motores y el ciclo de vida de las sesiones de SQLAlchemy:
   - `resolve_database_url()`: Traduce la URL de conexión al driver asíncrono (`postgresql+asyncpg://`).
   - `resolve_sync_database_url()`: Traduce la URL de conexión al driver síncrono (`postgresql+psycopg://`), respetando `DATABASE_URL_SYNC` y transformando URLs `postgresql+asyncpg://` o `sqlite+aiosqlite://`.
-  - `get_async_engine()`: Motor asíncrono con `pool_pre_ping=True`. Si `DB_PROVIDER=supabase` o se detecta el pooler en el puerto 6543, inyecta `statement_cache_size=0`.
+  - `get_async_engine()`: Motor asíncrono con `pool_pre_ping=True`.
   - `get_sync_engine()`: Motor síncrono para operaciones bloqueantes y herramientas de agentes.
   - `get_db_session()`: Generador de dependencia para FastAPI (`AsyncSession`), requiere commit explícito en rutas con mutaciones.
   - `get_db_context()`: Administrador de contexto asíncrono (`async with`) con auto-commit para tareas en segundo plano.
   - `get_sync_session()`: Administrador de contexto síncrono (`with`) con auto-commit para hilos síncronos de LangChain / ThreadPoolExecutor.
-- `supabase.py`:
-  Fábrica para clientes de Supabase (`Client`), con configuración de certificados SSL para desarrollo en Windows y clientes autenticados con JWT (`get_supabase_user_client`).
 
 ---
 
@@ -48,12 +46,9 @@ Alembic es la **única fuente de verdad** para el esquema de la base de datos:
 
 ---
 
-## Modos de Proveedor de Base de Datos (`DB_PROVIDER`)
+## Motor de Base de Datos (`DB_PROVIDER=postgres`)
 
-- `DB_PROVIDER=postgres` (Default):
-  Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS) o bases de datos autohospedadas. Utiliza la caché de sentencias preparada de PostgreSQL para máximo rendimiento.
-- `DB_PROVIDER=supabase`:
-  Utilizado cuando la base de datos es una instancia de Supabase en la nube. Adapta la conexión a las restricciones del pooler de transacciones Supavisor (puerto 6543).
+Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS) o bases de datos autohospedadas. Utiliza la caché de sentencias preparada de PostgreSQL para máximo rendimiento.
 
 ---
 
@@ -66,5 +61,5 @@ Alembic es la **única fuente de verdad** para el esquema de la base de datos:
    - *Amenaza:* Inyección de SQL arbitrario al concatenar cadenas en consultas o filtros.
    - *Prevención:* Se prohíbe terminantemente la interpolación de cadenas o f-strings en `session.execute(text(...))`. Todas las consultas textuales deben utilizar parámetros ligados (:param) y tipos nativos o constructores de sentencias `select()`, `update()` e `insert()` de SQLAlchemy 2.0.
 3. **Aislamiento en Transaction Pooler (`statement_cache_size=0`):**
-   - *Amenaza:* Colisión o fuga de estado de sentencias preparadas entre conexiones compartidas en Supavisor.
-   - *Prevención:* En `session.py`, `get_async_engine()` detecta automáticamente conexiones al pooler (puerto 6543) o `DB_PROVIDER=supabase` y fuerza `statement_cache_size=0` para evitar referencias cruzadas entre sesiones.
+   - *Amenaza:* Colisión o fuga de estado de sentencias preparadas entre conexiones compartidas en transaction poolers (ej. PgBouncer).
+   - *Prevención:* En `session.py`, `get_async_engine()` detecta automáticamente conexiones al pooler (puerto 6543) y fuerza `statement_cache_size=0` para evitar referencias cruzadas entre sesiones.

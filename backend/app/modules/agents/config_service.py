@@ -131,7 +131,6 @@ class AgentConfigService:
             keys = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
 
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
-        # Repair legacy/missing slots without overwriting saved global/project choices.
         provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
         if provider:
             for cfg in merged.values():
@@ -162,7 +161,6 @@ class AgentConfigService:
                     if row.provider and row.provider in LLM_PROVIDERS:
                         merged[base_sk]["provider"] = row.provider
                         merged[base_sk]["model"] = row.model or default_model_for(row.provider)
-                    # A prompt-only/unconfigured project slot inherits global LLM settings.
                     if row.system_prompt:
                         merged[base_sk]["system_prompt"] = row.system_prompt
 

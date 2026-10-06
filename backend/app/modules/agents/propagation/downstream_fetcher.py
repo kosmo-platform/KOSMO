@@ -11,25 +11,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import get_sync_session
-from app.db.supabase import get_supabase_admin_client, get_supabase_user_client
 from app.modules.projects.models import Document, Project, Spec
 
 logger = logging.getLogger(__name__)
-
-
-def _get_db(access_token: str):
-    from app.core.config import settings
-
-    if settings.db_provider != "supabase" and settings.auth_provider != "supabase":
-        return None
-    try:
-        return get_supabase_admin_client()
-    except Exception:
-        pass
-    try:
-        return get_supabase_user_client(access_token)
-    except Exception:
-        return None
 
 
 def resolve_specs_dependencies_in_content(content: str, specs_from_db: list[dict[str, Any]]) -> str:
@@ -80,7 +64,6 @@ def fetch_downstream_generated_artifacts(
     specs_from_db: list[dict[str, Any]] = []
     downstream_list: list[dict[str, Any]] = []
 
-    orm_loaded = False
     try:
         p_uuid = uuid.UUID(project_id)
         with get_sync_session() as session:
@@ -109,48 +92,8 @@ def fetch_downstream_generated_artifacts(
                         "dependencies": [str(d.id) for d in (sp.dependencies or [])],
                     }
                 )
-            orm_loaded = True
     except (SQLAlchemyError, ValueError) as exc:
-        logger.warning("[fetch_downstream_generated_artifacts] ORM fetch failed, falling back to PostgREST: %s", exc)
-        orm_loaded = False
-
-    if not orm_loaded:
-        db = _get_db(access_token)
-        if db:
-            try:
-                p_res = db.table("projects").select("name").eq("id", project_id).execute()
-                if p_res and p_res.data:
-                    proj_name = str(p_res.data[0].get("name", "")).strip()
-            except Exception:
-                pass
-
-            try:
-                query = db.table("documents").select("doc_key, spec_id, content").eq("project_id", project_id)
-                if source_spec_id and dk in ("overview", "requirements"):
-                    query = query.or_(f"spec_id.eq.{source_spec_id},spec_id.is.null")
-                d_res = query.execute()
-                if d_res and d_res.data:
-                    for row in d_res.data:
-                        k = row.get("doc_key")
-                        s = row.get("spec_id")
-                        c = row.get("content", "")
-                        if c and c.strip():
-                            docs_by_key_and_spec[(k, s)] = c
-            except Exception as e:
-                logger.error("[fetch_downstream_generated_artifacts] Error fetching docs: %s", e)
-
-            try:
-                s_res = (
-                    db.table("specs")
-                    .select("id, name, description, dependencies")
-                    .eq("project_id", project_id)
-                    .order("position")
-                    .execute()
-                )
-                if s_res and s_res.data:
-                    specs_from_db = s_res.data
-            except Exception as e:
-                logger.error("[fetch_downstream_generated_artifacts] Error fetching specs table: %s", e)
+        logger.warning("[fetch_downstream_generated_artifacts] ORM fetch failed: %s", exc)
 
     id_name_map = {str(s["id"]): str(s["name"]) for s in specs_from_db if s.get("id") and s.get("name")}
 

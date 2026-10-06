@@ -1,8 +1,7 @@
 """
 SQLAlchemy async and sync session and engine management for KOSMO.
 
-Supports PostgreSQL via asyncpg / psycopg (Supabase direct & pooler) and SQLite via aiosqlite for tests.
-Includes statement_cache_size=0 for full compatibility with Supabase's transaction pooler (Supavisor / port 6543).
+Supports PostgreSQL via asyncpg / psycopg and SQLite via aiosqlite for tests.
 """
 from __future__ import annotations
 
@@ -71,17 +70,10 @@ def resolve_sync_database_url() -> str:
 @lru_cache
 def get_async_engine() -> AsyncEngine:
     url = resolve_database_url()
-    connect_args: dict = {}
-
-    # statement_cache_size=0 is required for Supabase transaction pooler (Supavisor / port 6543)
-    if "postgresql" in url and (settings.db_provider == "supabase" or ":6543" in url or "pooler.supabase.com" in url):
-        connect_args["statement_cache_size"] = 0
-
     return create_async_engine(
         url,
         echo=False,
         pool_pre_ping=True,
-        connect_args=connect_args,
     )
 
 

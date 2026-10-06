@@ -1,13 +1,9 @@
 /**
  * Hooks for project management.
  *
- * SCOPE ACTUAL (iteración 1): Perfiles y Proyectos
+ * SCOPE ACTUAL: Perfiles y Proyectos
  *   - All write operations (create, update, delete) go through the FastAPI backend.
  *   - Read operations use listProjects from the backend API.
- *
- * SCOPE FUTURO (iteración 2+): specs, generated_phases, etc.
- *   - The original Supabase-based logic for specs/generated is preserved in comments.
- *   - Re-enable by uncommenting the relevant sections and wiring to the backend.
  */
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";

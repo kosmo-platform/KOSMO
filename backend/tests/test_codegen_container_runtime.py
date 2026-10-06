@@ -98,7 +98,7 @@ class TestContainerRuntime(unittest.TestCase):
             api_keys={
                 "DEEPSEEK_API_KEY": "sk-secret-ai",
                 "DATABASE_URL": "postgresql://root:secret@db:5432/main",
-                "SUPABASE_SERVICE_KEY": "super_secret_supabase",
+                "POSTGRES_PASSWORD": "super_secret_postgres",
                 "JWT_SECRET_KEY": "dont_leak_me",
             },
             repo_name=None,
@@ -118,7 +118,7 @@ class TestContainerRuntime(unittest.TestCase):
         env = config["environment"]
         self.assertEqual(env.get("DEEPSEEK_API_KEY"), "sk-secret-ai")
         self.assertNotIn("DATABASE_URL", env)
-        self.assertNotIn("SUPABASE_SERVICE_KEY", env)
+        self.assertNotIn("POSTGRES_PASSWORD", env)
         self.assertNotIn("JWT_SECRET_KEY", env)
 
         self.assertEqual(config["image"], "kosmo-codegen-runner:latest")

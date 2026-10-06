@@ -1,4 +1,5 @@
 import type { AgentSpec, ApiKeys, ProviderKey } from "@/lib/types";
+import { PROVIDERS } from "@/lib/constants";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { MissingKeyHint } from "@/components/kosmo/common";

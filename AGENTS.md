@@ -5,7 +5,7 @@
 KOSMO (SDD-PIIF-24-01) es una plataforma web integral para la construcción de software guiado por especificaciones (Spec-Driven Development o SDD). La plataforma asiste al usuario a lo largo de todas las fases del ciclo de vida del software: descubrimiento de producto, roadmap estratégico, especificaciones formales, visión general (overview), requisitos funcionales, diseño de arquitectura y desglose de tareas, culminando en la generación autónoma de código mediante agentes de Inteligencia Artificial.
 
 El sistema está arquitectónicamente desacoplado en:
-- `backend/`: API REST construida con FastAPI, persistencia relacional con SQLAlchemy 2.0 ORM, control de versiones de esquema con Alembic, autenticación agnóstica (Local JWT/Bcrypt o Supabase GoTrue) y orquestación de agentes IA.
+- `backend/`: API REST construida con FastAPI, persistencia relacional con SQLAlchemy 2.0 ORM sobre PostgreSQL, control de versiones de esquema con Alembic, autenticación local nativa (JWT + Bcrypt) y orquestación de agentes IA.
 - `frontend/`: Aplicación web moderna basada en React, TanStack Router (enrutamiento por archivos) y Vite con recarga rápida (HMR).
 - `docker/`: Configuración y scripts de orquestación de infraestructura para despliegue local y de producción con Docker Compose.
 
@@ -33,7 +33,7 @@ SDD-PIIF-24-01/
 │   │   │   └── AGENTS.md         # Persistencia SQLAlchemy 2.0, sesiones y migraciones Alembic
 │   │   └── modules/
 │   │       ├── auth/
-│   │       │   └── AGENTS.md     # Autenticación Strategy (Local vs Supabase), JWT y usuarios
+│   │       │   └── AGENTS.md     # Autenticación local con PostgreSQL, JWT y usuarios
 │   │       ├── projects/         # Proyectos, specs, dependencias y documentos
 │   │       ├── agents/           # Configuración de agentes, chat y logs de tokens
 │   │       ├── codegen/          # Generación de código autónoma (opencode)
@@ -103,21 +103,18 @@ bun run dev
 
 KOSMO soporta dos modos de operación mediante variables de entorno en `.env.docker` o `.env`:
 
-1. **Modo Local Autónomo (`AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`):**
-   - **Base de datos:** PostgreSQL local o on-premise.
+1. **Arquitectura Autónoma y Soberana (`AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`):**
+   - **Base de datos:** PostgreSQL nativo (local, Docker o servidor dedicado).
    - **Autenticación:** Las cuentas de usuario se almacenan en la tabla `users` con contraseñas encriptadas en `bcrypt`. Los tokens de sesión son JWTs firmados por FastAPI con `JWT_SECRET_KEY`. Cero dependencias de servicios en la nube.
-2. **Modo Supabase (`AUTH_PROVIDER=supabase`, `DB_PROVIDER=supabase`):**
-   - **Base de datos:** Instancia remota de PostgreSQL en Supabase conectada vía transaction pooler (puerto 6543) con `statement_cache_size=0`.
-   - **Autenticación:** Delegada al servicio Supabase GoTrue mediante `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
 
 ---
 
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
-La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para garantizar la integridad multi-inquilino tanto en despliegues con PostgreSQL local como en Supabase:
+La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para garantizar la integridad multi-inquilino sobre PostgreSQL:
 
 1. **Paridad de Seguridad y Prevención de IDOR (Insecure Direct Object Reference):**
-   - *Amenaza:* Debido a que las conexiones directas de base de datos vía SQLAlchemy (superusuario o usuario de aplicación) omiten las políticas de Row Level Security (RLS) de PostgreSQL/Supabase, un usuario malicioso podría consultar o modificar proyectos, documentos, artefactos o sesiones de chat ajenas especificando el UUID de otro usuario.
+   - *Amenaza:* Debido a que las conexiones directas de base de datos vía SQLAlchemy omiten las políticas de Row Level Security (RLS) en conexiones de aplicación, un usuario malicioso podría intentar consultar o modificar proyectos, documentos, artefactos o sesiones de chat ajenas especificando el UUID de otro usuario.
    - *Prevención e Implementación:* El perímetro de seguridad primario reside en la capa de aplicación de FastAPI mediante el guard centralizado `get_authorized_project` y la función `assert_project_owner` en `app.modules.projects.guards`. Todos los endpoints subordinados a un proyecto (documentos, especificaciones, monitoreo, ejecuciones de codegen, Quality Gates, chat y flujos SSE) inyectan esta dependencia de forma obligatoria. Si un usuario intenta acceder a un proyecto que no le pertenece, se retorna un error `HTTP 404 Not Found` para evitar la enumeración de recursos.
 
 2. **Cifrado de Secretos con Aislamiento Criptográfico por Inquilino (BYOK):**

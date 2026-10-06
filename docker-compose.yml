@@ -55,9 +55,6 @@ services:
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
-      SUPABASE_URL: ${SUPABASE_URL:-https://placeholder.supabase.co}
-      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-placeholder-anon-key}
-      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       GENERATED_CODE_ROOT: ${GENERATED_CODE_ROOT:-/workspaces}
       CODEGEN_MAX_CONCURRENT: ${CODEGEN_MAX_CONCURRENT:-3}
@@ -99,9 +96,6 @@ services:
       - "5173:5173"
     environment:
       VITE_BACKEND_URL: ${VITE_BACKEND_URL:-http://localhost:8000}
-      VITE_AUTH_PROVIDER: ${AUTH_PROVIDER:-local}
-      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-https://placeholder.supabase.co}
-      VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:-placeholder-anon-key}
     command: sh -c "bun install --frozen-lockfile && exec bun run dev --host 0.0.0.0 --port 5173"
     volumes:
       # Montar código local para hot-reload

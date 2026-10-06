@@ -1,6 +1,6 @@
 # KOSMO Backend
 
-FastAPI service for KOSMO (Spec-Driven Development platform). The backend manages application logic, specification pipelines, downstream cascading propagation, and code generation. It supports both **100% Local PostgreSQL + native JWT** and **Supabase Cloud**.
+FastAPI service for KOSMO (Spec-Driven Development platform). The backend manages application logic, specification pipelines, downstream cascading propagation, and code generation, powered by **100% Local PostgreSQL + native JWT (Bcrypt + HS256)**.
 
 ## Run Locally (Manual)
 
@@ -28,9 +28,10 @@ uvicorn app.main:app --reload --port 8000
 
 ## Database Configuration
 
-The backend is agnostic to the database provider:
-- **Local PostgreSQL (Recommended):** Set `AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`, and point `DATABASE_URL` / `DATABASE_URL_SYNC` to your local PostgreSQL instance (`localhost:5432`).
-- **Supabase Cloud:** Set `AUTH_PROVIDER=supabase`, `DB_PROVIDER=supabase`, and provide `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and the pooler `DATABASE_URL`.
+The backend connects directly to PostgreSQL using SQLAlchemy 2.0 (`asyncpg` for asynchronous endpoints and `psycopg` for synchronous workers and migrations):
+- Set `AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`.
+- Point `DATABASE_URL` (`postgresql+asyncpg://...`) and `DATABASE_URL_SYNC` (`postgresql://...`) to your PostgreSQL database.
+
 
 ## Migrations
 

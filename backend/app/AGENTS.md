@@ -2,7 +2,7 @@
 
 ## Punto de entrada y flujo
 
-`main.py` construye `FastAPI`, configura CORS, expone `GET /health`, `GET /providers/catalog` y registra los routers de autenticación, proyectos, claves API, agentes, GitHub, quality gates, codegen, despliegues y monitoreo. `core/` contiene configuración/criptografía/errores/catálogo de proveedores, `db/` provee infraestructura SQLAlchemy 2.0 ORM y soporte de conectividad multi-entorno (PostgreSQL local o Supabase Cloud), y `modules/` contiene las rebanadas de negocio estructuradas por funcionalidad (Package-by-Feature).
+`main.py` construye `FastAPI`, configura CORS, expone `GET /health`, `GET /providers/catalog` y registra los routers de autenticación, proyectos, claves API, agentes, GitHub, quality gates, codegen, despliegues y monitoreo. `core/` contiene configuración/criptografía/errores/catálogo de proveedores, `db/` provee infraestructura SQLAlchemy 2.0 ORM sobre PostgreSQL, y `modules/` contiene las rebanadas de negocio estructuradas por funcionalidad (Package-by-Feature).
 
 ## Reglas de diseño
 

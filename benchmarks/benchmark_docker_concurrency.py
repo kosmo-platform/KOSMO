@@ -5,7 +5,7 @@ canónica `ContainerStrategy` sobre contenedores Docker aislados (`kosmo-codegen
 
 Características principales:
 1. Lee variables y API keys desde su propio archivo `benchmarks/.env`.
-2. Aislamiento estricto de base de datos (`FORBIDDEN_ENV_KEYS`): ningún runner toca PostgreSQL/Supabase.
+2. Aislamiento estricto de base de datos (`FORBIDDEN_ENV_KEYS`): ningún runner toca PostgreSQL.
 3. Concurrencia real simultánea mediante `asyncio.gather` con la arquitectura canónica de KOSMO.
 4. Telemetría a 1.0 Hz (CPU, RAM del host, RAM de Docker con docker-py, I/O de disco).
 5. Generación de informe CSV y reporte interactivo HTML profesional con Chart.js.

@@ -1,4 +1,23 @@
-import type { Session } from "@supabase/supabase-js";
+export interface UserMetadata {
+  display_name?: string;
+  [key: string]: unknown;
+}
+
+export interface User {
+  id: string;
+  email?: string;
+  user_metadata?: UserMetadata;
+  role?: string;
+  created_at?: string;
+}
+
+export interface Session {
+  access_token: string;
+  refresh_token: string;
+  expires_in?: number;
+  expires_at?: number;
+  user: User;
+}
 
 export const AUTH_SESSION_KEY = "kosmo_auth_session";
 export const AUTH_CHANGE_EVENT = "kosmo:auth_change";

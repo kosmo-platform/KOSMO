@@ -4,7 +4,7 @@ KOSMO — Inicializador de Base de Datos con SQLAlchemy 2.0 ORM.
 Crea todas las tablas, índices y restricciones declaradas en los modelos ORM
 (app.db.models) directamente sobre PostgreSQL utilizando `Base.metadata.create_all()`.
 
-Es 100% independiente de Supabase y de los archivos .sql legacy.
+Opera de forma 100% nativa sobre PostgreSQL utilizando el motor ORM.
 Es idempotente: si las tablas ya existen, no las modifica ni las sobreescribe.
 """
 from __future__ import annotations
@@ -18,12 +18,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv
-load_dotenv(ROOT / ".env")
-
 from sqlalchemy import text
+
+from app.db import models as _models  # noqa: F401
 from app.db.base import Base
-import app.db.models  # Registra todos los modelos ORM en Base.metadata
 from app.db.session import get_sync_engine
+
+load_dotenv(ROOT / ".env")
 
 
 def init_db() -> None:

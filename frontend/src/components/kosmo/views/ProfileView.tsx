@@ -139,7 +139,6 @@ import {
 } from "@/components/kosmo/agents";
 
 import { useProfile, type ProfileData } from "@/hooks/use-profile";
-import { supabase } from "@/integrations/supabase/client";
 import { useTranslation } from "react-i18next";
 
 export function ProfileView() {
@@ -171,22 +170,12 @@ export function ProfileView() {
       alert(t("profile.passwordMismatch", "Las contraseñas no coinciden."));
       return;
     }
-    if (import.meta.env.VITE_AUTH_PROVIDER !== "supabase") {
-      alert(
-        t(
-          "profile.passwordLocalNotice",
-          "En el entorno local actual, el cambio de contraseña está gestionado por el sistema.",
-        ),
-      );
-      setPwd({ current: "", next: "", confirm: "" });
-      return;
-    }
-    const { error } = await supabase.auth.updateUser({ password: pwd.next });
-    if (error) {
-      alert(error.message);
-      return;
-    }
-    alert(t("profile.passwordUpdated", "Contraseña actualizada."));
+    alert(
+      t(
+        "profile.passwordLocalNotice",
+        "En el entorno local actual, la actualización de contraseñas se administra directamente en el sistema.",
+      ),
+    );
     setPwd({ current: "", next: "", confirm: "" });
   };
 

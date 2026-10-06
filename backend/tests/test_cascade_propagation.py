@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+import uuid
 from unittest.mock import MagicMock, patch
 
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
@@ -14,122 +15,108 @@ from app.modules.agents.propagation.schemas import DownstreamImpact
 
 class TestCascadePropagation(unittest.TestCase):
 
-    @patch("app.modules.agents.propagation.downstream_fetcher._get_db")
-    def test_fetch_specs_downstream(self, mock_get_db):
+    @patch("app.modules.agents.propagation.downstream_fetcher.get_sync_session")
+    def test_fetch_specs_downstream(self, mock_get_sync_session):
         """Test that source_doc_key='specs' fetches generated overviews for all specs."""
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
+        spec_1 = "00000000-0000-0000-0000-000000000001"
+        spec_2 = "00000000-0000-0000-0000-000000000002"
+        mock_session = MagicMock()
+        mock_get_sync_session.return_value.__enter__.return_value = mock_session
 
-        mock_docs = MagicMock()
-        mock_docs.data = [
-            {"doc_key": "overview", "spec_id": "spec-1", "content": "# Overview Modulo 1"},
-            {"doc_key": "overview", "spec_id": "spec-2", "content": "# Overview Modulo 2"},
-        ]
+        mock_project = MagicMock()
+        mock_project.name = "Test Proj"
+        mock_session.get.return_value = mock_project
 
-        mock_specs = MagicMock()
-        mock_specs.data = [
-            {"id": "spec-1", "name": "Módulo Auth", "description": "Desc 1", "dependencies": []},
-            {"id": "spec-2", "name": "Módulo Pagos", "description": "Desc 2", "dependencies": ["spec-1"]},
-        ]
+        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), name="Módulo Auth", description="Desc 1", dependencies=[])
+        mock_spec_2 = MagicMock(id=uuid.UUID(spec_2), name="Módulo Pagos", description="Desc 2", dependencies=[mock_spec_1])
 
-        def mock_table(name):
-            tbl = MagicMock()
-            if name == "documents":
-                tbl.select.return_value.eq.return_value.execute.return_value = mock_docs
-            elif name == "specs":
-                tbl.select.return_value.eq.return_value.order.return_value.execute.return_value = mock_specs
-            elif name == "projects":
-                tbl.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[{"name": "Test Proj"}])
-            return tbl
+        def mock_execute(stmt):
+            res = MagicMock()
+            res.all.return_value = [
+                ("overview", spec_1, "# Overview Modulo 1"),
+                ("overview", spec_2, "# Overview Modulo 2"),
+            ]
+            res.scalars.return_value.all.return_value = [mock_spec_1, mock_spec_2]
+            return res
 
-        mock_db.table.side_effect = mock_table
+        mock_session.execute.side_effect = mock_execute
 
         artifacts = fetch_downstream_generated_artifacts(
             access_token="fake_token",
-            project_id="p123",
+            project_id="00000000-0000-0000-0000-000000000099",
             source_doc_key="specs",
         )
 
         self.assertEqual(len(artifacts), 2)
         self.assertEqual(artifacts[0]["doc_key"], "overview")
-        self.assertEqual(artifacts[0]["spec_id"], "spec-1")
+        self.assertEqual(artifacts[0]["spec_id"], spec_1)
         self.assertEqual(artifacts[0]["spec_name"], "Módulo Auth")
         self.assertEqual(artifacts[1]["doc_key"], "overview")
-        self.assertEqual(artifacts[1]["spec_id"], "spec-2")
+        self.assertEqual(artifacts[1]["spec_id"], spec_2)
 
-    @patch("app.modules.agents.propagation.downstream_fetcher._get_db")
-    def test_fetch_overview_downstream(self, mock_get_db):
+    @patch("app.modules.agents.propagation.downstream_fetcher.get_sync_session")
+    def test_fetch_overview_downstream(self, mock_get_sync_session):
         """Test that source_doc_key='overview' fetches requirements for the specified spec_id."""
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
+        spec_1 = "00000000-0000-0000-0000-000000000001"
+        mock_session = MagicMock()
+        mock_get_sync_session.return_value.__enter__.return_value = mock_session
 
-        mock_docs = MagicMock()
-        mock_docs.data = [
-            {"doc_key": "requirements", "spec_id": "spec-1", "content": "# Requisitos Modulo 1"},
-        ]
+        mock_project = MagicMock()
+        mock_project.name = "Test Proj"
+        mock_session.get.return_value = mock_project
 
-        mock_specs = MagicMock()
-        mock_specs.data = [
-            {"id": "spec-1", "name": "Módulo Auth", "description": "Desc 1", "dependencies": []},
-        ]
+        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), name="Módulo Auth", description="Desc 1", dependencies=[])
 
-        def mock_table(name):
-            tbl = MagicMock()
-            if name == "documents":
-                tbl.select.return_value.eq.return_value.or_.return_value.execute.return_value = mock_docs
-            elif name == "specs":
-                tbl.select.return_value.eq.return_value.order.return_value.execute.return_value = mock_specs
-            elif name == "projects":
-                tbl.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[{"name": "Test Proj"}])
-            return tbl
+        def mock_execute(stmt):
+            res = MagicMock()
+            res.all.return_value = [
+                ("requirements", spec_1, "# Requisitos Modulo 1"),
+            ]
+            res.scalars.return_value.all.return_value = [mock_spec_1]
+            return res
 
-        mock_db.table.side_effect = mock_table
+        mock_session.execute.side_effect = mock_execute
 
         artifacts = fetch_downstream_generated_artifacts(
             access_token="fake_token",
-            project_id="p123",
+            project_id="00000000-0000-0000-0000-000000000099",
             source_doc_key="overview",
-            source_spec_id="spec-1",
+            source_spec_id=spec_1,
         )
 
         self.assertEqual(len(artifacts), 1)
         self.assertEqual(artifacts[0]["doc_key"], "requirements")
-        self.assertEqual(artifacts[0]["spec_id"], "spec-1")
+        self.assertEqual(artifacts[0]["spec_id"], spec_1)
         self.assertEqual(artifacts[0]["name"], "Requerimientos: Módulo Auth")
 
-    @patch("app.modules.agents.propagation.downstream_fetcher._get_db")
-    def test_fetch_requirements_downstream(self, mock_get_db):
+    @patch("app.modules.agents.propagation.downstream_fetcher.get_sync_session")
+    def test_fetch_requirements_downstream(self, mock_get_sync_session):
         """Test that source_doc_key='requirements' fetches design for the specified spec_id."""
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
+        spec_1 = "00000000-0000-0000-0000-000000000001"
+        mock_session = MagicMock()
+        mock_get_sync_session.return_value.__enter__.return_value = mock_session
 
-        mock_docs = MagicMock()
-        mock_docs.data = [
-            {"doc_key": "design", "spec_id": "spec-1", "content": "class AuthService:\n    pass"},
-        ]
+        mock_project = MagicMock()
+        mock_project.name = "Test Proj"
+        mock_session.get.return_value = mock_project
 
-        mock_specs = MagicMock()
-        mock_specs.data = [
-            {"id": "spec-1", "name": "Módulo Auth", "description": "Desc 1", "dependencies": []},
-        ]
+        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), name="Módulo Auth", description="Desc 1", dependencies=[])
 
-        def mock_table(name):
-            tbl = MagicMock()
-            if name == "documents":
-                tbl.select.return_value.eq.return_value.or_.return_value.execute.return_value = mock_docs
-            elif name == "specs":
-                tbl.select.return_value.eq.return_value.order.return_value.execute.return_value = mock_specs
-            elif name == "projects":
-                tbl.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[{"name": "Test Proj"}])
-            return tbl
+        def mock_execute(stmt):
+            res = MagicMock()
+            res.all.return_value = [
+                ("design", spec_1, "class AuthService:\n    pass"),
+            ]
+            res.scalars.return_value.all.return_value = [mock_spec_1]
+            return res
 
-        mock_db.table.side_effect = mock_table
+        mock_session.execute.side_effect = mock_execute
 
         artifacts = fetch_downstream_generated_artifacts(
             access_token="fake_token",
-            project_id="p123",
+            project_id="00000000-0000-0000-0000-000000000099",
             source_doc_key="requirements",
-            source_spec_id="spec-1",
+            source_spec_id=spec_1,
         )
 
         self.assertEqual(len(artifacts), 1)

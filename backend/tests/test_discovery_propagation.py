@@ -28,35 +28,26 @@ class TestDiscoveryPropagation(unittest.TestCase):
         self.assertEqual(impact.impact_level, "cambio_menor")
         self.assertEqual(len(impact.changes), 1)
 
-    @patch("app.modules.agents.propagation.downstream_fetcher._get_db")
-    def test_fetch_downstream_generated_artifacts_success(self, mock_get_db):
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
+    @patch("app.modules.agents.propagation.downstream_fetcher.get_sync_session")
+    def test_fetch_downstream_generated_artifacts_success(self, mock_get_sync_session):
+        mock_session = MagicMock()
+        mock_get_sync_session.return_value.__enter__.return_value = mock_session
 
-        # Mock documents query
-        mock_docs_res = MagicMock()
-        mock_docs_res.data = [
-            {"doc_key": "roadmap", "spec_id": None, "content": "# Roadmap Maestro Content"},
-            {"doc_key": "specs", "spec_id": None, "content": "# Specs Content"},
+        mock_project = MagicMock()
+        mock_project.name = "Test Proj"
+        mock_session.get.return_value = mock_project
+
+        mock_exec = MagicMock()
+        mock_exec.all.return_value = [
+            ("roadmap", None, "# Roadmap Maestro Content"),
+            ("specs", None, "# Specs Content"),
         ]
-
-        # Mock specs query
-        mock_specs_res = MagicMock()
-        mock_specs_res.data = []
-
-        def mock_table(name):
-            tbl = MagicMock()
-            if name == "documents":
-                tbl.select.return_value.eq.return_value.execute.return_value = mock_docs_res
-            elif name == "specs":
-                tbl.select.return_value.eq.return_value.execute.return_value = mock_specs_res
-            return tbl
-
-        mock_db.table.side_effect = mock_table
+        mock_exec.scalars.return_value.all.return_value = []
+        mock_session.execute.return_value = mock_exec
 
         artifacts = fetch_downstream_generated_artifacts(
             access_token="fake_token",
-            project_id="p123",
+            project_id="00000000-0000-0000-0000-000000000001",
             source_doc_key="brief",
         )
 

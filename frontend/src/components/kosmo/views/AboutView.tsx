@@ -205,8 +205,8 @@ restriction…`}
             {[
               { k: "Frontend", v: "React 19 · TanStack Start · Tailwind v4" },
               { k: "Backend", v: "FastAPI (Python) · Pydantic" },
-              { k: t("about.database", "Base de datos"), v: "Supabase · PostgreSQL · RLS" },
-              { k: "Auth", v: "Supabase Auth (email + password)" },
+              { k: t("about.database", "Base de datos"), v: "PostgreSQL · SQLAlchemy 2.0" },
+              { k: "Auth", v: "PostgreSQL Local Auth (JWT + Bcrypt)" },
               { k: t("about.ai", "IA"), v: "Multi-proveedor: OpenAI, Anthropic, Google, DeepSeek" },
               { k: t("about.umlDesign", "Diseño UML"), v: "Apollon Editor" },
               { k: t("about.iconography", "Iconografía"), v: "Lucide React" },

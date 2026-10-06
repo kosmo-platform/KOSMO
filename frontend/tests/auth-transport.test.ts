@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Session } from "@supabase/supabase-js";
 import { apiClient } from "../src/lib/api/client";
 import {
   startGithubDeviceFlow,
@@ -7,7 +6,12 @@ import {
   cancelGithubDeviceFlow,
 } from "../src/lib/api/api";
 import { API_URL, ApiError, authenticatedFetch } from "../src/lib/api/transport";
-import { AUTH_CHANGE_EVENT, readAuthSession, saveAuthSession } from "../src/lib/api/session";
+import {
+  AUTH_CHANGE_EVENT,
+  readAuthSession,
+  saveAuthSession,
+  type Session,
+} from "../src/lib/api/session";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;

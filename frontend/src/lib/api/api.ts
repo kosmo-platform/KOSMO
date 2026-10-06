@@ -1,6 +1,5 @@
 /**
  * Typed API functions for the KOSMO FastAPI backend.
- * Import these instead of calling Supabase directly for business logic.
  *
  * JSON requests and SSE handshakes share the session-aware HTTP transport.
  */

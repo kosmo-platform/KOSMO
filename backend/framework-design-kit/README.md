@@ -20,7 +20,7 @@ sequenceDiagram
     participant UI as Frontend
     participant API as Agent API
     participant DA as Design Agent
-    participant DB as Supabase
+    participant DB as PostgreSQL
     participant RM as Rubric Middleware
 
     UI->>API: POST generate stream design

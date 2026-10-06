@@ -1,6 +1,6 @@
-# `backend/migrations` — esquema y RLS de Supabase
+# `backend/migrations` — esquema relacional de PostgreSQL
 
-Las migraciones SQL ordenadas cronológicamente definen la estructura relacional de la base de datos en PostgreSQL/Supabase:
+Las migraciones SQL ordenadas cronológicamente definen la estructura relacional de la base de datos en PostgreSQL:
 - `profiles`: perfiles vinculados a `auth.users(id)`.
 - `projects`: proyectos con `owner_id`, soft-delete y campos de vinculación de repositorio GitHub.
 - `specs`: módulos del sistema ordenados por `position`.
@@ -15,7 +15,7 @@ Las migraciones SQL ordenadas cronológicamente definen la estructura relacional
 
 - Nunca edites una migración que ya pudo haber sido aplicada. Crea otra migración con nombre de fecha/hora y propósito claro.
 - Para tablas de datos de usuario, define `owner_id`/`user_id` coherente, habilita RLS y crea políticas de select/insert/update/delete que correspondan al modelo de autorización.
-- Revisa en conjunto backend, frontend y cualquier tipo Supabase generado antes de renombrar columnas o contratos.
+- Revisa en conjunto backend, frontend y contratos de modelos antes de renombrar columnas o contratos.
 - La migración debe ser segura ante reejecución cuando el patrón actual lo permita y debe preservar los datos existentes.
 
 ## Aplicación

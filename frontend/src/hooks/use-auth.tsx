@@ -7,15 +7,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Session, User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { clearUserSessionStorage } from "@/lib/storage";
 import {
   AUTH_CHANGE_EVENT,
   AUTH_SESSION_KEY,
   readAuthSession,
   saveAuthSession,
+  type Session,
+  type User,
 } from "@/lib/api/session";
 import { resetCodeGenState, hydrate } from "./use-codegen";
 
@@ -62,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     }
 
-    // 2. Listen for custom auth change event from auth.tsx
+    // 2. Listen for custom auth change event
     const handleAuthChange = () => {
       const fresh = readAuthSession();
       const currentUserId = fresh?.user.id ?? null;
@@ -84,54 +84,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
     window.addEventListener("storage", handleStorageChange);
 
-    // 3. Only query Supabase client if explicitly running in Supabase mode
-    const isSupabaseMode = import.meta.env.VITE_AUTH_PROVIDER === "supabase";
-    if (!isSupabaseMode) {
-      setLoading(false);
-      return () => {
-        window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
-        window.removeEventListener("storage", handleStorageChange);
-      };
-    }
-
-    let unsubscribe: (() => void) | undefined;
-    try {
-      const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-        if (signingOutRef.current) return;
-        if (event === "SIGNED_OUT") {
-          if (!readAuthSession()) handleAuthChange();
-          setLoading(false);
-          return;
-        }
-        if (s) {
-          saveAuthSession(s);
-        }
-        setLoading(false);
-      });
-      unsubscribe = () => sub.subscription.unsubscribe();
-
-      supabase.auth
-        .getSession()
-        .then(({ data }) => {
-          if (signingOutRef.current) return;
-          if (data.session) {
-            saveAuthSession(data.session);
-          } else if (!readAuthSession()) {
-            handleAuthChange();
-          }
-          setLoading(false);
-        })
-        .catch(() => {
-          setLoading(false);
-        });
-    } catch {
-      setLoading(false);
-    }
-
     return () => {
       window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
       window.removeEventListener("storage", handleStorageChange);
-      if (unsubscribe) unsubscribe();
     };
   }, [cleanupSession]);
 
@@ -140,13 +95,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     saveAuthSession(null);
     cleanupSession();
     setSession(null);
-    if (import.meta.env.VITE_AUTH_PROVIDER === "supabase") {
-      try {
-        await supabase.auth.signOut();
-      } catch {
-        /* ignore */
-      }
-    }
   };
 
   return (

@@ -81,7 +81,7 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 
 ### Entorno y Dependencias
 - **Tipo:** Prototipo local (MVP).
-- **Regla Estricta:** Sin dependencias externas pesadas como PostgreSQL o Supabase en el código generado; todo opera con SQLite local.
+- **Regla Estricta:** Sin dependencias externas de bases de datos de terceros en el código generado; todo opera con SQLite local.
 
 ## 3. Principios y Reglas de Desarrollo
 1. **Completitud y Cero Mocks Incompletos:** Todo endpoint y servicio debe implementar lógica real de persistencia y validación.
@@ -294,7 +294,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                     ? t("constitution.projectTitle", "Project Technical Constitution (Steering)")
                     : t("constitution.globalTitle", "Global Technical Constitution (Steering)")}
                 </h2>
-                <Badge tone="purple">Markdown</Badge>
+                <Badge tone="indigo">Markdown</Badge>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {t(

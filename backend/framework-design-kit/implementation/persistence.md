@@ -1,6 +1,6 @@
 # Persistencia, Versionado y Consistencia
 
-La plataforma ya conserva contexto en Supabase. Mantén los documentos de diseño versionados e inmutables; una fila “actual” solo apunta a una versión. Esto permite auditoría, reintentos y detectar que un upstream cambió durante la generación.
+La plataforma conserva contexto en PostgreSQL. Mantén los documentos de diseño versionados e inmutables; una fila “actual” solo apunta a una versión. Esto permite auditoría, reintentos y detectar que un upstream cambió durante la generación.
 
 ## Modelo lógico
 

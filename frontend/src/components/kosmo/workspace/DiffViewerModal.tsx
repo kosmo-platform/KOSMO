@@ -29,7 +29,12 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import type { SpecRef } from "@/lib/types";
 import { DirectoryTreeTab, parseDirectoryTree, type FileTreeNode } from "./DesignPhaseView";
-import { parseApollonDesign, type ApollonModel, type SemanticDesign } from "@/lib/apollon-parser";
+import {
+  parseApollonDesign,
+  type ApollonModel,
+  type ApollonNode,
+  type SemanticDesign,
+} from "@/lib/apollon-parser";
 import dagre from "dagre";
 
 export type DownstreamImpact = {
@@ -751,7 +756,7 @@ export function ApollonDiffCanvas({
         type: UMLDiagramType.ClassDiagram,
         mode: ApollonMode.Modelling,
         locale: Locale.en,
-        model: model,
+        model: model as any,
       });
 
       editorRef.current = editor;
@@ -1491,7 +1496,7 @@ export function DiffViewerModal({
   const activePhase = phaseTabs.find((t) => t.key === activePhaseKey) || phaseTabs[0];
 
   // Design Phase Views: 'uml' (Class Diagram) or 'structure' (Directory Tree)
-  const [designTab, setDesignTab] = useState<"uml" | "structure">("uml");
+  const [designTab, setDesignTab] = useState<"uml" | "structure" | "code">("uml");
   const [designFilesContent, setDesignFilesContent] = useState<string>("");
   const [treeSearchQuery, setTreeSearchQuery] = useState<string>("");
   const [expandedTreePaths, setExpandedTreePaths] = useState<Set<string>>(new Set());

@@ -7,7 +7,6 @@ import {
   listCodegenRuns,
 } from "@/lib/api/api";
 import { apiClient } from "@/lib/api/client";
-import { supabase } from "@/integrations/supabase/client";
 import i18n from "@/i18n";
 
 export interface CodeGenStep {
@@ -583,10 +582,7 @@ async function ensureToken(): Promise<string | null> {
         return lastToken;
       }
     }
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token ?? null;
-    if (token) lastToken = token;
-    return token;
+    return null;
   } catch {
     return null;
   }

@@ -1,7 +1,7 @@
 # Instalar KOSMO
 
 Este paquete descarga imágenes preparadas y levanta KOSMO localmente. No requiere
-Git, Python, Node, Bun ni Supabase en tu equipo. Necesitas conexión a Internet para
+Git, Python, Node ni Bun en tu equipo. Necesitas conexión a Internet para
 la primera descarga y para utilizar los proveedores de IA.
 
 ## 1. Preparar Docker

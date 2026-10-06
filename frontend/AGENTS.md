@@ -30,8 +30,6 @@ frontend/
 │   │   ├── use-auth.tsx          # Hook y contexto de autenticación agnóstica
 │   │   ├── use-project.ts        # Operaciones CRUD sobre proyectos y specs
 │   │   └── use-codegen.ts        # Estado de generación de código y streaming
-│   ├── integrations/             # Clientes de integración externa
-│   │   └── supabase/             # Cliente Supabase (resiliente para modo local/nube)
 │   └── lib/
 │       ├── api/client.ts         # Cliente HTTP centralizado (apiClient)
 │       └── storage.ts            # Utilidades de almacenamiento local
@@ -52,9 +50,8 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
    Si el backend responde con `401 Unauthorized`:
    - Intenta renovar la sesión llamando a `POST /api/v1/auth/refresh` con el `refresh_token` local.
    - Si tiene éxito, actualiza el almacenamiento local y reintenta la petición original de forma transparente para el usuario.
-   - Si falla, delega en el refresco de Supabase si estuviese configurado.
 3. **Manejo de Estado con `useAuth`:**  
-   Provee `{ user, session, loading, signOut }`. Funciona de forma idéntica tanto si el usuario inició sesión mediante autenticación local como si lo hizo mediante Supabase.
+   Provee `{ user, session, loading, signOut }` basado en la sesión local persistida en `localStorage`.
 
 ---
 

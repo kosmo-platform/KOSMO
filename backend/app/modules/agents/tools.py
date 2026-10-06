@@ -169,7 +169,7 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 
 ### Entorno
 - Tipo: Prototipo local (MVP)
-- Sin PostgreSQL ni Supabase en el código generado
+- Sin dependencias a bases de datos externas en el código generado
 - Base de datos: SQLite local con SQLAlchemy + aiosqlite
 """
 

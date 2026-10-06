@@ -17,7 +17,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.db.session import get_sync_session
 from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
 from app.modules.agents.propagation.downstream_fetcher import (
-    _get_db,
     fetch_downstream_generated_artifacts,
 )
 from app.modules.agents.propagation.schemas import DownstreamImpact
@@ -149,14 +148,6 @@ async def propagate_cascade(
                     brief_content = b_val
         except (SQLAlchemyError, ValueError) as exc:
             logger.warning("[propagate_cascade] ORM fetch of brief failed: %s", exc)
-            db = _get_db(access_token)
-            if db:
-                try:
-                    b_res = db.table("documents").select("content").eq("project_id", project_id).eq("doc_key", "brief").execute()
-                    if b_res and b_res.data:
-                        brief_content = b_res.data[0].get("content", "")
-                except Exception as postgrest_exc:
-                    logger.warning("[propagate_cascade] PostgREST fetch of brief failed: %s", postgrest_exc)
 
         # Wave 1: Specs Globales
         for s_art in specs_arts:

@@ -22,10 +22,6 @@ logger = logging.getLogger("kosmo.codegen.container")
 FORBIDDEN_ENV_KEYS = frozenset({
     "DATABASE_URL",
     "DATABASE_URL_SYNC",
-    "SUPABASE_URL",
-    "SUPABASE_ANON_KEY",
-    "SUPABASE_SERVICE_KEY",
-    "SUPABASE_JWT_SECRET",
     "JWT_SECRET_KEY",
     "SECRET_KEY",
     "POSTGRES_PASSWORD",

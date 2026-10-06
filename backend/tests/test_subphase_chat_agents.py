@@ -31,17 +31,14 @@ class TestSubphaseChatAgents(unittest.TestCase):
         self.assertTrue(len(des_prompt) > 100)
         self.assertIn("Diseño", des_prompt)
 
-    @patch("app.modules.agents.service.get_supabase_user_client")
-    def test_read_design_from_db(self, mock_get_client):
+    @patch("app.modules.agents.service._read_document")
+    def test_read_design_from_db(self, mock_read_doc):
         """Verify _read_design_from_db queries the documents table correctly."""
-        mock_client = MagicMock()
-        mock_get_client.return_value = mock_client
-        mock_client.table().select().eq().eq().eq().execute.return_value = MagicMock(
-            data=[{"content": "{\"classes\": []}"}]
-        )
+        mock_read_doc.return_value = '{"classes": []}'
 
         content = _read_design_from_db("test_token", "proj_123", "spec_456")
-        self.assertEqual(content, "{\"classes\": []}")
+        self.assertEqual(content, '{"classes": []}')
+        mock_read_doc.assert_called_once_with("proj_123", "design", "spec_456")
 
         # None spec_id returns None immediately
         self.assertIsNone(_read_design_from_db("test_token", "proj_123", None))
@@ -55,12 +52,10 @@ class TestSubphaseChatAgents(unittest.TestCase):
     @patch("app.modules.agents.service._read_overview_from_db")
     @patch("app.modules.agents.service._read_requirements_from_db")
     @patch("app.modules.agents.service._read_design_from_db")
-    @patch("app.modules.agents.service.get_supabase_user_client")
     @patch("app.modules.agents.service._get_conversation_history_messages")
     def test_run_design_chat_agent(
         self,
         mock_hist,
-        mock_client,
         mock_read_des,
         mock_read_req,
         mock_read_ov,
@@ -120,14 +115,12 @@ class TestSubphaseChatAgents(unittest.TestCase):
     @patch("app.modules.agents.service._read_spec_info_from_db")
     @patch("app.modules.agents.service._read_overview_from_db")
     @patch("app.modules.agents.service._read_requirements_from_db")
-    @patch("app.modules.agents.service.get_supabase_user_client")
     @patch("app.modules.agents.service._get_conversation_history_messages")
     @patch("app.modules.agents.service.save_chat_message_to_db")
     def test_stream_chat_agent_overview_and_requirements(
         self,
         mock_save,
         mock_hist,
-        mock_client,
         mock_read_req,
         mock_read_ov,
         mock_read_spec_info,

@@ -1,6 +1,6 @@
 """
 Context builder for Quality Gates (Clarify, Checklist, Analyze).
-Extracts and formats relevant upstream and target documents from Supabase.
+Extracts and formats relevant upstream and target documents from PostgreSQL.
 """
 
 from app.modules.agents.tools import DEFAULT_STEERING

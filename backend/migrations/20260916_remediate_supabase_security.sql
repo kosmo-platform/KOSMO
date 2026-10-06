@@ -1,11 +1,11 @@
 -- ==============================================================================
 -- KOSMO Migration & Security Hardening Script
--- File: 20260916_remediate_supabase_security.sql
+-- Migration: Security Hardening & Remediation
 -- Description:
 --   1. Purges 21 residual benchmark test tables inadvertently created in 'public'
 --   2. Replaces permissive USING (true) policies in 'chat_messages' with strict owner-based RLS
 --   3. Secures 'update_project_token_totals' function by locking search_path and revoking public/anon/authenticated execution
---   4. Locks 'alembic_version' with RLS if present in Supabase
+--   4. Locks 'alembic_version' with RLS if present in PostgreSQL
 -- ==============================================================================
 
 -- ------------------------------------------------------------------------------
@@ -36,7 +36,7 @@ DROP TABLE IF EXISTS public.roles CASCADE;
 DROP TABLE IF EXISTS public.usuarios CASCADE;
 
 -- Eliminar tabla 'users' residual si es la de las pruebas (id entero int4)
--- En Supabase los usuarios oficiales residen en auth.users; en modo local KOSMO usa UUID.
+-- En KOSMO los usuarios oficiales residen en auth.users (UUID).
 DO $$
 BEGIN
   IF EXISTS (

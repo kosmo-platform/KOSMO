@@ -2,7 +2,7 @@
 Token Tracking Service for KOSMO.
 
 Provides real-time calculation of LLM API costs based on token usage metadata
-and logs entries into the `token_usage_logs` table in Supabase.
+and logs entries into the `token_usage_logs` table in PostgreSQL.
 Includes a LangChain BaseCallbackHandler to intercept model execution steps automatically.
 """
 

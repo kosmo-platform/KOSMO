@@ -24,7 +24,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.db.session import get_sync_session
-from app.db.supabase import get_supabase_user_client
 from app.modules.projects.models import Document, Spec
 
 logger = logging.getLogger(__name__)
@@ -65,15 +64,8 @@ class CodegenLock:
                         for s in spec_rows
                     ]
             except (SQLAlchemyError, ValueError) as exc:
-                logger.warning("CodegenLock.specs: ORM fetch failed, falling back to PostgREST: %s", exc)
-                client = get_supabase_user_client(self.access_token)
-                self._specs = (
-                    client.table("specs")
-                    .select("id,name,position,dependencies")
-                    .eq("project_id", self.project_id)
-                    .order("position")
-                    .execute()
-                ).data or []
+                logger.warning("CodegenLock.specs: ORM fetch failed: %s", exc)
+                self._specs = []
         return self._specs
 
     def implemented(self) -> set[str]:
@@ -89,17 +81,8 @@ class CodegenLock:
                     rows = session.execute(stmt).scalars().all()
                     self._implemented = {str(r) for r in rows if r}
             except (SQLAlchemyError, ValueError) as exc:
-                logger.warning("CodegenLock.implemented: ORM fetch failed, falling back to PostgREST: %s", exc)
-                client = get_supabase_user_client(self.access_token)
-                rows = (
-                    client.table("documents")
-                    .select("spec_id")
-                    .eq("project_id", self.project_id)
-                    .eq("doc_key", "code")
-                    .eq("generated", True)
-                    .execute()
-                ).data or []
-                self._implemented = {r["spec_id"] for r in rows if r.get("spec_id")}
+                logger.warning("CodegenLock.implemented: ORM fetch failed: %s", exc)
+                self._implemented = set()
         return self._implemented
 
     def upstreams_of(self, spec_id: str) -> set[str]:

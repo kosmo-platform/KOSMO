@@ -100,7 +100,7 @@ import type {
   View,
 } from "@/lib/types";
 import { DOCS, SPEC_DOCS } from "@/lib/constants";
-import { mdToHtml } from "@/lib/markdown";
+import { mdToHtml, htmlToMd } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAuth } from "@/hooks/use-auth";

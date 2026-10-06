@@ -6,7 +6,7 @@ El directorio `backend/` alberga el núcleo de la API REST y el motor de Spec-Dr
 1. **API REST y Streaming SSE**: Exponer la API HTTP bajo el prefijo `/api/v1`, ofreciendo canales Server-Sent Events (SSE) para el seguimiento en tiempo real de la generación de especificaciones y código.
 2. **Persistencia Relacional PostgreSQL**: Gestionar el modelo de datos relacional mediante SQLAlchemy 2.0 ORM, con repositorios modulares y sesiones desacopladas (asíncronas para HTTP, síncronas para workers en segundo plano).
 3. **Evolución del Esquema con Alembic**: Garantizar el versionado estricto y seguro de la base de datos sin ejecutar DDL manual.
-4. **Autenticación Desacoplada**: Proveer validación de identidad e inyección de contexto de usuario (`CurrentUser`) mediante proveedores intercambiables (Local JWT/Bcrypt o Supabase GoTrue).
+4. **Autenticación Local Nativa**: Proveer validación de identidad e inyección de contexto de usuario (`CurrentUser`) mediante PostgreSQL, Bcrypt y JWT (HS256).
 5. **Pipeline SDD de 1 Turno con Persistencia Determinista**: Orquestar las 7 fases de especificación técnica (Discovery, Roadmap, Specs, Overview, Requirements, Design, Tasks) con pre-carga de contexto en memoria, prompts de alta calidad sin llamadas a herramientas y persistencia directa en base de datos.
 6. **Generación Autónoma de Código (`codegen`)**: Convertir tareas y diseños validados en proyectos ejecutables mediante el agente `opencode` en entornos nativos o contenedores aislados.
 

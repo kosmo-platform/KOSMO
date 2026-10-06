@@ -4,7 +4,7 @@ Uso:
     python -m app.modules.codegen.cli --project <UUID> --spec <UUID> --user <UUID> \
         [--level full] [--retention keep] [--strategy local]
 
-Usa el admin client de Supabase (bypass RLS) — NUNCA en producción. Retention por
+Usa sesión directa de PostgreSQL — solo para desarrollo local. Retention por
 defecto keep (sin GitHub). Imprime los eventos coloreados en consola.
 """
 from __future__ import annotations

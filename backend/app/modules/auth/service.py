@@ -80,7 +80,7 @@ class AuthService:
     ) -> ProfileResponse:
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
-            # Sync shadow user in auth.users if auth schema exists (compat with Supabase/Docker legacy)
+            # Sync shadow user in auth.users if auth schema exists (compat with PostgreSQL auth schema)
             with contextlib.suppress(Exception):
                 session.execute(
                     text(

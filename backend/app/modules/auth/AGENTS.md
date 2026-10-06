@@ -4,7 +4,7 @@
 
 Este módulo gestiona la identidad de los usuarios, el registro, el inicio de sesión, la rotación de tokens JWT y la resolución del usuario actual (`CurrentUser`) en todas las solicitudes protegidas de KOSMO.
 
-Está implementado bajo el **Patrón Strategy (Estrategia de Proveedores)** para permitir que la aplicación funcione de forma 100% autónoma en servidores locales u on-premise (sin dependencias en la nube), permitiendo al mismo tiempo conectar Supabase Auth de forma opcional.
+El sistema funciona de forma 100% autónoma en servidores locales, contenedores Docker u on-premise, respaldado por PostgreSQL y criptografía estándar (Bcrypt + PyJWT).
 
 ---
 
@@ -22,15 +22,14 @@ backend/app/modules/auth/
     ├── __init__.py       # Exportaciones del paquete
     ├── base.py           # Interfaz abstracta BaseAuthProvider
     ├── local.py          # LocalAuthProvider (Bcrypt + PyJWT + PostgreSQL)
-    ├── supabase.py       # SupabaseAuthProvider (GoTrue Cloud Client)
-    └── factory.py        # Factoría get_auth_provider() basada en settings.auth_provider
+    └── factory.py        # Factoría get_auth_provider()
 ```
 
 ---
 
-## Patrón de Proveedores (Strategy)
+## Autenticación Local con PostgreSQL (`LocalAuthProvider`)
 
-La clase `AuthService` y la dependencia `get_current_user` no interactúan directamente con bases de datos ni con APIs externas de autenticación. En su lugar, delegan en `BaseAuthProvider`:
+La clase `AuthService` y la dependencia `get_current_user` delegan en `BaseAuthProvider`:
 
 ```python
 class BaseAuthProvider(ABC):
@@ -40,15 +39,11 @@ class BaseAuthProvider(ABC):
     def refresh_token(self, refresh_token: str) -> AuthSessionResponse: ...
 ```
 
-### 1. `LocalAuthProvider` (`AUTH_PROVIDER=local`, por defecto)
-- **Almacenamiento:** Tabla `users` en la base de datos PostgreSQL local.
+### Características de `LocalAuthProvider`
+- **Almacenamiento:** Tabla `users` en la base de datos PostgreSQL.
 - **Seguridad de contraseñas:** Hasheadas con `bcrypt` y sal aleatoria. Nunca se almacenan contraseñas en texto plano.
 - **Tokens de Acceso:** JWT firmados con algoritmo HS256 utilizando `settings.jwt_secret_key`, con expiración corta configurable (`access_token_expire_minutes`, default: 60 minutos).
 - **Tokens de Refresco:** JWT con payload `type="refresh"`, con expiración prolongada (`refresh_token_expire_days`, default: 7 días), renovables mediante `POST /api/v1/auth/refresh`.
-
-### 2. `SupabaseAuthProvider` (`AUTH_PROVIDER=supabase`)
-- **Almacenamiento:** Gestión externa en el servicio Supabase GoTrue.
-- **Validación:** Comprobación de credenciales y tokens a través del SDK oficial de Supabase.
 
 ---
 

@@ -25,7 +25,6 @@ export function clearUserSessionStorage(): void {
     // Preservar preferencias UI de cliente
     if (preservedKeys.has(key)) continue;
 
-    // Si es un token de supabase, dejar que supabase.auth.signOut() lo gestione
     if (key.startsWith("sb-")) continue;
 
     // Eliminar datos de proyectos, codegen, prompts, agentes y cachés de kosmo
