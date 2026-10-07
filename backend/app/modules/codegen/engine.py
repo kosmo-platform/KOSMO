@@ -37,7 +37,7 @@ EmitFn = Callable[[CodegenEvent], None]
 class CodegenEngine(Protocol):
     def prepare(self, workspace: Path, task: CodegenTask) -> None: ...
 
-    def run(self, task: CodegenTask, emit: EmitFn) -> None: ...
+    def run(self, task: CodegenTask, emit: EmitFn, prompt_override: str | None = None) -> None: ...
 
     def collect(self, workspace: Path) -> CodegenArtifacts: ...
 
@@ -168,7 +168,7 @@ class OpenCodeEngine:
         fallback_msg = f"opencode terminó con código {returncode}." + (f" {err_text}" if err_text else "")
         return ("agent_error", fallback_msg)
 
-    def run(self, task: CodegenTask, emit: EmitFn) -> None:
+    def run(self, task: CodegenTask, emit: EmitFn, prompt_override: str | None = None) -> None:
         args = [
             "run",
             "--format", "json",
@@ -180,7 +180,7 @@ class OpenCodeEngine:
             model_flag = normalize_opencode_model(task.provider, task.model)
             if model_flag:
                 args = ["--model", model_flag, *args]
-        args.append(build_prompt(task))
+        args.append(prompt_override or build_prompt(task))
 
         # Windows: los shims npm (.cmd/.bat) requieren cmd.exe /c
         if self.binary.lower().endswith((".cmd", ".bat")):

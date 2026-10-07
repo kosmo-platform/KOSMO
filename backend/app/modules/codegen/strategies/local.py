@@ -19,7 +19,11 @@ class LocalStrategy(CodegenStrategy):
         return RuntimeHandle(workspace_dir=task.workspace_dir)
 
     async def execute(
-        self, handle: RuntimeHandle, engine: CodegenEngine, task: CodegenTask
+        self,
+        handle: RuntimeHandle,
+        engine: CodegenEngine,
+        task: CodegenTask,
+        prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=200)
@@ -30,15 +34,18 @@ class LocalStrategy(CodegenStrategy):
 
         def runner() -> None:
             try:
-                engine.run(task, emit)
+                engine.run(task, emit, prompt_override=prompt_override)
             except Exception as exc:  # el runner nunca debe morir sin señalizar
                 emit(error_event("internal", f"{type(exc).__name__}: {exc}"))
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
                 loop.call_soon_threadsafe(done.set)
 
-        engine.prepare(handle.workspace_dir, task)
-        yield status_event("running", "opencode iniciado")
+        if prompt_override is None:
+            engine.prepare(handle.workspace_dir, task)
+            yield status_event("running", "opencode iniciado")
+        else:
+            yield status_event("running", "opencode iniciado para autocorrección")
 
         future = loop.run_in_executor(None, runner)
         try:

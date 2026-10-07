@@ -66,14 +66,21 @@ class ContainerStrategy(CodegenStrategy):
         return RuntimeHandle(workspace_dir=task.workspace_dir)
 
     async def execute(
-        self, handle: RuntimeHandle, engine: CodegenEngine, task: CodegenTask
+        self,
+        handle: RuntimeHandle,
+        engine: CodegenEngine,
+        task: CodegenTask,
+        prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=200)
         done = asyncio.Event()
 
-        engine.prepare(handle.workspace_dir, task)
-        yield status_event("running", "iniciando contenedor de ejecución...")
+        if prompt_override is None:
+            engine.prepare(handle.workspace_dir, task)
+            yield status_event("running", "iniciando contenedor de ejecución...")
+        else:
+            yield status_event("running", "iniciando contenedor para autocorrección...")
 
         client = RuntimeEnvironment.get_docker_client()
         config = build_container_config(
@@ -83,6 +90,7 @@ class ContainerStrategy(CodegenStrategy):
             memory=settings.codegen_container_memory,
             workspace_dir=handle.workspace_dir,
             is_dood=RuntimeEnvironment.is_inside_docker(),
+            prompt_override=prompt_override,
         )
 
         try:

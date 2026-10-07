@@ -21,7 +21,11 @@ class CodegenStrategy(ABC):
 
     @abstractmethod
     async def execute(
-        self, handle: RuntimeHandle, engine: CodegenEngine, task: CodegenTask
+        self,
+        handle: RuntimeHandle,
+        engine: CodegenEngine,
+        task: CodegenTask,
+        prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         """Ejecuta la generación streameando eventos; único punto que toca al engine."""
 

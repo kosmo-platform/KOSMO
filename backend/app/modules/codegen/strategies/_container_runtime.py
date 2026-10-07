@@ -195,6 +195,7 @@ def build_container_config(
     workspace_dir: Path,
     is_dood: bool = False,
     host_workspace_root: str | None = None,
+    prompt_override: str | None = None,
 ) -> dict[str, Any]:
     """Construye el diccionario de parámetros para docker.containers.run()."""
     volumes = resolve_volume_binding(
@@ -254,7 +255,7 @@ def build_container_config(
         else:
             command = ["--model", f"{task.provider}/{task.model}", *command]
 
-    command.append(build_prompt(task))
+    command.append(prompt_override or build_prompt(task))
 
     config: dict[str, Any] = {
         "image": image,

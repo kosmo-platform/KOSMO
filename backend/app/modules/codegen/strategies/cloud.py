@@ -16,7 +16,11 @@ class CloudSandboxStrategy(CodegenStrategy):
         raise NotImplementedError("CloudSandboxStrategy no implementada (firma)")
 
     async def execute(
-        self, handle: RuntimeHandle, engine: CodegenEngine, task: CodegenTask
+        self,
+        handle: RuntimeHandle,
+        engine: CodegenEngine,
+        task: CodegenTask,
+        prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         raise NotImplementedError("CloudSandboxStrategy no implementada (firma)")
         yield status_event("unused")  # pragma: no cover

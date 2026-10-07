@@ -354,11 +354,59 @@ class CodegenService:
                     )
                     return
 
+                # Deploy config canónico (se re-escribe por si el agente lo tocó)
+                write_deploy_files(task.workspace_dir, task)
+
+                # Ciclo de auto-reparación: si el contrato de despliegue no se cumplió,
+                # dar oportunidad al agente de solventarlo antes de fallar.
+                MAX_REMEDIATION_ATTEMPTS = 2
+                for attempt in range(MAX_REMEDIATION_ATTEMPTS):
+                    if task.cancel_requested:
+                        break
+                    fatal = self._deploy_contract_fatal(task.workspace_dir)
+                    if not fatal:
+                        break
+
+                    self._publish(
+                        task,
+                        status_event(
+                            "running",
+                            f"Contrato de despliegue incompleto ({len(fatal)} problema(s)). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{MAX_REMEDIATION_ATTEMPTS})...",
+                        ),
+                    )
+                    self._publish(
+                        task,
+                        event("text", text="Violaciones del contrato de despliegue a resolver:\n" + "\n".join(f"• {f}" for f in fatal)),
+                    )
+
+                    remediation_prompt = (
+                        "ATENCIÓN: La verificación determinista detectó violaciones estructurales del contrato de despliegue:\n"
+                        + "\n".join(f"- {f}" for f in fatal)
+                        + "\n\nDEBES corregir o crear de inmediato los archivos necesarios en src/:\n"
+                        "- Asegúrate de que exista src/backend/backend/__init__.py y src/backend/backend/main.py (con endpoint GET /health retornando {'status': 'ok'}, CORS y registro de routers de este módulo).\n"
+                        "- Asegúrate de que exista src/frontend/src/api/ con un cliente API que use exactamente `const API_BASE = import.meta.env.VITE_API_URL ?? '/api'`.\n"
+                        "- Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
+                        "Crea o modifica los archivos necesarios para solventar el contrato de despliegue."
+                    )
+
+                    async for ev in strategy.execute(handle, engine, task, prompt_override=remediation_prompt):
+                        self._publish(task, ev)
+                        if task.cancel_requested:
+                            break
+
+                    write_deploy_files(task.workspace_dir, task)
+
+                if task.cancel_requested:
+                    outcome = "cancelled"
+                    self._safe_persist(
+                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+                    )
+                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    return
+
                 artifacts = strategy.collect(handle)
 
-                # Deploy config canónico (se re-escribe por si el agente lo tocó) +
-                # hard gates deterministas: contrato de despliegue + toolchain.
-                write_deploy_files(task.workspace_dir, task)
+                # Hard gates deterministas: contrato de despliegue + toolchain.
                 await self._verify_artifact_contract(task)
 
                 if task.requires_github:

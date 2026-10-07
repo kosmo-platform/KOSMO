@@ -208,7 +208,7 @@ def verification_rules(level: str) -> str:
         "VERIFICACIÓN DE TU TRABAJO (sin levantar servidores):",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
         "2. Verificación estática:",
-        '   - backend: python -m compileall app && python -c "from app.main import app"',
+        '   - backend: python -m compileall app && python -c "from backend.main import app"',
         "   - backend: ruff check .",
         "   - frontend: bunx tsc --noEmit && bunx eslint .",
     ]
@@ -270,22 +270,29 @@ def build_prompt(task: CodegenTask) -> str:
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
-        f"1. Crea/modifica ÚNICAMENTE los archivos definidos en specs/{task.spec_id}/design_files.md, "
-        "dentro de src/ (la raíz del árbol es `src/`; las rutas del árbol coinciden exactamente "
-        "con el repo). El paquete Python del backend se importa como `backend.main` "
-        "(src/backend/backend/).\n"
-        f"2. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
+        "1. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
+        "(por ejemplo: `src/backend/...` o `src/frontend/...`). PROHIBIDO usar rutas absolutas "
+        "o que comiencen con `/workspaces/`.\n"
+        f"2. Árbol de archivos: Crea y modifica los archivos definidos en specs/{task.spec_id}/design_files.md "
+        "dentro de src/ (la raíz del árbol es `src/`; las rutas del árbol coinciden exactamente con el repo).\n"
+        "3. Integración en el Backend: El paquete Python es `backend.main` (src/backend/backend/). "
+        "Debes registrar los routers y endpoints de este módulo en `src/backend/backend/main.py` mediante "
+        "`app.include_router(...)`. Si algún archivo base no existe o está incompleto, créalo o actualízalo asegurando que "
+        "`src/backend/backend/main.py` exponga GET /health devolviendo {\"status\": \"ok\"} y soporte CORS.\n"
+        "4. Integración en el Frontend: Conecta las vistas creadas para consumir la API mediante el cliente en "
+        "`src/frontend/src/api/client.ts` con `import.meta.env.VITE_API_URL ?? '/api'`.\n"
+        f"5. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
         f"specs/{task.spec_id}/design.json.\n"
-        f"3. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
-        "4. No modifiques archivos de otros módulos del proyecto.\n"
-        "5. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
-        f"6. {implemented_line}\n"
-        f"7. REUTILIZACIÓN: si src/ ya contiene una implementación previa de ESTA spec "
+        f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
+        "7. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
+        "8. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
+        f"9. {implemented_line}\n"
+        f"10. REUTILIZACIÓN: si src/ ya contiene una implementación previa de ESTA spec "
         "(p.ej. una ejecución interrumpida), reutilízala y corrige SOLO lo que falte o "
         "falle según la verificación — no reescribas el módulo desde cero.\n"
-        f"8. {verification_rules(task.level)}\n"
-        f"9. {deploy_rules_for(task.stack)}\n"
-        f"Al terminar, responde con un resumen de lo implementado."
+        f"11. {verification_rules(task.level)}\n"
+        f"12. {deploy_rules_for(task.stack)}\n"
+        "Al terminar, responde con un resumen de lo implementado."
     )
 
 
@@ -341,8 +348,107 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
 
 
+def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
+    """Pre-crea la estructura base canónica si aún no existe en el workspace.
+
+    Garantiza que los archivos marcados como [Existente] en design_files.md
+    (main.py, __init__.py, database.py, pyproject.toml, api/client.ts) existan físicamente,
+    satisfaciendo el contrato de despliegue antes de que el agente implemente el módulo.
+    """
+    backend_pkg = workspace / "src" / "backend" / "backend"
+    main_py = backend_pkg / "main.py"
+    if not main_py.exists():
+        backend_pkg.mkdir(parents=True, exist_ok=True)
+        init_file = backend_pkg / "__init__.py"
+        if not init_file.exists():
+            init_file.write_text('"""Paquete backend principal."""\n', encoding="utf-8")
+
+        db_file = backend_pkg / "database.py"
+        if not db_file.exists():
+            db_file.write_text(
+                "import os\n"
+                "from sqlalchemy import create_engine\n"
+                "from sqlalchemy.orm import declarative_base, sessionmaker\n\n"
+                'DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")\n'
+                "connect_args = {'check_same_thread': False} if 'sqlite' in DATABASE_URL else {}\n"
+                "engine = create_engine(DATABASE_URL, connect_args=connect_args)\n"
+                "SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)\n"
+                "Base = declarative_base()\n\n"
+                "def get_db():\n"
+                "    db = SessionLocal()\n"
+                "    try:\n"
+                "        yield db\n"
+                "    finally:\n"
+                "        db.close()\n",
+                encoding="utf-8",
+            )
+
+        slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
+        main_py.write_text(
+            "import os\n"
+            "from fastapi import FastAPI\n"
+            "from fastapi.middleware.cors import CORSMiddleware\n"
+            "from backend.database import Base, engine\n\n"
+            "Base.metadata.create_all(bind=engine)\n\n"
+            f'app = FastAPI(title="{task.project_name}")\n\n'
+            'origins = os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")\n'
+            "app.add_middleware(\n"
+            "    CORSMiddleware,\n"
+            "    allow_origins=[o.strip() for o in origins if o.strip()],\n"
+            "    allow_credentials=True,\n"
+            "    allow_methods=['*'],\n"
+            "    allow_headers=['*'],\n"
+            ")\n\n"
+            '@app.get("/health")\n'
+            "def health_check():\n"
+            '    return {"status": "ok"}\n',
+            encoding="utf-8",
+        )
+
+        pyproject = workspace / "src" / "backend" / "pyproject.toml"
+        if not pyproject.exists():
+            pyproject.write_text(
+                '[project]\n'
+                'name = "backend"\n'
+                'version = "0.1.0"\n'
+                'dependencies = [\n'
+                '    "fastapi>=0.110.0",\n'
+                '    "uvicorn>=0.28.0",\n'
+                '    "sqlalchemy>=2.0.0",\n'
+                '    "pydantic>=2.6.0",\n'
+                ']\n\n'
+                '[build-system]\n'
+                'requires = ["setuptools>=61.0"]\n'
+                'build-backend = "setuptools.build_meta"\n',
+                encoding="utf-8",
+            )
+
+    api_dir = workspace / "src" / "frontend" / "src" / "api"
+    client_ts = api_dir / "client.ts"
+    if not client_ts.exists():
+        api_dir.mkdir(parents=True, exist_ok=True)
+        client_ts.write_text(
+            "export const API_BASE = import.meta.env.VITE_API_URL ?? '/api';\n\n"
+            "export async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {\n"
+            "  const res = await fetch(`${API_BASE}${endpoint}`, {\n"
+            "    ...options,\n"
+            "    headers: {\n"
+            "      'Content-Type': 'application/json',\n"
+            "      ...(options.headers || {}),\n"
+            "    },\n"
+            "  });\n"
+            "  if (!res.ok) {\n"
+            "    throw new Error(`API error: ${res.status} ${res.statusText}`);\n"
+            "  }\n"
+            "  return res.json();\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
     (workspace / "src").mkdir(parents=True, exist_ok=True)
+    write_base_scaffold(workspace, task)
     specs_dir = workspace / "specs"
     (specs_dir / "project").mkdir(parents=True, exist_ok=True)
 
