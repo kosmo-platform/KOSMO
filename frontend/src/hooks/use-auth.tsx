@@ -42,7 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     return local;
   });
-  const [loading, setLoading] = useState<boolean>(() => !readAuthSession());
+  const [loading, setLoading] = useState<boolean>(false);
   const prevUserIdRef = useRef<string | null>(session?.user?.id ?? null);
   const signingOutRef = useRef(false);
 
@@ -59,8 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       prevUserIdRef.current = local.user.id;
       hydrate(local.user.id);
       setSession(local);
-      setLoading(false);
     }
+    setLoading(false);
 
     // 2. Listen for custom auth change event
     const handleAuthChange = () => {
