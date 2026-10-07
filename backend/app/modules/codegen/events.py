@@ -23,6 +23,8 @@ def event(kind: str, **payload: Any) -> CodegenEvent:
 
 
 def to_sse(ev: CodegenEvent) -> str:
+    if ev.kind == "ping":
+        return ": keepalive\n\n"
     data = dict(ev.payload)
     if ev.seq is not None:
         data["seq"] = ev.seq

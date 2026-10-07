@@ -163,7 +163,7 @@ def resolve_volume_binding(
 
         # En DooD sin host_root explícito, montar el volumen Docker compartido
         docker_vol = _detect_docker_volume(resolved_path) or "kosmo_generated_projects"
-        gen_root = os.environ.get("GENERATED_CODE_ROOT", "/app/generated_projects").rstrip("/")
+        gen_root = os.environ.get("GENERATED_CODE_ROOT", "/workspaces").rstrip("/")
         resolved_str = str(resolved_path).replace("\\", "/")
         resolved_posix = resolved_str[2:] if re.match(r"^[a-zA-Z]:", resolved_str) else resolved_str
 

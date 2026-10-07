@@ -685,7 +685,11 @@ class CodegenService:
         task.subscribers.add(queue)
         try:
             while True:
-                ev = await queue.get()
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except (asyncio.TimeoutError, TimeoutError):
+                    yield CodegenEvent(kind="ping", payload={})
+                    continue
                 if ev is None:
                     break
                 if ev.seq is not None and ev.seq <= after:
