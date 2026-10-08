@@ -36,9 +36,11 @@ backup() {
 config_value() { sed -n "s/^$1=//p" .env.docker | tr -d '\r' | tail -n 1; }
 start_kosmo() {
   local requested="${1:-}" channel="${2:-}" target current changing=false daemon runners volume_name
-  local release_args=()
-  [[ -z "$requested" ]] || release_args=(--version "$requested")
-  target="$(docker run --rm --mount "type=bind,source=$INSTALL_DIR,target=/installer,readonly" python:3.12-alpine python /installer/release.py "${release_args[@]}")"
+  # macOS Bash 3.2 treats an empty array as unset under `set -u`.
+  # Empty positional arguments are safe on both old and modern Bash.
+  set --
+  [[ -z "$requested" ]] || set -- --version "$requested"
+  target="$(docker run --rm --mount "type=bind,source=$INSTALL_DIR,target=/installer,readonly" python:3.12-alpine python /installer/release.py "$@")"
   [[ "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || fail 'El CD no devolvió una versión válida.'
   current="$(config_value KOSMO_VERSION)"
   [[ "$target" == "$current" ]] || changing=true

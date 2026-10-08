@@ -24,6 +24,7 @@ elif args[0]=='info': print('linux')
 elif args[0]=='run':
     if '/installer/release.py' in args: print((state/'target').read_text())
     elif '--validate' in args: print('Configuracion valida.')
+    elif '/installer/configure.py' in args: print((state/'fixture-config').read_text())
 elif args[:2]==['volume','ls']: print('kosmo-test_postgres_data')
 elif args[0]=='cp':
     destination=Path(args[-1]); destination.parent.mkdir(parents=True,exist_ok=True)
@@ -42,7 +43,7 @@ elif args[0]=='compose':
 class UpdateScriptTests(unittest.TestCase):
     def controllers(self):
         result = []
-        bash = shutil.which("bash") if os.name != "nt" else r"C:/Program Files/Git/bin/bash.exe"
+        bash = os.environ.get("KOSMO_TEST_BASH") or (shutil.which("bash") if os.name != "nt" else r"C:/Program Files/Git/bin/bash.exe")
         if bash and Path(bash).exists():
             result.append(("bash", [bash, "kosmo.sh", "start"]))
         powershell = shutil.which("powershell")
@@ -52,7 +53,7 @@ class UpdateScriptTests(unittest.TestCase):
             self.skipTest("No installer shell available")
         return result
 
-    def execute(self, command, target, flag=None):
+    def execute(self, command, target, flag=None, fresh=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
@@ -70,7 +71,9 @@ class UpdateScriptTests(unittest.TestCase):
                 content = b"\xef\xbb\xbf" + content
             (directory / name).write_bytes(content)
         config = "\n".join(["KOSMO_VERSION=" + OLD, "KOSMO_UPDATE_CHANNEL=latest", "KOSMO_PROJECT=kosmo-test", "KOSMO_PORT=3000", "JWT_SECRET_KEY=fixture", "ENCRYPTION_KEY=fixture"]) + "\n"
-        (directory / ".env.docker").write_text(config)
+        (directory / "fixture-config").write_text(config)
+        if not fresh:
+            (directory / ".env.docker").write_text(config)
         (directory / "target").write_text(target)
         if flag:
             (directory / flag).touch()
@@ -107,6 +110,28 @@ class UpdateScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual((directory / ".env.docker").read_text(), config)
                 self.assertFalse((directory / "backups").exists())
+
+    def test_fresh_start_generates_configuration_and_resolves_without_version_argument(self):
+        for shell, command in self.controllers():
+            with self.subTest(shell=shell):
+                result, directory, calls, _ = self.execute(command, OLD, fresh=True)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                self.assertIn("KOSMO_VERSION=" + OLD, (directory / ".env.docker").read_text())
+                release, = [call for call in calls if "/installer/release.py" in call["args"]]
+                self.assertEqual(release["args"][-1], "/installer/release.py")
+                self.assertTrue(any("pull" in call["args"] for call in calls))
+
+    def test_update_passes_requested_version_as_separate_arguments(self):
+        for shell, command in self.controllers():
+            for version in ("latest", NEW):
+                with self.subTest(shell=shell, version=version):
+                    update = command[:-1] + (["update", version] if shell == "bash" else ["update", "-Version", version])
+                    result, directory, calls, _ = self.execute(update, OLD)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                    release, = [call for call in calls if "/installer/release.py" in call["args"]]
+                    self.assertEqual(release["args"][-2:], ["--version", version])
+                    channel = "latest" if version == "latest" else "pinned"
+                    self.assertIn("KOSMO_UPDATE_CHANNEL=" + channel, (directory / ".env.docker").read_text())
 
     def test_running_generation_blocks_upgrade_before_download(self):
         for shell, command in self.controllers():

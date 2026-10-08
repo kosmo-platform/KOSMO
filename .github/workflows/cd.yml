@@ -40,9 +40,25 @@ jobs:
           bun test
           VITE_BACKEND_URL='' VITE_AUTH_PROVIDER=local bun test
 
+  verify_macos:
+    name: Verify installer with macOS Bash
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test system Bash compatibility without a Docker daemon
+        env:
+          KOSMO_TEST_BASH: /bin/bash
+        run: |
+          /bin/bash --version
+          /bin/bash -n install/kosmo.sh
+          python -m unittest discover -s docker/tests -p test_update_scripts.py -v
+
   prepare:
     if: github.event_name != 'pull_request'
-    needs: verify
+    needs: [verify, verify_macos]
     runs-on: ubuntu-24.04
     outputs:
       registry: ${{ steps.names.outputs.registry }}
