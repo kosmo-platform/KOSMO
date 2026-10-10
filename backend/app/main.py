@@ -12,7 +12,26 @@ from app.modules.auth.router import router as auth_router
 from app.modules.projects.router import router as projects_router
 
 
+def _ensure_dns_resolvers() -> None:
+    """Asegura resolución DNS confiable para proveedores de IA dentro del contenedor Docker."""
+    try:
+        with open("/etc/resolv.conf", "r") as f:
+            content = f.read()
+        if "8.8.8.8" not in content:
+            with open("/etc/resolv.conf", "a") as f:
+                f.write("\nnameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+            try:
+                import ctypes
+
+                ctypes.CDLL(None).res_init()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def create_app() -> FastAPI:
+    _ensure_dns_resolvers()
     app = FastAPI(title=settings.app_name)
 
     app.add_middleware(
@@ -26,13 +45,19 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):
         import uuid
+
         error_id = str(uuid.uuid4())[:8]
         logging.getLogger("uvicorn.error").exception(
             "Unhandled server exception [ref=%s] on %s %s: %s", error_id, request.method, request.url, exc
         )
+        err_detail = (
+            f"Internal Server Error (Ref: {error_id}): {exc}"
+            if settings.app_env != "production"
+            else f"Internal Server Error (Ref: {error_id})"
+        )
         return JSONResponse(
             status_code=500,
-            content={"detail": f"Internal Server Error (Ref: {error_id})"},
+            content={"detail": err_detail},
         )
 
     @app.get("/health", tags=["health"])

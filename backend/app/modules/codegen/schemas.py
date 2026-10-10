@@ -23,6 +23,11 @@ class CodegenCancelRequest(BaseModel):
     run_id: str
 
 
+class CodegenResetRequest(BaseModel):
+    spec_id: str | None = None
+    from_phase: str | None = None
+
+
 @dataclass
 class CodegenArtifacts:
     files: list[str] = field(default_factory=list)

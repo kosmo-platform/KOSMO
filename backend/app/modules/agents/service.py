@@ -28,6 +28,7 @@ from app.modules.agents.token_tracking_service import (
     record_token_usage,
 )
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
+from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 
 logger = logging.getLogger(__name__)
 
@@ -364,20 +365,13 @@ def run_discovery_agent(
             )
     except Exception as e:
         logger.error("[run_discovery_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
-    # Clean markdown fences if model wrapped entire document in ```markdown ... ```
-    cleaned_content = raw_content.strip()
-    if cleaned_content.startswith("```markdown"):
-        cleaned_content = cleaned_content[len("```markdown"):].strip()
-        if cleaned_content.endswith("```"):
-            cleaned_content = cleaned_content[:-3].strip()
-    elif cleaned_content.startswith("```"):
-        cleaned_content = cleaned_content[3:].strip()
-        if cleaned_content.endswith("```"):
-            cleaned_content = cleaned_content[:-3].strip()
-
+    cleaned_content = _clean_markdown_fences(raw_content)
     sanitized_content = sanitize_brief_content(cleaned_content) or ""
+    if not sanitized_content or len(sanitized_content) < 50:
+        raise RuntimeError(f"El proveedor {provider} ({model_name}) no devolvió contenido para el Discovery Brief.")
 
     if on_status:
         with contextlib.suppress(Exception):
@@ -984,20 +978,13 @@ def run_roadmap_agent(
             )
     except Exception as e:
         logger.error("[run_roadmap_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
-    # Clean markdown fences if model wrapped entire document in ```markdown ... ```
-    cleaned_content = raw_content.strip()
-    if cleaned_content.startswith("```markdown"):
-        cleaned_content = cleaned_content[len("```markdown"):].strip()
-        if cleaned_content.endswith("```"):
-            cleaned_content = cleaned_content[:-3].strip()
-    elif cleaned_content.startswith("```"):
-        cleaned_content = cleaned_content[3:].strip()
-        if cleaned_content.endswith("```"):
-            cleaned_content = cleaned_content[:-3].strip()
-
+    cleaned_content = _clean_markdown_fences(raw_content)
     sanitized_content = sanitize_roadmap_content(cleaned_content) or ""
+    if not sanitized_content or len(sanitized_content) < 50:
+        raise RuntimeError(f"El proveedor {provider} ({model_name}) no devolvió contenido para el Roadmap Maestro.")
 
     if on_status:
         with contextlib.suppress(Exception):
@@ -1119,16 +1106,18 @@ def run_specs_agent(
             raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
         logger.error("[run_specs_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
     parsed_specs = parse_specs_json(raw_content)
+    if not parsed_specs:
+        raise RuntimeError(f"El proveedor {provider} ({model_name}) no devolvió una lista válida de especificaciones.")
 
     if on_status:
         with contextlib.suppress(Exception):
             on_status("Paso 3: Sincronizando especificaciones y dependencias en la base de datos...")
 
-    if parsed_specs:
-        _sync_specs_to_db(project_id, parsed_specs)
+    _sync_specs_to_db(project_id, parsed_specs)
 
     specs = _read_specs_from_db(access_token, project_id)
     evaluations = []
@@ -1218,9 +1207,12 @@ def run_overview_agent(
             raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
         logger.error("[run_overview_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
     cleaned_content = _clean_markdown_fences(raw_content)
+    if not cleaned_content or len(cleaned_content.strip()) < 50:
+        raise RuntimeError("El modelo no generó contenido suficiente para el Overview del módulo.")
 
     if on_status:
         with contextlib.suppress(Exception):
@@ -1319,9 +1311,12 @@ def run_requirements_agent(
             raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
         logger.error("[run_requirements_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
     cleaned_content = _clean_markdown_fences(raw_content)
+    if not cleaned_content or len(cleaned_content.strip()) < 50:
+        raise RuntimeError("El modelo no generó contenido suficiente para los Requisitos del módulo.")
 
     if on_status:
         with contextlib.suppress(Exception):
@@ -1412,6 +1407,22 @@ def run_design_agent(
         with contextlib.suppress(Exception):
             on_status(f"Paso 2: Diseñando Árbol de Directorios y Diagrama de Clases para '{spec_name or 'Módulo'}'...")
 
+    is_initial_module = (
+        not spec_deps
+        or str(spec_deps).strip().lower() in ("ninguna", "none", "", "[]", "sin dependencias")
+        or "no hay especificaciones previas" in (accumulated_context or "").lower()
+    )
+    module_rule_hint = (
+        "IMPORTANTE: Este es el MÓDULO INICIAL del proyecto (sin módulos upstream previos). "
+        "Debes incluir todos los archivos de configuración e infraestructura raíz (pyproject.toml, package.json, "
+        "tsconfig.json, vite.config.ts, index.html, src/main.tsx, src/App.tsx, src/api/client.ts, main.py, database.py) "
+        "y marcarlos explícitamente como [Nuevo] en el árbol de directorios para que el equipo los inicialice."
+        if is_initial_module
+        else
+        "Archivos base de configuración ya creados en módulos previos se marcan como [Existente]. "
+        "Los componentes, endpoints y servicios nuevos introducidos por este módulo se marcan como [Nuevo]."
+    )
+
     sys_content = f"{DESIGN_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DESIGN_CREATOR_TEMPLATE}"
     prompt_content = (
         f"Información pre-cargada del módulo:\n"
@@ -1430,7 +1441,8 @@ def run_design_agent(
         f"Genera DIRECTAMENTE la especificación de diseño completa para este módulo conteniendo AMBAS secciones obligatorias:\n\n"
         f"## 1. Árbol de Directorios del Proyecto\n"
         f"Presenta dentro de un único bloque ```text ... ``` el árbol canónico de directorios con raíz en `src/`.\n"
-        f"Indica explícitamente `[Existente]` para archivos de módulos previos y `[Nuevo]` para los archivos introducidos por este módulo.\n\n"
+        f"DEBE incluir todos los archivos de configuración requeridos para compilar y ejecutar (package.json, vite.config.ts, tsconfig.json, index.html, src/api/client.ts, pyproject.toml, main.py, database.py).\n"
+        f"{module_rule_hint}\n\n"
         f"## 2. Diagrama de Clases (Apollon)\n"
         f"Presenta dentro de un único bloque ```json ... ``` el modelo semántico de clases para la librería Apollon.\n"
         f"El JSON DEBE contener 'classes' (con name en PascalCase, stereotype: entity/service/repository/controller/schema, attributes con visibilidad y tipo, methods) y 'relationships' (con source, target y type: ClassUnidirectional, ClassBidirectional, ClassInheritance, ClassComposition, etc.).\n\n"
@@ -1459,9 +1471,12 @@ def run_design_agent(
             raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
         logger.error("[run_design_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
     design_files, design_classes = _extract_design_artifacts(raw_content)
+    if not design_classes and not design_files:
+        raise RuntimeError("El modelo no generó artefactos de diseño válidos (árbol de archivos o clases).")
 
     if on_status:
         with contextlib.suppress(Exception):
@@ -1601,9 +1616,12 @@ def run_tasks_agent(
             raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
     except Exception as e:
         logger.error("[run_tasks_agent] LLM invocation error: %s", e)
-        raw_content = ""
+        err_info = normalize_llm_error(e, provider=provider)
+        raise LLMProviderError(err_info) from e
 
     cleaned_content = _clean_markdown_fences(raw_content)
+    if not cleaned_content or len(cleaned_content.strip()) < 50:
+        raise RuntimeError("El modelo no generó contenido suficiente para el Plan de Tareas del módulo.")
 
     if on_status:
         with contextlib.suppress(Exception):
@@ -2615,7 +2633,8 @@ async def stream_chat_agent(
 
     except Exception as e:
         logger.error("[stream_chat_agent] Error during streaming: %s", e)
-        yield {"event": "log", "data": {"text": f"Error en generación: {e}"}}
+        norm = normalize_llm_error(e, provider=provider)
+        yield {"event": "error", "data": norm}
 
     yield {"event": "log", "data": {"text": "Validando estructura de la respuesta JSON..."}}
     parsed_result = parse_llm_json(accumulated)

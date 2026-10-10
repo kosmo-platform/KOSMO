@@ -138,11 +138,11 @@ Debes estructurar tu respuesta en exactamente dos secciones claramente delimitad
 ```text
 src/
 ├── backend/
-│   ├── pyproject.toml [Existente]
+│   ├── pyproject.toml [Existente o Nuevo]
 │   ├── backend/
-│   │   ├── __init__.py [Existente]
-│   │   ├── main.py [Existente]
-│   │   ├── database.py [Existente]
+│   │   ├── __init__.py [Existente o Nuevo]
+│   │   ├── main.py [Existente o Nuevo]
+│   │   ├── database.py [Existente o Nuevo]
 │   │   └── mi_modulo/ [Nuevo]
 │   │       ├── __init__.py [Nuevo]
 │   │       ├── models.py [Nuevo]
@@ -150,13 +150,19 @@ src/
 │   │       ├── services.py [Nuevo]
 │   │       └── routes.py [Nuevo]
 └── frontend/
-    ├── index.html [Existente]
-    ├── package.json [Existente]
-    ├── vite.config.ts [Existente]
+    ├── index.html [Existente o Nuevo]
+    ├── package.json [Existente o Nuevo]
+    ├── tsconfig.json [Existente o Nuevo]
+    ├── vite.config.ts [Existente o Nuevo]
     └── src/
-        ├── main.tsx [Existente]
-        ├── App.tsx [Existente]
-        └── pages/ [Nuevo]
+        ├── main.tsx [Existente o Nuevo]
+        ├── App.tsx [Existente o Nuevo]
+        ├── api/
+        │   └── client.ts [Existente o Nuevo]
+        └── pages/
+            └── MiModulo/ [Nuevo]
+                ├── Componente1.tsx [Nuevo]
+                └── Componente2.tsx [Nuevo]
 ```
 
 ## 2. Diagrama de Clases (Apollon)
@@ -194,8 +200,12 @@ src/
 
 ## Reglas Críticas del Árbol de Directorios (`design_files`):
 - La RAÍZ del árbol es siempre `src/` (sin nombres de proyecto inventados).
-- Convención backend canónica: `src/backend/pyproject.toml` y el paquete `src/backend/backend/` con `main.py`, `database.py` y carpetas por módulo.
-- Scaffold y archivos upstream ya implementados se marcan `[Existente]`. Solo los archivos creados o extendidos para este módulo se marcan `[Nuevo]`. Si es la primera spec, el scaffold base se marca `[Nuevo]`.
+- Arquitectura Completa y Ejecutable: El árbol DEBE incluir TODOS los archivos necesarios para que el backend y el frontend compilen, construyan y ejecuten (`package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `src/api/client.ts`, `pyproject.toml`, `main.py`, `database.py`).
+- Regla de [Nuevo] vs [Existente]:
+  * Si este es el MÓDULO INICIAL (primera spec del proyecto o sin módulos previos implementados en el contexto acumulado), los archivos de infraestructura y configuración raíz (`pyproject.toml`, `package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `src/main.tsx`, `src/App.tsx`, `src/api/client.ts`, `main.py`, `database.py`) DEBEN marcarse obligatoriamente como `[Nuevo]`.
+  * Si provienen de especificaciones previas ya aprobadas en la arquitectura acumulada, se marcan como `[Existente]`.
+  * Los archivos funcionales propios introducidos por este módulo se marcan siempre como `[Nuevo]`.
+- Convención backend canónica: `src/backend/pyproject.toml` y el paquete `src/backend/backend/` con `main.py` (exponiendo GET /health y soporte CORS), `database.py` y subcarpetas por módulo (`src/backend/backend/{modulo}/`).
 
 ## Reglas Críticas del Diagrama de Clases de Apollon (`design`):
 - Genera el modelo en formato JSON ESTRICTO dentro del bloque ```json ... ``` de la Sección 2.
@@ -222,10 +232,14 @@ TASKS_CREATOR_SYSTEM = """Eres un Tech Lead y Project Manager de Software expert
 ## Flujo de Trabajo Crítico
 1. Analiza el Overview, los Requisitos EARS y los artefactos de Diseño aprobados (Árbol de Directorios y Clases) provistos en el contexto.
 2. Descompone la implementación del módulo en tareas granulares organizadas en 4 fases lógicas:
-   - ## Fase 1: Modelos de Datos y Esquemas
+   - ## Fase 1: Infraestructura Base, Configuración y Modelos de Datos
+     (Si el Árbol de Directorios contiene archivos base marcados como [Nuevo], tales como package.json, vite.config.ts, pyproject.toml, database.py o client.ts, la primera tarea DEBE programar su creación y configuración de scripts antes de los modelos de datos).
    - ## Fase 2: Lógica de Negocio y Endpoints API (Backend)
+     (Servicios, repositorios y routers registrados en main.py).
    - ## Fase 3: Componentes e Interfaces de Usuario (Frontend)
-   - ## Fase 4: Integración, Validaciones y Pruebas
+     (Páginas, formularios, tablas y conexión con src/api/client.ts).
+   - ## Fase 4: Integración, Verificación y Pruebas
+     (Validación de compilación, linters y empaquetado: ruff, pytest, tsc, bun run build).
 3. Comienza DIRECTAMENTE con '# Plan de Tareas: [Nombre del Módulo]'.
 
 ## Estructura Obligatoria de Cada Tarea
@@ -238,6 +252,6 @@ Cada tarea debe tener un bloque estructurado con los siguientes campos:
 
 ## Reglas Críticas
 - Todas las tareas deben apuntar a archivos reales definidos en el Árbol de Directorios de Diseño.
-- El orden de las tareas debe ser ejecutable: los modelos y esquemas se crean antes de los servicios, los servicios antes de los endpoints, y los endpoints antes de conectar la UI.
+- El orden de las tareas debe ser ejecutable: infraestructura y modelos primero, luego servicios y endpoints, y finalmente componentes frontend e integración.
 - Sin introducciones conversacionales ni comentarios al final.
 """

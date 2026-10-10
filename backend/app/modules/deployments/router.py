@@ -3,11 +3,9 @@
 GET /projects/{project_id}/deployment — estado persistido + enlace 1-Click + URLs esperadas.
 PUT /projects/{project_id}/deployment — confirma el despliegue manual (estado + URLs).
 """
-from __future__ import annotations
-
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
@@ -57,8 +55,8 @@ def get_project_deployment(
 @rate_limit("15/minute")
 def put_project_deployment(
     project_id: str,
-    payload: DeploymentUpdateRequest,
     request: Request,
+    payload: DeploymentUpdateRequest = Body(...),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DeploymentUpdateResponse:
     """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""

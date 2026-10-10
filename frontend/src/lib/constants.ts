@@ -27,7 +27,7 @@ import type {
   StageKey,
 } from "./types";
 
-export const MAX_PROJECTS = 3;
+export const MAX_PROJECTS = 10;
 
 export const PROVIDERS: Record<
   ProviderKey | "github",

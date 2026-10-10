@@ -43,6 +43,7 @@ from app.modules.agents.service import (
     stream_chat_agent,
     update_chat_message_proposal_status,
 )
+from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.projects.guards import assert_project_owner, get_authorized_project
@@ -255,8 +256,13 @@ async def generate_discovery_stream(
                 yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations, 'design_files': result.get('design_files', '')})}\n\n"
             else:
                 yield f"event: complete\ndata: {json.dumps({'content': result.get('content', ''), 'evaluations': evaluations})}\n\n"
+        except LLMProviderError as exc:
+            logger.warning("[generate_phase_stream] LLM Provider error: %s", exc.payload)
+            yield f"event: error\ndata: {json.dumps({'error': exc.payload})}\n\n"
         except Exception as exc:
-            yield f"event: error\ndata: {json.dumps({'error': {'message': str(exc)}})}\n\n"
+            logger.error("[generate_phase_stream] Generator error: %s", exc, exc_info=True)
+            norm = normalize_llm_error(exc, provider=provider)
+            yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         finally:
             executor.shutdown(wait=False)
 
@@ -585,9 +591,13 @@ async def project_phase_chat_stream(
                 event_name = ev.get("event", "chunk")
                 data_payload = ev.get("data", ev.get("chunk", ev.get("payload", {})))
                 yield f"event: {event_name}\ndata: {json.dumps(data_payload)}\n\n"
+        except LLMProviderError as exc:
+            logger.warning("[stream_chat_agent] LLM Provider error: %s", exc.payload)
+            yield f"event: error\ndata: {json.dumps({'error': exc.payload})}\n\n"
         except Exception as exc:
             logger.error(f"Error in stream_chat_agent: {exc}", exc_info=True)
-            yield f"event: error\ndata: {json.dumps({'error': 'Error en el procesamiento del flujo del agente'})}\n\n"
+            norm = normalize_llm_error(exc, provider=provider)
+            yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
 
     return StreamingResponse(
         sse_generator(),

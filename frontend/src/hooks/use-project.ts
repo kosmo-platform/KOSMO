@@ -196,7 +196,7 @@ export function useGenerated(_projectId: string) {
             }
           });
         }
-        setGenerated((prev) => ({ ...prev, ...next }));
+        setGenerated(next);
         setIsLoaded(true);
 
         // Solo reiniciar si el usuario ya cerró el widget explícitamente (widgetOpen === false)

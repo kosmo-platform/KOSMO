@@ -237,6 +237,29 @@ def verification_rules(level: str) -> str:
     return "\n".join(rules)
 
 
+def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
+    """Extrae el nombre del paquete del módulo (ej. 'gestion_citas') y los archivos sugeridos en design_files.md."""
+    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {}) if task.spec_id else {}
+    design_files_text = spec_docs.get("design_files.md") or ""
+
+    module_name = ""
+    new_files: list[str] = []
+    for line in design_files_text.splitlines():
+        clean = line.strip()
+        if not clean:
+            continue
+        if "[Nuevo]" in clean:
+            item = re.sub(r"^[│├└─\s]+", "", clean).replace("[Nuevo]", "").strip()
+            if item.endswith("/"):
+                folder = item.rstrip("/")
+                if folder not in ("src", "backend", "frontend", "api", "components", "views"):
+                    module_name = folder
+            new_files.append(item)
+    if not module_name and task.spec_name:
+        module_name = _slugify(task.spec_name).replace("-", "_")
+    return module_name or "modulo", new_files
+
+
 def build_prompt(task: CodegenTask) -> str:
     if not task.spec_id:
         return (
@@ -267,31 +290,65 @@ def build_prompt(task: CodegenTask) -> str:
         if implemented_names else ""
     )
 
+    module_name, new_files = _extract_module_hints(task)
+    files_hint = "\n".join(f"   - {f}" for f in new_files[:15]) if new_files else ""
+    files_section = (
+        f"\nArchivos clave definidos en la especificación:\n{files_hint}\n"
+        if files_hint else ""
+    )
+
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
-        "1. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
+        "0. PROHIBICIÓN TERMINANTE DE SALIDA PREMATURA O RESPUESTAS DE SOLO TEXTO:\n"
+        "Está TERMINANTEMENTE PROHIBIDO terminar tu turno emitiendo únicamente explicaciones, resúmenes, lecturas "
+        "o planes de acción sin haber invocado herramientas de creación o edición de código (`write` / `edit`). "
+        "Tu tarea NO es responder con un resumen de lo que leíste; tu tarea es IMPLEMENTAR FÍSICAMENTE "
+        "todo el código funcional en el disco. No te detengas hasta haber escrito los modelos, esquemas, servicios, "
+        "rutas y vistas correspondientes.\n\n"
+        "1. ANÁLISIS E INTEGRACIÓN CON CÓDIGO EXISTENTE:\n"
+        "Examina los archivos ya presentes en `src/` (como `src/backend/backend/database.py`, `src/backend/backend/main.py`, "
+        "`src/frontend/src/api/client.ts`, `src/frontend/src/App.tsx`). El esqueleto base es solo la plantilla inicial del sistema; "
+        "NO asumas que el proyecto ya está terminado por el simple hecho de que existan archivos base. Tu responsabilidad es "
+        "incorporar la lógica de negocio completa de este módulo, conectando la base de datos y la interfaz de usuario.\n\n"
+        "2. REGLA DE REUTILIZACIÓN:\n"
+        f"Reutiliza la infraestructura base existente (`database.py`, configuración de CORS, scripts de `package.json`), pero "
+        f"NO omitas la implementación de este módulo. Si los archivos funcionales propios de '{task.spec_name}' no existen o "
+        "están vacíos, CRÉALOS inmediatamente con su lógica completa.\n\n"
+        "3. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
         "(por ejemplo: `src/backend/...` o `src/frontend/...`). PROHIBIDO usar rutas absolutas "
-        "o que comiencen con `/workspaces/`.\n"
-        f"2. Árbol de archivos: Crea y modifica los archivos definidos en specs/{task.spec_id}/design_files.md "
-        "dentro de src/ (la raíz del árbol es `src/`; las rutas del árbol coinciden exactamente con el repo).\n"
-        "3. Integración en el Backend: El paquete Python es `backend.main` (src/backend/backend/). "
-        "Debes registrar los routers y endpoints de este módulo en `src/backend/backend/main.py` mediante "
-        "`app.include_router(...)`. Si algún archivo base no existe o está incompleto, créalo o actualízalo asegurando que "
-        "`src/backend/backend/main.py` exponga GET /health devolviendo {\"status\": \"ok\"} y soporte CORS.\n"
-        "4. Integración en el Frontend: Conecta las vistas creadas para consumir la API mediante el cliente en "
-        "`src/frontend/src/api/client.ts` con `import.meta.env.VITE_API_URL ?? '/api'`.\n"
+        "o que comiencen con `/workspaces/`.\n\n"
+        f"4. ESTRUCTURA Y ARCHIVOS DEL MÓDULO:\n"
+        f"Crea y modifica los archivos definidos en specs/{task.spec_id}/design_files.md dentro de src/:\n"
+        f"   - Backend: Crea el paquete del módulo en `src/backend/backend/{module_name}/` con sus componentes:\n"
+        f"     * `src/backend/backend/{module_name}/__init__.py`\n"
+        f"     * `src/backend/backend/{module_name}/models.py` (modelos SQLAlchemy vinculados a `backend.database.Base`)\n"
+        f"     * `src/backend/backend/{module_name}/schemas.py` (esquemas Pydantic para request/response)\n"
+        f"     * `src/backend/backend/{module_name}/services.py` (lógica y consultas a la base de datos)\n"
+        f"     * `src/backend/backend/{module_name}/routes.py` (APIRouter con endpoints REST del módulo)\n"
+        f"   - Integración en el Backend: Registra obligatoriamente el router en `src/backend/backend/main.py` mediante:\n"
+        f"     `from backend.{module_name}.routes import router as {module_name}_router`\n"
+        f"     `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`\n"
+        f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
+        f"   - Integración en el Frontend: Crea las vistas y componentes para '{task.spec_name}' en `src/frontend/src/` "
+        f"(formularios, listados, modales) y conéctalas en `src/frontend/src/App.tsx` consumiendo `apiRequest` de "
+        f"`src/frontend/src/api/client.ts` con `const API_BASE = import.meta.env.VITE_API_URL ?? '/api'`.\n"
+        f"{files_section}\n"
         f"5. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
         f"specs/{task.spec_id}/design.json.\n"
         f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
         "7. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
         "8. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
         f"9. {implemented_line}\n"
-        f"10. REUTILIZACIÓN: si src/ ya contiene una implementación previa de ESTA spec "
-        "(p.ej. una ejecución interrumpida), reutilízala y corrige SOLO lo que falte o "
-        "falle según la verificación — no reescribas el módulo desde cero.\n"
-        f"11. {verification_rules(task.level)}\n"
-        f"12. {deploy_rules_for(task.stack)}\n"
+        f"10. {verification_rules(task.level)}\n"
+        f"11. {deploy_rules_for(task.stack)}\n"
+        "12. AUTONOMÍA DE CONFIGURACIÓN Y BUILD:\n"
+        "Si para que los comandos de verificación (`bun run build`, `tsc --noEmit`, `ruff check .`, `pytest`) tengan éxito "
+        "es necesario crear, ajustar o instalar dependencias en `src/frontend/package.json` o `src/backend/pyproject.toml`, "
+        "TIENES AUTORIZACIÓN TOTAL para hacerlo. Asegúrate de que `package.json` contenga scripts válidos (`\"build\": \"vite build\"`, `\"dev\": \"vite\"`), "
+        "que `src/frontend/src/api/client.ts` esté conectado y que `bun run build` compile sin errores.\n"
+        "NUNCA concluyas tu turno si un comando de build o verificación reporta error en la terminal: analiza la salida de error "
+        "y solventa los archivos necesarios antes de terminar.\n"
         "Al terminar, responde con un resumen de lo implementado."
     )
 
@@ -423,7 +480,8 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                 encoding="utf-8",
             )
 
-    api_dir = workspace / "src" / "frontend" / "src" / "api"
+    frontend_root = workspace / "src" / "frontend"
+    api_dir = frontend_root / "src" / "api"
     client_ts = api_dir / "client.ts"
     if not client_ts.exists():
         api_dir.mkdir(parents=True, exist_ok=True)
@@ -445,9 +503,146 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             encoding="utf-8",
         )
 
+    pkg_json = frontend_root / "package.json"
+    if not pkg_json.exists():
+        frontend_root.mkdir(parents=True, exist_ok=True)
+        app_slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
+        pkg_json.write_text(
+            json.dumps(
+                {
+                    "name": f"{app_slug}-frontend",
+                    "private": True,
+                    "version": "0.1.0",
+                    "type": "module",
+                    "scripts": {
+                        "dev": "vite",
+                        "build": "vite build",
+                        "preview": "vite preview",
+                    },
+                    "dependencies": {
+                        "react": "^18.3.1",
+                        "react-dom": "^18.3.1",
+                        "react-router-dom": "^6.22.0",
+                    },
+                    "devDependencies": {
+                        "@types/react": "^18.3.1",
+                        "@types/react-dom": "^18.3.1",
+                        "@vitejs/plugin-react": "^4.2.1",
+                        "typescript": "^5.2.2",
+                        "vite": "^5.1.4",
+                    },
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    vite_config = frontend_root / "vite.config.ts"
+    if not vite_config.exists():
+        vite_config.write_text(
+            "import { defineConfig } from 'vite';\n"
+            "import react from '@vitejs/plugin-react';\n\n"
+            "export default defineConfig({\n"
+            "  plugins: [react()],\n"
+            "});\n",
+            encoding="utf-8",
+        )
+
+    tsconfig = frontend_root / "tsconfig.json"
+    if not tsconfig.exists():
+        tsconfig.write_text(
+            json.dumps(
+                {
+                    "compilerOptions": {
+                        "target": "ES2020",
+                        "useDefineForClassFields": True,
+                        "lib": ["ES2020", "DOM", "DOM.Iterable"],
+                        "module": "ESNext",
+                        "skipLibCheck": True,
+                        "moduleResolution": "bundler",
+                        "resolveJsonModule": True,
+                        "isolatedModules": True,
+                        "noEmit": True,
+                        "jsx": "react-jsx",
+                        "strict": False,
+                    },
+                    "include": ["src"],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    index_html = frontend_root / "index.html"
+    if not index_html.exists():
+        index_html.write_text(
+            "<!DOCTYPE html>\n"
+            '<html lang="es">\n'
+            "  <head>\n"
+            '    <meta charset="UTF-8" />\n'
+            '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
+            f"    <title>{task.project_name}</title>\n"
+            "  </head>\n"
+            "  <body>\n"
+            '    <div id="root"></div>\n'
+            '    <script type="module" src="/src/main.tsx"></script>\n'
+            "  </body>\n"
+            "</html>\n",
+            encoding="utf-8",
+        )
+
+    frontend_src = frontend_root / "src"
+    frontend_src.mkdir(parents=True, exist_ok=True)
+    main_tsx = frontend_src / "main.tsx"
+    if not main_tsx.exists():
+        main_tsx.write_text(
+            "import React from 'react';\n"
+            "import ReactDOM from 'react-dom/client';\n"
+            "import App from './App';\n\n"
+            "ReactDOM.createRoot(document.getElementById('root')!).render(\n"
+            "  <React.StrictMode>\n"
+            "    <App />\n"
+            "  </React.StrictMode>,\n"
+            ");\n",
+            encoding="utf-8",
+        )
+
+    app_tsx = frontend_src / "App.tsx"
+    if not app_tsx.exists():
+        app_tsx.write_text(
+            "import React from 'react';\n\n"
+            "export default function App() {\n"
+            "  return (\n"
+            "    <div style={{ padding: '2rem', fontFamily: 'system-ui, sans-serif' }}>\n"
+            f"      <h1>{task.project_name}</h1>\n"
+            "      <p>Módulos de la aplicación inicializados.</p>\n"
+            "    </div>\n"
+            "  );\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
 
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
     (workspace / "src").mkdir(parents=True, exist_ok=True)
+
+    # Limpieza preventiva de subentornos y cachés efímeros residuales:
+    # NUNCA se tocan archivos de código fuente (src/backend/backend, src/frontend/src, etc.),
+    # asegurando que la generación incremental funcione sin interferencia de subentornos previos.
+    for residual in (
+        workspace / "src" / "backend" / ".venv",
+        workspace / ".venv",
+        workspace / ".pytest_cache",
+        workspace / ".ruff_cache",
+        workspace / "src" / "backend" / ".pytest_cache",
+        workspace / "src" / "backend" / ".ruff_cache",
+    ):
+        if residual.exists():
+            shutil.rmtree(residual, ignore_errors=True)
+
     write_base_scaffold(workspace, task)
     specs_dir = workspace / "specs"
     (specs_dir / "project").mkdir(parents=True, exist_ok=True)
@@ -548,7 +743,8 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "Cada run implementa UNA spec (ver specs/{spec_id}/design_files.md) dentro de src/,\n"
         "consumiendo las interfaces de sus specs upstream. No modificar módulos ajenos.\n"
         "- El árbol de design_files.md usa `src/` como raíz; sus rutas coinciden con el repo.\n"
-        "- Paquete Python canónico: src/backend/backend/ (se importa como `backend.main`).\n\n"
+        "- Paquete Python canónico: src/backend/backend/ (se importa como `backend.main`).\n"
+        "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
         "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"

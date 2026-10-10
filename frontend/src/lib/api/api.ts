@@ -161,7 +161,7 @@ export function streamDiscovery(
   docKey: string,
   onEvaluation: (data: Evaluation) => void,
   onComplete: (data: Record<string, unknown>) => void,
-  onError: (error: string | Error) => void,
+  onError: (error: string | Error | Record<string, unknown>) => void,
   specId?: string | null,
   onStatus?: (status: string) => void,
 ): AbortController {
@@ -1160,4 +1160,18 @@ export async function cancelCodeGen(
   runId: string,
 ): Promise<void> {
   await apiClient.post(`/codegen/projects/${projectId}/cancel`, { run_id: runId }, token);
+}
+
+/** POST /codegen/projects/:id/reset — reinicia el estado de generación y workspace */
+export async function resetCodegen(
+  token: string,
+  projectId: string,
+  specId?: string | null,
+  fromPhase?: string | null,
+): Promise<{ status: string; message: string }> {
+  return apiClient.post<{ status: string; message: string }>(
+    `/codegen/projects/${projectId}/reset`,
+    { spec_id: specId ?? null, from_phase: fromPhase ?? null },
+    token,
+  );
 }

@@ -11,7 +11,9 @@ El pipeline corre en background (`CodegenService.start`): el POST solo emite el 
 `run` y luego streamea igual que una reconexión (`attach` desde seq 0). La desconexión
 del cliente nunca cancela la generación.
 """
+import shutil
 import traceback
+from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -21,8 +23,9 @@ from app.core.errors import http_error
 from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.events import error_event, event, to_sse
-from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest
+from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest, CodegenResetRequest
 from app.modules.codegen.service import CodegenError, CodegenService
+from app.modules.projects.guards import get_authorized_project
 
 router = APIRouter(prefix="/codegen", tags=["codegen"])
 
@@ -134,7 +137,25 @@ def cancel_codegen(
 ) -> dict:
     service = CodegenService()
     task = service._runs.get(payload.run_id)
-    if task is None or task.user_id != current_user.id:
-        raise http_error("La generación no existe o ya expiró", status_code=404)
-    service.cancel(payload.run_id)
+    if task is not None and task.user_id == current_user.id:
+        service.cancel(payload.run_id)
+    else:
+        # Si la tarea ya expiró de memoria o terminó previamente, purgar el workspace residual del proyecto
+        ws = Path(settings.generated_code_root) / current_user.id / project_id
+        if ws.exists():
+            shutil.rmtree(ws, ignore_errors=True)
     return {"status": "cancelled"}
+
+
+@router.post("/projects/{project_id}/reset")
+def reset_codegen(
+    project_id: str,
+    payload: CodegenResetRequest = Body(default_factory=CodegenResetRequest),
+    current_user: CurrentUser = Depends(get_current_user),
+    _project=Depends(get_authorized_project),
+) -> dict:
+    """Reinicia el estado de generación (documento 'code' en BD y workspace local).
+    Permite volver a generar código sin tener que recrear el proyecto desde cero."""
+    return CodegenService().reset_project_code(
+        current_user.id, project_id, spec_id=payload.spec_id, from_phase=payload.from_phase
+    )

@@ -11,10 +11,12 @@ import {
   Terminal,
   Settings2,
   KeyRound,
+  ExternalLink,
 } from "lucide-react";
 import { Badge } from "@/components/kosmo/common";
 import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
+import { formatLLMError, type FormattedLLMError } from "@/lib/error-formatter";
 
 export function AgentWorkingModal({
   mode,
@@ -43,7 +45,7 @@ export function AgentWorkingModal({
   onOpenAgents?: () => void;
   onOpenApiKeys?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // SSE real solo si hay sesión, proyecto, proveedor y modelo configurados.
   const useSSE = !!(sseToken && sseProjectId && sseProvider && sseModel);
   const notConfigured = !useSSE;
@@ -52,9 +54,7 @@ export function AgentWorkingModal({
   const [sseEvaluations, setSseEvaluations] = useState<Evaluation[]>([]);
   const [sseFinished, setSseFinished] = useState(false);
   const [sseContent, setSseContent] = useState<string | null>(null);
-  const [sseError, setSseError] = useState<
-    string | { code?: string; message?: string } | Error | null
-  >(null);
+  const [sseError, setSseError] = useState<unknown>(null);
   const [liveStatus, setLiveStatus] = useState<string>(t("agentWorking.startingAgent"));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
@@ -140,20 +140,9 @@ export function AgentWorkingModal({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [sseEvaluations, thinkingLogs]);
 
-  const errorMessage = (() => {
-    if (!sseError) return "";
-    const errObj =
-      typeof sseError === "object" && sseError !== null
-        ? (sseError as { code?: string; message?: string })
-        : null;
-    if (errObj?.code === "insufficient_balance") return t("workspace.errorInsufficientBalance");
-    if (errObj?.code === "invalid_key") return t("workspace.errorInvalidKey");
-    if (errObj?.code === "rate_limit") return t("workspace.errorRateLimit");
-    if (errObj?.code === "network_error") return t("workspace.errorNetwork");
-    if (errObj?.code === "unknown_error") return errObj.message || t("workspace.errorGeneric");
-    if (typeof sseError === "string") return sseError;
-    return (sseError as Error)?.message || JSON.stringify(sseError);
-  })();
+  const formattedError: FormattedLLMError | null = sseError
+    ? formatLLMError(sseError, t, i18n.language)
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 backdrop-blur-sm p-4">
@@ -184,8 +173,8 @@ export function AgentWorkingModal({
               <span>
                 {notConfigured
                   ? t("workspace.agentNotConfiguredTitle", "Agente no configurado")
-                  : sseError
-                    ? t("workspace.errorGeneric", "Error de Generación")
+                  : formattedError
+                    ? formattedError.title
                     : sseFinished
                       ? t("workspace.proposalReady", "Propuesta lista")
                       : `${verb}…`}
@@ -383,31 +372,64 @@ export function AgentWorkingModal({
                 );
               })}
 
-              {sseError && (
-                <div className="mt-4 p-3 rounded-md bg-red-50 border border-red-200 flex items-start gap-2 text-sm text-red-900 shadow-sm animate-in fade-in slide-in-from-bottom-2">
-                  <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
-                  <div className="flex-1">
-                    <p className="font-medium text-red-800 mb-1">
-                      {t("workspace.errorGeneric", "Ha ocurrido un error")}
-                    </p>
-                    <p className="text-red-700 leading-relaxed text-xs">{errorMessage}</p>
-                    <div className="flex flex-wrap gap-2 mt-2">
-                      {onOpenAgents && (
-                        <button
-                          onClick={onOpenAgents}
-                          className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
-                        >
-                          <Settings2 className="h-3 w-3" /> {t("workspace.configureAgent")}
-                        </button>
+              {formattedError && (
+                <div className="mt-4 p-4 rounded-xl bg-red-50/90 border border-red-200/90 shadow-xs animate-in fade-in slide-in-from-bottom-2">
+                  <div className="flex items-start gap-3">
+                    <div className="grid h-8 w-8 place-items-center rounded-lg bg-red-100 text-red-600 shrink-0 mt-0.5">
+                      <AlertTriangle className="h-4 w-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-red-900 text-sm mb-1">
+                        {formattedError.title}
+                      </p>
+                      <p className="text-red-800 text-xs leading-relaxed mb-3">
+                        {formattedError.description}
+                      </p>
+
+                      {formattedError.technicalDetail && (
+                        <details className="mb-3 text-[11px] text-red-700/90 group">
+                          <summary className="cursor-pointer font-medium hover:text-red-950 transition-colors inline-flex items-center gap-1 select-none">
+                            <span>{t("workspace.technicalDetails", "Detalles técnicos")}</span>
+                          </summary>
+                          <div className="mt-1.5 p-2 rounded-md bg-red-100/60 border border-red-200/80 font-mono text-[11px] break-words text-red-950 leading-normal">
+                            {formattedError.technicalDetail}
+                          </div>
+                        </details>
                       )}
-                      {onOpenApiKeys && (
-                        <button
-                          onClick={onOpenApiKeys}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <KeyRound className="h-3 w-3" /> {t("workspace.goToApiKeys")}
-                        </button>
-                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-red-200/80">
+                        {formattedError.billingUrl && (
+                          <a
+                            href={formattedError.billingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            {t("workspace.viewBillingPortal", "Recargar saldo en {{provider}}", {
+                              provider: formattedError.providerLabel || "el proveedor",
+                            })}
+                          </a>
+                        )}
+                        {onOpenAgents && (
+                          <button
+                            type="button"
+                            onClick={onOpenAgents}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
+                          >
+                            <Settings2 className="h-3.5 w-3.5" /> {t("workspace.configureAgent")}
+                          </button>
+                        )}
+                        {onOpenApiKeys && (
+                          <button
+                            type="button"
+                            onClick={onOpenApiKeys}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-xs transition-colors"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" /> {t("workspace.goToApiKeys")}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -33,8 +33,9 @@ _STRATEGY_MAP: dict[str, type[CodegenStrategy]] = {
 }
 
 
-def strategy_for(kind: str = "local") -> CodegenStrategy:
-    cls = _STRATEGY_MAP.get(kind)
+def strategy_for(kind: str = "container") -> CodegenStrategy:
+    target = (kind or "container").strip().lower()
+    cls = _STRATEGY_MAP.get(target)
     if cls is None:
         raise ValueError(f"Estrategia desconocida: {kind}")
     return cls()

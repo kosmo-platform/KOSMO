@@ -1,6 +1,11 @@
 #!/bin/sh
 set -e
 
+# Asegurar resolución DNS confiable para proveedores externos de IA
+if [ -w /etc/resolv.conf ] && ! grep -q "8.8.8.8" /etc/resolv.conf 2>/dev/null; then
+    printf "\nnameserver 8.8.8.8\nnameserver 1.1.1.1\n" >> /etc/resolv.conf 2>/dev/null || true
+fi
+
 echo "==> [KOSMO Backend] Verificando conexión con PostgreSQL..."
 python - <<'EOF'
 import os

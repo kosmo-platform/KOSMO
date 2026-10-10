@@ -64,14 +64,24 @@ def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
         detail = ""
         try:
             body = response.json()
-            detail = body.get("error", {}).get("message", "") or str(body)
+            err_dict = body.get("error") if isinstance(body.get("error"), dict) else body
+            if isinstance(err_dict, dict) and err_dict.get("message"):
+                detail = str(err_dict.get("message"))
+            else:
+                from app.modules.agents.llm_errors import normalize_llm_error
+                norm = normalize_llm_error(str(body), provider=provider)
+                detail = norm.get("technical_detail") or norm.get("description_es") or ""
         except Exception:
-            detail = response.text[:200]
+            from app.modules.agents.llm_errors import normalize_llm_error
+            norm = normalize_llm_error(response.text[:300], provider=provider)
+            detail = norm.get("technical_detail") or norm.get("description_es") or ""
         return False, detail or f"HTTP {response.status_code}"
     except httpx.TimeoutException:
         return False, "Timeout al conectar con el proveedor"
     except Exception as exc:
-        return False, str(exc)
+        from app.modules.agents.llm_errors import normalize_llm_error
+        norm = normalize_llm_error(exc, provider=provider)
+        return False, norm.get("description_es") or str(exc)
 
 
 class ApiKeysService:

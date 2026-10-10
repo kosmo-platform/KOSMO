@@ -9,12 +9,15 @@ import {
   Loader2,
   ExternalLink,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useCodeGen } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
 import { useCodegenResult } from "@/hooks/use-codegen-result";
 import { useAuth } from "@/hooks/use-auth";
+import { resetCodegen } from "@/lib/api/api";
 
 export function CodeGenView({
   projectId,
@@ -121,6 +124,31 @@ export function CodeGenView({
     if (!web) return;
     confirmUrls({ web, api: expectedUrls.api ?? "" });
   };
+  const queryClient = useQueryClient();
+  const [isResetting, setIsResetting] = useState(false);
+
+  const handleResetAndRegenerate = async () => {
+    if (!session?.access_token) return;
+    setIsResetting(true);
+    try {
+      await resetCodegen(session.access_token, projectId, specId);
+      resetState();
+      queryClient.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["project_documents", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["codegen_result", projectId, specId] });
+      toast.success(
+        t(
+          "codegen.resetSuccess",
+          "Estado de generación reiniciado exitosamente. Ahora puedes volver a generar código para este módulo.",
+        ),
+      );
+    } catch (err: unknown) {
+      toast.error((err as Error)?.message || "Error al reiniciar");
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
   const handlePublish = () =>
     startGeneration({
       projectId,
@@ -235,10 +263,12 @@ export function CodeGenView({
                 <Terminal className="h-3.5 w-3.5" /> {t("codegen.inspectTerminalAndFiles")}
               </button>
               <button
-                onClick={resetState}
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-100/60 dark:bg-emerald-950/60 px-4 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/60 transition-colors cursor-pointer"
+                onClick={handleResetAndRegenerate}
+                disabled={isResetting}
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-100/60 dark:bg-emerald-950/60 px-4 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/60 transition-colors cursor-pointer disabled:opacity-50"
                 title={t("codegen.resetCompletedRun")}
               >
+                {isResetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 {t("codegen.generateAgain")}
               </button>
             </div>

@@ -20,6 +20,7 @@ import { mdToHtml, escapeHtml } from "@/lib/markdown";
 import type { StageKey, DocKey } from "@/lib/types";
 import type { ProposalData } from "./DiffViewerModal";
 import type { ArchitectureAlertData } from "./ArchitecturalAuditModal";
+import { formatLLMError } from "@/lib/error-formatter";
 
 export type Msg = {
   from: "user" | "agent";
@@ -68,7 +69,7 @@ export function VibeChat({
   proposalStatusUpdate?: { id: string; status: "applied" | "discarded" } | null;
   applyDisabled?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
@@ -517,10 +518,11 @@ export function VibeChat({
         setRawStreamText("");
         setLiveLogs([]);
         setBusy(false);
-        const errMsg =
-          typeof err === "string"
-            ? err
-            : (err as Error)?.message || "Ocurrió un inconveniente al procesar tu solicitud.";
+        const formatted = formatLLMError(err, t, i18n.language);
+        let errMsg = `⚠️ **${formatted.title}**\n\n${formatted.description}`;
+        if (formatted.technicalDetail) {
+          errMsg += `\n\n> ${formatted.technicalDetail}`;
+        }
         setMessages((prev) => [
           ...prev,
           {
