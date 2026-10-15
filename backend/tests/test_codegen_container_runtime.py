@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -18,8 +19,11 @@ from app.modules.codegen.strategies._container_runtime import (
 class TestContainerRuntime(unittest.TestCase):
     def tearDown(self) -> None:
         import shutil
-        shutil.rmtree(Path("generated_projects/test_ws_fail"), ignore_errors=True)
-        shutil.rmtree(Path("generated_projects/test_ws_ok"), ignore_errors=True)
+        tmp = Path(tempfile.gettempdir())
+        shutil.rmtree(tmp / "test_ws_fail", ignore_errors=True)
+        shutil.rmtree(tmp / "test_ws_ok", ignore_errors=True)
+        shutil.rmtree(tmp / "test_ws_dummy", ignore_errors=True)
+        shutil.rmtree(tmp / "test_ws_cancel_purge", ignore_errors=True)
 
     def test_runtime_environment_os(self) -> None:
         os_name = RuntimeEnvironment.get_os()
@@ -160,7 +164,7 @@ class TestContainerRuntime(unittest.TestCase):
             api_keys={},
             repo_name=None,
             branch="main",
-            workspace_dir=Path("generated_projects/test_ws_fail"),
+            workspace_dir=Path(tempfile.gettempdir()) / "test_ws_fail",
         )
         with patch("app.modules.codegen.strategies._container_runtime.RuntimeEnvironment.get_docker_client") as mock_client:
             mock_client.side_effect = RuntimeError("Docker daemon unreachable")
@@ -187,7 +191,7 @@ class TestContainerRuntime(unittest.TestCase):
             api_keys={},
             repo_name=None,
             branch="main",
-            workspace_dir=Path("generated_projects/test_ws_ok"),
+            workspace_dir=Path(tempfile.gettempdir()) / "test_ws_ok",
         )
         with patch("app.modules.codegen.strategies._container_runtime.RuntimeEnvironment.get_docker_client") as mock_client:
             mock_client.return_value = MagicMock()
@@ -202,7 +206,7 @@ class TestContainerRuntime(unittest.TestCase):
         mock_client.containers.get.return_value = mock_container
 
         with patch("app.modules.codegen.strategies._container_runtime.RuntimeEnvironment.get_docker_client", return_value=mock_client):
-            handle = RuntimeHandle(workspace_dir=Path("generated_projects/test_ws_dummy"), container_id="cid_12345")
+            handle = RuntimeHandle(workspace_dir=Path(tempfile.gettempdir()) / "test_ws_dummy", container_id="cid_12345")
             strat.cleanup(handle, retain_files=True)
             mock_client.containers.get.assert_called_with("cid_12345")
             mock_container.stop.assert_called_with(timeout=2)
@@ -217,7 +221,7 @@ class TestContainerRuntime(unittest.TestCase):
     def test_container_strategy_cleanup_purges_files_when_retain_false(self) -> None:
         from app.modules.codegen.schemas import RuntimeHandle
         strat = ContainerStrategy()
-        test_dir = Path("generated_projects/test_ws_cancel_purge")
+        test_dir = Path(tempfile.gettempdir()) / "test_ws_cancel_purge"
         test_dir.mkdir(parents=True, exist_ok=True)
         (test_dir / "sample.txt").write_text("should be purged", encoding="utf-8")
         self.assertTrue(test_dir.exists())

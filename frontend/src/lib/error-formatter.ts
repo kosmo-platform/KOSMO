@@ -41,18 +41,17 @@ const PROVIDER_INFO: Record<string, { label: string; billingUrl: string }> = {
  * Normaliza cualquier error recibido por SSE, HTTP o estado de React en un objeto
  * legible, estilizado y adaptado al idioma activo (Español o Inglés).
  */
-export function formatLLMError(
-  err: unknown,
-  t: (key: string, fallback?: string, options?: Record<string, unknown>) => string,
-  lang: string = "es",
-): FormattedLLMError {
+export function formatLLMError(err: unknown, t: any, lang: string = "es"): FormattedLLMError {
   if (!err) {
     return {
       code: "unknown_error",
       provider: "",
       providerLabel: "IA",
       title: t("workspace.errorGenericTitle", "Error de generación"),
-      description: t("workspace.errorGeneric", "Ocurrió un error inesperado durante la generación."),
+      description: t(
+        "workspace.errorGeneric",
+        "Ocurrió un error inesperado durante la generación.",
+      ),
     };
   }
 
@@ -95,7 +94,10 @@ export function formatLLMError(
       } else if (code === "network_error") {
         title = t("workspace.errorNetworkTitle", "Error de conexión");
       } else if (code === "provider_unavailable") {
-        title = t("workspace.errorProviderUnavailableTitle", "Proveedor temporalmente no disponible");
+        title = t(
+          "workspace.errorProviderUnavailableTitle",
+          "Proveedor temporalmente no disponible",
+        );
       } else {
         title = t("workspace.errorGenericTitle", "Error de generación");
       }
@@ -127,7 +129,9 @@ export function formatLLMError(
           { provider: providerLabel },
         );
       } else {
-        description = rawObj.message || t("workspace.errorGeneric", "Ocurrió un error inesperado durante la generación.");
+        description =
+          rawObj.message ||
+          t("workspace.errorGeneric", "Ocurrió un error inesperado durante la generación.");
       }
     }
 
@@ -143,8 +147,7 @@ export function formatLLMError(
   }
 
   // 2. Si el error es un string o Error crudo (defensa en profundidad del frontend)
-  const rawString =
-    typeof err === "string" ? err : (err as Error)?.message || JSON.stringify(err);
+  const rawString = typeof err === "string" ? err : (err as Error)?.message || JSON.stringify(err);
 
   const lower = rawString.toLowerCase();
 
@@ -160,7 +163,8 @@ export function formatLLMError(
 
   // Extraer mensaje limpio eliminando diccionarios de python {'error': ...}
   let cleanDetail = "";
-  const matchMsg = rawString.match(/'message':\s*'([^']+)'/) || rawString.match(/"message":\s*"([^"]+)"/);
+  const matchMsg =
+    rawString.match(/'message':\s*'([^']+)'/) || rawString.match(/"message":\s*"([^"]+)"/);
   if (matchMsg && matchMsg[1]) {
     cleanDetail = matchMsg[1];
   } else {
@@ -206,14 +210,21 @@ export function formatLLMError(
     lower.includes("code: 403")
   ) {
     code = "invalid_key";
-  } else if (lower.includes("connecterror") || lower.includes("timeout") || lower.includes("network")) {
+  } else if (
+    lower.includes("connecterror") ||
+    lower.includes("timeout") ||
+    lower.includes("network")
+  ) {
     code = "network_error";
   }
 
   const isEnglish = (lang || "").startsWith("en");
 
   let title = t("workspace.errorGenericTitle", "Error de generación");
-  let description = t("workspace.errorGeneric", "Ocurrió un error inesperado durante la generación.");
+  let description = t(
+    "workspace.errorGeneric",
+    "Ocurrió un error inesperado durante la generación.",
+  );
 
   if (code === "insufficient_balance") {
     title = t("workspace.errorInsufficientBalanceTitle", "Saldo o créditos agotados");

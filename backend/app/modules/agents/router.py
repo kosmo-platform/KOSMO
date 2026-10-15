@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from app.core.limiter import rate_limit
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
+from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.schemas import (
     AgentConfigRequest,
     AgentConfigsResponse,
@@ -25,6 +26,7 @@ from app.modules.agents.schemas import (
     PromptUpdateRequest,
 )
 from app.modules.agents.service import (
+    PhaseExecutionContext,
     get_chat_history_from_db,
     run_design_agent,
     run_design_chat_agent,
@@ -43,7 +45,6 @@ from app.modules.agents.service import (
     stream_chat_agent,
     update_chat_message_proposal_status,
 )
-from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.projects.guards import assert_project_owner, get_authorized_project
@@ -179,48 +180,24 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        if doc_key in ["overview", "requirements", "design", "tasks"]:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-                on_status,
-                body.spec_id if body else None,
-            )
-        elif doc_key in ["brief", "roadmap", "specs"]:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-                on_status,
-            )
-        else:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                slot_config.get("system_prompt"),
-                on_eval,
-            )
+        execution_context = PhaseExecutionContext(
+            project_id=project_id,
+            user_id=str(current_user.id),
+            access_token=current_user.access_token,
+            api_key=api_key,
+            provider=provider,
+            model_name=model_name,
+            custom_template=slot_config.get("system_prompt"),
+            evaluation_listener=on_eval,
+            status_listener=on_status,
+            spec_id=body.spec_id if body else None,
+        )
+
+        future = loop.run_in_executor(
+            executor,
+            run_agent,
+            execution_context,
+        )
 
         while not future.done():
             try:

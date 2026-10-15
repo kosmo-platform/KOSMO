@@ -15,7 +15,7 @@ from app.modules.projects.router import router as projects_router
 def _ensure_dns_resolvers() -> None:
     """Asegura resolución DNS confiable para proveedores de IA dentro del contenedor Docker."""
     try:
-        with open("/etc/resolv.conf", "r") as f:
+        with open("/etc/resolv.conf") as f:
             content = f.read()
         if "8.8.8.8" not in content:
             with open("/etc/resolv.conf", "a") as f:

@@ -440,7 +440,6 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                 encoding="utf-8",
             )
 
-        slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
         main_py.write_text(
             "import os\n"
             "from fastapi import FastAPI\n"

@@ -1,0 +1,129 @@
+import logging
+import uuid
+
+from sqlalchemy import select
+
+from app.db.session import get_sync_session
+from app.modules.agents.models import ChatMessage
+
+logger = logging.getLogger(__name__)
+
+
+def save_chat_message_to_db(
+    access_token: str,
+    project_id: str,
+    user_id: str,
+    doc_key: str,
+    spec_id: str | None,
+    role: str,
+    agent_name: str | None,
+    message_text: str,
+    proposal_json: dict | None = None,
+) -> dict | None:
+    try:
+        project_uuid = uuid.UUID(project_id)
+        user_uuid = uuid.UUID(user_id)
+        spec_uuid = uuid.UUID(spec_id) if spec_id else None
+        with get_sync_session() as session:
+            chat_record = ChatMessage(
+                project_id=project_uuid,
+                user_id=user_uuid,
+                doc_key=doc_key or "brief",
+                spec_id=spec_uuid,
+                role=role,
+                agent_name=agent_name,
+                message_text=message_text,
+                proposal_json=proposal_json,
+            )
+            session.add(chat_record)
+            session.flush()
+            return {
+                "id": str(chat_record.id),
+                "project_id": str(chat_record.project_id),
+                "user_id": str(chat_record.user_id),
+                "doc_key": chat_record.doc_key,
+                "spec_id": str(chat_record.spec_id) if chat_record.spec_id else None,
+                "role": chat_record.role,
+                "agent_name": chat_record.agent_name,
+                "message_text": chat_record.message_text,
+                "proposal_json": chat_record.proposal_json,
+                "created_at": str(chat_record.created_at),
+            }
+    except Exception as error:
+        logger.error("[save_chat_message_to_db] Error saving message: %s", error)
+    return None
+
+
+def get_chat_history_from_db(
+    access_token: str,
+    project_id: str,
+    doc_key: str = "brief",
+    spec_id: str | None = None,
+) -> list[dict]:
+    try:
+        project_uuid = uuid.UUID(project_id)
+        spec_uuid = uuid.UUID(spec_id) if spec_id else None
+        with get_sync_session() as session:
+            statement = select(ChatMessage).where(
+                ChatMessage.project_id == project_uuid,
+                ChatMessage.doc_key == doc_key,
+            )
+            if spec_uuid:
+                statement = statement.where(ChatMessage.spec_id == spec_uuid)
+            else:
+                statement = statement.where(ChatMessage.spec_id.is_(None))
+            statement = statement.order_by(ChatMessage.created_at.asc())
+            rows = list(session.execute(statement).scalars().all())
+            return [
+                {
+                    "id": str(r.id),
+                    "project_id": str(r.project_id),
+                    "user_id": str(r.user_id),
+                    "doc_key": r.doc_key,
+                    "spec_id": str(r.spec_id) if r.spec_id else None,
+                    "role": r.role,
+                    "agent_name": r.agent_name,
+                    "message_text": r.message_text,
+                    "proposal_json": r.proposal_json,
+                    "created_at": str(r.created_at),
+                }
+                for r in rows
+            ]
+    except Exception as error:
+        logger.error("[get_chat_history_from_db] Error fetching chat history: %s", error)
+    return []
+
+
+def update_chat_message_proposal_status(
+    access_token: str,
+    message_id: str,
+    status: str,
+    user_id: str = "",
+) -> dict | None:
+    try:
+        message_uuid = uuid.UUID(message_id)
+        user_uuid = uuid.UUID(user_id) if user_id else None
+        with get_sync_session() as session:
+            message_record = session.get(ChatMessage, message_uuid)
+            if message_record:
+                if user_uuid and message_record.user_id != user_uuid:
+                    return None
+                proposal_data = dict(message_record.proposal_json or {})
+                proposal_data["status"] = status
+                message_record.proposal_json = proposal_data
+                session.flush()
+                return {
+                    "id": str(message_record.id),
+                    "project_id": str(message_record.project_id),
+                    "user_id": str(message_record.user_id),
+                    "doc_key": message_record.doc_key,
+                    "spec_id": str(message_record.spec_id) if message_record.spec_id else None,
+                    "role": message_record.role,
+                    "agent_name": message_record.agent_name,
+                    "message_text": message_record.message_text,
+                    "proposal_json": message_record.proposal_json,
+                    "created_at": str(message_record.created_at),
+                }
+    except Exception as error:
+        logger.error("[update_chat_message_proposal_status] Error updating status: %s", error)
+    return None

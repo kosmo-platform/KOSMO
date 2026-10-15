@@ -196,9 +196,8 @@ class CodegenService:
     # ── Preflight ────────────────────────────────────────────────────────
 
     def _preflight(self, task: CodegenTask) -> None:
-        if task.publish_only:
-            if not (task.workspace_dir / "src").is_dir():
-                raise CodegenError("workspace_missing", "El código local ya no está disponible para publicar", 409)
+        if task.publish_only and not (task.workspace_dir / "src").is_dir():
+            raise CodegenError("workspace_missing", "El código local ya no está disponible para publicar", 409)
         if not task.publish_only:
             if settings.codegen_strategy in ("container", "docker"):
                 try:
@@ -369,8 +368,8 @@ class CodegenService:
 
                 # Ciclo de auto-reparación: si el contrato de despliegue o la importación de app fallan,
                 # dar oportunidad a OpenCode de solventarlo con el feedback exacto antes de continuar.
-                MAX_REMEDIATION_ATTEMPTS = 2
-                for attempt in range(MAX_REMEDIATION_ATTEMPTS):
+                max_remediation_attempts = 2
+                for attempt in range(max_remediation_attempts):
                     if task.cancel_requested:
                         break
                     fatal = self._deploy_contract_fatal(task.workspace_dir)
@@ -401,7 +400,7 @@ class CodegenService:
                         task,
                         status_event(
                             "running",
-                            f"Observaciones detectadas ({len(problems)} problema(s)). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{MAX_REMEDIATION_ATTEMPTS})...",
+                            f"Observaciones detectadas ({len(problems)} problema(s)). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{max_remediation_attempts})...",
                         ),
                     )
                     self._publish(
@@ -865,7 +864,7 @@ class CodegenService:
             while True:
                 try:
                     ev = await asyncio.wait_for(queue.get(), timeout=15.0)
-                except (asyncio.TimeoutError, TimeoutError):
+                except TimeoutError:
                     yield CodegenEvent(kind="ping", payload={})
                     continue
                 if ev is None:

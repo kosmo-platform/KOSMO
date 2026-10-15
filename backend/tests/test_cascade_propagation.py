@@ -27,8 +27,10 @@ class TestCascadePropagation(unittest.TestCase):
         mock_project.name = "Test Proj"
         mock_session.get.return_value = mock_project
 
-        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), name="Módulo Auth", description="Desc 1", dependencies=[])
-        mock_spec_2 = MagicMock(id=uuid.UUID(spec_2), name="Módulo Pagos", description="Desc 2", dependencies=[mock_spec_1])
+        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), description="Desc 1", dependencies=[])
+        mock_spec_1.name = "Módulo Auth"
+        mock_spec_2 = MagicMock(id=uuid.UUID(spec_2), description="Desc 2", dependencies=[mock_spec_1])
+        mock_spec_2.name = "Módulo Pagos"
 
         def mock_execute(stmt):
             res = MagicMock()
@@ -65,7 +67,8 @@ class TestCascadePropagation(unittest.TestCase):
         mock_project.name = "Test Proj"
         mock_session.get.return_value = mock_project
 
-        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), name="Módulo Auth", description="Desc 1", dependencies=[])
+        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), description="Desc 1", dependencies=[])
+        mock_spec_1.name = "Módulo Auth"
 
         def mock_execute(stmt):
             res = MagicMock()
@@ -100,7 +103,8 @@ class TestCascadePropagation(unittest.TestCase):
         mock_project.name = "Test Proj"
         mock_session.get.return_value = mock_project
 
-        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), name="Módulo Auth", description="Desc 1", dependencies=[])
+        mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), description="Desc 1", dependencies=[])
+        mock_spec_1.name = "Módulo Auth"
 
         def mock_execute(stmt):
             res = MagicMock()
@@ -121,7 +125,7 @@ class TestCascadePropagation(unittest.TestCase):
 
         self.assertEqual(len(artifacts), 1)
         self.assertEqual(artifacts[0]["doc_key"], "design")
-        self.assertEqual(artifacts[0]["spec_id"], "spec-1")
+        self.assertEqual(artifacts[0]["spec_id"], spec_1)
         self.assertEqual(artifacts[0]["name"], "Diseño: Módulo Auth")
 
     def test_analyze_downstream_impact_overview(self):

@@ -232,7 +232,7 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
     elif (
         "content_filter" in searchable
         or "blocked due to safety" in searchable
-        or "safety" in searchable and "candidate was blocked" in searchable
+        or ("safety" in searchable and "candidate was blocked" in searchable)
     ):
         code = "content_filter"
 

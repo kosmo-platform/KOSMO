@@ -1,0 +1,38 @@
+from typing import Any
+
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+
+from app.modules.agents.prompts.templates import SPECS_CREATOR_TEMPLATE
+from app.modules.agents.system_prompts import SPECS_CREATOR_SYSTEM
+
+
+def build_specs_prompt_messages(
+    roadmap_or_project: Any,
+    custom_template_or_roadmap: str | None = None,
+    custom_template: str | None = None,
+) -> list[BaseMessage]:
+    if isinstance(roadmap_or_project, str):
+        product_name = "Proyecto"
+        roadmap_content = roadmap_or_project
+        template = custom_template_or_roadmap or custom_template
+    else:
+        info = roadmap_or_project or {}
+        product_name = getattr(info, "name", None) or (info.get("name") if isinstance(info, dict) else "Proyecto") or "Proyecto"
+        roadmap_content = custom_template_or_roadmap
+        template = custom_template
+
+    system_content = f"{SPECS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{template or SPECS_CREATOR_TEMPLATE}"
+    human_content = (
+        f"PROYECTO: {product_name}\n\n"
+        f"=== ROADMAP MAESTRO DEL PROYECTO ===\n"
+        f"```markdown\n{roadmap_content or ''}\n```\n\n"
+        f"INSTRUCCIONES CRÍTICAS:\n"
+        f"1. Extrae exhaustivamente TODOS los módulos (Specs) listados en la sección '2. Módulos (Specs)' del Roadmap.\n"
+        f"2. Para cada módulo extrae: 'name', 'description' (estrictamente 2-3 líneas, 30-50 palabras) y 'dependencies' (array de nombres exactos según el Roadmap).\n"
+        f"3. Responde ÚNICA Y EXCLUSIVAMENTE con el array JSON plano."
+    )
+
+    return [
+        SystemMessage(content=system_content),
+        HumanMessage(content=human_content),
+    ]

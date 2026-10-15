@@ -1,0 +1,183 @@
+import json
+import logging
+import re
+from functools import lru_cache
+
+from langchain.chat_models import init_chat_model
+
+from app.core.provider_catalog import default_model_for
+
+logger = logging.getLogger(__name__)
+
+LANGCHAIN_PROVIDER_MAP = {
+    "google": "google_genai",
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "deepseek": "deepseek",
+}
+
+
+def _normalize_grader_json(data: dict) -> dict:
+    if not isinstance(data, dict):
+        return data
+
+    res = data.get("result")
+    if res not in ("satisfied", "needs_revision", "failed"):
+        data["result"] = "satisfied"
+
+    if not data.get("explanation") or not isinstance(data["explanation"], str):
+        data["explanation"] = str(
+            data.get("reason") or data.get("summary") or "Evaluation completed successfully."
+        )
+
+    criteria = data.get("criteria")
+    if not isinstance(criteria, list):
+        criteria_list = []
+        gaps = data.get("gaps")
+        if isinstance(gaps, list):
+            for g in gaps:
+                if isinstance(g, str):
+                    criteria_list.append({"name": "Criterion", "passed": False, "gap": g})
+                elif isinstance(g, dict):
+                    criteria_list.append(
+                        {
+                            "name": str(g.get("name", "Criterion")),
+                            "passed": False,
+                            "gap": str(g.get("gap", g)),
+                        }
+                    )
+        data["criteria"] = criteria_list
+    else:
+        clean_crit = []
+        for c in criteria:
+            if isinstance(c, dict) and "passed" in c:
+                if not c["passed"] and "gap" not in c:
+                    c["gap"] = "Requirements not met"
+                clean_crit.append(c)
+        data["criteria"] = clean_crit
+
+    has_fail = any(isinstance(c, dict) and not c.get("passed", True) for c in data["criteria"])
+    if data["result"] == "satisfied" and has_fail:
+        data["result"] = "needs_revision"
+    elif data["result"] == "needs_revision" and not has_fail and not data["criteria"]:
+        data["criteria"] = [{"name": "Review", "passed": False, "gap": data["explanation"]}]
+
+    return data
+
+
+try:
+    import langchain_deepseek.chat_models as _ds
+
+    _orig_deepseek_generate = _ds.ChatDeepSeek._generate
+
+    def _patched_deepseek_generate(self, messages, stop=None, run_manager=None, **kwargs):
+        kwargs.pop("response_format", None)
+        if hasattr(self, "model_kwargs") and isinstance(self.model_kwargs, dict):
+            self.model_kwargs.pop("response_format", None)
+
+        sanitized = []
+        for i, m in enumerate(messages):
+            if hasattr(m, "tool_calls") and m.tool_calls:
+                has_tool_resp = (i + 1 < len(messages)) and (
+                    getattr(messages[i + 1], "type", None) == "tool"
+                    or hasattr(messages[i + 1], "tool_call_id")
+                )
+                if not has_tool_resp:
+                    m_copy = m.copy()
+                    m_copy.tool_calls = []
+                    sanitized.append(m_copy)
+                    continue
+            sanitized.append(m)
+        messages = sanitized
+
+        orig_payload_fn = getattr(self, "_get_request_payload", None)
+        if orig_payload_fn:
+
+            def _clean_payload(*p_args, **p_kwargs):
+                p_kwargs.pop("response_format", None)
+                payload = orig_payload_fn(*p_args, **p_kwargs)
+                if isinstance(payload, dict):
+                    payload.pop("response_format", None)
+                return payload
+
+            self._get_request_payload = _clean_payload
+
+        try:
+            res = _orig_deepseek_generate(
+                self, messages, stop=stop, run_manager=run_manager, **kwargs
+            )
+            if res and hasattr(res, "generations"):
+                for gen in res.generations:
+                    msg = getattr(gen, "message", None)
+                    if msg and isinstance(getattr(msg, "content", None), str):
+                        content = msg.content.strip()
+                        if content.startswith("{") or "```json" in content:
+                            clean_str = content
+                            if "```json" in clean_str:
+                                clean_str = re.sub(r"^```json\s*", "", clean_str)
+                                clean_str = re.sub(r"\s*```$", "", clean_str)
+                            match = re.search(r"\{[\s\S]*\}", clean_str)
+                            if match:
+                                raw_json_str = match.group(0)
+                                try:
+                                    parsed = json.loads(raw_json_str)
+                                    if isinstance(parsed, dict) and (
+                                        "explanation" in parsed
+                                        or "criteria" in parsed
+                                        or "result" in parsed
+                                    ):
+                                        normalized = _normalize_grader_json(parsed)
+                                        msg.content = json.dumps(normalized)
+                                except Exception:
+                                    pass
+            return res
+        finally:
+            if orig_payload_fn:
+                self._get_request_payload = orig_payload_fn
+
+    _ds.ChatDeepSeek._generate = _patched_deepseek_generate
+except Exception:
+    pass
+
+
+@lru_cache(maxsize=32)
+def get_chat_model(provider: str, model_name: str, api_key: str):
+    lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
+    mn = (model_name or "").lower()
+
+    extra_kwargs = {}
+
+    if lc_provider == "openai":
+        if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
+            model_name = default_model_for("openai")
+        extra_kwargs["max_tokens"] = 16384
+    elif lc_provider in ("google_genai", "google"):
+        lc_provider = "google_genai"
+        if not mn or any(x in mn for x in ["gpt", "claude", "deepseek"]):
+            model_name = default_model_for("google")
+        extra_kwargs["max_output_tokens"] = 16384
+        extra_kwargs["thinking_budget"] = 0
+    elif lc_provider == "anthropic":
+        if not mn or any(x in mn for x in ["gpt", "gemini", "deepseek"]):
+            model_name = default_model_for("anthropic")
+        extra_kwargs["max_tokens"] = 8192
+    elif lc_provider == "deepseek":
+        lc_provider = "openai"
+        extra_kwargs["base_url"] = "https://api.deepseek.com"
+        if not mn or any(x in mn for x in ["gpt", "gemini", "claude"]):
+            model_name = default_model_for("deepseek")
+        extra_kwargs["extra_body"] = {
+            "thinking": {"type": "enabled" if "pro" in (model_name or "").lower() else "disabled"}
+        }
+        extra_kwargs["max_tokens"] = 8192
+
+    return init_chat_model(
+        f"{lc_provider}:{model_name}",
+        api_key=api_key,
+        temperature=0.2,
+        max_retries=2,
+        **extra_kwargs,
+    )
+
+
+_resolve_model = get_chat_model
