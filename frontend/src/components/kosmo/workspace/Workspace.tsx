@@ -1786,7 +1786,7 @@ export function Workspace({
                 />
               ) : slot.doc === "design" ? (
                 <DesignPhaseView
-                  key={editorKey}
+                  key={`${currentKey}-${editorKey}`}
                   projectId={projectId}
                   specId={slot.specId}
                   specName={slot.specName}

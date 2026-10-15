@@ -103,7 +103,7 @@ export function AgentWorkingModal({
         setLiveStatus(t("agentWorking.evaluatingRubric"));
         setThinkingLogs((prev) => [...prev, t("agentWorking.evaluatingRubric")]);
       },
-      (data) => {
+      async (data) => {
         if (data.evaluations && Array.isArray(data.evaluations) && data.evaluations.length > 0) {
           setSseEvaluations(data.evaluations);
         }
@@ -114,7 +114,21 @@ export function AgentWorkingModal({
           const designFilesContent = (data.design_files as string) || "";
           const win = window as unknown as Record<string, unknown>;
           win.__kosmo_design_files = designFilesContent;
-          setSseContent(designDiagramContent || designFilesContent || "{}");
+          try {
+            const { publishGeneratedDesign } = await import("@/lib/generated-design");
+            setSseContent(
+              publishGeneratedDesign(
+                sseProjectId,
+                sseSpecId,
+                designDiagramContent,
+                designFilesContent,
+              ),
+            );
+          } catch (error) {
+            setSseError(error instanceof Error ? error.message : String(error));
+            setSseFinished(true);
+            return;
+          }
         } else {
           setSseContent((data.content as string) || "");
         }
