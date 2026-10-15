@@ -43,7 +43,7 @@ const PROVIDER_INFO: Record<string, { label: string; billingUrl: string }> = {
  */
 export function formatLLMError(
   err: unknown,
-  t: (key: string, fallback?: string, options?: Record<string, unknown>) => string,
+  t: (key: string, fallback: string, options?: Record<string, unknown>) => string,
   lang: string = "es",
 ): FormattedLLMError {
   if (!err) {

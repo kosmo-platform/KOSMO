@@ -9,6 +9,8 @@ import asyncio
 import concurrent.futures
 import json
 import logging
+import threading
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -44,6 +46,7 @@ from app.modules.agents.service import (
     update_chat_message_proposal_status,
 )
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
+from app.modules.agents.design_generation import DESIGN_TIMEOUT_SECONDS
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.projects.guards import assert_project_owner, get_authorized_project
@@ -162,9 +165,12 @@ async def generate_discovery_stream(
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        cancelled = threading.Event()
 
         def on_eval(evaluation: dict):
             """Called by RubricMiddleware in the worker thread. Thread-safe bridge to async."""
+            if cancelled.is_set():
+                return
             loop.call_soon_threadsafe(
                 queue.put_nowait,
                 {"event": "rubric_evaluation", "data": evaluation},
@@ -172,6 +178,8 @@ async def generate_discovery_stream(
 
         def on_status(msg: str):
             """Called by agent to emit real-time status/thinking messages via SSE."""
+            if cancelled.is_set():
+                return
             loop.call_soon_threadsafe(
                 queue.put_nowait,
                 {"event": "thinking", "data": {"message": msg}},
@@ -179,7 +187,15 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        if doc_key in ["overview", "requirements", "design", "tasks"]:
+        deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
+        if doc_key == "design":
+            future = loop.run_in_executor(
+                executor, run_agent, project_id, current_user.id,
+                current_user.access_token, api_key, provider, model_name,
+                slot_config.get("system_prompt"), on_eval, on_status,
+                body.spec_id if body else None, cancelled,
+            )
+        elif doc_key in ["overview", "requirements", "tasks"]:
             future = loop.run_in_executor(
                 executor,
                 run_agent,
@@ -222,32 +238,19 @@ async def generate_discovery_stream(
                 on_eval,
             )
 
-        while not future.done():
-            try:
-                data = await asyncio.wait_for(queue.get(), timeout=0.2)
-                event = data["event"]
-                payload = data["data"]
-                if event == "rubric_evaluation":
-                    serialized = {
-                        "iteration": payload.get("iteration", 0),
-                        "result": payload.get("result", "unknown"),
-                        "explanation": payload.get("explanation", ""),
-                        "criteria": [
-                            {
-                                "name": c.get("name", ""),
-                                "passed": c.get("passed", False),
-                                "gap": c.get("gap"),
-                            }
-                            for c in payload.get("criteria", [])
-                        ],
-                    }
-                    yield f"event: {event}\ndata: {json.dumps(serialized)}\n\n"
-                else:
-                    yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
-            except TimeoutError:
-                yield ": keepalive\n\n"
-
         try:
+            yield ": connected\n\n"
+            while not future.done():
+                if await request.is_disconnected():
+                    return
+                if doc_key == "design" and time.monotonic() >= deadline:
+                    cancelled.set()
+                    raise TimeoutError("El proveedor tardó más de 3 minutos. Se conserva el diseño anterior; vuelve a intentar o cambia de modelo.")
+                try:
+                    data = await asyncio.wait_for(queue.get(), timeout=1)
+                    yield f"event: {data['event']}\ndata: {json.dumps(data['data'])}\n\n"
+                except TimeoutError:
+                    yield ": keepalive\n\n"
             result = future.result()
             evaluations = result.get("evaluations", []) if isinstance(result, dict) else []
             if doc_key == "specs":
@@ -259,11 +262,26 @@ async def generate_discovery_stream(
         except LLMProviderError as exc:
             logger.warning("[generate_phase_stream] LLM Provider error: %s", exc.payload)
             yield f"event: error\ndata: {json.dumps({'error': exc.payload})}\n\n"
+        except (ValueError, TimeoutError) as exc:
+            logger.warning("[generate_phase_stream] Invalid or timed out generation: %s", exc)
+            norm = normalize_llm_error(exc, provider=provider)
+            if doc_key == "design":
+                norm.update({
+                    "code": "design_timeout" if isinstance(exc, TimeoutError) else "invalid_design",
+                    "title_es": "El diseño tardó demasiado" if isinstance(exc, TimeoutError) else "Diseño incompleto",
+                    "title_en": "Design generation timed out" if isinstance(exc, TimeoutError) else "Incomplete design",
+                    "description_es": str(exc),
+                    "description_en": "The model did not return a complete, valid design in time. Your previous design is preserved. Try again or select another model.",
+                })
+            yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         except Exception as exc:
             logger.error("[generate_phase_stream] Generator error: %s", exc, exc_info=True)
             norm = normalize_llm_error(exc, provider=provider)
             yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         finally:
+            cancelled.set()
+            # Consume exceptions from workers which finish after disconnection/timeout.
+            future.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
             executor.shutdown(wait=False)
 
     return StreamingResponse(

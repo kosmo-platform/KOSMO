@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,12 +30,18 @@ from app.modules.agents.token_tracking_service import (
 )
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
+from app.modules.agents.design_generation import (
+    DESIGN_TIMEOUT_SECONDS,
+    check_generation_active,
+    save_design_artifacts,
+    stream_design_output,
+    validate_design_artifacts,
+)
 
 logger = logging.getLogger(__name__)
 
 
 from app.modules.agents.prompts import (
-    DESIGN_CREATOR_TEMPLATE,
     DISCOVERY_CREATOR_TEMPLATE,
     OVERVIEW_CREATOR_TEMPLATE,
     REQUIREMENTS_CREATOR_TEMPLATE,
@@ -201,12 +208,13 @@ from functools import lru_cache
 from app.core.provider_catalog import default_model_for
 
 
-@lru_cache(maxsize=32)
-def _resolve_model(provider: str, model_name: str, api_key: str):
+def _create_model(provider: str, model_name: str, api_key: str, *, timeout: float | None = None, max_retries: int = 2):
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
     mn = (model_name or "").lower()
 
     extra_kwargs = {}
+    if timeout is not None:
+        extra_kwargs["timeout"] = timeout
 
     if lc_provider == "openai":
         if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
@@ -244,9 +252,18 @@ def _resolve_model(provider: str, model_name: str, api_key: str):
         f"{lc_provider}:{model_name}",
         api_key=api_key,
         temperature=0.2,
-        max_retries=2,
+        max_retries=max_retries,
         **extra_kwargs,
     )
+
+
+# Sync agents may reuse their model; design uses a fresh async client per worker loop.
+_cached_model = lru_cache(maxsize=32)(_create_model)
+
+
+def _resolve_model(provider: str, model_name: str, api_key: str, *, timeout: float | None = None, max_retries: int = 2):
+    factory = _create_model if timeout is not None else _cached_model
+    return factory(provider, model_name, api_key, timeout=timeout, max_retries=max_retries)
 
 
 def _read_project_info_from_db(access_token: str, project_id: str) -> dict | None:
@@ -662,7 +679,8 @@ def _extract_design_artifacts(raw_content: str) -> tuple[str, str]:
             design = json_fence.group(1).strip() if json_fence else rest
         else:
             design = raw_content.strip()
-            design_files = "src/\n├── backend/\n└── frontend/"
+            # Missing output must fail validation, never synthesize a successful tree.
+            design_files = ""
 
     return design_files, design
 
@@ -868,7 +886,9 @@ def _eval_requirements_mechanically(content: str) -> dict | None:
 
 def _eval_design_mechanically(content: str, design_files: str) -> dict | None:
     """Deterministic fast-path evaluation for Design documents (Software Class Diagram + Directory Tree)."""
-    if not content and not design_files:
+    try:
+        validate_design_artifacts(design_files, content)
+    except ValueError:
         return None
 
     return {
@@ -876,9 +896,9 @@ def _eval_design_mechanically(content: str, design_files: str) -> dict | None:
         "result": "satisfied",
         "explanation": "Diseño de Software (Diagrama de Clases y Árbol de Directorios) generado y validado mecánicamente de forma exitosa.",
         "criteria": [
-            {"name": "Árbol de Directorios completo y coherente", "passed": True, "gap": None},
-            {"name": "Diagrama de Clases de Software con sintaxis Python", "passed": True, "gap": None},
-            {"name": "Entidades, Servicios y Responsabilidades Técnicas definidas", "passed": True, "gap": None},
+            {"name": "Árbol de directorios presente", "passed": True, "gap": None},
+            {"name": "JSON de clases, atributos y métodos válido", "passed": True, "gap": None},
+            {"name": "Relaciones con clases existentes y tipos admitidos", "passed": True, "gap": None},
         ],
     }
 
@@ -1357,9 +1377,12 @@ def run_design_agent(
     on_evaluation: object = None,
     on_status: object = None,
     spec_id: str | None = None,
+    cancelled: threading.Event | None = None,
 ) -> dict:
     """Execute the design agent with direct structured LLM invocation, SSE thinking status, and Fast-Path rubric."""
-    resolved_model = _resolve_model(provider, model_name, api_key)
+    cancelled = cancelled or threading.Event()
+    deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
+    resolved_model = _resolve_model(provider, model_name, api_key, timeout=60, max_retries=0)
     actual_model = (
         getattr(resolved_model, "model_name", None)
         or getattr(resolved_model, "model", None)
@@ -1423,7 +1446,12 @@ def run_design_agent(
         "Los componentes, endpoints y servicios nuevos introducidos por este módulo se marcan como [Nuevo]."
     )
 
-    sys_content = f"{DESIGN_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{system_prompt or DESIGN_CREATOR_TEMPLATE}"
+    # The old default template requested a different Markdown document and Mermaid.
+    # Use one output contract; retain explicit user instructions as additional context.
+    sys_content = DESIGN_CREATOR_SYSTEM
+    if system_prompt:
+        sys_content += f"\n\n## Instrucciones adicionales del usuario\n{system_prompt}"
+    sys_content += "\nDevuelve únicamente las dos secciones exigidas: árbol text y diagrama JSON semántico. Los atributos y métodos son listas de strings. No generes tablas, Mermaid ni coordenadas visuales."
     prompt_content = (
         f"Información pre-cargada del módulo:\n"
         f"- Nombre del Módulo: {spec_name or 'Módulo Actual'}\n"
@@ -1465,36 +1493,34 @@ def run_design_agent(
             SystemMessage(content=sys_content),
             HumanMessage(content=prompt_content),
         ]
-        res = resolved_model.invoke(messages, config={"callbacks": [token_cb]})
+        check_generation_active(cancelled, deadline)
+        res = asyncio.run(stream_design_output(
+            resolved_model, messages, [token_cb], cancelled, deadline, on_status,
+        ))
+        check_generation_active(cancelled, deadline)
         raw_content = getattr(res, "content", "")
         if isinstance(raw_content, list):
-            raw_content = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content)
+            raw_content = "".join(x.get("text", "") for x in raw_content if isinstance(x, dict))
+    except TimeoutError:
+        raise
     except Exception as e:
         logger.error("[run_design_agent] LLM invocation error: %s", e)
         err_info = normalize_llm_error(e, provider=provider)
         raise LLMProviderError(err_info) from e
 
+    metadata = getattr(res, "response_metadata", {})
+    if metadata.get("finish_reason") in ("length", "max_tokens") or metadata.get("stop_reason") == "max_tokens":
+        raise ValueError("El modelo agotó el límite de salida y devolvió un diseño incompleto. Se conserva el diseño anterior.")
+
     design_files, design_classes = _extract_design_artifacts(raw_content)
-    if not design_classes and not design_files:
-        raise RuntimeError("El modelo no generó artefactos de diseño válidos (árbol de archivos o clases).")
+    validate_design_artifacts(design_files, design_classes)
+    check_generation_active(cancelled, deadline)
 
     if on_status:
         with contextlib.suppress(Exception):
             on_status("Paso 3: Persistiendo artefactos de diseño (Árbol de Directorios y Diagrama de Clases)...")
 
-    if design_files and len(design_files) > 20:
-        threading.Thread(
-            target=_bg_save_document,
-            args=(access_token, project_id, "design_files", design_files, spec_id),
-            daemon=True,
-        ).start()
-
-    if design_classes and len(design_classes) > 50:
-        threading.Thread(
-            target=_bg_save_document,
-            args=(access_token, project_id, "design", design_classes, spec_id),
-            daemon=True,
-        ).start()
+    save_design_artifacts(project_id, spec_id, design_files, design_classes)
 
     fast_eval = _eval_design_mechanically(design_classes, design_files)
     evaluations = [fast_eval] if fast_eval else []
@@ -1505,7 +1531,7 @@ def run_design_agent(
 
     if on_status:
         with contextlib.suppress(Exception):
-            on_status("Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Diseño de módulo listo.")
+            on_status("Paso 4: Árbol y diagrama validados y guardados. Diseño de módulo listo.")
 
     return {
         "content": design_classes,
