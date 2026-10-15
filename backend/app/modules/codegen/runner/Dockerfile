@@ -49,6 +49,8 @@ RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VE
     || npm install -g opencode-ai@${OPENCODE_VERSION})
 
 # 6. Directorio de trabajo
+RUN uv pip install --system --no-cache 'ruff>=0.9.0'
+
 WORKDIR /workspace
 
 # 7. Punto de entrada predeterminado: opencode

@@ -60,7 +60,6 @@ export function AgentWorkingModal({
   const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const startedKeyRef = useRef<string | null>(null);
 
   // Timer effect
   useEffect(() => {
@@ -78,12 +77,6 @@ export function AgentWorkingModal({
     if (!useSSE) return;
     if (!sseToken || !sseProjectId || !sseProvider || !sseModel) return;
 
-    const currentKey = `${sseProjectId}-${sseDocKey || "brief"}-${sseSpecId || "global"}-${mode}`;
-    if (startedKeyRef.current === currentKey) {
-      return;
-    }
-    startedKeyRef.current = currentKey;
-
     setSseFinished(false);
     setSseError(null);
     setSseEvaluations([]);
@@ -92,47 +85,73 @@ export function AgentWorkingModal({
     setElapsedSeconds(0);
     setLiveStatus(t("agentWorking.processingRequirements"));
 
-    const ctrl = streamDiscovery(
-      sseToken,
-      sseProjectId,
-      sseProvider,
-      sseModel,
-      sseDocKey || "brief",
-      (evaluation) => {
-        setSseEvaluations((prev) => [...prev, evaluation]);
-        setLiveStatus(t("agentWorking.evaluatingRubric"));
-        setThinkingLogs((prev) => [...prev, t("agentWorking.evaluatingRubric")]);
-      },
-      (data) => {
-        if (data.evaluations && Array.isArray(data.evaluations) && data.evaluations.length > 0) {
-          setSseEvaluations(data.evaluations);
-        }
-        if (sseDocKey === "specs") {
-          setSseContent(data.specs ? JSON.stringify(data.specs) : "");
-        } else if (sseDocKey === "design") {
-          const designDiagramContent = (data.content as string) || "";
-          const designFilesContent = (data.design_files as string) || "";
-          const win = window as unknown as Record<string, unknown>;
-          win.__kosmo_design_files = designFilesContent;
-          setSseContent(designDiagramContent || designFilesContent || "{}");
-        } else {
-          setSseContent((data.content as string) || "");
-        }
-        setSseFinished(true);
-        setLiveStatus(t("agentWorking.generationCompleted"));
-        setThinkingLogs((prev) => [...prev, `✔ ${t("agentWorking.generationCompleted")}`]);
-      },
-      (error) => {
-        setSseError(error);
-        setSseFinished(true);
-      },
-      sseSpecId,
-      (msg) => {
-        setLiveStatus(msg);
-        setThinkingLogs((prev) => [...prev.slice(-40), msg]);
-      },
-    );
-    abortRef.current = ctrl;
+    let disposed = false;
+    // Defer startup so React StrictMode cleanup does not launch a duplicate request.
+    queueMicrotask(() => {
+      if (disposed) return;
+      const ctrl = streamDiscovery(
+        sseToken,
+        sseProjectId,
+        sseProvider,
+        sseModel,
+        sseDocKey || "brief",
+        (evaluation) => {
+          setSseEvaluations((prev) => [...prev, evaluation]);
+          setLiveStatus(t("agentWorking.evaluatingRubric"));
+          setThinkingLogs((prev) => [...prev, t("agentWorking.evaluatingRubric")]);
+        },
+        async (data) => {
+          if (disposed) return;
+          if (data.evaluations && Array.isArray(data.evaluations) && data.evaluations.length > 0) {
+            setSseEvaluations(data.evaluations);
+          }
+          if (sseDocKey === "specs") {
+            setSseContent(data.specs ? JSON.stringify(data.specs) : "");
+          } else if (sseDocKey === "design") {
+            const designDiagramContent = (data.content as string) || "";
+            const designFilesContent = (data.design_files as string) || "";
+            const win = window as unknown as Record<string, unknown>;
+            win.__kosmo_design_files = designFilesContent;
+            try {
+              const { publishGeneratedDesign } = await import("@/lib/generated-design");
+              if (disposed) return;
+              setSseContent(
+                publishGeneratedDesign(
+                  sseProjectId,
+                  sseSpecId,
+                  designDiagramContent,
+                  designFilesContent,
+                ),
+              );
+            } catch (error) {
+              setSseError(error instanceof Error ? error.message : String(error));
+              setSseFinished(true);
+              return;
+            }
+          } else {
+            setSseContent((data.content as string) || "");
+          }
+          setSseFinished(true);
+          setLiveStatus(t("agentWorking.generationCompleted"));
+          setThinkingLogs((prev) => [...prev, `✔ ${t("agentWorking.generationCompleted")}`]);
+        },
+        (error) => {
+          setSseError(error);
+          setSseFinished(true);
+        },
+        sseSpecId,
+        (msg) => {
+          setLiveStatus(msg);
+          setThinkingLogs((prev) => [...prev.slice(-40), msg]);
+        },
+      );
+      abortRef.current = ctrl;
+    });
+    return () => {
+      disposed = true;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [useSSE, sseToken, sseProjectId, sseProvider, sseModel, sseDocKey, sseSpecId, mode, t]);
 
   // Auto scroll
@@ -469,7 +488,10 @@ export function AgentWorkingModal({
           </p>
           <div className="flex items-center gap-2">
             <button
-              onClick={onCancel}
+              onClick={() => {
+                abortRef.current?.abort();
+                onCancel();
+              }}
               className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               {sseError || notConfigured ? (

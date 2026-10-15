@@ -580,6 +580,12 @@ class CodegenService:
     VERIFY_CHECK_TIMEOUT_SECONDS = 600  # 10 min por check: nunca se cuelga el pipeline
 
     @staticmethod
+    def _ruff_command() -> list[str]:
+        # Ruff is KOSMO's verifier, independent of the generated app's venv.
+        binary = shutil.which("ruff")
+        return [binary, "check", "."] if binary else [sys.executable, "-m", "ruff", "check", "."]
+
+    @staticmethod
     def _workspace_python(workspace: Path) -> list[str]:
         """Python del venv del workspace (multiplataforma) o el del sistema."""
         for rel in (".venv/Scripts/python.exe", ".venv/bin/python"):
@@ -603,6 +609,8 @@ class CodegenService:
             elif binary == "bun" and shutil.which("npm"):
                 cmd = ["npm", *cmd[1:]]
             else:
+                if check_name == "ruff backend":
+                    return False, "ruff backend: herramienta no disponible en KOSMO; actualiza la instalación."
                 logger.warning(
                     "Verificación determinista '%s' omitida: '%s' no está instalado en el entorno host/backend",
                     check_name,
@@ -632,6 +640,8 @@ class CodegenService:
             mins = CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS // 60
             return False, f"{check_name}: TIMEOUT (> {mins} min)"
         except FileNotFoundError as exc:
+            if check_name == "ruff backend":
+                return False, "ruff backend: herramienta no disponible en KOSMO; actualiza la instalación."
             logger.warning("Verificación '%s' no ejecutable en host: %s", check_name, exc)
             return True, f"{check_name}: omitido (herramienta no disponible en host: {exc})"
         except Exception as exc:  # binario con error de ejecución
@@ -640,8 +650,9 @@ class CodegenService:
             tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-800:]
             if check_name == "ruff backend" and "No module named ruff" in tail:
                 # Si el python del venv local no contiene ruff, intentar con ruff directo o sys.executable
-                fallback_bin = shutil.which("ruff")
-                fallback_cmd = [fallback_bin, "check", "."] if fallback_bin else [sys.executable, "-m", "ruff", "check", "."]
+                fallback_cmd = CodegenService._ruff_command()
+                if fallback_cmd == cmd:
+                    return False, "ruff backend: herramienta no disponible en KOSMO; actualiza la instalación."
                 try:
                     f_proc = subprocess.run(
                         fallback_cmd,
@@ -649,14 +660,15 @@ class CodegenService:
                         capture_output=True,
                         text=True,
                         env=env,
-                        timeout=60,
+                        timeout=CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS,
                         errors="replace",
                     )
                     if f_proc.returncode == 0:
                         return True, ""
-                except Exception:
-                    pass
-                return True, "ruff backend: omitido (módulo 'ruff' no presente en venv local, validado por runner)"
+                    fallback_tail = ((f_proc.stdout or "") + "\n" + (f_proc.stderr or ""))[-800:]
+                    return False, f"{check_name} falló (exit={f_proc.returncode}):\n{fallback_tail}"
+                except Exception as exc:
+                    return False, f"{check_name}: {type(exc).__name__}: no se pudo ejecutar la verificación."
             return False, f"{check_name} falló (exit={proc.returncode}):\n{tail}"
         return True, ""
 
@@ -770,8 +782,7 @@ class CodegenService:
     def _verification_checks(cls, workspace: Path, level: str) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
         py = cls._workspace_python(workspace)
-        ruff_bin = shutil.which("ruff")
-        ruff_cmd = [ruff_bin, "check", "."] if ruff_bin else [*py, "-m", "ruff", "check", "."]
+        ruff_cmd = cls._ruff_command()
 
         checks: list[tuple[str, str, list[str]]] = [
             ("ruff backend", "src/backend", ruff_cmd),
@@ -837,7 +848,7 @@ class CodegenService:
                     logger.warning("Verificación no fatal '%s' con observaciones: %s", name, msg)
                     self._publish(
                         task,
-                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante, validado en runner)"),
+                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
                     )
             elif msg and "omitido" in msg:
                 self._publish(task, event("text", text=f"[INFO] {msg}"))

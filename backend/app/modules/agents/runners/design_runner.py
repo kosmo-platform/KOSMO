@@ -1,9 +1,10 @@
+import asyncio
 import logging
+import threading
+import time
 
-from app.modules.agents.common.content_sanitizers import (
-    extract_design_payloads,
-    extract_response_text,
-)
+from app.modules.agents import service
+from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.execution_context import (
     PhaseExecutionContext,
     create_phase_token_tracker,
@@ -12,67 +13,85 @@ from app.modules.agents.common.fast_path_evaluators import (
     evaluate_design_artifacts,
     serialize_evaluation,
 )
-from app.modules.agents.common.model_factory import get_chat_model
 from app.modules.agents.common.notification_helpers import report_evaluation, report_progress
-from app.modules.agents.common.persistence_helpers import (
-    read_overview_document,
-    read_phase_document,
-    read_requirements_document,
-    read_spec_info,
-    save_phase_document,
-)
 from app.modules.agents.common.phase_messages import DesignPhaseMessages
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.prompts.design_prompts import build_design_prompt_messages
-from app.modules.agents.tools import DEFAULT_STEERING, fetch_accumulated_project_context
+from app.modules.agents.tools import DEFAULT_STEERING
 
 logger = logging.getLogger(__name__)
 
 
 def run_design_agent(context: PhaseExecutionContext) -> dict:
-    chat_model = get_chat_model(context.provider, context.model_name, context.api_key)
+    cancelled = context.cancelled or threading.Event()
+    deadline = context.deadline or (time.monotonic() + service.DESIGN_TIMEOUT_SECONDS)
+
+    resolved_model = service._resolve_model(context.provider, context.model_name, context.api_key, timeout=60, max_retries=0)
     token_tracker = create_phase_token_tracker(context, stage=DesignPhaseMessages.STAGE, agent_role=DesignPhaseMessages.ROLE)
 
-    report_progress(context.status_listener, DesignPhaseMessages.PREFETCH_CONTEXT)
-    spec_metadata = read_spec_info(context.access_token, context.project_id, context.spec_id)
-    requirements_text = read_requirements_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
-    overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
-    steering_text = read_phase_document(context.access_token, context.project_id, "steering") or DEFAULT_STEERING
-
-    if not requirements_text.strip():
-        raise ValueError(DesignPhaseMessages.MISSING_REQUIREMENTS_ERROR)
-
+    report_progress(context.status_listener, "Paso 1: Pre-cargando contexto de arquitectura, Steering y spec...")
+    spec_info: dict = {}
+    reqs_text = ""
+    overview_text = ""
+    steering_text = DEFAULT_STEERING
     accumulated_context = ""
-    try:
-        accumulated_context = fetch_accumulated_project_context(None, context.project_id, current_spec_id=context.spec_id)
-    except Exception as error:
-        logger.error("[run_design_agent] Pre-fetch context error: %s", error)
 
-    report_progress(context.status_listener, DesignPhaseMessages.drafting(spec_metadata.name))
+    try:
+        if context.spec_id:
+            spec_info = service._read_spec_info_from_db(context.access_token, context.project_id, context.spec_id) or {}
+            reqs_text = service._read_document(context.project_id, "requirements", context.spec_id) or ""
+            overview_text = service._read_document(context.project_id, "overview", context.spec_id) or ""
+
+        st_val = service._read_document(context.project_id, "steering", None)
+        if st_val:
+            steering_text = st_val
+
+        accumulated_context = service.fetch_accumulated_project_context(
+            None, context.project_id, current_spec_id=context.spec_id
+        )
+    except Exception as e:
+        logger.error("[run_design_agent] Pre-fetch context error: %s", e)
+
+    spec_name = spec_info.get("name", "") if isinstance(spec_info, dict) else getattr(spec_info, "name", "")
+    report_progress(context.status_listener, f"Paso 2: Diseñando Árbol de Directorios y Diagrama de Clases para '{spec_name or 'Módulo'}'...")
+
     prompt_messages = build_design_prompt_messages(
-        spec_metadata, overview_text, requirements_text, accumulated_context, steering_text, context.custom_template
+        spec_info if isinstance(spec_info, dict) else {"name": spec_name},
+        overview_text,
+        reqs_text,
+        accumulated_context,
+        steering_text,
+        context.custom_template,
     )
 
     try:
-        model_response = chat_model.invoke(prompt_messages, config={"callbacks": [token_tracker]})
-        raw_design_text = extract_response_text(model_response)
-    except Exception as error:
-        logger.error(DesignPhaseMessages.LLM_INVOCATION_ERROR, error)
-        raise LLMProviderError(normalize_llm_error(error, provider=context.provider)) from error
+        service.check_generation_active(cancelled, deadline)
+        status_fn = (lambda msg: report_progress(context.status_listener, msg)) if context.status_listener else None
+        res = asyncio.run(service.stream_design_output(
+            resolved_model, prompt_messages, [token_tracker], cancelled, deadline, status_fn,
+        ))
+        service.check_generation_active(cancelled, deadline)
+        raw_content = extract_response_text(res)
+    except (TimeoutError, RuntimeError):
+        raise
+    except Exception as e:
+        logger.error(DesignPhaseMessages.LLM_INVOCATION_ERROR, e)
+        raise LLMProviderError(normalize_llm_error(e, provider=context.provider)) from e
 
-    design_files, design_classes = extract_design_payloads(raw_design_text)
-    if not design_classes and not design_files:
-        raise RuntimeError(DesignPhaseMessages.INVALID_ARTIFACTS_ERROR)
+    metadata = getattr(res, "response_metadata", {})
+    if metadata.get("finish_reason") in ("length", "max_tokens") or metadata.get("stop_reason") == "max_tokens":
+        raise ValueError("El modelo agotó el límite de salida y devolvió un diseño incompleto. Se conserva el diseño anterior.")
 
-    report_progress(context.status_listener, DesignPhaseMessages.SAVING_ARTIFACTS)
-    if design_files and len(design_files) > 20:
-        save_phase_document(context.access_token, context.project_id, "design_files", design_files, context.spec_id)
-    if design_classes and len(design_classes) > 50:
-        save_phase_document(context.access_token, context.project_id, "design", design_classes, context.spec_id)
+    design_files, design_classes = service._extract_design_artifacts(raw_content)
+    service.validate_design_artifacts(design_files, design_classes)
+    service.check_generation_active(cancelled, deadline)
+
+    report_progress(context.status_listener, "Paso 3: Persistiendo artefactos de diseño (Árbol de Directorios y Diagrama de Clases)...")
+    service.save_design_artifacts(context.project_id, context.spec_id, design_files, design_classes)
 
     design_evaluation = evaluate_design_artifacts(design_classes, design_files)
     report_evaluation(context.evaluation_listener, design_evaluation)
-    report_progress(context.status_listener, DesignPhaseMessages.COMPLETED)
+    report_progress(context.status_listener, "Paso 4: Árbol y diagrama validados y guardados. Diseño de módulo listo.")
 
     evaluations = [serialize_evaluation(design_evaluation)] if design_evaluation else []
     return {

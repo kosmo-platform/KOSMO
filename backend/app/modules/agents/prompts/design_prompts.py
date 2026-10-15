@@ -1,6 +1,5 @@
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from app.modules.agents.prompts.templates import DESIGN_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import DESIGN_CREATOR_SYSTEM
 
 
@@ -33,7 +32,13 @@ def build_design_prompt_messages(
         "Los componentes, endpoints y servicios nuevos introducidos por este módulo se marcan como [Nuevo]."
     )
 
-    system_content = f"{DESIGN_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template or DESIGN_CREATOR_TEMPLATE}"
+    system_content = DESIGN_CREATOR_SYSTEM
+    if custom_template:
+        system_content += f"\n\n## Instrucciones adicionales del usuario\n{custom_template}"
+    system_content += (
+        "\nDevuelve únicamente las dos secciones exigidas: árbol text y diagrama JSON semántico. "
+        "Los atributos y métodos son listas de strings. No generes tablas, Mermaid ni coordenadas visuales."
+    )
     human_content = (
         f"Información pre-cargada del módulo:\n"
         f"- Nombre del Módulo: {spec_name}\n"

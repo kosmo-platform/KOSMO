@@ -473,6 +473,8 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                 '    "sqlalchemy>=2.0.0",\n'
                 '    "pydantic>=2.6.0",\n'
                 ']\n\n'
+                '[dependency-groups]\n'
+                'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
                 '[build-system]\n'
                 'requires = ["setuptools>=61.0"]\n'
                 'build-backend = "setuptools.build_meta"\n',

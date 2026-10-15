@@ -6,6 +6,7 @@
 
 import { apiClient, authenticatedFetch } from "./client";
 import { BACKEND_URL } from "./transport";
+import { consumeGenerationStream } from "./generation-stream";
 
 // ─── Types (mirror backend Pydantic schemas) ──────────────────────────────
 
@@ -160,13 +161,32 @@ export function streamDiscovery(
   model: string,
   docKey: string,
   onEvaluation: (data: Evaluation) => void,
-  onComplete: (data: Record<string, unknown>) => void,
+  onComplete: (data: Record<string, unknown>) => void | Promise<void>,
   onError: (error: string | Error | Record<string, unknown>) => void,
   specId?: string | null,
   onStatus?: (status: string) => void,
 ): AbortController {
   const controller = new AbortController();
   const url = `${BACKEND_URL}/api/v1/agents/projects/${projectId}/generate/stream`;
+
+  let reportedError = false;
+  const reportError = (error: string | Error | Record<string, unknown>) => {
+    if (!reportedError && !controller.signal.aborted) {
+      reportedError = true;
+      onError(error);
+    }
+  };
+  // A broken proxy must not leave the dialog spinning indefinitely.
+  const timer =
+    docKey === "design"
+      ? setTimeout(() => {
+          reportError(
+            "La generación de diseño superó el tiempo de espera. Se conserva el diseño anterior; vuelve a intentar o cambia de modelo.",
+          );
+          controller.abort();
+        }, 210_000)
+      : undefined;
+  controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 
   async function startStream(authToken: string) {
     try {
@@ -181,7 +201,9 @@ export function streamDiscovery(
       });
 
       if (response.status === 401) {
-        onError("La sesión ha expirado o el token es inválido. Por favor vuelve a iniciar sesión.");
+        reportError(
+          "La sesión ha expirado o el token es inválido. Por favor vuelve a iniciar sesión.",
+        );
         return;
       }
 
@@ -191,71 +213,32 @@ export function streamDiscovery(
         try {
           detail = JSON.parse(text).detail;
         } catch {}
-        onError(detail);
+        reportError(detail);
         return;
       }
 
       const reader = response.body?.getReader();
       if (!reader) {
-        onError("No response body");
+        reportError("No response body");
         return;
       }
 
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let eventType = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) {
-            eventType = "";
-            continue;
-          }
-          if (line.startsWith("event: ")) {
-            eventType = line.slice(7).trim();
-          } else if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-            if (eventType === "rubric_evaluation") {
-              try {
-                onEvaluation(JSON.parse(data));
-              } catch {}
-            } else if (eventType === "status" || eventType === "thinking") {
-              try {
-                const parsed = JSON.parse(data);
-                if (onStatus) onStatus(parsed.message || data);
-              } catch {
-                if (onStatus) onStatus(data);
-              }
-            } else if (eventType === "complete") {
-              try {
-                const parsed = JSON.parse(data);
-                onComplete(parsed);
-              } catch {}
-              return;
-            } else if (eventType === "error") {
-              try {
-                const parsed = JSON.parse(data);
-                onError(parsed.error || "Unknown error");
-              } catch {
-                onError("Unknown error");
-              }
-              return;
-            }
-          }
-        }
-      }
+      await consumeGenerationStream(
+        reader,
+        {
+          evaluation: (data) => onEvaluation(data as Evaluation),
+          status: onStatus,
+          complete: onComplete,
+          error: reportError,
+        },
+        controller.signal,
+      );
     } catch (err: unknown) {
       if ((err as Error)?.name !== "AbortError") {
-        onError((err as Error)?.message || "Connection failed");
+        reportError((err as Error)?.message || "Connection failed");
       }
+    } finally {
+      clearTimeout(timer);
     }
   }
 

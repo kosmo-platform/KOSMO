@@ -41,6 +41,7 @@ const PROVIDER_INFO: Record<string, { label: string; billingUrl: string }> = {
  * Normaliza cualquier error recibido por SSE, HTTP o estado de React en un objeto
  * legible, estilizado y adaptado al idioma activo (Español o Inglés).
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function formatLLMError(err: unknown, t: any, lang: string = "es"): FormattedLLMError {
   if (!err) {
     return {

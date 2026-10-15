@@ -66,6 +66,9 @@ def smoke(version: str, registry: str) -> None:
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_container_runtime.py")
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_github_oauth.py")
             run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_publication.py")
+            run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_codegen_verification.py")
+            run("docker", "run", "--rm", "--entrypoint", "python", f"{registry}/kosmo-backend:{version}", "-m", "unittest", "discover", "-s", "tests", "-p", "test_design_generation.py")
+            run("docker", "run", "--rm", "--entrypoint", "ruff", runner_image, "--version")
             run(*prefix, "up", "-d", "--wait", "--wait-timeout", "180", "db", "codegen-daemon")
             # Load the runner into the dedicated daemon. Also works before GHCR
             # packages have been made public, and never copies registry credentials.

@@ -142,8 +142,13 @@ import i18n from "@/i18n";
 
 export function WorkspaceGeneralTab() {
   const { t } = useTranslation();
-  const [name, setName] = useLocal("kosmo.workspace.name", "Cesar's Workspace");
-  const [slug, setSlug] = useLocal("kosmo.workspace.slug", "cesar-workspace");
+  const [name, setName] = useLocal("kosmo.workspace.name", "");
+  const [slug, setSlug] = useLocal("kosmo.workspace.slug", "");
+  useEffect(() => {
+    // Clear the previous example in existing installations; preserve custom values.
+    if (name === "Cesar's Workspace") setName("");
+    if (slug === "cesar-workspace") setSlug("");
+  }, [name, slug, setName, setSlug]);
   const [tz, setTz] = useLocal("kosmo.workspace.tz", "America/Bogota");
   const [lang, setLang] = useLocal("kosmo.workspace.lang", "es");
   const [theme, setTheme] = useLocal("kosmo.workspace.theme", "system");
@@ -166,13 +171,19 @@ export function WorkspaceGeneralTab() {
         </p>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <PField label={t("globalSettings.workspaceName", "Nombre del workspace")}>
-            <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
+            <input
+              value={name}
+              placeholder={t("globalSettings.workspaceNamePlaceholder", "Mi workspace")}
+              onChange={(e) => setName(e.target.value)}
+              className={inputCls}
+            />
           </PField>
           <PField label={t("globalSettings.slug", "Slug")}>
             <div className="flex items-center gap-1.5">
               <span className="text-xs text-slate-400">kosmo.app/</span>
               <input
                 value={slug}
+                placeholder={t("globalSettings.workspaceSlugPlaceholder", "mi-workspace")}
                 onChange={(e) => setSlug(e.target.value.replace(/\s+/g, "-").toLowerCase())}
                 className={inputCls}
               />

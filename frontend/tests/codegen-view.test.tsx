@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 let state = {
   status: "idle",
@@ -49,7 +50,11 @@ mock.module("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) 
 const { CodeGenView } = await import("../src/components/kosmo/workspace/CodeGenView");
 
 function render() {
-  return renderToStaticMarkup(<CodeGenView projectId="project" specId="spec" specName="Catalog" />);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <CodeGenView projectId="project" specId="spec" specName="Catalog" />
+    </QueryClientProvider>,
+  );
 }
 
 describe("Generation and deployment prerequisites", () => {

@@ -72,7 +72,7 @@ def extract_design_payloads(raw_content: str) -> tuple[str, str]:
             apollon_classes_content = json_fence.group(1).strip() if json_fence else remaining_content
         else:
             apollon_classes_content = raw_content.strip()
-            directory_tree_content = "src/\n├── backend/\n└── frontend/"
+            directory_tree_content = ""
 
     return directory_tree_content, apollon_classes_content
 

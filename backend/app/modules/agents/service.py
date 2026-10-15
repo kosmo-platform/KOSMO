@@ -100,6 +100,13 @@ from app.modules.agents.common.phase_messages import (
     SpecsPhaseMessages,
     TasksPhaseMessages,
 )
+from app.modules.agents.design_generation import (
+    DESIGN_TIMEOUT_SECONDS,
+    check_generation_active,
+    save_design_artifacts,
+    stream_design_output,
+    validate_design_artifacts,
+)
 from app.modules.agents.runners.design_runner import run_design_agent as _raw_run_design_agent
 from app.modules.agents.runners.discovery_runner import (
     run_discovery_agent as _raw_run_discovery_agent,
@@ -111,7 +118,12 @@ from app.modules.agents.runners.requirements_runner import (
 from app.modules.agents.runners.roadmap_runner import run_roadmap_agent as _raw_run_roadmap_agent
 from app.modules.agents.runners.specs_runner import run_specs_agent as _raw_run_specs_agent
 from app.modules.agents.runners.tasks_runner import run_tasks_agent as _raw_run_tasks_agent
-from app.modules.agents.tools import _read_document, _save_document
+from app.modules.agents.tools import (
+    DEFAULT_STEERING,
+    _read_document,
+    _save_document,
+    fetch_accumulated_project_context,
+)
 
 
 def _create_compatible_runner(raw_runner: Callable[[PhaseExecutionContext], dict]) -> Callable[..., dict]:
@@ -138,6 +150,8 @@ run_design_agent = _create_compatible_runner(_raw_run_design_agent)
 run_tasks_agent = _create_compatible_runner(_raw_run_tasks_agent)
 
 __all__ = [
+    "DEFAULT_STEERING",
+    "DESIGN_TIMEOUT_SECONDS",
     "DesignPhaseMessages",
     "DiscoveryPhaseMessages",
     "OverviewPhaseMessages",
@@ -182,6 +196,7 @@ __all__ = [
     "_save_document",
     "_serialize_evaluation",
     "_sync_specs_to_db",
+    "check_generation_active",
     "create_phase_token_tracker",
     "evaluate_brief_structure",
     "evaluate_design_artifacts",
@@ -191,6 +206,7 @@ __all__ = [
     "evaluate_specs_structure",
     "evaluate_tasks_structure",
     "extract_design_payloads",
+    "fetch_accumulated_project_context",
     "get_chat_history_from_db",
     "get_chat_model",
     "parse_llm_json",
@@ -225,11 +241,14 @@ __all__ = [
     "sanitize_roadmap_content",
     "sanitize_roadmap_text",
     "save_chat_message_to_db",
+    "save_design_artifacts",
     "save_phase_document",
     "serialize_evaluation",
     "stream_chat_agent",
+    "stream_design_output",
     "strip_markdown_code_fences",
     "sync_specs_to_db",
     "update_chat_message_proposal_status",
+    "validate_design_artifacts",
     "validate_minimum_length",
 ]

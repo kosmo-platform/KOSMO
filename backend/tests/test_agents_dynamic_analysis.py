@@ -5,6 +5,9 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from langchain_core.messages import AIMessageChunk
+
+from app.modules.agents import service
 from app.modules.agents.llm_errors import normalize_llm_error
 from app.modules.agents.service import (
     _load_design_chat_system,
@@ -104,28 +107,38 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
         self.assertEqual(len(result["specs"]), 2)
         self.assertEqual(result["specs"][0]["name"], "Gestión de Citas")
 
-    @patch("app.modules.agents.runners.design_runner.get_chat_model")
-    @patch("app.modules.agents.runners.design_runner.fetch_accumulated_project_context")
-    @patch("app.modules.agents.runners.design_runner.read_spec_info")
-    @patch("app.modules.agents.runners.design_runner.read_overview_document")
-    @patch("app.modules.agents.runners.design_runner.read_requirements_document")
-    @patch("app.modules.agents.runners.design_runner.save_phase_document")
+    @patch.object(service, "_resolve_model")
+    @patch.object(service, "fetch_accumulated_project_context")
+    @patch.object(service, "_read_spec_info_from_db")
+    @patch.object(service, "_read_document")
+    @patch.object(service, "save_design_artifacts")
     def test_run_design_agent_dynamic_file_extraction(
-        self, mock_save, mock_req, mock_ov, mock_spec, mock_accum, mock_model_fact
+        self, mock_save, mock_read_doc, mock_spec, mock_accum, mock_model_fact
     ):
         """Verify run_design_agent generates and extracts design_files and design_doc."""
         mock_accum.return_value = "# Accumulated context"
-        mock_spec.return_value = MagicMock(name="Citas", description="Modulo Citas", dependencies=[])
-        mock_ov.return_value = "# Overview"
-        mock_req.return_value = "# Requisitos EARS"
+        mock_spec.return_value = {"name": "Citas", "description": "Modulo Citas", "dependencies": []}
+        mock_read_doc.side_effect = lambda pid, key, sid: {
+            "overview": "# Overview",
+            "requirements": "# Requisitos EARS",
+            "steering": None,
+        }.get(key, "")
 
+        tree = "src/\n├── backend/\n│   └── main.py [Nuevo]\n└── frontend/"
+        diagram = json.dumps({
+            "classes": [{"name": "Cita", "attributes": ["+ id: UUID"], "methods": ["crear()"]}],
+            "relationships": [],
+        })
         design_llm_output = (
-            "# Diseño de Arquitectura\n\n"
-            "```markdown:design_doc\n# Documento de Arquitectura\nDetalles del sistema\n```\n\n"
-            "```json:design_json\n{\n  \"classes\": [{\"name\": \"Cita\", \"methods\": [\"crear()\"]}]\n}\n```"
+            f"## 1. Árbol de Directorios del Proyecto\n```text\n{tree}\n```\n\n"
+            f"## 2. Diagrama de Clases (Apollon)\n```json\n{diagram}\n```"
         )
         mock_model = MagicMock()
-        mock_model.invoke.return_value = MagicMock(content=design_llm_output)
+
+        async def astream(*args, **kwargs):
+            yield AIMessageChunk(content=design_llm_output)
+
+        mock_model.astream.side_effect = astream
         mock_model_fact.return_value = mock_model
 
         result = run_design_agent(
@@ -142,6 +155,7 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
         self.assertIn("design_files", result)
         self.assertIn("src/", result["design_files"])
         self.assertIn("classes", result["content"])
+        mock_save.assert_called_once()
 
     def test_llm_error_normalization_multi_provider(self):
         """Verify error normalization cleanly transforms 429 quota exhaustion without ugly JSON."""

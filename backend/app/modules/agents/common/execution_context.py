@@ -16,6 +16,8 @@ class PhaseExecutionContext:
     evaluation_listener: object = None
     status_listener: object = None
     spec_id: str | None = None
+    cancelled: Any = None
+    deadline: float | None = None
 
     @classmethod
     def create_or_resolve(
@@ -30,6 +32,8 @@ class PhaseExecutionContext:
         evaluation_listener: object = None,
         status_listener: object = None,
         spec_id: str | None = None,
+        cancelled: Any = None,
+        deadline: float | None = None,
         *,
         project_id: str | None = None,
         event_callback: object = None,
@@ -38,8 +42,16 @@ class PhaseExecutionContext:
         if isinstance(context_or_project_id, cls):
             return context_or_project_id
         resolved_pid = project_id if project_id is not None else context_or_project_id
-        listener = status_listener or event_callback
-        eval_listener = evaluation_listener or event_callback
+        listener = status_listener or kwargs.get("on_status") or event_callback
+        eval_listener = (
+            evaluation_listener
+            or kwargs.get("on_evaluation")
+            or kwargs.get("on_eval")
+            or event_callback
+        )
+        template = custom_template or kwargs.get("system_prompt")
+        resolved_cancelled = cancelled if cancelled is not None else kwargs.get("cancelled")
+        resolved_deadline = deadline if deadline is not None else kwargs.get("deadline")
         return cls(
             project_id=str(resolved_pid or ""),
             user_id=user_id,
@@ -47,10 +59,12 @@ class PhaseExecutionContext:
             api_key=api_key,
             provider=provider,
             model_name=model_name,
-            custom_template=custom_template,
+            custom_template=template,
             evaluation_listener=eval_listener,
             status_listener=listener,
             spec_id=spec_id,
+            cancelled=resolved_cancelled,
+            deadline=resolved_deadline,
         )
 
 
