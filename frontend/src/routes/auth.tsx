@@ -276,7 +276,7 @@ function AuthPage() {
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={t("auth.namePlaceholder", "César Pantoja")}
+                  placeholder={t("auth.namePlaceholder", "Tu nombre completo")}
                   className="w-full rounded-md border border-slate-200 px-3.5 py-2.5 text-sm transition-all focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-500/10"
                 />
               </div>
