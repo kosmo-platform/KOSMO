@@ -30,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Instalar dependencias de Python con uv (10x-20x más rápido en paralelo) con fallback a pip estándar
 COPY requirements.txt /app/requirements.txt
 RUN uv pip install --system --break-system-packages --no-cache -r requirements.txt || pip install --no-cache-dir -r requirements.txt
+RUN ruff --version
 
 # Copiar script de arranque y normalizar saltos de línea (CRLF -> LF)
 COPY entrypoint.sh /entrypoint.sh
