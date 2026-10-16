@@ -141,11 +141,13 @@ except Exception:
 
 
 @lru_cache(maxsize=32)
-def get_chat_model(provider: str, model_name: str, api_key: str):
+def get_chat_model(provider: str, model_name: str, api_key: str, timeout: float | None = None, max_retries: int | None = None, **kwargs):
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
     mn = (model_name or "").lower()
 
     extra_kwargs = {}
+    if timeout is not None:
+        extra_kwargs["timeout"] = timeout
 
     if lc_provider == "openai":
         if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
@@ -174,7 +176,7 @@ def get_chat_model(provider: str, model_name: str, api_key: str):
     is_reasoning = any(k in (model_name or "").lower() for k in ("o1", "o3", "reasoner"))
     init_kwargs = {
         "api_key": api_key,
-        "max_retries": 2,
+        "max_retries": max_retries if max_retries is not None else 2,
         **extra_kwargs,
     }
     if not is_reasoning:
@@ -184,6 +186,7 @@ def get_chat_model(provider: str, model_name: str, api_key: str):
         f"{lc_provider}:{model_name}",
         **init_kwargs,
     )
+
 
 
 

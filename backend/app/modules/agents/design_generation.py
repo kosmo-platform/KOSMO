@@ -42,7 +42,11 @@ async def stream_design_output(model, messages, callbacks, cancelled, deadline, 
                     last_status = time.monotonic()
             return result
         finally:
-            await stream.aclose()
+            if hasattr(stream, "aclose"):
+                await stream.aclose()
+            elif hasattr(stream, "close"):
+                stream.close()
+
 
     check_generation_active(cancelled, deadline)
     task = asyncio.create_task(collect())
