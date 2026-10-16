@@ -1,3 +1,5 @@
+from typing import Any
+
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from app.modules.agents.prompts.templates import REQUIREMENTS_CREATOR_TEMPLATE
@@ -5,14 +7,15 @@ from app.modules.agents.system_prompts import REQUIREMENTS_CREATOR_SYSTEM
 
 
 def build_requirements_prompt_messages(
+    spec_info: Any,
     overview_content: str | None,
     upstream_requirements: str | None,
-    spec_info: dict,
+    steering_text: str | None = None,
     custom_template: str | None = None,
 ) -> list[BaseMessage]:
-    spec_name = spec_info.get("name", "Módulo Actual")
-    spec_desc = spec_info.get("description", "")
-    spec_deps = spec_info.get("dependencies", "Ninguna")
+    spec_name = getattr(spec_info, "name", None) or (spec_info.get("name") if isinstance(spec_info, dict) else "Módulo Actual")
+    spec_desc = getattr(spec_info, "description", None) or (spec_info.get("description") if isinstance(spec_info, dict) else "")
+    spec_deps = getattr(spec_info, "dependencies", None) or (spec_info.get("dependencies") if isinstance(spec_info, dict) else "Ninguna")
 
     system_content = f"{REQUIREMENTS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template or REQUIREMENTS_CREATOR_TEMPLATE}"
     human_content = (
@@ -24,11 +27,13 @@ def build_requirements_prompt_messages(
         f"```markdown\n{overview_content or 'Sin Overview del Módulo.'}\n```\n\n"
         f"=== REQUISITOS DE MÓDULOS UPSTREAM (PREVIOS) ===\n"
         f"```markdown\n{upstream_requirements or 'Módulo fundacional (sin requisitos upstream).'}\n```\n\n"
+        f"=== CONVENCIONES TECNOLÓGICAS (STEERING) ===\n"
+        f"```markdown\n{steering_text or ''}\n```\n\n"
         f"INSTRUCCIONES CRÍTICAS:\n"
         f"1. Redacta los Requisitos funcionales completos para '{spec_name}' en sintaxis formal EARS.\n"
         f"2. Comienza DIRECTAMENTE con '# Requisitos: {spec_name}' sin preámbulos conversacionales ni bloques de herramientas.\n"
         f"3. Cada requisito debe incluir Objetivo (Como/Quiero/Para) y Criterios de Aceptación numerados con formato Given/When/Then.\n"
-        f"4. Respeta estrictamente los límites del Overview y hereda la terminología de los módulos upstream."
+        f"4. Respeta estrictamente los límites del Overview, las convenciones de Steering (despliegue en Render, client.ts, sin localhost) y hereda la terminología de los módulos upstream."
     )
 
     return [

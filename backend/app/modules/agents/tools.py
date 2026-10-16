@@ -149,28 +149,28 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 - Estilos: TailwindCSS v3
 - Iconos: lucide-react
 - Ruteo: react-router-dom@6
+- Cliente API: Todo consumo de red debe realizarse mediante `apiRequest` en `src/api/client.ts` usando la variable de entorno `VITE_API_URL`. Prohibido terminantemente hardcodear URLs con `localhost` o `127.0.0.1`.
 - Estilo visual: rounded-2xl, shadow-sm, bg-slate-50, text-slate-900, transition-all
 
 ### Backend
 - Framework: FastAPI
-- ORM: SQLAlchemy 2.0 async
+- ORM: SQLAlchemy 2.0 (compatible con SQLite y PostgreSQL vía DATABASE_URL)
 - Validación: Pydantic v2
+- Health Check: Endpoint GET `/health` obligatorio devolviendo {"status": "ok"}
+- CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
 
 ### Base de Datos
-- Motor: SQLite (archivo local app.db)
-- Driver: aiosqlite
+- Motor: SQLite por defecto (archivo local app.db) con soporte de PostgreSQL vía DATABASE_URL
+- Inicialización: Creación autónoma de esquemas y tablas al arranque de la aplicación
 
 ### API
 - Estilo: REST
 - Formato: JSON
-- Autenticación: La define el contrato de cada spec; si el diseño incluye auth,
-  implementar el mecanismo indicado de forma local y documentar sus dependencias.
-- CORS: allow_origins=['*']
+- Autenticación: La define el contrato de cada spec; si el diseño incluye auth, implementar el mecanismo indicado de forma local con endpoints seguros y documentar sus dependencias.
 
-### Entorno
-- Tipo: Prototipo local (MVP)
-- Sin dependencias a bases de datos externas en el código generado
-- Base de datos: SQLite local con SQLAlchemy + aiosqlite
+### Entorno y Despliegue
+- Compatible con ejecución local y despliegue autónomo en la nube (Render Blueprint)
+- Sin dependencias de servicios externos obligatorios; totalmente autocontenido
 """
 
 
