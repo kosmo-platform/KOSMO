@@ -171,13 +171,20 @@ def get_chat_model(provider: str, model_name: str, api_key: str):
         }
         extra_kwargs["max_tokens"] = 8192
 
+    is_reasoning = any(k in (model_name or "").lower() for k in ("o1", "o3", "reasoner"))
+    init_kwargs = {
+        "api_key": api_key,
+        "max_retries": 2,
+        **extra_kwargs,
+    }
+    if not is_reasoning:
+        init_kwargs["temperature"] = 0.2
+
     return init_chat_model(
         f"{lc_provider}:{model_name}",
-        api_key=api_key,
-        temperature=0.2,
-        max_retries=2,
-        **extra_kwargs,
+        **init_kwargs,
     )
+
 
 
 _resolve_model = get_chat_model

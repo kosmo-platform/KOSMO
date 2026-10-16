@@ -417,7 +417,7 @@ export function AgentWorkingModal({
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-red-200/80">
-                        {formattedError.billingUrl && (
+                        {formattedError.billingUrl && formattedError.code === "insufficient_balance" && (
                           <a
                             href={formattedError.billingUrl}
                             target="_blank"

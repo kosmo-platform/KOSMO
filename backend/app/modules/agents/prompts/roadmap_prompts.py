@@ -1,14 +1,32 @@
+import re
+from typing import Any
+
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from app.modules.agents.prompts.templates import ROADMAP_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import ROADMAP_CREATOR_SYSTEM
 
 
-def build_roadmap_prompt_messages(project_info: dict, brief_content: str | None, custom_template: str | None = None) -> list[BaseMessage]:
-    product_name = project_info.get("name") or "Nuevo Proyecto"
-    product_description = project_info.get("description") or "Sin descripción"
+def build_roadmap_prompt_messages(
+    brief_or_project: Any,
+    custom_template_or_brief: str | None = None,
+    custom_template: str | None = None,
+) -> list[BaseMessage]:
+    if isinstance(brief_or_project, str):
+        brief_content = brief_or_project
+        template = custom_template_or_brief or custom_template
+        # Extraer nombre si está presente en el encabezado del brief (ej: # Nombre o # Discovery Brief: Nombre)
+        match = re.search(r"^#\s+(?:Discovery\s+Brief:\s*|Brief\s+del\s+Producto:\s*|Brief:\s*)?([^\n#]+)", brief_content, re.MULTILINE)
+        product_name = match.group(1).strip() if match else "Proyecto"
+        product_description = "Definido en el Discovery Brief del proyecto"
+    else:
+        info = brief_or_project or {}
+        product_name = getattr(info, "name", None) or (info.get("name") if isinstance(info, dict) else "Nuevo Proyecto") or "Nuevo Proyecto"
+        product_description = getattr(info, "description", None) or (info.get("description") if isinstance(info, dict) else "Sin descripción") or "Sin descripción"
+        brief_content = custom_template_or_brief
+        template = custom_template
 
-    system_content = f"{ROADMAP_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template or ROADMAP_CREATOR_TEMPLATE}"
+    system_content = f"{ROADMAP_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{template or ROADMAP_CREATOR_TEMPLATE}"
 
     brief_section = (
         f"DISCOVERY BRIEF DEL PROYECTO:\n```markdown\n{brief_content}\n```\n\n"
@@ -33,3 +51,4 @@ def build_roadmap_prompt_messages(project_info: dict, brief_content: str | None,
         SystemMessage(content=system_content),
         HumanMessage(content=human_content),
     ]
+

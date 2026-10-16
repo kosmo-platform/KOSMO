@@ -357,7 +357,7 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
         "provider": canonical_provider,
         "provider_label": provider_label,
         "status_code": status_code,
-        "billing_url": billing_url,
+        "billing_url": billing_url if code == "insufficient_balance" else None,
         "title_es": title_es,
         "title_en": title_en,
         "description_es": desc_es,

@@ -75,7 +75,8 @@ export function formatLLMError(err: unknown, t: any, lang: string = "es"): Forma
     const providerKey = (rawObj.provider || "").toLowerCase();
     const meta = PROVIDER_INFO[providerKey];
     const providerLabel = rawObj.provider_label || meta?.label || rawObj.provider || "IA";
-    const billingUrl = rawObj.billing_url || meta?.billingUrl;
+    const billingUrl =
+      code === "insufficient_balance" ? rawObj.billing_url || meta?.billingUrl : undefined;
 
     const isEnglish = (lang || "").startsWith("en");
 
@@ -271,7 +272,7 @@ export function formatLLMError(err: unknown, t: any, lang: string = "es"): Forma
     providerLabel,
     title,
     description,
-    billingUrl,
+    billingUrl: code === "insufficient_balance" ? billingUrl : undefined,
     technicalDetail: cleanDetail || undefined,
   };
 }

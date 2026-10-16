@@ -16,7 +16,11 @@ from app.modules.agents.common.fast_path_evaluators import (
 )
 from app.modules.agents.common.model_factory import get_chat_model
 from app.modules.agents.common.notification_helpers import report_evaluation, report_progress
-from app.modules.agents.common.persistence_helpers import read_brief_document, save_phase_document
+from app.modules.agents.common.persistence_helpers import (
+    read_brief_document,
+    read_project_info,
+    save_phase_document,
+)
 from app.modules.agents.common.phase_messages import RoadmapPhaseMessages
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.prompts.roadmap_prompts import build_roadmap_prompt_messages
@@ -34,8 +38,10 @@ def run_roadmap_agent(context: PhaseExecutionContext) -> dict:
     if not brief_content.strip():
         raise ValueError(RoadmapPhaseMessages.MISSING_BRIEF_ERROR)
 
+    project_metadata = read_project_info(context.access_token, context.project_id)
     report_progress(context.status_listener, RoadmapPhaseMessages.DRAFTING_ROADMAP)
-    prompt_messages = build_roadmap_prompt_messages(brief_content, context.custom_template)
+    prompt_messages = build_roadmap_prompt_messages(project_metadata, brief_content, context.custom_template)
+
 
     try:
         model_response = chat_model.invoke(prompt_messages, config={"callbacks": [token_tracker]})
