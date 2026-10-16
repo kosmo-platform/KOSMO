@@ -33,34 +33,37 @@ LINT_ALLOWLIST = [
 LEVELS = ("static-pure", "static-lint", "full")
 
 
-def _slugify(name: str) -> str:
+def _slugify(name: str, salt: str | None = None) -> str:
     """Slug determinista para nombres de servicios/URLs de Render ([a-z0-9-])."""
     s = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
-    s = re.sub(r"-{2,}", "-", s)[:40]
+    s = re.sub(r"-{2,}", "-", s)
+    if salt:
+        clean_salt = re.sub(r"[^a-z0-9]+", "", str(salt).strip().lower())[:6]
+        if clean_salt and not s.endswith(clean_salt):
+            s = f"{s[:25]}-{clean_salt}"
+    s = s[:40]
     return s or "app"
 
 
 DEPLOY_RULES_FASTAPI_REACT = (
     "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
-    "1. backend/database.py: si existe la variable de entorno DATABASE_URL, úsala tal cual con "
-    "SQLAlchemy (sqlite:///... → driver sqlite; postgresql://... → psycopg2). Si NO existe, "
-    "SQLite local en ./app.db (esto deja preparado migrar a Postgres sin tocar código).\n"
-    "2. backend/main.py: orígenes CORS desde la variable BACKEND_CORS_ORIGINS (CSV) si existe; "
-    "si no, localhost (http://localhost:5173, http://localhost:3000).\n"
+    "1. backend/database.py: usa DATABASE_URL del entorno si existe (postgresql:// o sqlite:///./app.db). "
+    "Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
+    "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins, allow_origin_regex y allow_credentials=True. "
+    "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
     "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
-    "4. frontend/src/api/client.ts: usa EXACTAMENTE este snippet (VITE_API_URL en Render INCLUYE el\n"
-    "   prefijo /api, p.ej. https://{slug}-api.onrender.com/api):\n"
-    "       const API_BASE = import.meta.env.VITE_API_URL ?? '/api'\n"
-    "5. El paquete Python del backend DEBE importarse como `backend.main` (carpeta\n"
-    "   src/backend/backend/ con __init__.py y main.py) — el Dockerfile canónico ejecuta\n"
-    "   `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
-    "6. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
-    "7. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href>\n"
-    "   o window.location (el static site solo sirve /).\n"
-    "8. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil\n"
-    "   hardcodeado en producción.\n"
-    "9. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
-    "10. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
+    "4. frontend: ESTÁ ESTRICTAMENTE PROHIBIDO usar 'http://localhost' o 'http://127.0.0.1' en componentes, hooks o páginas. "
+    "En producción (Render) el frontend corre en el navegador del usuario y no puede alcanzar localhost.\n"
+    "5. frontend/src/api/client.ts: TODO request al backend DEBE importar y usar `apiRequest` de `src/api/client.ts` "
+    "(o `@/api/client`). apiRequest ya normaliza URLs, maneja VITE_API_URL y absorbe arranques en frío de Render.\n"
+    "6. backend: Todos los routers de módulos funcionales se registran en main.py con prefijo `/api/{modulo}`.\n"
+    "7. El paquete Python del backend DEBE importarse como `backend.main` (carpeta src/backend/backend/ con __init__.py y main.py) — "
+    "el Dockerfile canónico ejecuta `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
+    "8. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
+    "9. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href> o window.location.\n"
+    "10. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil hardcodeado en producción.\n"
+    "11. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
+    "12. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
 )
 
 
@@ -331,8 +334,10 @@ def build_prompt(task: CodegenTask) -> str:
         f"     `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`\n"
         f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
         f"   - Integración en el Frontend: Crea las vistas y componentes para '{task.spec_name}' en `src/frontend/src/` "
-        f"(formularios, listados, modales) y conéctalas en `src/frontend/src/App.tsx` consumiendo `apiRequest` de "
-        f"`src/frontend/src/api/client.ts` con `const API_BASE = import.meta.env.VITE_API_URL ?? '/api'`.\n"
+        f"(formularios, listados, modales) y conéctalas en `src/frontend/src/App.tsx`. "
+        f"IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`. "
+        f"ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend. "
+        f"Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
         f"{files_section}\n"
         f"5. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
         f"specs/{task.spec_id}/design.json.\n"
@@ -400,7 +405,7 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     para garantizar que el commit SIEMPRE lleve el deploy config correcto aunque el
     agente los haya tocado.
     """
-    slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
+    slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
     (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
 
@@ -423,7 +428,9 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
         db_file = backend_pkg / "database.py"
         if not db_file.exists():
             db_file.write_text(
+                "import importlib\n"
                 "import os\n"
+                "import pkgutil\n"
                 "from sqlalchemy import create_engine\n"
                 "from sqlalchemy.orm import declarative_base, sessionmaker\n\n"
                 'DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")\n'
@@ -436,21 +443,36 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                 "    try:\n"
                 "        yield db\n"
                 "    finally:\n"
-                "        db.close()\n",
+                "        db.close()\n\n"
+                "def init_db():\n"
+                '    """Importa dinámicamente modelos de submódulos y crea sus tablas."""\n'
+                "    import backend\n"
+                "    for _, modname, ispkg in pkgutil.walk_packages(backend.__path__, backend.__name__ + '.'):\n"
+                '        if modname.endswith(".models"):\n'
+                "            try:\n"
+                "                importlib.import_module(modname)\n"
+                "            except Exception:\n"
+                "                pass\n"
+                "    Base.metadata.create_all(bind=engine)\n",
                 encoding="utf-8",
             )
 
         main_py.write_text(
             "import os\n"
+            "from contextlib import asynccontextmanager\n"
             "from fastapi import FastAPI\n"
             "from fastapi.middleware.cors import CORSMiddleware\n"
-            "from backend.database import Base, engine\n\n"
-            "Base.metadata.create_all(bind=engine)\n\n"
-            f'app = FastAPI(title="{task.project_name}")\n\n'
-            'origins = os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")\n'
+            "from backend.database import Base, engine, init_db\n\n"
+            "@asynccontextmanager\n"
+            "async def lifespan(app: FastAPI):\n"
+            "    init_db()\n"
+            "    yield\n\n"
+            f'app = FastAPI(title="{task.project_name}", lifespan=lifespan)\n\n'
+            'origins = [o.strip() for o in os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",") if o.strip()]\n'
             "app.add_middleware(\n"
             "    CORSMiddleware,\n"
-            "    allow_origins=[o.strip() for o in origins if o.strip()],\n"
+            "    allow_origins=origins,\n"
+            '    allow_origin_regex=r"https://.*\\.onrender\\.com",\n'
             "    allow_credentials=True,\n"
             "    allow_methods=['*'],\n"
             "    allow_headers=['*'],\n"
@@ -487,19 +509,59 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     if not client_ts.exists():
         api_dir.mkdir(parents=True, exist_ok=True)
         client_ts.write_text(
-            "export const API_BASE = import.meta.env.VITE_API_URL ?? '/api';\n\n"
-            "export async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {\n"
-            "  const res = await fetch(`${API_BASE}${endpoint}`, {\n"
-            "    ...options,\n"
-            "    headers: {\n"
-            "      'Content-Type': 'application/json',\n"
-            "      ...(options.headers || {}),\n"
-            "    },\n"
-            "  });\n"
-            "  if (!res.ok) {\n"
-            "    throw new Error(`API error: ${res.status} ${res.statusText}`);\n"
+            "export const API_BASE = (import.meta.env.VITE_API_URL ?? '/api').replace(/\\/+$/, '');\n\n"
+            "function resolveApiUrl(endpoint: string): string {\n"
+            "  const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;\n"
+            "  if (API_BASE.endsWith('/api') && cleanEndpoint.startsWith('/api/')) {\n"
+            "    return `${API_BASE}${cleanEndpoint.slice(4)}`;\n"
             "  }\n"
-            "  return res.json();\n"
+            "  return `${API_BASE}${cleanEndpoint}`;\n"
+            "}\n\n"
+            "export async function apiRequest<T>(endpoint: string, options: RequestInit = {}, retries = 3): Promise<T> {\n"
+            "  const url = resolveApiUrl(endpoint);\n"
+            "  for (let attempt = 0; attempt <= retries; attempt++) {\n"
+            "    try {\n"
+            "      const res = await fetch(url, {\n"
+            "        ...options,\n"
+            "        headers: {\n"
+            "          'Content-Type': 'application/json',\n"
+            "          ...(options.headers || {}),\n"
+            "        },\n"
+            "      });\n"
+            "      if (!res.ok) {\n"
+            "        let errDetail = `API error: ${res.status} ${res.statusText}`;\n"
+            "        try {\n"
+            "          const body = await res.json();\n"
+            "          if (body?.detail) {\n"
+            "            errDetail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);\n"
+            "          }\n"
+            "        } catch {}\n"
+            "        throw new Error(errDetail);\n"
+            "      }\n"
+            "      return res.json();\n"
+            "    } catch (err: any) {\n"
+            "      if (attempt < retries && (err?.name === 'TypeError' || err?.message?.includes('fetch') || err?.message?.includes('NetworkError'))) {\n"
+            "        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));\n"
+            "        continue;\n"
+            "      }\n"
+            "      throw err;\n"
+            "    }\n"
+            "  }\n"
+            "  throw new Error(`Failed to fetch ${url} after ${retries} retries`);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+    vite_env = frontend_root / "src" / "vite-env.d.ts"
+    if not vite_env.exists():
+        vite_env.parent.mkdir(parents=True, exist_ok=True)
+        vite_env.write_text(
+            '/// <reference types="vite/client" />\n\n'
+            "interface ImportMetaEnv {\n"
+            "  readonly VITE_API_URL?: string;\n"
+            "}\n\n"
+            "interface ImportMeta {\n"
+            "  readonly env: ImportMetaEnv;\n"
             "}\n",
             encoding="utf-8",
         )
@@ -507,7 +569,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     pkg_json = frontend_root / "package.json"
     if not pkg_json.exists():
         frontend_root.mkdir(parents=True, exist_ok=True)
-        app_slug = _slugify((task.repo_name or task.project_name).split("/")[-1])
+        app_slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
         pkg_json.write_text(
             json.dumps(
                 {

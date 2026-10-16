@@ -26,6 +26,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -692,8 +693,11 @@ class CodegenService:
             )
         main_file = backend_root / "backend" / "main.py"
         if main_file.exists():
-            if "/health" not in main_file.read_text(encoding="utf-8", errors="replace"):
+            main_text = main_file.read_text(encoding="utf-8", errors="replace")
+            if "/health" not in main_text:
                 violations.append("main.py no expone GET /health (health check de Render)")
+            if "CORSMiddleware" not in main_text:
+                violations.append("main.py no configura CORSMiddleware (requerido para despliegue en Render)")
         else:
             violations.append("No existe src/backend/backend/main.py")
 
@@ -709,6 +713,23 @@ class CodegenService:
                 )
         else:
             violations.append("No existe src/frontend/src/api/ (cliente API)")
+
+        frontend_src = frontend / "src"
+        if frontend_src.exists():
+            localhost_pattern = re.compile(r"https?://(localhost|127\.0\.0\.1)", re.IGNORECASE)
+            bad_files = []
+            for ts_file in frontend_src.rglob("*.ts*"):
+                if "tests" in ts_file.parts or "node_modules" in ts_file.parts:
+                    continue
+                content = ts_file.read_text(encoding="utf-8", errors="replace")
+                if localhost_pattern.search(content):
+                    bad_files.append(ts_file.name)
+            if bad_files:
+                violations.append(
+                    f"Se detectó 'localhost' o '127.0.0.1' hardcodeado en frontend ({', '.join(bad_files[:3])}). "
+                    "Usa apiRequest de '@/api/client' o import.meta.env.VITE_API_URL."
+                )
+
         return violations
 
     @classmethod
@@ -788,6 +809,25 @@ class CodegenService:
             ("ruff backend", "src/backend", ruff_cmd),
             ("import app", "src/backend", [*py, "-c", "from backend.main import app"]),
         ]
+        smoke_script = (
+            "import os, socket, sys, threading, time, urllib.request, uvicorn\n"
+            "os.environ['DATABASE_URL'] = 'sqlite:///:memory:'\n"
+            "from backend.main import app\n"
+            "s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()\n"
+            "server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error'))\n"
+            "t = threading.Thread(target=server.run, daemon=True)\n"
+            "t.start()\n"
+            "time.sleep(0.3)\n"
+            "req = urllib.request.Request(f'http://127.0.0.1:{port}/health', headers={'Origin': 'https://app-web.onrender.com'})\n"
+            "with urllib.request.urlopen(req, timeout=3) as resp:\n"
+            "    assert resp.status == 200\n"
+            "    cors = resp.headers.get('Access-Control-Allow-Origin')\n"
+            "    assert cors in ('https://app-web.onrender.com', '*')\n"
+            "server.should_exit = True\n"
+            "t.join(timeout=1.0)\n"
+            "print('Backend smoke & CORS probe passed!')\n"
+        )
+        checks.append(("smoke backend", "src/backend", [*py, "-c", smoke_script]))
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
                 ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])

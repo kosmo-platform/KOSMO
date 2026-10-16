@@ -33,10 +33,15 @@ from app.modules.projects.models import Project
 logger = logging.getLogger("deployments")
 
 
-def slugify(name: str) -> str:
+def slugify(name: str, salt: str | None = None) -> str:
     """Slug determinista para nombres de servicio/URLs de Render ([a-z0-9-])."""
     s = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
-    s = re.sub(r"-{2,}", "-", s)[:40]
+    s = re.sub(r"-{2,}", "-", s)
+    if salt:
+        clean_salt = re.sub(r"[^a-z0-9]+", "", str(salt).strip().lower())[:6]
+        if clean_salt and not s.endswith(clean_salt):
+            s = f"{s[:25]}-{clean_salt}"
+    s = s[:40]
     return s or "app"
 
 
@@ -132,7 +137,7 @@ class DeploymentService:
         deploy_url = deploy_url_for(repo) if repo else None
 
         current = DeploymentService.get_deployment(access_token, user_id, project_id)
-        slug = (current.slug if current and current.slug else None) or slugify(repo.split("/")[-1] if repo else "")
+        slug = (current.slug if current and current.slug else None) or slugify(repo.split("/")[-1] if repo else "", salt=project_id)
         expected = expected_urls_for(slug) if slug else {}
 
         return current, deploy_url, expected
@@ -149,7 +154,7 @@ class DeploymentService:
             )
 
         current = DeploymentService.get_deployment(access_token, user_id, project_id)
-        slug = (current.slug if current and current.slug else None) or slugify(repo.split("/")[-1])
+        slug = (current.slug if current and current.slug else None) or slugify(repo.split("/")[-1], salt=project_id)
         expected = expected_urls_for(slug)
 
         updated = DeploymentStatus(
@@ -170,7 +175,7 @@ class DeploymentService:
     ) -> tuple[DeploymentStatus, str | None, dict[str, str]]:
         current, deploy_url, expected = self.get_state(access_token, user_id, project_id)
         slug = (current.slug if current and current.slug else None) or (
-            slugify(self._project_row(access_token, project_id).get("github_repo_name", "").split("/")[-1])
+            slugify(self._project_row(access_token, project_id).get("github_repo_name", "").split("/")[-1], salt=project_id)
         )
 
         merged_urls: dict[str, str] = dict(current.urls) if current and current.urls else {}
