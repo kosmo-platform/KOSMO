@@ -12,6 +12,7 @@ def build_tasks_prompt_messages(
     requirements_text: str,
     design_files: str,
     design_classes: str,
+    steering_text: str | None = None,
     custom_template: str | None = None,
 ) -> list[BaseMessage]:
     spec_name = getattr(spec_info, "name", None) or (spec_info.get("name") if isinstance(spec_info, dict) else "Módulo Actual")
@@ -37,11 +38,14 @@ def build_tasks_prompt_messages(
         f"```text\n{design_files}\n```\n\n"
         f"=== DIAGRAMA Y ESPECIFICACIÓN DE CLASES ===\n"
         f"```markdown\n{design_classes}\n```\n\n"
+        f"=== CONVENCIONES TECNOLÓGICAS (STEERING) ===\n"
+        f"```markdown\n{steering_text or ''}\n```\n\n"
         f"INSTRUCCIONES CRÍTICAS:\n"
         f"1. Genera el plan de ejecución detallado de Tareas (Tasks) para implementar este módulo.\n"
-        f"2. Organiza las tareas en Fases lógicas (ej: Modelos/Esquemas, Repositorios/Servicios, Rutas/Controladores, Tests).\n"
+        f"2. Organiza las tareas en Fases lógicas (Infraestructura/Modelos, Servicios/Routers, Vistas/Componentes Frontend, Verificación).\n"
         f"3. Cada tarea DEBE ser atómica, tener identificador único (`TASK-XXX`), listar archivos exactos a crear/modificar según el árbol de directorios, clases/métodos a implementar, criterios de completitud y verificación.\n"
-        f"4. Comienza DIRECTAMENTE con '# Tareas de Implementación: {spec_name}' sin preámbulos conversacionales ni llamadas a herramientas."
+        f"4. REGLA ESTRICTA DE DESPLIEGUE: En tareas de frontend, exigir explícitamente `apiRequest` de `@/api/client` con `VITE_API_URL` (prohibido `localhost`). En tareas de backend, exigir `/health` y `CORSMiddleware`. En tareas de pruebas, prohibir levantar servidores en segundo plano.\n"
+        f"5. Comienza DIRECTAMENTE con '# Tareas de Implementación: {spec_name}' sin preámbulos conversacionales ni llamadas a herramientas."
     )
 
     return [

@@ -26,6 +26,7 @@ from app.modules.agents.common.persistence_helpers import (
 from app.modules.agents.common.phase_messages import TasksPhaseMessages
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
+from app.modules.agents.tools import DEFAULT_STEERING
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +41,20 @@ def run_tasks_agent(context: PhaseExecutionContext) -> dict:
     design_files = read_phase_document(context.access_token, context.project_id, "design_files", context.spec_id)
     requirements_text = read_requirements_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
     overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
+    steering_text = read_phase_document(context.access_token, context.project_id, "steering") or DEFAULT_STEERING
 
     if not design_content and not design_files:
         raise ValueError(TasksPhaseMessages.MISSING_DESIGN_ERROR)
 
     report_progress(context.status_listener, TasksPhaseMessages.drafting(spec_metadata.name))
     prompt_messages = build_tasks_prompt_messages(
-        spec_metadata, overview_text, requirements_text, design_content, design_files, context.custom_template
+        spec_metadata,
+        overview_text,
+        requirements_text,
+        design_files or "",
+        design_content or "",
+        steering_text,
+        context.custom_template,
     )
 
     try:
