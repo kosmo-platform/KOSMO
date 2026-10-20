@@ -662,8 +662,8 @@ def read_upstream_architecture() -> str:
 def fetch_accumulated_project_context(client_unused: Any, project_id: str, current_spec_id: str | None = None) -> str:
     """Fetch accumulated context of all completed specs in the project (having a design_doc or design)."""
     try:
-        p_uuid = uuid.UUID(project_id)
-        cur_s_uuid = uuid.UUID(current_spec_id) if current_spec_id else None
+        p_uuid = uuid.UUID(str(project_id))
+        cur_s_uuid = uuid.UUID(str(current_spec_id)) if current_spec_id else None
 
         with get_sync_session() as session:
             stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)

@@ -188,6 +188,13 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
+        stage_key = doc_key if doc_key != "brief" else "discovery"
+        reviewer_slot_config = configs.get(f"{stage_key}.reviewer", {})
+        rev_provider = reviewer_slot_config.get("provider") or provider
+        rev_model = reviewer_slot_config.get("model") or model_name
+        rev_api_key = keys.get(rev_provider) or api_key
+        rev_rubric = reviewer_slot_config.get("system_prompt")
+
         deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
         execution_context = PhaseExecutionContext(
             project_id=project_id,
@@ -202,6 +209,11 @@ async def generate_discovery_stream(
             spec_id=body.spec_id if body else None,
             cancelled=cancelled,
             deadline=deadline,
+            reviewer_provider=rev_provider,
+            reviewer_model=rev_model,
+            reviewer_api_key=rev_api_key,
+            reviewer_rubric=rev_rubric,
+            max_iterations=3,
         )
 
         if doc_key == "design":

@@ -39,6 +39,7 @@ from app.modules.agents.common.persistence_helpers import (
     save_phase_document,
     sync_specs_to_db,
 )
+from app.modules.agents.common.phase_graph import execute_phase_creator_reviewer_graph
 from app.modules.agents.common.phase_messages import (
     DesignPhaseMessages,
     DiscoveryPhaseMessages,
@@ -69,6 +70,7 @@ __all__ = [
     "evaluate_roadmap_structure",
     "evaluate_specs_structure",
     "evaluate_tasks_structure",
+    "execute_phase_creator_reviewer_graph",
     "extract_design_payloads",
     "extract_response_text",
     "get_chat_model",

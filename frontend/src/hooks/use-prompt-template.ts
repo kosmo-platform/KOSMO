@@ -8,8 +8,20 @@ import type { AgentSlotKey } from "@/lib/types";
 const BACKEND_SLOTS = new Set([
   "discovery.creator",
   "discovery.reviewer",
+  "roadmap.creator",
+  "roadmap.reviewer",
   "specs.creator",
   "specs.reviewer",
+  "overview.creator",
+  "overview.reviewer",
+  "requirements.creator",
+  "requirements.reviewer",
+  "design.creator",
+  "design.reviewer",
+  "tasks.creator",
+  "tasks.reviewer",
+  "clarifier",
+  "code",
 ]);
 
 export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) {

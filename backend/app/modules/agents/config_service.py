@@ -23,6 +23,8 @@ from app.modules.agents.prompts import (
     ROADMAP_RUBRIC,
     SPECS_CREATOR_TEMPLATE,
     SPECS_RUBRIC,
+    TASKS_CREATOR_TEMPLATE,
+    TASKS_RUBRIC,
 )
 from app.modules.api_keys.models import ApiKey
 
@@ -45,7 +47,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "discovery.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": DISCOVERY_RUBRIC,
     },
     "roadmap.creator": {
         "provider": "",
@@ -55,7 +57,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "roadmap.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": ROADMAP_RUBRIC,
     },
     "specs.creator": {
         "provider": "",
@@ -65,7 +67,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "specs.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": SPECS_RUBRIC,
     },
     "requirements.creator": {
         "provider": "",
@@ -75,7 +77,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "requirements.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": REQUIREMENTS_RUBRIC,
     },
     "overview.creator": {
         "provider": "",
@@ -85,7 +87,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "overview.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": OVERVIEW_RUBRIC,
     },
     "design.creator": {
         "provider": "",
@@ -95,17 +97,17 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "design.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": DESIGN_RUBRIC,
     },
     "tasks.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": TASKS_CREATOR_TEMPLATE,
     },
     "tasks.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": TASKS_RUBRIC,
     },
 }
 
@@ -116,6 +118,7 @@ DEFAULT_RUBRICS: dict[str, str] = {
     "overview": OVERVIEW_RUBRIC,
     "requirements": REQUIREMENTS_RUBRIC,
     "design": DESIGN_RUBRIC,
+    "tasks": TASKS_RUBRIC,
 }
 
 
