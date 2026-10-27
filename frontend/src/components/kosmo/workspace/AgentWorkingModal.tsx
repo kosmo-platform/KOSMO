@@ -417,19 +417,20 @@ export function AgentWorkingModal({
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-red-200/80">
-                        {formattedError.billingUrl && formattedError.code === "insufficient_balance" && (
-                          <a
-                            href={formattedError.billingUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                            {t("workspace.viewBillingPortal", "Recargar saldo en {{provider}}", {
-                              provider: formattedError.providerLabel || "el proveedor",
-                            })}
-                          </a>
-                        )}
+                        {formattedError.billingUrl &&
+                          formattedError.code === "insufficient_balance" && (
+                            <a
+                              href={formattedError.billingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              {t("workspace.viewBillingPortal", "Recargar saldo en {{provider}}", {
+                                provider: formattedError.providerLabel || "el proveedor",
+                              })}
+                            </a>
+                          )}
                         {onOpenAgents && (
                           <button
                             type="button"

@@ -333,11 +333,19 @@ def build_prompt(task: CodegenTask) -> str:
         f"     `from backend.{module_name}.routes import router as {module_name}_router`\n"
         f"     `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`\n"
         f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
-        f"   - Integración en el Frontend: Crea las vistas y componentes para '{task.spec_name}' en `src/frontend/src/` "
-        f"(formularios, listados, modales) y conéctalas en `src/frontend/src/App.tsx`. "
-        f"IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`. "
-        f"ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend. "
-        f"Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
+        f"   - Integración en el Frontend (PARIDAD TOTAL CON BACKEND Y COBERTURA DE UI OBLIGATORIA):\n"
+        f"     * DISTRIBUCIÓN DE ESFUERZO 50/50: Distribuye tu tiempo equitativamente: 50% Backend y 50% Frontend. Un backend con decenas de endpoints no tiene valor si el frontend solo tiene una pantalla de bienvenida o un dashboard vacío. Los verificadores de KOSMO rechazarán la entrega si los endpoints de la API no tienen vista en React.\n"
+        f"     * COBERTURA TOTAL DE RECURSOS EN UI: Por cada entidad o recurso gestionado en el backend de este módulo (ej. {module_name}, usuarios, etc.):\n"
+        f"       1. Crea componentes de tabla o listado completos que consuman `GET /api/{module_name}` con datos reales, columnas claras, badges de estado y botones de acción.\n"
+        f"       2. Crea formularios o modales de alta y edición que consuman `POST` y `PUT` con validación de campos.\n"
+        f"       3. Conecta botones de acción (eliminar, cambiar estado, renovar) hacia los endpoints correspondientes usando `apiRequest`.\n"
+        f"       4. Prohibido terminantemente dejar 'dashboards vacíos' o solo mensajes de texto estático. Si creas un Dashboard o Home, debe incluir la navegación y tarjetas interactivas hacia las vistas funcionales de este módulo.\n"
+        f"     * ESTILO PROFESIONAL CON TAILWIND CSS Y LUCIDE: Usa la skill `frontend-design`. El proyecto ya cuenta con Tailwind CSS v3, PostCSS y `lucide-react` preconfigurados en `package.json`, `tailwind.config.js` y `src/index.css`.\n"
+        f"       PROHIBIDO usar estilos inline `style={{ ... }}`. Usa clases de Tailwind (`bg-white`, `rounded-xl`, `shadow-sm`, `border`, `border-slate-200`, `text-slate-800`).\n"
+        f"       Adapta la paleta sobria al dominio del proyecto (salud/veterinaria: acentos esmeralda/teal; biblioteca/educación: índigo/azul pizarra; inventario/logística: azul acero/ámbar; finanzas: cobalto/verde).\n"
+        f"     * IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`.\n"
+        f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
+        f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
         f"{files_section}\n"
         f"5. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
         f"specs/{task.spec_id}/design.json.\n"
@@ -586,6 +594,9 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "react": "^18.3.1",
                         "react-dom": "^18.3.1",
                         "react-router-dom": "^6.22.0",
+                        "lucide-react": "^0.344.0",
+                        "clsx": "^2.1.0",
+                        "tailwind-merge": "^2.2.1",
                     },
                     "devDependencies": {
                         "@types/react": "^18.3.1",
@@ -593,12 +604,44 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "@vitejs/plugin-react": "^4.2.1",
                         "typescript": "^5.2.2",
                         "vite": "^5.1.4",
+                        "tailwindcss": "^3.4.1",
+                        "postcss": "^8.4.35",
+                        "autoprefixer": "^10.4.18",
                     },
                 },
                 indent=2,
                 ensure_ascii=False,
             )
             + "\n",
+            encoding="utf-8",
+        )
+
+    tailwind_config = frontend_root / "tailwind.config.js"
+    if not tailwind_config.exists():
+        tailwind_config.write_text(
+            "/** @type {import('tailwindcss').Config} */\n"
+            "export default {\n"
+            "  content: [\n"
+            "    './index.html',\n"
+            "    './src/**/*.{js,ts,jsx,tsx}',\n"
+            "  ],\n"
+            "  theme: {\n"
+            "    extend: {},\n"
+            "  },\n"
+            "  plugins: [],\n"
+            "};\n",
+            encoding="utf-8",
+        )
+
+    postcss_config = frontend_root / "postcss.config.js"
+    if not postcss_config.exists():
+        postcss_config.write_text(
+            "export default {\n"
+            "  plugins: {\n"
+            "    tailwindcss: {},\n"
+            "    autoprefixer: {},\n"
+            "  },\n"
+            "};\n",
             encoding="utf-8",
         )
 
@@ -659,12 +702,29 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
 
     frontend_src = frontend_root / "src"
     frontend_src.mkdir(parents=True, exist_ok=True)
+    index_css = frontend_src / "index.css"
+    if not index_css.exists():
+        index_css.write_text(
+            "@tailwind base;\n"
+            "@tailwind components;\n"
+            "@tailwind utilities;\n\n"
+            "body {\n"
+            "  margin: 0;\n"
+            "  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n"
+            "  background-color: #f8fafc;\n"
+            "  color: #0f172a;\n"
+            "  -webkit-font-smoothing: antialiased;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
     main_tsx = frontend_src / "main.tsx"
     if not main_tsx.exists():
         main_tsx.write_text(
             "import React from 'react';\n"
             "import ReactDOM from 'react-dom/client';\n"
-            "import App from './App';\n\n"
+            "import App from './App';\n"
+            "import './index.css';\n\n"
             "ReactDOM.createRoot(document.getElementById('root')!).render(\n"
             "  <React.StrictMode>\n"
             "    <App />\n"
@@ -679,9 +739,11 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "import React from 'react';\n\n"
             "export default function App() {\n"
             "  return (\n"
-            "    <div style={{ padding: '2rem', fontFamily: 'system-ui, sans-serif' }}>\n"
-            f"      <h1>{task.project_name}</h1>\n"
-            "      <p>Módulos de la aplicación inicializados.</p>\n"
+            "    <div className=\"min-h-screen bg-slate-50 text-slate-900 p-8\">\n"
+            "      <div className=\"max-w-4xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6\">\n"
+            f"        <h1 className=\"text-2xl font-bold text-slate-800\">{task.project_name}</h1>\n"
+            "        <p className=\"text-slate-500 mt-2\">Módulos de la aplicación inicializados.</p>\n"
+            "      </div>\n"
             "    </div>\n"
             "  );\n"
             "}\n",
@@ -814,7 +876,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"
-        "- minimalist-ui / high-end-visual-design: elige UNA estética para la UI del proyecto y sé consistente.\n"
+        "- frontend-design: directiva de diseño profesional adaptada al dominio con Tailwind CSS y Lucide Icons (evita monocromos y AI-slop).\n"
         "- test-driven-development: RED-GREEN-REFACTOR antes de escribir funcionalidad (pytest / bun test).\n"
         "- verification-before-completion: muestra evidencia real (N passed, 0 errores) antes de declarar terminado.\n"
         "- systematic-debugging: úsala ante cualquier bug o test rojo.\n\n"

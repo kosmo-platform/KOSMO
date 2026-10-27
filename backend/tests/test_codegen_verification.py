@@ -89,3 +89,83 @@ class CodegenVerificationTests(unittest.TestCase):
         ok, message = CodegenService._run_check(self.workspace, directory, command, name)
         self.assertFalse(ok)
         self.assertIn("F821", message)
+
+    def test_check_api_frontend_parity_detects_orphan_endpoints(self):
+        backend_pkg = self.workspace / "src/backend/backend"
+        backend_pkg.mkdir(parents=True, exist_ok=True)
+        (backend_pkg / "routes.py").write_text(
+            "@router.get('/materials')\ndef get_materials(): pass\n"
+            "@router.post('/materials')\ndef create_material(): pass\n",
+            encoding="utf-8",
+        )
+        frontend_src = self.workspace / "src/frontend/src"
+        frontend_src.mkdir(parents=True, exist_ok=True)
+        (frontend_src / "App.tsx").write_text("export default function App() { return <div>Empty</div>; }", encoding="utf-8")
+        (frontend_src / "api/client.ts").parent.mkdir(parents=True, exist_ok=True)
+        (frontend_src / "api/client.ts").write_text("export const api = {};", encoding="utf-8")
+
+        task = CodegenTask(
+            user_id="user", access_token="", project_id="proj", project_name="Test",
+            spec_id="spec-123", spec_name="Materiales", level="full", retention="keep",
+            sync_github=False, stack="fastapi-react", prompt="", provider="anthropic",
+            model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main",
+            workspace_dir=self.workspace,
+        )
+        violations = CodegenService._check_api_frontend_parity(task)
+        self.assertTrue(any("materials" in v for v in violations))
+
+    def test_check_api_frontend_parity_passes_when_implemented(self):
+        backend_pkg = self.workspace / "src/backend/backend"
+        backend_pkg.mkdir(parents=True, exist_ok=True)
+        (backend_pkg / "routes.py").write_text(
+            "@router.get('/materials')\ndef get_materials(): pass\n",
+            encoding="utf-8",
+        )
+        frontend_src = self.workspace / "src/frontend/src"
+        frontend_src.mkdir(parents=True, exist_ok=True)
+        pages_dir = frontend_src / "pages"
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        (pages_dir / "MaterialsPage.tsx").write_text(
+            "import { apiRequest } from '@/api/client';\n"
+            "export function MaterialsPage() { apiRequest('/materials'); return <div>Materials Table</div>; }",
+            encoding="utf-8",
+        )
+
+        task = CodegenTask(
+            user_id="user", access_token="", project_id="proj", project_name="Test",
+            spec_id="spec-123", spec_name="Materiales", level="full", retention="keep",
+            sync_github=False, stack="fastapi-react", prompt="", provider="anthropic",
+            model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main",
+            workspace_dir=self.workspace,
+        )
+        violations = CodegenService._check_api_frontend_parity(task)
+        self.assertEqual(violations, [])
+
+    def test_verification_checks_includes_playwright_smoke(self):
+        frontend_dir = self.workspace / "src/frontend"
+        frontend_dir.mkdir(parents=True, exist_ok=True)
+        (frontend_dir / "package.json").write_text('{"scripts": {"build": "vite build"}}', encoding="utf-8")
+        checks = CodegenService._verification_checks(self.workspace, "full")
+        check_names = [c[0] for c in checks]
+        self.assertIn("build frontend", check_names)
+        self.assertIn("smoke frontend (playwright)", check_names)
+
+    def test_build_remediation_prompt_formats_instructions(self):
+        task = CodegenTask(
+            user_id="user", access_token="", project_id="proj", project_name="Test",
+            spec_id="spec-123", spec_name="Materiales", level="full", retention="keep",
+            sync_github=False, stack="fastapi-react", prompt="", provider="anthropic",
+            model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main",
+            workspace_dir=self.workspace,
+        )
+        problems = [
+            "smoke frontend (playwright) falló: Pantalla en blanco detectada por Playwright",
+            "Paridad API-Frontend violada: El backend define endpoints para 'materials', pero no hay vistas",
+        ]
+        prompt = CodegenService._build_remediation_prompt(task, problems, attempt=1, max_attempts=3)
+        self.assertIn("Intento 1/3", prompt)
+        self.assertIn("Pantalla en blanco detectada por Playwright", prompt)
+        self.assertIn("Paridad API-Frontend violada", prompt)
+        self.assertIn("DEBES invocar herramientas write/edit", prompt)
+
+

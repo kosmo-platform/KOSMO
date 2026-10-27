@@ -48,8 +48,9 @@ RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VE
     && cp /root/.opencode/bin/opencode /usr/local/bin/opencode \
     || npm install -g opencode-ai@${OPENCODE_VERSION})
 
-# 6. Directorio de trabajo
-RUN uv pip install --system --no-cache 'ruff>=0.9.0'
+# 6. Directorio de trabajo y dependencias de linter y testing E2E
+RUN uv pip install --system --no-cache 'ruff>=0.9.0' \
+    && bunx playwright install --with-deps chromium
 
 WORKDIR /workspace
 

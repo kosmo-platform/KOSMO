@@ -367,58 +367,41 @@ class CodegenService:
                 # Deploy config canónico (se re-escribe por si el agente lo tocó)
                 write_deploy_files(task.workspace_dir, task)
 
-                # Ciclo de auto-reparación: si el contrato de despliegue o la importación de app fallan,
-                # dar oportunidad a OpenCode de solventarlo con el feedback exacto antes de continuar.
-                max_remediation_attempts = 2
+                # Ciclo de auto-reparación determinista: si cualquier verificación fatal
+                # (contrato estructural, paridad API-Frontend, build frontend, Playwright, import app, etc.)
+                # falla, alimentar el diagnóstico exacto a OpenCode para que lo corrija antes de desplegar.
+                max_remediation_attempts = 3
+                fatal_problems: list[str] = []
                 for attempt in range(max_remediation_attempts):
                     if task.cancel_requested:
                         break
-                    fatal = self._deploy_contract_fatal(task.workspace_dir)
 
-                    py = self._workspace_python(task.workspace_dir)
-                    loop = asyncio.get_running_loop()
-                    app_ok, app_err = await loop.run_in_executor(
-                        None,
-                        self._run_check,
-                        task.workspace_dir,
-                        "src/backend",
-                        [*py, "-c", "from backend.main import app"],
-                        "import app",
-                    )
+                    fatal_problems, warnings = await self._evaluate_verification_problems(task)
+                    for warning in warnings:
+                        self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
 
-                    problems = list(fatal)
-                    if not app_ok:
-                        clean_err = app_err.strip().splitlines()[-1] if app_err.strip() else "Error de importación desconocido"
-                        problems.append(f"Fallo al importar backend.main:app ({clean_err})")
-
-                    module_problems = self._check_spec_implementation(task)
-                    problems.extend(module_problems)
-
-                    if not problems:
+                    if not fatal_problems:
+                        # Todas las verificaciones pasaron exitosamente.
                         break
 
                     self._publish(
                         task,
                         status_event(
                             "running",
-                            f"Observaciones detectadas ({len(problems)} problema(s)). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{max_remediation_attempts})...",
+                            f"Verificación detectó {len(fatal_problems)} problema(s). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{max_remediation_attempts})...",
                         ),
                     )
                     self._publish(
                         task,
-                        event("text", text="Observaciones a resolver por OpenCode:\n" + "\n".join(f"• {p}" for p in problems)),
+                        event(
+                            "text",
+                            text=f"▲ Observaciones a resolver por OpenCode (intento {attempt + 1}/{max_remediation_attempts}):\n"
+                            + "\n".join(f"• {p}" for p in fatal_problems),
+                        ),
                     )
 
-                    remediation_prompt = (
-                        "ATENCIÓN CRÍTICA: La verificación determinista detectó las siguientes observaciones en el proyecto:\n"
-                        + "\n".join(f"- {p}" for p in problems)
-                        + "\n\nDEBES corregir o crear de inmediato los archivos necesarios en src/ utilizando herramientas write/edit:\n"
-                        "- Crea físicamente la carpeta del módulo en src/backend/backend/{nombre_modulo}/ con models.py, schemas.py, services.py y routes.py.\n"
-                        "- Registra los routers de este módulo en src/backend/backend/main.py mediante app.include_router(...).\n"
-                        "- Crea las vistas y componentes del módulo en src/frontend/src/ conectándolas con el cliente API.\n"
-                        "- Verifica que las importaciones funcionen limpiamente (`from backend.main import app`).\n"
-                        "- Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
-                        "PROHIBIDO responder únicamente con texto explicativo: DEBES invocar herramientas write/edit para generar el código."
+                    remediation_prompt = self._build_remediation_prompt(
+                        task, fatal_problems, attempt + 1, max_remediation_attempts
                     )
 
                     async for ev in strategy.execute(handle, engine, task, prompt_override=remediation_prompt):
@@ -436,10 +419,16 @@ class CodegenService:
                     self._publish(task, error_event("cancelled", "Generación cancelada"))
                     return
 
-                artifacts = strategy.collect(handle)
+                # Si tras agotar todos los intentos de remediación aún persisten fallos fatales,
+                # solo entonces se bloquea la publicación en GitHub con el diagnóstico detallado.
+                if fatal_problems:
+                    raise CodegenError(
+                        "verification_failed",
+                        "No se pudieron resolver las observaciones tras los intentos de autocorrección: "
+                        + " | ".join(fatal_problems[:4]),
+                    )
 
-                # Hard gates deterministas: contrato de despliegue + toolchain.
-                await self._verify_artifact_contract(task)
+                artifacts = strategy.collect(handle)
 
                 if task.requires_github:
                     self._publish(task, status_event("pushing", "subiendo commit a GitHub"))
@@ -786,18 +775,168 @@ class CodegenService:
         if frontend_src.exists():
             all_ts = [
                 p for p in frontend_src.rglob("*.ts*")
-                if p.name not in ("main.tsx", "client.ts") and "tests" not in p.parts
+                if p.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in p.parts
             ]
             app_tsx = frontend_src / "App.tsx"
             if len(all_ts) <= 1 and app_tsx.exists():
                 app_text = app_tsx.read_text(encoding="utf-8", errors="replace")
-                if "Módulos de la aplicación inicializados." in app_text:
+                if (
+                    "Módulos de la aplicación inicializados." in app_text
+                    or "Los servicios de backend están listos y conectados." in app_text
+                ):
                     violations.append(
                         f"El módulo funcional '{task.spec_name}' no fue implementado en frontend: "
                         "no se crearon componentes ni vistas en src/frontend/src/ para este módulo"
                     )
 
+        # Gate de paridad estática: asegura que las rutas del backend tengan vistas/llamadas en frontend
+        violations.extend(cls._check_api_frontend_parity(task))
+
         return violations
+
+    @classmethod
+    def _check_api_frontend_parity(cls, task: CodegenTask) -> list[str]:
+        """Verifica que los recursos de negocio expuestos en backend tengan cobertura en frontend."""
+        if not task.spec_id:
+            return []
+
+        backend_pkg = task.workspace_dir / "src" / "backend" / "backend"
+        frontend_src = task.workspace_dir / "src" / "frontend" / "src"
+        if not backend_pkg.exists() or not frontend_src.exists():
+            return []
+
+        route_regex = re.compile(
+            r'@(?:router|app)\.(?:get|post|put|delete|patch|options|head)\(\s*(?:r?["\'](?P<path>[^"\']+)["\'])',
+            re.IGNORECASE,
+        )
+
+        infra_segments = {
+            "api", "v1", "v2", "v3", "health", "docs", "redoc", "openapi", "openapi.json",
+            "metrics", "auth", "setup", "me", "token", "status", "ping", "version",
+            "logout", "login", "initialize", "signin", "signup", "register",
+        }
+
+        primary_entities: set[str] = set()
+        for p in backend_pkg.rglob("*.py"):
+            if "tests" in p.parts:
+                continue
+            content = p.read_text(encoding="utf-8", errors="replace")
+            for m in route_regex.finditer(content):
+                path = m.group("path")
+                segments = [seg.strip().lower() for seg in path.split("/") if seg.strip()]
+                for seg in segments:
+                    if seg.startswith("{"):
+                        continue
+                    if seg not in infra_segments and len(seg) > 2:
+                        primary_entities.add(seg)
+                        break
+
+        if not primary_entities:
+            return []
+
+        frontend_texts: list[str] = []
+        for f in frontend_src.rglob("*.ts*"):
+            if "tests" in f.parts or "node_modules" in f.parts:
+                continue
+            frontend_texts.append(f.read_text(encoding="utf-8", errors="replace").lower())
+        all_frontend = "\n".join(frontend_texts)
+
+        missing_entities: list[str] = []
+        for entity in sorted(primary_entities):
+            singular = entity[:-1] if entity.endswith("s") else entity
+            pattern = re.compile(
+                rf'(/{entity}(\b|/|"|\'|`)|api\.{entity}|get{entity}|create{entity}|update{entity}|{entity}page|{entity}list|{entity}table|{entity}form|{entity}view|{singular}page|{singular}list|{singular}table|{singular}card|{singular}modal|{singular}view)',
+                re.IGNORECASE,
+            )
+            if not pattern.search(all_frontend):
+                missing_entities.append(entity)
+
+        violations: list[str] = []
+        if missing_entities:
+            if len(missing_entities) == len(primary_entities):
+                violations.append(
+                    f"Paridad API-Frontend violada: El backend define endpoints para '{', '.join(missing_entities)}', "
+                    "pero el frontend no implementó ninguna vista, formulario, tabla ni llamadas para gestionarlos."
+                )
+            else:
+                violations.append(
+                    f"Paridad API-Frontend incompleta: Faltan componentes o llamadas en frontend para las rutas de: {', '.join(missing_entities)}"
+                )
+
+        return violations
+
+    @classmethod
+    def _playwright_smoke_script(cls) -> str:
+        """Script inline para ejecutar un smoke test con Playwright y Chromium sobre el build de Vite."""
+        return (
+            "const { chromium } = require('playwright');\n"
+            "const fs = require('fs');\n"
+            "if (!fs.existsSync('./dist/index.html')) {\n"
+            "  console.log('[INFO] Playwright omitido: dist/index.html no existe');\n"
+            "  process.exit(0);\n"
+            "}\n"
+            "let server;\n"
+            "try {\n"
+            "  server = Bun.serve({\n"
+            "    port: 0,\n"
+            "    fetch(req) {\n"
+            "      const url = new URL(req.url);\n"
+            "      let p = './dist' + url.pathname;\n"
+            "      if (url.pathname === '/' || !fs.existsSync(p)) p = './dist/index.html';\n"
+            "      return new Response(Bun.file(p));\n"
+            "    }\n"
+            "  });\n"
+            "} catch (e) {\n"
+            "  console.log('[INFO] Playwright omitido: servidor Bun no pudo iniciar:', e.message);\n"
+            "  process.exit(0);\n"
+            "}\n"
+            "(async () => {\n"
+            "  let browser;\n"
+            "  try {\n"
+            "    browser = await chromium.launch({\n"
+            "      headless: true,\n"
+            "      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']\n"
+            "    });\n"
+            "  } catch (err) {\n"
+            "    server.stop();\n"
+            "    console.log('[INFO] Playwright omitido: chromium no disponible en entorno (' + err.message + ')');\n"
+            "    process.exit(0);\n"
+            "  }\n"
+            "  try {\n"
+            "    const page = await browser.newPage();\n"
+            "    const errors = [];\n"
+            "    page.on('pageerror', (err) => errors.push(err.message));\n"
+            "    page.on('console', (msg) => {\n"
+            "      if (msg.type() === 'error') {\n"
+            "        const text = msg.text();\n"
+            "        if (!text.includes('Failed to load resource') && !text.includes('ERR_CONNECTION_REFUSED') && !text.includes('fetch')) {\n"
+            "          errors.push(text);\n"
+            "        }\n"
+            "      }\n"
+            "    });\n"
+            "    await page.goto('http://127.0.0.1:' + server.port, { waitUntil: 'domcontentloaded', timeout: 10000 });\n"
+            "    await new Promise(r => setTimeout(r, 800));\n"
+            "    const rootHtml = await page.$eval('#root', el => el.innerHTML).catch(() => '');\n"
+            "    const bodyText = await page.$eval('body', el => el.innerText).catch(() => '');\n"
+            "    if (errors.length > 0) {\n"
+            "      console.error('Errores en ejecución de frontend capturados por Playwright:\\n' + errors.join('\\n'));\n"
+            "      process.exit(1);\n"
+            "    }\n"
+            "    if (!rootHtml.trim() && !bodyText.trim()) {\n"
+            "      console.error('Pantalla en blanco detectada por Playwright: el frontend no renderizó contenido en el navegador.');\n"
+            "      process.exit(1);\n"
+            "    }\n"
+            "    console.log('Playwright smoke passed: Frontend montó en Chromium sin errores de ejecución en consola.');\n"
+            "    process.exit(0);\n"
+            "  } catch (err) {\n"
+            "    console.error('Fallo en prueba Playwright:', err.message);\n"
+            "    process.exit(1);\n"
+            "  } finally {\n"
+            "    if (browser) await browser.close();\n"
+            "    server.stop();\n"
+            "  }\n"
+            "})();\n"
+        )
 
     @classmethod
     def _verification_checks(cls, workspace: Path, level: str) -> list[tuple[str, str, list[str]]]:
@@ -847,51 +986,93 @@ class CodegenService:
                     pass
             if has_build:
                 checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
+                checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
         return checks
 
-    async def _verify_artifact_contract(self, task: CodegenTask) -> None:
-        """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push.
+    @classmethod
+    def _build_remediation_prompt(
+        cls, task: CodegenTask, problems: list[str], attempt: int = 1, max_attempts: int = 3
+    ) -> str:
+        """Genera un prompt instructivo y detallado para que OpenCode solucione los fallos detectados."""
+        formatted_problems = "\n".join(f"• {p}" for p in problems)
+        return (
+            f"ATENCIÓN CRÍTICA - AUTO-REPARACIÓN DE CÓDIGO (Intento {attempt}/{max_attempts}):\n"
+            "La suite de verificación automatizada determinó que el código actual contiene los siguientes fallos "
+            "que impiden su despliegue y funcionamiento:\n\n"
+            f"{formatted_problems}\n\n"
+            "INSTRUCCIONES DE CORRECCIÓN OBLIGATORIAS:\n"
+            "1. Si el fallo es de Playwright / Pantalla en blanco / Runtime JS:\n"
+            "   - Revisa de inmediato src/frontend/src/App.tsx y los componentes principales.\n"
+            "   - Asegúrate de que los componentes de React no arrojen errores de 'undefined' (ej: datos de API aún cargando sin fallback).\n"
+            "   - El componente raíz DEBE montar elementos HTML visuales reales dentro de `#root` (no una pantalla vacía).\n\n"
+            "2. Si el fallo es de Paridad API-Frontend:\n"
+            "   - El backend define rutas que el frontend no está consumiendo ni mostrando.\n"
+            "   - Crea de inmediato las vistas, listados o tablas en `src/frontend/src/pages/` o `src/frontend/src/components/` para esos recursos.\n"
+            "   - Conecta las vistas mediante `apiRequest` de `@/api/client` y asegúrate de enlazarlas o renderizarlas en `App.tsx`.\n\n"
+            "3. Si el fallo es de compilación (build frontend):\n"
+            "   - Corrige los errores de TypeScript/JSX o imports inexistentes indicados en el mensaje de error.\n\n"
+            "4. Si el fallo es de backend (import app o smoke backend):\n"
+            "   - Corrige las rutas o importaciones en `src/backend/backend/` asegurando que `from backend.main import app` funcione limpiamente.\n\n"
+            "5. Reglas de ejecución:\n"
+            "   - Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
+            "   - DEBES invocar herramientas write/edit para modificar o crear físicamente los archivos necesarios.\n"
+            "   - PROHIBIDO responder únicamente con texto explicativo: debes aplicar las correcciones directamente en el código."
+        )
 
-        - Fatales (sin push, `deploy_check_failed`): paquete `backend`, `main.py` con
-          `/health`, y api client con el snippet VITE_API_URL — sin ellos la app no
-          despliega o el frontend rompe en producción.
-        - Advertencias (NO bloquean): CORS/env y DATABASE_URL/env — se avisan en la
-          terminal del widget y el push continúa (configurable en el futuro).
+    async def _evaluate_verification_problems(
+        self, task: CodegenTask
+    ) -> tuple[list[str], list[str]]:
+        """Ejecuta la suite de verificación completa y clasifica los fallos en problemas fatales y advertencias.
+
+        Retorna:
+            (fatal_problems, warnings)
         """
         ws = task.workspace_dir
-        fatal = self._deploy_contract_fatal(ws)
-        missing_impl = self._check_spec_implementation(task)
-        if missing_impl:
-            fatal.extend(missing_impl)
-        if fatal:
-            raise CodegenError(
-                "deploy_check_failed",
-                "Contrato de despliegue o completitud violado: " + " | ".join(fatal[:6]),
-            )
+        fatal_problems: list[str] = []
+        warnings: list[str] = []
 
-        for warning in self._deploy_contract_warnings(ws):
-            self._publish(
-                task, event("text", text=f"▲ Advertencia de despliegue: {warning}")
-            )
+        # 1. Contrato de despliegue fatal
+        fatal_problems.extend(self._deploy_contract_fatal(ws))
 
+        # 2. Implementación de especificación y paridad API-Frontend
+        module_problems = self._check_spec_implementation(task)
+        fatal_problems.extend(module_problems)
+
+        # 3. Advertencias de configuración de despliegue
+        warnings.extend(self._deploy_contract_warnings(ws))
+
+        # 4. Toolchain determinista (import app, smoke backend, build frontend, smoke playwright, linters)
         loop = asyncio.get_running_loop()
         for name, cwd_rel, cmd in self._verification_checks(ws, task.level):
             self._publish(task, status_event("verifying", name))
             ok, msg = await loop.run_in_executor(None, self._run_check, ws, cwd_rel, cmd, name)
             if not ok:
-                # Solo bloquear la publicación ante fallos estructurales irrecuperables en backend.
-                # Linters, tests y empaquetado frontend son advertencias no bloqueantes:
-                # no destruyen el código generado por el agente en el runner efímero.
-                if name == "import app":
-                    raise CodegenError("verification_failed", msg[-1200:])
+                tail = msg[-800:].strip() if msg else "Error desconocido"
+                if name in ("import app", "smoke backend", "build frontend", "smoke frontend (playwright)"):
+                    fatal_problems.append(f"{name} falló:\n{tail}")
                 else:
-                    logger.warning("Verificación no fatal '%s' con observaciones: %s", name, msg)
+                    warnings.append(f"{name}: {tail}")
                     self._publish(
                         task,
                         event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
                     )
             elif msg and "omitido" in msg:
                 self._publish(task, event("text", text=f"[INFO] {msg}"))
+
+        return fatal_problems, warnings
+
+    async def _verify_artifact_contract(self, task: CodegenTask) -> None:
+        """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push."""
+        fatal_problems, warnings = await self._evaluate_verification_problems(task)
+        for warning in warnings:
+            self._publish(
+                task, event("text", text=f"▲ Advertencia de despliegue: {warning}")
+            )
+        if fatal_problems:
+            raise CodegenError(
+                "deploy_check_failed",
+                "Contrato de despliegue o verificación violado: " + " | ".join(fatal_problems[:6]),
+            )
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────
 
