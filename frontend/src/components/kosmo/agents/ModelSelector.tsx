@@ -184,7 +184,7 @@ export function ModelSelector({
               </div>
 
               {/* Lista Scrollable con max-h-60 */}
-              <div className="max-h-60 overflow-y-auto p-1 text-xs overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent]">
+              <div className="max-h-52 overflow-y-auto p-1 text-xs overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent]">
                 {/* Si el valor guardado no está en el catálogo */}
                 {value && !models.includes(value) && (
                   <button

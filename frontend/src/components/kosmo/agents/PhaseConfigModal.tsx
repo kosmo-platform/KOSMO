@@ -216,7 +216,7 @@ export function PhaseConfigModal({
         </div>
 
         {/* Scrollable Agent Cards List */}
-        <div className="p-6 space-y-3.5 overflow-y-auto max-h-[60vh] overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-300 dark:[&::-webkit-scrollbar-thumb]:bg-violet-700 [&::-webkit-scrollbar-track]:bg-transparent">
+        <div className="p-6 space-y-3.5 overflow-y-auto min-h-[380px] sm:min-h-[420px] max-h-[60vh] overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-300 dark:[&::-webkit-scrollbar-thumb]:bg-violet-700 [&::-webkit-scrollbar-track]:bg-transparent">
           {selectedPhase === "code" ? (
             /* Generador de Código */
             <AgentConfigCard
