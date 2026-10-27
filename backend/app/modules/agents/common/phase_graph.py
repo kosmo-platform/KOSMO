@@ -1,4 +1,4 @@
-"""Generic LangGraph orchestrator for KOSMO SDD Creator-Reviewer multi-agent loops with early exit."""
+"""Generic LangGraph orchestrator for KOSMO SDD Creator-Reviewer multi-agent loops with truncation prevention and early exit."""
 from __future__ import annotations
 
 import logging
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.modules.agents.common.content_sanitizers import (
     extract_response_text,
+    is_model_output_truncated,
     strip_markdown_code_fences,
 )
 from app.modules.agents.common.execution_context import (
@@ -62,6 +63,9 @@ class PhaseGraphState(TypedDict):
     feedback: str
     status: str
     error: str | None
+    continuation_count: int
+    max_continuations: int
+    is_truncated: bool
 
 
 # ── Evaluador de Respaldo por JSON Repair ─────────────────────────────────────
@@ -121,8 +125,8 @@ def execute_phase_creator_reviewer_graph(
     min_content_length: int = 50,
 ) -> dict:
     """
-    Compila y ejecuta un StateGraph cíclico de 2 nodos (Creador <-> Revisor)
-    con parada temprana (early exit) en LangGraph.
+    Compila y ejecuta un StateGraph cíclico de 3 nodos (Creador <-> Extensor <-> Revisor)
+    con prevención determinista de truncamiento y parada temprana (early exit) en LangGraph.
     """
     if creator_model is None:
         creator_model = get_chat_model(
@@ -155,7 +159,7 @@ def execute_phase_creator_reviewer_graph(
     creator_tracker = create_phase_token_tracker(context, stage=stage, agent_role="Creador")
     reviewer_tracker = create_phase_token_tracker(context, stage=stage, agent_role="Revisor")
 
-    def creator_node(state: PhaseGraphState) -> dict:
+    def generate_draft_node(state: PhaseGraphState) -> dict:
         iteration = state["iteration"]
         if iteration == 1:
             report_progress(
@@ -189,22 +193,69 @@ def execute_phase_creator_reviewer_graph(
             logger.error("[PHASE-GRAPH] Error en invocación del Creador: %s", error)
             raise LLMProviderError(normalize_llm_error(error, provider=context.provider)) from error
 
-        cleaned_text = strip_markdown_code_fences(raw_text)
-        if sanitizer_func:
-            cleaned_text = sanitizer_func(cleaned_text)
+        is_truncated, _ = is_model_output_truncated(model_response)
+        return {
+            "current_content": raw_text,
+            "is_truncated": is_truncated,
+            "continuation_count": 0,
+        }
 
-        return {"current_content": cleaned_text}
+    def extend_truncated_draft_node(state: PhaseGraphState) -> dict:
+        continuation_count = state.get("continuation_count", 0) + 1
+        report_progress(
+            context.status_listener,
+            f"Agente Creador: Detectado límite de tokens. Extendiendo borrador (Bloque {continuation_count})...",
+        )
+        current_text = state.get("current_content", "")
+        overlap_anchor = current_text[-500:].strip()
 
-    def reviewer_node(state: PhaseGraphState) -> dict:
+        continuation_prompt = (
+            "Tu respuesta anterior alcanzó el límite de tokens de salida y fue interrumpida.\n"
+            f"El texto redactado hasta el momento finaliza exactamente aquí:\n"
+            f"«««\n{overlap_anchor}\n»»»\n\n"
+            "INSTRUCCIÓN DE CONTINUACIÓN:\n"
+            "1. Continúa redactando la especificación técnica exactamente desde la última palabra o símbolo interrumpido.\n"
+            "2. NO repitas el texto anterior ni vuelvas a saludar o poner títulos ya creados.\n"
+            "3. Mantén exactamente el mismo formato Markdown (tablas, encabezados, numeración) y coherencia técnica.\n"
+            "4. Si estabas dentro de una tabla o bloque de código, continúa las filas o ciérralo adecuadamente."
+        )
+
+        messages = [
+            *state["base_messages"],
+            AIMessage(content=current_text),
+            HumanMessage(content=continuation_prompt),
+        ]
+
+        try:
+            model_response = creator_model.invoke(messages, config={"callbacks": [creator_tracker]})
+            new_chunk = extract_response_text(model_response)
+        except Exception as error:
+            logger.error("[PHASE-GRAPH] Error en invocación de extensión del Creador: %s", error)
+            raise LLMProviderError(normalize_llm_error(error, provider=context.provider)) from error
+
+        is_truncated, _ = is_model_output_truncated(model_response)
+        stitched_content = f"{current_text.rstrip()}\n{new_chunk.lstrip()}" if current_text else new_chunk
+
+        return {
+            "current_content": stitched_content,
+            "is_truncated": is_truncated,
+            "continuation_count": continuation_count,
+        }
+
+    def audit_quality_node(state: PhaseGraphState) -> dict:
         iteration = state["iteration"]
-        content = state["current_content"]
+        raw_content = state["current_content"]
+
+        cleaned_content = strip_markdown_code_fences(raw_content)
+        if sanitizer_func:
+            cleaned_content = sanitizer_func(cleaned_content)
 
         report_progress(
             context.status_listener,
             f"Agente Revisor: Evaluando entrega (Iteración {iteration}) contra la rúbrica oficial...",
         )
 
-        if not content or len(content.strip()) < min_content_length:
+        if not cleaned_content or len(cleaned_content.strip()) < min_content_length:
             fallback_eval = {
                 "iteration": iteration - 1,
                 "result": "needs_revision",
@@ -213,6 +264,7 @@ def execute_phase_creator_reviewer_graph(
             }
             report_evaluation(context.evaluation_listener, fallback_eval)
             return {
+                "current_content": cleaned_content,
                 "evaluation": fallback_eval,
                 "feedback": "El documento no tiene la longitud suficiente ni cumple las secciones obligatorias.",
                 "status": "needs_revision",
@@ -238,7 +290,7 @@ def execute_phase_creator_reviewer_graph(
 
         review_messages = [
             SystemMessage(content=review_system),
-            HumanMessage(content=f"DOCUMENTO A EVALUAR:\n\n{content}"),
+            HumanMessage(content=f"DOCUMENTO A EVALUAR:\n\n{cleaned_content}"),
         ]
 
         review_result: RubricReviewResult | None = None
@@ -290,41 +342,63 @@ def execute_phase_creator_reviewer_graph(
             )
 
         return {
+            "current_content": cleaned_content,
             "evaluation": eval_dict,
             "feedback": review_result.feedback,
             "status": review_result.status,
             "iteration": iteration + 1,
         }
 
-    def should_continue(state: PhaseGraphState) -> str:
+    def route_draft_completion(state: PhaseGraphState) -> str:
+        if state.get("is_truncated") and state.get("continuation_count", 0) < state.get("max_continuations", 4):
+            return "extend_draft"
+        return "proceed_to_audit"
+
+    def route_quality_verdict(state: PhaseGraphState) -> str:
         status = state.get("status")
         iteration = state.get("iteration", 1)
         max_limit = state.get("max_iterations", 3)
 
         if status == "satisfied":
-            return "finalize"
+            return "finalize_phase"
 
         if iteration > max_limit:
             report_progress(
                 context.status_listener,
                 "Límite máximo de iteraciones alcanzado. Finalizando con la mejor propuesta disponible.",
             )
-            return "finalize"
+            return "finalize_phase"
 
-        return "retry_creator"
+        return "revise_draft"
 
     builder = StateGraph(PhaseGraphState)
-    builder.add_node("creator", creator_node)
-    builder.add_node("reviewer", reviewer_node)
+    builder.add_node("draft_creator", generate_draft_node)
+    builder.add_node("draft_extender", extend_truncated_draft_node)
+    builder.add_node("quality_auditor", audit_quality_node)
 
-    builder.set_entry_point("creator")
-    builder.add_edge("creator", "reviewer")
+    builder.set_entry_point("draft_creator")
     builder.add_conditional_edges(
-        "reviewer",
-        should_continue,
+        "draft_creator",
+        route_draft_completion,
         {
-            "retry_creator": "creator",
-            "finalize": END,
+            "extend_draft": "draft_extender",
+            "proceed_to_audit": "quality_auditor",
+        },
+    )
+    builder.add_conditional_edges(
+        "draft_extender",
+        route_draft_completion,
+        {
+            "extend_draft": "draft_extender",
+            "proceed_to_audit": "quality_auditor",
+        },
+    )
+    builder.add_conditional_edges(
+        "quality_auditor",
+        route_quality_verdict,
+        {
+            "revise_draft": "draft_creator",
+            "finalize_phase": END,
         },
     )
 
@@ -342,6 +416,9 @@ def execute_phase_creator_reviewer_graph(
         "feedback": "",
         "status": "in_progress",
         "error": None,
+        "continuation_count": 0,
+        "max_continuations": 4,
+        "is_truncated": False,
     }
 
     final_state = graph.invoke(initial_state)

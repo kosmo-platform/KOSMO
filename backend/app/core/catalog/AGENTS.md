@@ -11,8 +11,8 @@ Este paquete implementa el **Patrón Adapter / Strategy** para mantener los mode
 
 2. **`adapters/`**:
    Implementaciones concretas que consumen los endpoints oficiales:
-   - `openai.py`: Consulta `https://api.openai.com/v1/models` y filtra familias de inferencia activa (`gpt-4*`, `o1*`, `o3*`, `chatgpt-*`), descartando embeddings, audio y utilidades.
-   - `google.py`: Consulta `v1beta/models`, valida el método `generateContent` y limpia el prefijo `models/`.
+   - `openai.py`: Consulta `https://api.openai.com/v1/models` y filtra familias de inferencia activa (`gpt-4*`, `gpt-5*`, `o1*`, `o3*`, `chatgpt-*`), descartando embeddings, audio (`transcribe`, `diarize`), imagen (`image`), búsquedas en vista previa (`preview-search`) y snapshots cerrados (`0314`).
+   - `google.py`: Consulta `v1beta/models`, valida el método `generateContent`, limpia el prefijo `models/` y excluye modelos discontinuados (`gemini-1.0*`, `imagen-*`) y snapshots fijos (`*-001`).
    - `anthropic.py`: Consulta `v1/models` de Anthropic y extrae los modelos conversacionales `claude-*`.
    - `deepseek.py`: Consulta `/models` de DeepSeek y extrae los modelos oficiales (`deepseek-chat`, `deepseek-reasoner`).
 

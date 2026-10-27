@@ -99,5 +99,3 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
         "design_files": design_files,
         "evaluations": evaluations,
     }
-
-

@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 
 def strip_markdown_code_fences(raw_content: str | None) -> str:
@@ -95,3 +96,18 @@ def extract_response_text(model_response) -> str:
             str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content
         )
     return str(raw_content or "")
+
+
+def is_model_output_truncated(model_response: Any) -> tuple[bool, str | None]:
+    metadata = getattr(model_response, "response_metadata", {}) or {}
+    finish_reason = str(metadata.get("finish_reason") or "").lower()
+    stop_reason = str(metadata.get("stop_reason") or "").lower()
+
+    if finish_reason in ("length", "max_tokens") or stop_reason in (
+        "max_tokens",
+        "length",
+        "model_context_window_exceeded",
+    ):
+        return True, finish_reason or stop_reason
+
+    return False, None

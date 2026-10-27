@@ -168,6 +168,97 @@ class TestPhaseGraph(unittest.TestCase):
         self.assertEqual(creator_mock.invoke.call_count, 3)
         self.assertEqual(res["status"], "needs_revision")
 
+    @patch("app.modules.agents.common.phase_graph.get_chat_model")
+    def test_draft_truncation_triggers_extender_and_satisfies_reviewer(self, mock_get_model):
+        """Si el creador sufre truncamiento por longitud, debe extenderse con draft_extender y auditarse."""
+        chunk1 = AIMessage(
+            content="# Especificacion Extensa\n\n## Seccion 1: Introduccion\nContenido detallado parte uno que se corta inesperadamente",
+            response_metadata={"finish_reason": "length"},
+        )
+        chunk2 = AIMessage(
+            content="y continua armonicamente con la seccion dos completa y verificada con mas de cincuenta caracteres.",
+            response_metadata={"finish_reason": "stop"},
+        )
+
+        creator_mock = MagicMock()
+        creator_mock.invoke.side_effect = [chunk1, chunk2]
+
+        reviewer_mock = MagicMock()
+        structured_mock = MagicMock()
+        structured_mock.invoke.return_value = RubricReviewResult(
+            status="satisfied",
+            score=98,
+            explanation="Documento extendido y completo sin truncamiento.",
+            criteria=[RubricCriterion(name="Completitud", passed=True)],
+            feedback="",
+        )
+        reviewer_mock.with_structured_output.return_value = structured_mock
+        mock_get_model.side_effect = [creator_mock, reviewer_mock]
+
+        context = PhaseExecutionContext(
+            project_id=self.context.project_id,
+            user_id=self.context.user_id,
+            access_token=self.context.access_token,
+            api_key=self.context.api_key,
+            provider="anthropic",
+            model_name="claude-3-5-sonnet-20241022",
+            max_iterations=3,
+        )
+
+        res = execute_phase_creator_reviewer_graph(
+            context=context,
+            stage="requirements",
+            base_messages=[HumanMessage(content="Requisitos grandes")],
+        )
+
+        self.assertEqual(res["status"], "satisfied")
+        self.assertEqual(creator_mock.invoke.call_count, 2)
+        self.assertIn("Seccion 1: Introduccion", res["content"])
+        self.assertIn("continua armonicamente", res["content"])
+
+    @patch("app.modules.agents.common.phase_graph.get_chat_model")
+    def test_maximum_continuation_attempts_prevents_infinite_loop(self, mock_get_model):
+        """Si el modelo continua devolviendo length indefinidamente, debe cortar al alcanzar max_continuations."""
+        truncated_chunk = AIMessage(
+            content="Contenido parcial recurrente con mas de cincuenta caracteres para pasar la aduana de longitud minima.",
+            response_metadata={"finish_reason": "length"},
+        )
+
+        creator_mock = MagicMock()
+        creator_mock.invoke.return_value = truncated_chunk
+
+        reviewer_mock = MagicMock()
+        structured_mock = MagicMock()
+        structured_mock.invoke.return_value = RubricReviewResult(
+            status="satisfied",
+            score=90,
+            explanation="Aprobado con advertencias.",
+            criteria=[RubricCriterion(name="Criterio", passed=True)],
+            feedback="",
+        )
+        reviewer_mock.with_structured_output.return_value = structured_mock
+        mock_get_model.side_effect = [creator_mock, reviewer_mock]
+
+        context = PhaseExecutionContext(
+            project_id=self.context.project_id,
+            user_id=self.context.user_id,
+            access_token=self.context.access_token,
+            api_key=self.context.api_key,
+            provider="openai",
+            model_name="gpt-4o",
+            max_iterations=1,
+        )
+
+        res = execute_phase_creator_reviewer_graph(
+            context=context,
+            stage="overview",
+            base_messages=[HumanMessage(content="Overview")],
+        )
+
+        self.assertEqual(res["status"], "satisfied")
+        # 1 invocacion inicial + 4 continuaciones = 5 invocaciones maximas
+        self.assertEqual(creator_mock.invoke.call_count, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

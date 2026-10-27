@@ -1,3 +1,5 @@
+from unittest.mock import MagicMock, patch
+
 from app.core.catalog import (
     ProviderCatalogService,
     get_model_adapter,
@@ -22,6 +24,10 @@ def test_openai_adapter_filtering():
             {"id": "tts-1", "created": 127},
             {"id": "whisper-1", "created": 128},
             {"id": "dall-e-3", "created": 129},
+            {"id": "gpt-4o-transcribe", "created": 130},
+            {"id": "gpt-4o-transcribe-diarize", "created": 131},
+            {"id": "chatgpt-image-latest", "created": 132},
+            {"id": "gpt-4-0314", "created": 133},
         ],
     }
     models = adapter.parse_models(sample_payload)
@@ -33,6 +39,10 @@ def test_openai_adapter_filtering():
     assert "tts-1" not in ids
     assert "whisper-1" not in ids
     assert "dall-e-3" not in ids
+    assert "gpt-4o-transcribe" not in ids
+    assert "gpt-4o-transcribe-diarize" not in ids
+    assert "chatgpt-image-latest" not in ids
+    assert "gpt-4-0314" not in ids
 
 
 def test_google_adapter_filtering():
@@ -54,6 +64,16 @@ def test_google_adapter_filtering():
                 "displayName": "Imagen 3",
                 "supportedGenerationMethods": ["generateContent"],
             },
+            {
+                "name": "models/gemini-1.0-pro",
+                "displayName": "Gemini 1.0 Pro",
+                "supportedGenerationMethods": ["generateContent"],
+            },
+            {
+                "name": "models/gemini-1.5-flash-001",
+                "displayName": "Gemini 1.5 Flash 001",
+                "supportedGenerationMethods": ["generateContent"],
+            },
         ]
     }
     models = adapter.parse_models(sample_payload)
@@ -61,6 +81,8 @@ def test_google_adapter_filtering():
     assert "gemini-2.0-flash" in ids
     assert "text-embedding-004" not in ids
     assert "imagen-3.0" not in ids
+    assert "gemini-1.0-pro" not in ids
+    assert "gemini-1.5-flash-001" not in ids
 
 
 def test_anthropic_adapter_filtering():
@@ -104,10 +126,7 @@ def test_adapter_registry():
 
 
 def test_provider_catalog_service_dynamic():
-    from unittest.mock import MagicMock, patch
-    from app.core.catalog.models import ProviderModel
-
-    fake_model = ProviderModel(
+    fake_model = MagicMock(
         provider="openai",
         model_id="gpt-4o",
         display_name="gpt-4o",

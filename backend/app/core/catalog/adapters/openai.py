@@ -33,6 +33,11 @@ class OpenAIModelAdapter(BaseModelAdapter):
             "davinci",
             "search",
             "similarity",
+            "transcribe",
+            "diarize",
+            "image",
+            "preview-search",
+            "0314",
         )
         allowed_prefixes = ("gpt-4", "gpt-5", "o1", "o3", "chatgpt-")
 
@@ -48,15 +53,15 @@ class OpenAIModelAdapter(BaseModelAdapter):
             if any(lowered.startswith(p) for p in allowed_prefixes) and not any(
                 token in lowered for token in excluded_substrings
             ):
-                    is_reasoning = lowered.startswith(("o1", "o3"))
-                    context = 200000 if is_reasoning else 128000
-                    models.append(
-                        DiscoveredModel(
-                            id=model_id,
-                            display_name=model_id,
-                            context_window=context,
-                            is_reasoning=is_reasoning,
-                        )
+                is_reasoning = lowered.startswith(("o1", "o3"))
+                context = 200000 if is_reasoning else 128000
+                models.append(
+                    DiscoveredModel(
+                        id=model_id,
+                        display_name=model_id,
+                        context_window=context,
+                        is_reasoning=is_reasoning,
                     )
+                )
 
         return sorted(models, key=lambda m: m.id)

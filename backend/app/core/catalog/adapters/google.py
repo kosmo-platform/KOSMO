@@ -31,13 +31,18 @@ class GoogleModelAdapter(BaseModelAdapter):
 
             raw_name = str(item.get("name") or "").strip()
             clean_id = raw_name.removeprefix("models/").strip()
-            if not clean_id or clean_id.startswith("imagen-"):
+            clean_lower = clean_id.lower()
+            if (
+                not clean_id
+                or clean_lower.startswith(("imagen-", "gemini-1.0"))
+                or clean_lower.endswith("-001")
+            ):
                 continue
 
             display_name = str(item.get("displayName") or clean_id)
             input_limit = item.get("inputTokenLimit")
             context = int(input_limit) if isinstance(input_limit, int | float) else 1048576
-            is_reasoning = "pro" in clean_id.lower() or "thinking" in clean_id.lower()
+            is_reasoning = "pro" in clean_lower or "thinking" in clean_lower
 
             models.append(
                 DiscoveredModel(
