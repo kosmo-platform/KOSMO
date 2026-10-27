@@ -1314,5 +1314,19 @@
     "savedModel": "modelo guardado",
     "autoConfiguration": "Al guardar una API key válida de IA se completan automáticamente todos los agentes globales pendientes, incluido código. Los proyectos heredan estos ajustes; tus modelos y prompts personalizados se conservan.",
     "pricingNotice": "Costos estimados con tarifas estándar de pago verificadas el {{date}}. DeepSeek se estima con la tarifa máxima de hora punta; se aplican descuentos de caché cuando el proveedor informa esos tokens. La caché de Anthropic se estima a 5 minutos. Promociones, herramientas, almacenamiento, impuestos y tarifas de modelos desconocidos no están incluidos. El historial conserva los costos registrados."
+  },
+  "modelSelector": {
+    "searchPlaceholder": "Buscar modelo (ej. flash, sonnet, 4o)...",
+    "noModelsFound": "No se encontraron modelos coincidentes.",
+    "useCustomModel": "Usar modelo personalizado: \"{{name}}\"",
+    "customMode": "Personalizado",
+    "listMode": "Lista",
+    "enterCustomModel": "Ingresar modelo personalizado",
+    "backToList": "Volver a la lista de modelos",
+    "selectModel": "Seleccionar modelo...",
+    "disabledNoKey": "Debes configurar una API key para este proveedor",
+    "savedModel": "modelo guardado",
+    "allModels": "Todos los modelos",
+    "modelsCount": "{{count}} modelos"
   }
 }

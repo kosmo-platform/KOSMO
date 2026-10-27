@@ -28,3 +28,9 @@ Este paquete implementa el **Patrón Adapter / Strategy** para mantener los mode
    - Fusiona modelos descubiertos en PostgreSQL con la lista base.
    - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models()`.
    - Provee resolución resiliente (`resolve_model`) para evitar fallos de ejecución ante modelos deprecados.
+
+## Invariante de Seguridad y Gating de API Keys
+
+- **Autenticación Externa Obligatoria**: Las APIs de OpenAI, Google, Anthropic y DeepSeek exigen tokens válidos (retornan `HTTP 401 Unauthorized` ante peticiones sin autenticación). El backend nunca realiza consultas a proveedores si la API key no está registrada en el sistema.
+- **Sincronización Transparente**: El descubrimiento de modelos en vivo ocurre exclusivamente durante la validación de la clave (`_test_provider_key`) o a través del endpoint autenticado `POST /api/v1/api-keys/{provider}/sync-models`.
+- **Protección contra Cold Starts**: Si el sistema no cuenta con claves o la BD aún no ha sincronizado, se sirve la estructura base de `default_catalog.json` con metadatos de capacidades.

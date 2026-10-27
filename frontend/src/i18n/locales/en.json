@@ -1314,5 +1314,19 @@
     "savedModel": "saved model",
     "autoConfiguration": "Saving a valid AI API key automatically fills every unconfigured global agent, including code. Projects inherit these settings; your custom models and prompts are preserved.",
     "pricingNotice": "Estimated costs using standard paid rates checked on {{date}}. DeepSeek uses the maximum peak rate; cache discounts apply when the provider reports cached tokens. Anthropic cache writes use the 5-minute rate. Promotions, tools, storage, taxes and unknown model rates are excluded. Historical usage retains its recorded costs."
+  },
+  "modelSelector": {
+    "searchPlaceholder": "Search model (e.g. flash, sonnet, 4o)...",
+    "noModelsFound": "No matching models found.",
+    "useCustomModel": "Use custom model: \"{{name}}\"",
+    "customMode": "Custom",
+    "listMode": "List",
+    "enterCustomModel": "Enter custom model",
+    "backToList": "Back to model list",
+    "selectModel": "Select model...",
+    "disabledNoKey": "You must configure an API key for this provider",
+    "savedModel": "saved model",
+    "allModels": "All models",
+    "modelsCount": "{{count}} models"
   }
 }
