@@ -1188,7 +1188,7 @@
     "designModalSubtitle": "Arquitectura, clases UML y contratos técnicos",
     "tasksModalSubtitle": "Desglose ejecutable y orden de implementación",
     "codeModalSubtitle": "Generación autónoma y verificación de código",
-    "codeCreatorDescription": "Genera el código ejecutable de la solución con OpenCode.",
+    "codeCreatorDescription": "Genera el código ejecutable de la solución a partir de las especificaciones y tareas.",
     "codeReviewerDescription": "Valida precisión, coherencia y cobertura de pruebas.",
     "deliveryChecklistDescription": "Genera criterios verificables de calidad y despliegue.",
     "creatorDescription": "Redacta el contenido inicial de la fase.",

@@ -120,7 +120,7 @@ export function PhaseConfigModal({
           title: t("workspace.code"),
           subtitle: t("agentFlow.codeModalSubtitle"),
           icon: Code2,
-          assignedCount: 3,
+          assignedCount: 1,
         };
     }
   };
@@ -218,43 +218,17 @@ export function PhaseConfigModal({
         {/* Scrollable Agent Cards List */}
         <div className="p-6 space-y-3.5 overflow-y-auto max-h-[60vh] overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-300 dark:[&::-webkit-scrollbar-thumb]:bg-violet-700 [&::-webkit-scrollbar-track]:bg-transparent">
           {selectedPhase === "code" ? (
-            <>
-              {/* Creador de Código */}
-              <AgentConfigCard
-                roleTitle={t("globalSettings.creator")}
-                roleIcon={Terminal}
-                description={t("agentFlow.codeCreatorDescription")}
-                spec={agents.code}
-                keys={keys}
-                onChange={updateCode}
-                onOpenApiKeys={onOpenApiKeys}
-                onEditPrompt={() => onEditPrompt("code")}
-              />
-
-              {/* Revisor de Código */}
-              <AgentConfigCard
-                roleTitle={t("globalSettings.reviewer")}
-                roleIcon={ShieldCheck}
-                description={t("agentFlow.codeReviewerDescription")}
-                spec={agents.tasks?.reviewer}
-                keys={keys}
-                onChange={(p) => updateStage("tasks", "reviewer", p)}
-                onOpenApiKeys={onOpenApiKeys}
-                onEditPrompt={() => onEditPrompt("tasks.reviewer")}
-              />
-
-              {/* Checklist de Entrega */}
-              <AgentConfigCard
-                roleTitle={t("agentFlow.checklist")}
-                roleIcon={ClipboardCheck}
-                description={t("agentFlow.deliveryChecklistDescription")}
-                spec={agents.clarifier}
-                keys={keys}
-                onChange={updateClarifier}
-                onOpenApiKeys={onOpenApiKeys}
-                onEditPrompt={() => onEditPrompt("clarifier")}
-              />
-            </>
+            /* Generador de Código */
+            <AgentConfigCard
+              roleTitle={t("agentFlow.slots.code", "Generador de Código")}
+              roleIcon={Terminal}
+              description={t("agentFlow.codeCreatorDescription")}
+              spec={agents.code}
+              keys={keys}
+              onChange={updateCode}
+              onOpenApiKeys={onOpenApiKeys}
+              onEditPrompt={() => onEditPrompt("code")}
+            />
           ) : (
             <>
               {/* Creador de Fase */}
