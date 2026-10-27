@@ -40,7 +40,7 @@ nano .env
 Asegúrate de configurar al menos:
 ```env
 BENCHMARK_PROVIDER=deepseek
-BENCHMARK_MODEL=deepseek-v4-flash
+BENCHMARK_MODEL=deepseek-chat
 DEEPSEEK_API_KEY=tu_clave_real_aqui
 ```
 
