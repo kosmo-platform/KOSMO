@@ -101,13 +101,11 @@ class ProviderCatalogService:
                 entry["default_model"] = ""
                 entry["small_model"] = ""
 
-            # Build clean metadata details without misleading rates
+            # Build clean metadata details without misleading rates or arbitrary tiers
             details: dict[str, dict[str, Any]] = {}
             for m_id in entry.get("models", []):
                 is_reasoning = any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
-                tier = "advanced" if is_reasoning else ("basic" if any(k in m_id.lower() for k in ("mini", "flash", "haiku", "lite")) else "balanced")
                 details[m_id] = {
-                    "tier": tier,
                     "is_reasoning": is_reasoning,
                     "display_name": m_id,
                 }

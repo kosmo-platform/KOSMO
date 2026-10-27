@@ -1,5 +1,5 @@
 import { useId, useState, useRef, useEffect, useMemo } from "react";
-import { ChevronDown, Edit3, List, Search, Check, X, Sparkles } from "lucide-react";
+import { ChevronDown, Edit3, List, Search, Check, X, Sparkles, Brain } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CatalogEntry } from "@/hooks/use-provider-catalog";
 
@@ -29,8 +29,6 @@ export function ModelSelector({
     () => (entry?.models ?? []).filter((model) => !details?.[model]?.alias_for || model === value),
     [entry?.models, details, value],
   );
-
-  const tiers = ["basic", "balanced", "advanced", "unclassified"] as const;
 
   // Filtrado reactivo de modelos por búsqueda en tiempo real
   const filteredModels = useMemo(() => {
@@ -141,17 +139,10 @@ export function ModelSelector({
               <span className={`truncate ${!value ? "text-muted-foreground" : "font-medium"}`}>
                 {displayLabel}
               </span>
-              {selected?.tier && (
-                <span
-                  className={`shrink-0 rounded-full px-1.5 py-0.2 text-[9px] font-medium uppercase tracking-wider ${
-                    selected.tier === "advanced"
-                      ? "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
-                      : selected.tier === "balanced"
-                        ? "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-                        : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-                  }`}
-                >
-                  {t(`modelGuide.${selected.tier}`, selected.tier)}
+              {selected?.is_reasoning && (
+                <span className="shrink-0 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300">
+                  <Brain className="h-2.5 w-2.5" />
+                  <span>{t("modelSelector.reasoning", "Razonamiento")}</span>
                 </span>
               )}
             </div>
@@ -221,51 +212,44 @@ export function ModelSelector({
                     {t("modelSelector.noModelsFound", "No se encontraron modelos coincidentes.")}
                   </div>
                 ) : (
-                  tiers.map((tier) => {
-                    const group = filteredModels.filter(
-                      (model) => (details?.[model]?.tier ?? "unclassified") === tier,
-                    );
-                    if (group.length === 0) return null;
+                  filteredModels.map((model) => {
+                    const isSelected = model === value;
+                    const modelDetail = details?.[model];
                     return (
-                      <div key={tier} className="mb-1.5 last:mb-0">
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                          {t(`modelGuide.${tier}`, tier)}
+                      <button
+                        key={model}
+                        type="button"
+                        onClick={() => {
+                          onChange(model);
+                          setIsOpen(false);
+                          setSearchQuery("");
+                        }}
+                        className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                          isSelected
+                            ? "bg-violet-50 text-violet-900 dark:bg-violet-950/60 dark:text-violet-200 font-medium"
+                            : "hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground"
+                        }`}
+                      >
+                        <div className="min-w-0 pr-2">
+                          <div className="truncate flex items-center gap-1.5">
+                            <span>{model}</span>
+                            {modelDetail?.is_reasoning && (
+                              <span className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300">
+                                <Brain className="h-2 w-2" />
+                                {t("modelSelector.reasoning", "Razonamiento")}
+                              </span>
+                            )}
+                            {modelDetail?.alias_for && (
+                              <span className="text-[10px] text-muted-foreground font-normal">
+                                ({t("modelGuide.alias", "alias")})
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        {group.map((model) => {
-                          const isSelected = model === value;
-                          const modelDetail = details?.[model];
-                          return (
-                            <button
-                              key={model}
-                              type="button"
-                              onClick={() => {
-                                onChange(model);
-                                setIsOpen(false);
-                                setSearchQuery("");
-                              }}
-                              className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
-                                isSelected
-                                  ? "bg-violet-50 text-violet-900 dark:bg-violet-950/60 dark:text-violet-200 font-medium"
-                                  : "hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground"
-                              }`}
-                            >
-                              <div className="min-w-0 pr-2">
-                                <div className="truncate flex items-center gap-1.5">
-                                  <span>{model}</span>
-                                  {modelDetail?.alias_for && (
-                                    <span className="text-[10px] text-muted-foreground font-normal">
-                                      ({t("modelGuide.alias", "alias")})
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              {isSelected && (
-                                <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                        )}
+                      </button>
                     );
                   })
                 )}
@@ -310,58 +294,23 @@ export function ModelSelector({
                 {value} · {t("modelGuide.savedModel")}
               </option>
             )}
-            {tiers.map((tier) => {
-              const group = models.filter(
-                (model) => (details?.[model]?.tier ?? "unclassified") === tier,
-              );
-              return (
-                group.length > 0 && (
-                  <optgroup key={tier} label={t(`modelGuide.${tier}`)}>
-                    {group.map((model) => (
-                      <option key={model} value={model}>
-                        {model}
-                      </option>
-                    ))}
-                  </optgroup>
-                )
-              );
-            })}
+            <optgroup label={entry?.label || "Modelos"}>
+              {models.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
       )}
 
-      {selected && (
+      {selected?.is_reasoning && (
         <div id={`${id}-details`} className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-          <span
-            title={t("modelGuide.guide")}
-            className={`inline-flex rounded-full px-2 py-0.5 font-medium ${
-              selected.tier === "advanced"
-                ? "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
-                : selected.tier === "balanced"
-                  ? "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-                  : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-            }`}
-          >
-            {t(`modelGuide.${selected.tier}`)}
+          <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300">
+            <Brain className="h-3 w-3" />
+            {t("modelSelector.reasoningModel", "Modelo con capacidad de razonamiento (thinking)")}
           </span>
-          <p>{t(`modelGuide.${selected.tier}Description`)}</p>
-          {selected.long_context_threshold && (
-            <p>
-              {t("modelGuide.longContext", {
-                threshold: selected.long_context_threshold.toLocaleString(),
-              })}
-            </p>
-          )}
-          {selected.source_url && (
-            <a
-              href={selected.source_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-2"
-            >
-              {t("modelGuide.verified", { date: selected.verified_at })}
-            </a>
-          )}
         </div>
       )}
     </div>

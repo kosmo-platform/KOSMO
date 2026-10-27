@@ -806,12 +806,13 @@ export async function saveProjectGithub(
 // ─── Provider catalog (single source of truth, served by the backend) ─────
 
 export type ModelDetails = {
-  tier: "basic" | "balanced" | "advanced";
-  input_price: number;
-  output_price: number;
-  cached_input_price: number;
-  verified_at: string;
-  source_url: string;
+  tier?: "basic" | "balanced" | "advanced";
+  is_reasoning?: boolean;
+  input_price?: number;
+  output_price?: number;
+  cached_input_price?: number;
+  verified_at?: string;
+  source_url?: string;
   alias_for?: string;
   off_peak_input_price?: number;
   off_peak_output_price?: number;
