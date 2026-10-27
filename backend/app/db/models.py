@@ -6,6 +6,7 @@ Re-exports all modular models across all feature modules to guarantee:
 2. Cross-module string relationships are safely resolved in SQLAlchemy's mapper registry.
 3. Clean, single-point imports for tests or tooling that need global metadata.
 """
+from app.core.catalog.models import ProviderModel
 from app.db.base import Base
 from app.modules.agents.models import AgentConfig, ChatMessage, TokenUsageLog
 from app.modules.api_keys.models import ApiKey
@@ -26,6 +27,7 @@ __all__ = [
     "Document",
     "Profile",
     "Project",
+    "ProviderModel",
     "Spec",
     "SpecDependency",
     "TokenUsageLog",

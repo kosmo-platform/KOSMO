@@ -17,13 +17,33 @@ from app.core.provider_catalog import default_model_for
 
 logger = logging.getLogger(__name__)
 
+def _resolve_default_pricing(provider: str, models: dict) -> dict[str, float]:
+    dm = default_model_for(provider)
+    if dm in models and isinstance(models[dm], dict):
+        return {
+            "in": float(models[dm].get("input_price", 0.0)),
+            "out": float(models[dm].get("output_price", 0.0)),
+        }
+    for item in models.values():
+        if isinstance(item, dict) and "input_price" in item:
+            return {
+                "in": float(item.get("input_price", 0.0)),
+                "out": float(item.get("output_price", 0.0)),
+            }
+    return {"in": 0.0, "out": 0.0}
+
 # Compatibility export; rates and selector metadata share one source of truth.
 MODEL_PRICING = {
     provider: {
-        **{model: {"in": item["input_price"], "out": item["output_price"]}
-           for model, item in models.items()},
-        "_default": {"in": models[default_model_for(provider)]["input_price"],
-                     "out": models[default_model_for(provider)]["output_price"]},
+        **{
+            model: {
+                "in": float(item.get("input_price", 0.0)),
+                "out": float(item.get("output_price", 0.0)),
+            }
+            for model, item in models.items()
+            if isinstance(item, dict)
+        },
+        "_default": _resolve_default_pricing(provider, models),
     }
     for provider, models in MODEL_METADATA.items()
 }

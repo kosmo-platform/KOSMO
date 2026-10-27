@@ -1,0 +1,63 @@
+{
+  "openai": {
+    "label": "OpenAI",
+    "models": [
+      "gpt-4o",
+      "gpt-4o-mini",
+      "o3",
+      "o3-mini",
+      "o1",
+      "gpt-4.5-preview"
+    ],
+    "default_model": "gpt-4o",
+    "small_model": "gpt-4o-mini",
+    "key_url": "https://platform.openai.com/api-keys",
+    "key_prefix": "sk-"
+  },
+  "google": {
+    "label": "Google (Gemini)",
+    "models": [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+      "gemini-1.5-pro",
+      "gemini-1.5-flash"
+    ],
+    "default_model": "gemini-2.5-flash",
+    "small_model": "gemini-2.0-flash",
+    "key_url": "https://aistudio.google.com/apikey",
+    "key_prefix": "AIza"
+  },
+  "anthropic": {
+    "label": "Anthropic (Claude)",
+    "models": [
+      "claude-3-7-sonnet-20250219",
+      "claude-3-5-sonnet-20241022",
+      "claude-3-5-haiku-20241022",
+      "claude-3-opus-20240229"
+    ],
+    "default_model": "claude-3-7-sonnet-20250219",
+    "small_model": "claude-3-5-haiku-20241022",
+    "key_url": "https://console.anthropic.com/keys",
+    "key_prefix": "sk-ant-"
+  },
+  "deepseek": {
+    "label": "DeepSeek",
+    "models": [
+      "deepseek-chat",
+      "deepseek-reasoner"
+    ],
+    "default_model": "deepseek-chat",
+    "small_model": "deepseek-chat",
+    "key_url": "https://platform.deepseek.com/api_keys",
+    "key_prefix": "sk-"
+  },
+  "github": {
+    "label": "GitHub (OAuth)",
+    "models": [],
+    "default_model": "",
+    "small_model": "",
+    "key_url": "https://github.com",
+    "key_prefix": "gh"
+  }
+}

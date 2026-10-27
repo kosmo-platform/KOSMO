@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from app.core.catalog import ProviderCatalogService, get_model_adapter
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
@@ -50,16 +51,34 @@ VALID_PROVIDERS = frozenset(PROVIDER_TEST_CONFIG.keys())
 
 
 def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
-    config = PROVIDER_TEST_CONFIG.get(provider)
-    if config is None:
-        return False, f"Proveedor desconocido: {provider}"
+    p = (provider or "").strip().lower()
+    adapter = get_model_adapter(p)
 
-    headers = config.get("headers", lambda k: {})(key)
-    params = config.get("params", lambda k: {})(key)
+    if adapter:
+        req_cfg = adapter.build_request(key)
+        url = req_cfg.url
+        headers = req_cfg.headers
+        params = req_cfg.params
+    else:
+        config = PROVIDER_TEST_CONFIG.get(p)
+        if config is None:
+            return False, f"Proveedor desconocido: {provider}"
+        headers = config.get("headers", lambda k: {})(key)
+        params = config.get("params", lambda k: {})(key)
+        url = config["url"]
 
     try:
-        response = httpx.get(config["url"], headers=headers, params=params, timeout=15.0)
+        response = httpx.get(url, headers=headers, params=params, timeout=15.0)
         if response.status_code == 200:
+            if adapter:
+                try:
+                    payload = response.json()
+                    discovered = adapter.parse_models(payload)
+                    if discovered:
+                        ProviderCatalogService.sync_provider_models(p, discovered)
+                except Exception as parse_exc:
+                    import logging
+                    logging.getLogger(__name__).warning("[api_keys] Error parseando modelos para %s: %s", p, parse_exc)
             return True, None
         detail = ""
         try:
