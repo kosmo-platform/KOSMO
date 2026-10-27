@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime
 
@@ -119,7 +120,23 @@ class ApiKeysService:
             record = session.get(ApiKey, user_uuid)
             if not record or not record.encrypted_keys:
                 return {}
-            return decrypt_keys(record.encrypted_keys, user_id=user_id)
+            keys = decrypt_keys(record.encrypted_keys, user_id=user_id)
+
+            from app.core.catalog.models import ProviderModel
+            for p, k in keys.items():
+                if p in LLM_PROVIDERS and k and k.strip():
+                    count = (
+                        session.query(ProviderModel)
+                        .filter(
+                            ProviderModel.provider == p,
+                            ProviderModel.is_active.is_(True),
+                        )
+                        .count()
+                    )
+                    if count == 0:
+                        with contextlib.suppress(Exception):
+                            _test_provider_key(p, k)
+            return keys
 
     def save_key(self, access_token: str, user_id: str, provider: str, key: str) -> dict[str, str]:
         if provider not in VALID_PROVIDERS:

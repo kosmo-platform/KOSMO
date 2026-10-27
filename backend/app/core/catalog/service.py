@@ -74,31 +74,45 @@ class ProviderCatalogService:
         for provider, entry in base_catalog.items():
             discovered = db_models_by_provider.get(provider, [])
             if discovered:
-                # Discovered IDs first, followed by defaults not already present
                 seen: set[str] = set()
                 merged_models: list[str] = []
                 for m in discovered:
                     if m.id not in seen:
                         seen.add(m.id)
                         merged_models.append(m.id)
-                for m_id in entry.get("models", []):
-                    if m_id not in seen:
-                        seen.add(m_id)
-                        merged_models.append(m_id)
                 entry["models"] = merged_models
+            else:
+                entry["models"] = []
+
+            # Dynamic default and small model selection from discovered models
+            models = entry.get("models", [])
+            if models:
+                insignia_map = {
+                    "openai": ["gpt-4o", "o3-mini", "gpt-4-turbo"],
+                    "anthropic": ["claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022", "claude-3-7-sonnet-latest"],
+                    "google": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"],
+                    "deepseek": ["deepseek-chat", "deepseek-reasoner"],
+                }
+                candidates = insignia_map.get(provider, [])
+                entry["default_model"] = next((c for c in candidates if c in models), models[0])
+                small_candidates = [m for m in models if any(k in m.lower() for k in ("mini", "flash", "haiku", "lite"))]
+                entry["small_model"] = small_candidates[0] if small_candidates else entry["default_model"]
+            else:
+                entry["default_model"] = ""
+                entry["small_model"] = ""
 
             # Build clean metadata details without misleading rates
             details: dict[str, dict[str, Any]] = {}
             for m_id in entry.get("models", []):
                 is_reasoning = any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
-                tier = "advanced" if is_reasoning else ("basic" if any(k in m_id.lower() for k in ("mini", "flash", "haiku")) else "balanced")
+                tier = "advanced" if is_reasoning else ("basic" if any(k in m_id.lower() for k in ("mini", "flash", "haiku", "lite")) else "balanced")
                 details[m_id] = {
                     "tier": tier,
                     "is_reasoning": is_reasoning,
                     "display_name": m_id,
                 }
             entry["model_details"] = details
-            entry["is_llm"] = provider != "github" and len(entry.get("models", [])) > 0
+            entry["is_llm"] = provider != "github"
 
         return base_catalog
 
@@ -169,15 +183,21 @@ class ProviderCatalogService:
 
     @classmethod
     def default_model_for(cls, provider: str) -> str:
-        catalog = _load_default_catalog()
-        entry = catalog.get((provider or "").strip().lower())
-        return entry.get("default_model", "") if entry else ""
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        if entry and entry.get("default_model"):
+            return entry["default_model"]
+        models = entry.get("models", []) if entry else []
+        return models[0] if models else ""
 
     @classmethod
     def small_model_for(cls, provider: str) -> str:
-        catalog = _load_default_catalog()
-        entry = catalog.get((provider or "").strip().lower())
-        return entry.get("small_model", "") if entry else ""
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        if entry and entry.get("small_model"):
+            return entry["small_model"]
+        models = entry.get("models", []) if entry else []
+        return models[-1] if models else ""
 
     @classmethod
     def models_for(cls, provider: str) -> list[str]:

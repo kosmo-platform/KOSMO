@@ -103,14 +103,25 @@ def test_adapter_registry():
     assert get_model_adapter("unknown_provider") is None
 
 
-def test_provider_catalog_service_fallback():
-    catalog = ProviderCatalogService.get_catalog()
-    assert "openai" in catalog
-    assert "google" in catalog
-    assert "anthropic" in catalog
-    assert "deepseek" in catalog
-    assert len(catalog["openai"]["models"]) > 0
+def test_provider_catalog_service_dynamic():
+    from unittest.mock import MagicMock, patch
+    from app.core.catalog.models import ProviderModel
 
-    # Test tolerant resolution
-    assert ProviderCatalogService.resolve_model("openai", "") == "gpt-4o"
-    assert ProviderCatalogService.resolve_model("openai", "gpt-4o") == "gpt-4o"
+    fake_model = ProviderModel(
+        provider="openai",
+        model_id="gpt-4o",
+        display_name="gpt-4o",
+        context_window=128000,
+        is_reasoning=False,
+        is_active=True,
+    )
+    mock_session = MagicMock()
+    mock_session.scalars.return_value.all.return_value = [fake_model]
+
+    with patch("app.core.catalog.service.get_sync_session") as mock_ctx:
+        mock_ctx.return_value.__enter__.return_value = mock_session
+        catalog = ProviderCatalogService.get_catalog()
+        assert "openai" in catalog
+        assert "gpt-4o" in catalog["openai"]["models"]
+        assert ProviderCatalogService.resolve_model("openai", "") == "gpt-4o"
+        assert ProviderCatalogService.resolve_model("openai", "custom-model") == "custom-model"
