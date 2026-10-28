@@ -18,3 +18,4 @@
 - Deployments: `getProjectDeployment`/`confirmProjectDeployment` consumen
   `GET/PUT /projects/{id}/deployment` (estado Blueprint: created/awaiting_blueprint/live,
   `deploy_url` 1-Click y `expected_urls` deterministas; sin API de Render).
+- `client.ts` traduce los mensajes de error retornados por FastAPI mapeándolos contra `backendErrors` o `apiErrors` y gestiona fallbacks localizados para códigos HTTP (401, 403, 404, 429, 500).

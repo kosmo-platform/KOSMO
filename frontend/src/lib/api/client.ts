@@ -42,7 +42,15 @@ async function request<T>(
       const json = (await response.json()) as { detail?: unknown };
       if (json.detail) {
         if (typeof json.detail === "string") {
-          detail = json.detail;
+          const backendKey = `backendErrors.${json.detail}`;
+          const apiKey = `apiErrors.${json.detail}`;
+          const translatedBackend = i18n.t(backendKey);
+          if (translatedBackend !== backendKey) {
+            detail = translatedBackend;
+          } else {
+            const translatedApi = i18n.t(apiKey);
+            detail = translatedApi !== apiKey ? translatedApi : json.detail;
+          }
         } else if (Array.isArray(json.detail)) {
           detail = json.detail
             .map((err: { type?: string; ctx?: Record<string, unknown>; msg?: string }) => {
@@ -63,20 +71,19 @@ async function request<T>(
     // Si el backend no proveyó un mensaje detallado, aplicar fallbacks amigables
     if (!detail || detail === response.statusText) {
       if (response.status === 401) {
-        detail =
-          "La sesión ha expirado o las credenciales son incorrectas. Por favor, inicia sesión nuevamente.";
+        detail = i18n.t("apiErrors.http401");
       } else if (response.status === 403) {
-        detail = "No tienes permisos para realizar esta acción.";
+        detail = i18n.t("apiErrors.http403");
       } else if (response.status === 404) {
-        detail = "El recurso solicitado no fue encontrado en el servidor.";
+        detail = i18n.t("apiErrors.http404");
       } else if (response.status >= 500) {
-        detail = "Ocurrió un error en el servidor. Por favor, intenta de nuevo en unos minutos.";
+        detail = i18n.t("apiErrors.http500");
       }
     }
 
     const retryAfter = retryAfterSeconds(response);
     if (response.status === 429 && retryAfter !== null) {
-      detail = `Demasiadas solicitudes. Intenta de nuevo en ${retryAfter} segundos.`;
+      detail = i18n.t("apiErrors.http429", { retryAfter });
     }
     throw new ApiError(detail, response.status, retryAfter);
   }

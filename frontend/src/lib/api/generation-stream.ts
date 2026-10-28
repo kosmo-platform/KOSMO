@@ -60,7 +60,7 @@ export async function consumeGenerationStream(
     }
     if (!terminal && !signal.aborted) {
       throw new Error(
-        "La conexión terminó sin recibir el resultado de la generación. Vuelve a intentar; se conserva el diseño anterior.",
+        "La conexión terminó sin recibir el resultado de la generación. Vuelve a intentar. Se conserva el diseño anterior.",
       );
     }
   } finally {

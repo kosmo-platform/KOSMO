@@ -442,9 +442,7 @@ export function MyWorkspaceView({
                       <button
                         onClick={() => {
                           if (isGeneratingThis) {
-                            toast.info(
-                              "El proyecto se encuentra generando código. Sigue el progreso en el widget flotante.",
-                            );
+                            toast.info(t("codegen.projectGeneratingFollowProgress"));
                             return;
                           }
                           onOpenProject(p.id);

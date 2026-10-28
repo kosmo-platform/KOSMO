@@ -181,7 +181,7 @@ export function streamDiscovery(
     docKey === "design"
       ? setTimeout(() => {
           reportError(
-            "La generación de diseño superó el tiempo de espera. Se conserva el diseño anterior; vuelve a intentar o cambia de modelo.",
+            "La generación de diseño superó el tiempo de espera. Se conserva el diseño anterior. Vuelve a intentar o cambia de modelo.",
           );
           controller.abort();
         }, 210_000)

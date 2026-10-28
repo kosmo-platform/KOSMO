@@ -143,7 +143,7 @@ export function CodeGenView({
         ),
       );
     } catch (err: unknown) {
-      toast.error((err as Error)?.message || "Error al reiniciar");
+      toast.error((err as Error)?.message || t("codegen.resetError", "Error al reiniciar"));
     } finally {
       setIsResetting(false);
     }
