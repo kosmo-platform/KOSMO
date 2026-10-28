@@ -629,6 +629,7 @@
     "limitDesc": "Por ahora KOSMO permite hasta {{max}} proyectos por portafolio. Archiva o elimina uno existente para crear uno nuevo.",
     "projectName": "Nombre del proyecto",
     "projectNamePlaceholder": "Ej: Sistema Contable Empresarial",
+    "projectNameExists": "Ya tienes un proyecto activo con este nombre. Elige un nombre diferente.",
     "projectIdea": "Idea del proyecto",
     "projectIdeaPlaceholder": "Describe en pocas líneas el problema que resuelve y para quién…",
     "creating": "Creando…",

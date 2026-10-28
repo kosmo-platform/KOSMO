@@ -238,6 +238,7 @@
     "limitDesc": "For now KOSMO allows up to {{max}} projects per workspace. Archive or delete an existing one to create a new one.",
     "projectName": "Project name",
     "projectNamePlaceholder": "Ex: Enterprise Accounting System",
+    "projectNameExists": "You already have an active project with this name. Choose a different name.",
     "projectIdea": "Project idea",
     "projectIdeaPlaceholder": "Describe in a few lines the problem it solves and for whom…",
     "createProject": "Create project",

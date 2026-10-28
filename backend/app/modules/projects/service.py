@@ -5,6 +5,9 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+
 from app.core.errors import http_error
 from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser
@@ -63,15 +66,38 @@ class ProjectService:
         self, payload: ProjectCreateRequest, current_user: CurrentUser
     ) -> ProjectResponse:
         user_uuid = uuid.UUID(current_user.id)
+        name_clean = payload.name.strip()
         with get_sync_session() as session:
+            existing = (
+                session.query(Project)
+                .filter(
+                    Project.owner_id == user_uuid,
+                    Project.deleted_at.is_(None),
+                    func.lower(func.trim(Project.name)) == name_clean.lower(),
+                )
+                .first()
+            )
+            if existing:
+                raise http_error(
+                    f"Ya tienes un proyecto activo con el nombre '{name_clean}'. Elige un nombre diferente.",
+                    status_code=409,
+                )
+
             p = Project(
                 owner_id=user_uuid,
-                name=payload.name.strip(),
+                name=name_clean,
                 description=payload.description.strip(),
                 tags=self._normalize_tags(payload.tags),
             )
             session.add(p)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError as err:
+                session.rollback()
+                raise http_error(
+                    f"Ya tienes un proyecto activo con el nombre '{name_clean}'. Elige un nombre diferente.",
+                    status_code=409,
+                ) from err
             session.refresh(p)
             return _to_response(p)
 
@@ -94,14 +120,38 @@ class ProjectService:
 
             patch = payload.model_dump(exclude_unset=True)
             if "name" in patch and patch["name"] is not None:
-                p.name = patch["name"].strip()
+                new_name = patch["name"].strip()
+                if new_name.lower() != p.name.strip().lower():
+                    existing = (
+                        session.query(Project)
+                        .filter(
+                            Project.owner_id == user_uuid,
+                            Project.deleted_at.is_(None),
+                            Project.id != p_uuid,
+                            func.lower(func.trim(Project.name)) == new_name.lower(),
+                        )
+                        .first()
+                    )
+                    if existing:
+                        raise http_error(
+                            f"Ya tienes un proyecto activo con el nombre '{new_name}'. Elige un nombre diferente.",
+                            status_code=409,
+                        )
+                p.name = new_name
             if "description" in patch and patch["description"] is not None:
                 p.description = patch["description"].strip()
             if "tags" in patch and patch["tags"] is not None:
                 p.tags = self._normalize_tags(patch["tags"])
 
             p.updated_at = datetime.now(UTC)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError as err:
+                session.rollback()
+                raise http_error(
+                    f"Ya tienes un proyecto activo con el nombre '{p.name}'. Elige un nombre diferente.",
+                    status_code=409,
+                ) from err
             session.refresh(p)
             return _to_response(p)
 
