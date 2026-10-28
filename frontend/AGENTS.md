@@ -55,6 +55,18 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
 
 ---
 
+## Modales de Generación y Experiencia Visual Unificada
+
+1. **Fases de Definición de Artefactos (Fases 1 a 7 — Brief, Roadmap, Overview, Requisitos, Diseño y Tareas):**
+   - Utilizan exclusivamente `AgentWorkingModal` (`src/components/kosmo/workspace/AgentWorkingModal.tsx`).
+   - El diálogo presenta un flujo conversacional unificado entre Creador y Revisor en tarjetas de diseño consistentes con la estética de KOSMO.
+   - El estado en vivo (`liveStatus`) se integra directamente en la tarjeta activa con indicador animado, sin emplear consolas o terminales negras incrustadas para evitar saltos de interfaz (*layout shifts*).
+2. **Fase de Generación de Código (Fase 8 — Código):**
+   - Utiliza exclusivamente `CodeGenDetailModal` (`src/components/kosmo/workspace/CodeGenDetailModal.tsx`) y `CodeGenerationWidget`.
+   - La terminal negra/consola técnica es de uso exclusivo y reservado para esta fase, donde se ejecutan contenedores Docker reales, comandos CLI (`uv`, `pytest`, `bun`, `git`, `ruff`) y salida de procesos del sistema.
+
+---
+
 ## Reglas de Desarrollo para Agentes
 
 1. **No editar archivos generados:** Nunca edites `src/routeTree.gen.ts`. TanStack Router lo genera automáticamente en tiempo de desarrollo al añadir o modificar archivos dentro de `src/routes/`.

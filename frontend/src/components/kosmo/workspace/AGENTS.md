@@ -10,9 +10,8 @@
   backend falla, se muestra una advertencia con CTAs ("Configurar agente" → Ajustes del proyecto →
   Coding Agents; "Ir a API Keys" → Ajustes globales). No reintroducir `SCRIPTS`/`MOCK_VARIANTS` en
   flujos de generación.
-- `AgentWorkingModal` es SOLO para fases 1-7 (SSE real vía `streamDiscovery`). La fase `code` se
-  enruta en `Workspace.startGenerate` al singleton `useCodeGen` (SSE `/codegen/...`); el backend
-  rechaza `doc_key="code"` en el endpoint de fases (400).
+- `AgentWorkingModal` es la interfaz estándar y unificada para las fases 1 a 7 (Brief, Roadmap, Overview, Requisitos, Diseño y Tareas vía `streamDiscovery`). Presenta el flujo iterativo de Creador y Revisor en tarjetas de diálogo limpias, con el estado de avance en vivo (`liveStatus`) integrado de forma fluida. Se prohíben terminales o consolas negras incrustadas en este modal para evitar saltos de interfaz (*layout shifts*) y preservar la coherencia visual con el resto de la aplicación.
+- La terminal negra/consola técnica (`CodeGenDetailModal`) es de uso exclusivo y reservado para la fase de Código (`doc_key="code"` / Codegen Runner con contenedor Docker), donde se ejecutan procesos reales del sistema operativo, compilaciones y suites de pruebas CLI. La fase `code` se enruta en `Workspace.startGenerate` al singleton `useCodeGen` (SSE `/codegen/...`); el backend rechaza `doc_key="code"` en el endpoint de fases (400).
 - Conserva la navegación por `projectId`, `specId` y fase; no asumas que la primera spec o documento existe.
 - `PhaseEditor`, `VibeChat`, `DesignPhaseView` y `CodeGenView` tienen contratos de datos distintos: actualiza su hook/API y tipos de forma coordinada.
 - `CodeGenView` genera código real vía `useCodeGen` → `streamCodegenEvents`/`attachCodegenStream`

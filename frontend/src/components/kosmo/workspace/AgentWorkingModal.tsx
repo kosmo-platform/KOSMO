@@ -8,7 +8,6 @@ import {
   X,
   Check,
   AlertTriangle,
-  Terminal,
   Settings2,
   KeyRound,
   ExternalLink,
@@ -57,7 +56,6 @@ export function AgentWorkingModal({
   const [sseError, setSseError] = useState<unknown>(null);
   const [liveStatus, setLiveStatus] = useState<string>(t("agentWorking.startingAgent"));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -80,7 +78,6 @@ export function AgentWorkingModal({
     setSseFinished(false);
     setSseError(null);
     setSseEvaluations([]);
-    setThinkingLogs([]);
     setSseContent("");
     setElapsedSeconds(0);
     setLiveStatus(t("agentWorking.processingRequirements"));
@@ -98,7 +95,6 @@ export function AgentWorkingModal({
         (evaluation) => {
           setSseEvaluations((prev) => [...prev, evaluation]);
           setLiveStatus(t("agentWorking.evaluatingRubric"));
-          setThinkingLogs((prev) => [...prev, t("agentWorking.evaluatingRubric")]);
         },
         async (data) => {
           if (disposed) return;
@@ -133,7 +129,6 @@ export function AgentWorkingModal({
           }
           setSseFinished(true);
           setLiveStatus(t("agentWorking.generationCompleted"));
-          setThinkingLogs((prev) => [...prev, `✔ ${t("agentWorking.generationCompleted")}`]);
         },
         (error) => {
           setSseError(error);
@@ -142,7 +137,6 @@ export function AgentWorkingModal({
         sseSpecId,
         (msg) => {
           setLiveStatus(msg);
-          setThinkingLogs((prev) => [...prev.slice(-40), msg]);
         },
       );
       abortRef.current = ctrl;
@@ -157,7 +151,7 @@ export function AgentWorkingModal({
   // Auto scroll
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [sseEvaluations, thinkingLogs]);
+  }, [sseEvaluations, liveStatus]);
 
   const formattedError: FormattedLLMError | null = sseError
     ? formatLLMError(sseError, t, i18n.language)
@@ -257,46 +251,7 @@ export function AgentWorkingModal({
             </div>
           ) : (
             <>
-              {/* Real-time Agent Stream Terminal View */}
-              {!sseFinished && !sseError && (
-                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2 my-2 shadow-inner font-mono text-xs animate-in fade-in slide-in-from-top-1 duration-200">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-[10px] uppercase font-bold tracking-wider text-emerald-400">
-                    <div className="flex items-center gap-1.5">
-                      <Terminal className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
-                      <span>{t("agentWorking.liveThought")}</span>
-                    </div>
-                    <span className="flex h-2 w-2 relative">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                    </span>
-                  </div>
-
-                  <div className="max-h-48 overflow-y-auto space-y-1 pr-1 text-slate-300 leading-relaxed text-[11px] kosmo-scroll">
-                    {thinkingLogs.length > 0 ? (
-                      thinkingLogs.map((log, idx) => (
-                        <div key={idx} className="flex items-start gap-1.5 whitespace-pre-wrap">
-                          <span className="text-emerald-500 shrink-0 font-bold">&gt;</span>
-                          <span
-                            className={
-                              log.includes("HERRAMIENTA")
-                                ? "text-violet-400 font-semibold"
-                                : "text-slate-200"
-                            }
-                          >
-                            {log}
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="flex items-center gap-2 text-slate-500 italic py-1">
-                        <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
-                        <span>{t("agentWorking.connectingStream")}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
+              {/* Evaluaciones ya registradas */}
               {sseEvaluations.map((ev, evIdx) => {
                 const passed = ev.criteria?.filter((c) => c.passed).length ?? 0;
                 const total = ev.criteria?.length ?? 0;
@@ -390,6 +345,43 @@ export function AgentWorkingModal({
                   </div>
                 );
               })}
+
+              {/* Iteración activa en progreso (cuando aún no ha terminado) */}
+              {!sseFinished && !sseError && (
+                <div>
+                  <div className="flex items-center gap-2 pt-3 pb-2">
+                    <div className="h-px flex-1 bg-slate-200" />
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-500 font-medium">
+                      Iteración {sseEvaluations.length + 1}
+                    </span>
+                    <div className="h-px flex-1 bg-slate-200" />
+                  </div>
+
+                  <div className="flex items-start gap-2.5 py-1.5">
+                    <div className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-violet-100 text-violet-700">
+                      <Bot className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-600 mb-0.5">
+                        {t("agentWorking.creator")}
+                      </div>
+                      <div className="inline-block rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm border bg-card border-border text-slate-700">
+                        <p>
+                          {sseEvaluations.length === 0
+                            ? t("agentWorking.generatingInitialContent")
+                            : t("agentWorking.correctingFromReviewer")}
+                        </p>
+                        {liveStatus && (
+                          <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-100 rounded-md px-2 py-1 w-fit">
+                            <Loader2 className="h-3 w-3 animate-spin text-indigo-500 shrink-0" />
+                            <span className="truncate max-w-xs">{liveStatus}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {formattedError && (
                 <div className="mt-4 p-4 rounded-xl bg-red-50/90 border border-red-200/90 shadow-xs animate-in fade-in slide-in-from-bottom-2">
