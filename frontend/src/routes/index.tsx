@@ -202,8 +202,8 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 </div>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-bold tracking-tight text-slate-800 text-base">KOSMO</span>
-                  <span className="text-[10px] font-semibold text-slate-400 bg-card border border-border px-1.5 py-0.5 rounded">
-                    SDD
+                  <span className="text-[10px] font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded dark:bg-indigo-950/50 dark:text-indigo-400 dark:border-indigo-800">
+                    Low-Code
                   </span>
                 </div>
               </div>

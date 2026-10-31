@@ -40,7 +40,7 @@ export function AboutView() {
                 </span>
                 <span className="h-1 w-1 rounded-full bg-slate-300 dark:bg-slate-700" />
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  KOSMO SDD Platform
+                  {t("about.tagline", "KOSMO · Plataforma Low-Code Asistida por IA")}
                 </span>
               </div>
 
@@ -51,7 +51,7 @@ export function AboutView() {
               <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-3xl">
                 {t(
                   "about.desc",
-                  "Plataforma de Spec-Driven Development y Vibe Modeling que orquesta agentes IA para llevar tus ideas desde el descubrimiento hasta el código.",
+                  "Plataforma low-code impulsada por IA generativa que permite refinar una idea de negocio paso a paso hasta transformarla en una aplicación web funcional y desplegable, combinando un flujo guiado de especificaciones con agentes autónomos y control humano continuo.",
                 )}
               </p>
 
@@ -66,11 +66,11 @@ export function AboutView() {
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200/60 px-3 py-1 text-xs font-medium dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800/40">
                   <GraduationCap className="h-3.5 w-3.5 text-sky-500" />
-                  {t("about.academic", "Proyecto académico")}
+                  {t("about.academic", "Proyecto académico EPN")}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-lg bg-violet-50 text-violet-700 border border-violet-200/60 px-3 py-1 text-xs font-medium dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800/40">
                   <Cpu className="h-3.5 w-3.5 text-violet-500" />
-                  {t("about.sddVibe", "SDD + Vibe Modeling")}
+                  {t("about.lowCodeAi", "IA Generativa + Low-Code")}
                 </span>
               </div>
             </div>
@@ -81,34 +81,49 @@ export function AboutView() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {[
             {
-              icon: FileText,
+              icon: Sparkles,
               color: "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-400",
-              k: t("about.featLiveSpecs", "Specs vivas"),
-              d: t("about.featLiveSpecsDesc", "Brief → Requirements → Tasks."),
+              k: t("about.featRefinement", "Refinamiento de ideas"),
+              d: t(
+                "about.featRefinementDesc",
+                "De una visión abstracta a especificaciones claras paso a paso.",
+              ),
             },
             {
-              icon: Layers,
+              icon: FileText,
               color: "bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-400",
-              k: t("about.featUml", "Diseño UML"),
-              d: t("about.featUmlDesc", "Editor de diagramas integrado."),
-            },
-            {
-              icon: Bot,
-              color: "bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-400",
-              k: t("about.featAgents", "Agentes por etapa"),
-              d: t("about.featAgentsDesc", "Creador y revisor configurables."),
-            },
-            {
-              icon: Wand2,
-              color: "bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400",
-              k: t("about.featVibe", "Vibe Modeling"),
-              d: t("about.featVibeDesc", "Itera diseño y código por intención."),
+              k: t("about.featLiveSpecs", "Flujo estructurado"),
+              d: t(
+                "about.featLiveSpecsDesc",
+                "Descubrimiento → Hoja de ruta → Requisitos funcionales.",
+              ),
             },
             {
               icon: ShieldCheck,
+              color: "bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-400",
+              k: t("about.featQuality", "Control y calidad"),
+              d: t(
+                "about.featQualityDesc",
+                "Clarify, Analyze y Checklist con aprobación humana en cada etapa.",
+              ),
+            },
+            {
+              icon: Bot,
+              color: "bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400",
+              k: t("about.featAgents", "Agentes por etapa"),
+              d: t(
+                "about.featAgentsDesc",
+                "Patrón creador y revisor con rúbricas objetivas de evaluación.",
+              ),
+            },
+            {
+              icon: Wand2,
               color: "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400",
-              k: t("about.featByok", "Bring your own key"),
-              d: t("about.featByokDesc", "Tus credenciales, tu control."),
+              k: t("about.featByok", "Trae tu propia clave"),
+              d: t(
+                "about.featByokDesc",
+                "Tus credenciales, tu control (OpenAI, Anthropic, Google, DeepSeek).",
+              ),
             },
           ].map((f) => (
             <div
@@ -148,7 +163,7 @@ export function AboutView() {
               <p className="mt-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {t(
                   "about.universityDesc",
-                  "Proyecto desarrollado en el marco de la Facultad de Ingeniería en Sistemas como exploración aplicada de metodologías SDD, Vibe Modeling y agentes de IA generativa.",
+                  "Proyecto desarrollado en la Facultad de Ingeniería en Sistemas como investigación aplicada de plataformas low-code, ingeniería de software asistida por IA y agentes generativos.",
                 )}
               </p>
               <a
@@ -203,14 +218,14 @@ restriction…`}
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {[
-              { k: "Frontend", v: "React 19 · TanStack Start · Tailwind v4" },
+              { k: "Frontend", v: "React 19 · TanStack · Tailwind CSS v4" },
               { k: "Backend", v: "FastAPI (Python) · Pydantic" },
               { k: t("about.database", "Base de datos"), v: "PostgreSQL · SQLAlchemy 2.0" },
               { k: "Auth", v: "PostgreSQL Local Auth (JWT + Bcrypt)" },
               { k: t("about.ai", "IA"), v: "Multi-proveedor: OpenAI, Anthropic, Google, DeepSeek" },
-              { k: t("about.umlDesign", "Diseño UML"), v: "Apollon Editor" },
-              { k: t("about.iconography", "Iconografía"), v: "Lucide React" },
-              { k: t("about.deploy", "Deploy"), v: "Edge · Cloudflare Workers" },
+              { k: t("about.sandbox", "Sandboxing"), v: "Docker aislado · OpenCode Runner" },
+              { k: t("about.git", "Control de versiones"), v: "GitHub API (Sincronización Git)" },
+              { k: t("about.deploy", "Despliegue"), v: "Blueprints en la nube (Render / Docker)" },
             ].map((s) => (
               <div
                 key={s.k}
@@ -248,7 +263,7 @@ restriction…`}
             .{" "}
             {t(
               "about.creditsThanks",
-              "Gracias al cuerpo docente que acompañó el proceso de exploración del paradigma SDD y la práctica de Vibe Modeling.",
+              "Gracias al cuerpo docente que acompañó el proceso de investigación y dirección de la plataforma KOSMO.",
             )}
           </p>
           <div className="mt-4 flex flex-wrap gap-2.5">
