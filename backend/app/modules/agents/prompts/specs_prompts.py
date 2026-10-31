@@ -27,8 +27,8 @@ def build_specs_prompt_messages(
         f"=== ROADMAP MAESTRO DEL PROYECTO ===\n"
         f"```markdown\n{roadmap_content or ''}\n```\n\n"
         f"INSTRUCCIONES CRÍTICAS:\n"
-        f"1. Extrae exhaustivamente TODOS los módulos (Specs) listados en la sección '2. Módulos (Specs)' del Roadmap.\n"
-        f"2. Para cada módulo extrae: 'name', 'description' (estrictamente 2-3 líneas, 30-50 palabras) y 'dependencies' (array de nombres exactos según el Roadmap).\n"
+        f"1. Extrae exhaustivamente TODAS las áreas funcionales (Specs) listadas en la sección '2. Áreas Funcionales del Sistema (Specs)' (o '2. Módulos (Specs)') del Roadmap.\n"
+        f"2. Para cada área funcional extrae: 'name', 'description' (estrictamente 2-3 líneas, 30-50 palabras) y 'dependencies' (array de nombres exactos según el Roadmap).\n"
         f"3. Responde ÚNICA Y EXCLUSIVAMENTE con el array JSON plano."
     )
 

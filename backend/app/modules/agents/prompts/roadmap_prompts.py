@@ -38,12 +38,12 @@ def build_roadmap_prompt_messages(
         f"PROYECTO: {product_name}\n\n"
         f"{brief_section}"
         f"INSTRUCCIONES CRÍTICAS:\n"
-        f"1. Redacta el Roadmap Maestro de arquitectura basándote ESTRICTAMENTE en el Discovery Brief de '{product_name}'.\n"
+        f"1. Redacta el Plan Maestro (Roadmap) basándote ESTRICTAMENTE en el Discovery Brief de '{product_name}'.\n"
         f"2. Estructura el documento en exactamente 3 secciones canónicas:\n"
-        f"   - ## 1. Visión y Estrategia de Arquitectura (Monolito Modular y Vertical Slicing)\n"
-        f"   - ## 2. Módulos (Specs) (Módulos numerados ### 1..N con Tipo de Módulo, Propósito, Interacciones de Alto Nivel y Dependencias)\n"
-        f"   - ## 3. Matriz de Dependencias y Orden de Ejecución (Tabla Markdown de Acoplamiento y DAG)\n"
-        f"3. NUNCA menciones carpetas técnicas (ej. src/, frontend/, backend/) en la visión de arquitectura.\n"
+        f"   - ## 1. Visión General de la Solución (Propósito y enfoque de valor para Citizen Developers)\n"
+        f"   - ## 2. Áreas Funcionales del Sistema (Specs) (Áreas numeradas ### 1..N con Propósito, Usuarios Clave, Flujos de Trabajo y Dependencias)\n"
+        f"   - ## 3. Secuencia de Hitos de Implementación (Tabla Markdown de orden lógico de entrega)\n"
+        f"3. PROHIBIDO utilizar jerga técnica de ingeniería de software ni mencionar carpetas de código o rutas de archivos.\n"
         f"4. Comienza DIRECTAMENTE con '# Roadmap: {product_name}' sin preámbulos conversacionales."
     )
 

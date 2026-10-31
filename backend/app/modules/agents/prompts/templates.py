@@ -66,53 +66,53 @@ DISCOVERY_RUBRIC = """
 ROADMAP_CREATOR_TEMPLATE = """## Formato Requerido del Roadmap
 # Roadmap: {{Nombre del Proyecto}}
 
-## 1. Visión y Estrategia de Arquitectura
+## 1. Visión General de la Solución
 
-{{Explicación concisa de la estrategia de arquitectura y descomposición modular elegida para este producto basándose en el Brief.}}
+{{Explicación concisa sobre el propósito del sistema, cómo resuelve las necesidades del negocio y la estrategia de descomposición en áreas de valor basándose en el Brief.}}
 
 ---
 
-## 2. Módulos (Specs)
+## 2. Áreas Funcionales del Sistema (Specs)
 
-### 1. {{Nombre del Módulo 1}}
+### 1. {{Nombre del Área Funcional 1}}
 
-- **Tipo de Módulo:** {{core_foundation | feature_slice | integration_slice | reporting_analytics | support_administrative}}
-- **Propósito:** {{Descripción de la responsabilidad única de este módulo en el dominio.}}
-- **Interacciones de Usuario (Alto Nivel):**
-  - {{Interacción 1: Ej. El cliente busca productos por categoría y aplica filtros de precio.}}
-  - {{Interacción 2: Ej. El cliente agrega ítems a su carrito y visualiza el resumen del pedido.}}
-  - {{Interacción N: Enumera las interacciones clave de manera completa pero en alto nivel.}}
-- **Dependencias:** Ninguna. (Módulo Fundacional)
+- **Propósito:** {{Descripción del objetivo operativo y la responsabilidad única de esta área en el negocio.}}
+- **Usuarios Clave:** {{Roles o actores que interactúan con esta área.}}
+- **Flujos de Trabajo Principales:**
+  - {{Flujo 1: Ej. El cliente registra sus datos básicos y preferencias de contacto.}}
+  - {{Flujo 2: Ej. El personal valida y activa la cuenta del cliente.}}
+  - {{Flujo N: Enumera las acciones clave de manera completa en lenguaje de negocio.}}
+- **Dependencias:** Ninguna (Área Fundacional de partida).
 
-### 2. {{Nombre del Módulo 2}}
+### 2. {{Nombre del Área Funcional 2}}
 
-- **Tipo de Módulo:** {{tipo}}
 - **Propósito:** {{propósito}}
-- **Interacciones de Usuario (Alto Nivel):**
-  - {{Interacción 1: ...}}
-  - {{Interacción N: ...}}
+- **Usuarios Clave:** {{usuarios}}
+- **Flujos de Trabajo Principales:**
+  - {{Flujo 1: ...}}
+  - {{Flujo N: ...}}
 - **Dependencias:**
-  - **{{Nombre del Módulo 1}}**: {{Justificación breve de por qué se necesita este módulo antes.}}
+  - **{{Nombre del Área 1}}**: {{Justificación de negocio de por qué se necesita esta área previa.}}
 
 ---
 
-## 3. Matriz de Dependencias y Orden de Ejecución
+## 3. Secuencia de Hitos de Implementación
 
-| Módulo | Módulos Upstream requeridos | Tipo de Acoplamiento | Razonamiento de Orden |
-|---|---|---|---|
-| {{Módulo 1}} | Ninguno | Fundacional | Punto de entrada |
-| {{Módulo 2}} | {{Módulo 1}} | Fuerte | Requiere entidades de {{Módulo 1}} |
+| Área Funcional | Áreas Previas Requeridas | Justificación de Negocio |
+|---|---|---|
+| {{Área 1}} | Ninguna | Área fundacional y base de partida |
+| {{Área 2}} | {{Área 1}} | Requiere los registros generados en {{Área 1}} |
 """
 
 ROADMAP_RUBRIC = """
 - El documento comienza con el título "# Roadmap: [Nombre]"
-- Existe una sección "## Módulos (Specs)"
-- Se definen 2 o más módulos numerados con nombres específicos del dominio (todos los requeridos)
-- Cada módulo tiene un campo "**Tipo de Módulo:**" y "**Propósito:**"
-- Cada módulo tiene un campo "**Interacciones de Usuario (Alto Nivel):**" claro y adaptado al dominio
-- Cada módulo tiene un campo "**Dependencias:**" explícito con su justificación técnica
-- No existen dependencias circulares (un módulo solo puede depender de módulos anteriores en la lista)
-- Se incluye la matriz de dependencias y orden de ejecución
+- Existe una sección "## 2. Áreas Funcionales del Sistema (Specs)" o "## 2. Áreas Funcionales"
+- Se definen 2 o más áreas funcionales numeradas con nombres específicos del dominio de negocio
+- Cada área tiene un campo "**Propósito:**" y "**Usuarios Clave:**"
+- Cada área tiene un campo "**Flujos de Trabajo Principales:**" claro y adaptado al dominio
+- Cada área tiene un campo "**Dependencias:**" explícito con su justificación de negocio
+- No existen dependencias circulares (un área solo puede depender de áreas anteriores en la lista)
+- Se incluye la tabla de secuencia de hitos de implementación
 """
 
 SPECS_CREATOR_TEMPLATE = """Extrae un JSON estructurado con todos los módulos y sus dependencias."""

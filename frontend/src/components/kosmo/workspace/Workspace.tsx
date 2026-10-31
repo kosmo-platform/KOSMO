@@ -1260,7 +1260,7 @@ export function Workspace({
   const phaseOrderLocked =
     settings.strict_spec_order && !!slot.specId && !lock.specUnlocked(slot.specId);
 
-  // Stepper context: 5 spec-level steps (Overview → Requirements → Design → Tasks → Code)
+  // Stepper context: 3 spec-level steps (Visión → Requisitos → Construir Solución)
   const specStepDocs: DocKey[] = SPEC_DOCS;
   const contextSpec = slot.specId ? (specs.find((s) => s.id === slot.specId) ?? null) : null;
   const specStepActiveIdx = isSpecPhase ? specStepDocs.indexOf(slot.doc) : -1;
@@ -1657,7 +1657,7 @@ export function Workspace({
           </button>
         )}
 
-        {/* ── Spec Stepper (4 phases, only when viewing a spec) ── */}
+        {/* ── Spec Stepper (3 phases: Visión, Requisitos, Construir) ── */}
         {isSpecPhase && contextSpec && (
           <div className="mt-4">
             <div className="flex items-center">

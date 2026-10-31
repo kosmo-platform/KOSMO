@@ -71,18 +71,31 @@ export const MODEL_PROVIDER_KEYS: ProviderKey[] = ["deepseek", "google", "openai
 export const INTEGRATION_PROVIDER_KEYS: ProviderKey[] = ["github"];
 
 export const STAGES: { key: StageKey; label: string; sub: string; icon: LucideIcon }[] = [
-  { key: "discovery", label: "Descubrimiento", sub: "Brief inicial y contexto.", icon: Compass },
-  { key: "roadmap", label: "Roadmap", sub: "Arquitectura y dependencias.", icon: Map },
+  {
+    key: "discovery",
+    label: "Descubrimiento",
+    sub: "Brief inicial y contexto del proyecto.",
+    icon: Compass,
+  },
+  { key: "roadmap", label: "Roadmap", sub: "Plan Maestro y áreas funcionales.", icon: Map },
   {
     key: "specs",
     label: "Especificaciones",
-    sub: "Módulos funcionales del producto.",
+    sub: "Áreas funcionales del producto.",
     icon: Layers,
   },
-  { key: "overview", label: "Overview", sub: "Brief de la especificación", icon: Search },
-  { key: "requirements", label: "Requerimientos", sub: "Requisitos", icon: ClipboardList },
-  { key: "design", label: "Diseño", sub: "Arquitectura y modelos.", icon: Layers },
-  { key: "tasks", label: "Tareas", sub: "Plan de ejecución", icon: ListChecks },
+  {
+    key: "overview",
+    label: "Visión",
+    sub: "Objetivo y alcance de la especificación.",
+    icon: Search,
+  },
+  {
+    key: "requirements",
+    label: "Requisitos",
+    sub: "Criterios de comportamiento EARS.",
+    icon: ClipboardList,
+  },
 ];
 
 export const STAGE_COLORS: Record<
@@ -403,10 +416,10 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
       file: "specs.md",
       icon: Layers,
     },
-    overview: { label: "Overview", sub: "Overview", file: "overview.md", icon: Search },
+    overview: { label: "Visión", sub: "Objetivo y alcance", file: "overview.md", icon: Search },
     requirements: {
-      label: "Requirements",
-      sub: "Requerimientos",
+      label: "Requisitos",
+      sub: "Criterios de negocio EARS",
       file: "requirements.md",
       icon: ClipboardList,
     },
@@ -453,10 +466,10 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
       icon: Map,
     },
     tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
-    code: { label: "Code", sub: "Generación de código", file: "src/", icon: Terminal },
+    code: { label: "Construir Solución", sub: "Generar aplicación", file: "src/", icon: Terminal },
   };
 
-export const SPEC_DOCS: DocKey[] = ["overview", "requirements", "design", "tasks", "code"];
+export const SPEC_DOCS: DocKey[] = ["overview", "requirements", "code"];
 
 export const QUALITY_GATES = {
   clarify: {

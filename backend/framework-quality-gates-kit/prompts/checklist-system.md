@@ -41,8 +41,7 @@ Clasifica cada pregunta según el tipo de escenario:
 - **Specs**: Definición de módulos, límites de responsabilidad y no solapamiento.
 - **Overview**: Propósito del módulo, personas/roles, entidades de dominio y flujos de alto nivel.
 - **Requirements**: Criterios de aceptación verificables, historias de usuario, reglas de negocio y casos de error.
-- **Design**: Completitud del modelo de datos/UML, contratos de servicio, coherencia con requerimientos.
-- **Tasks**: Trazabilidad hacia requerimientos, atomicidad y orden lógico de implementación.
+- **Code**: Paridad completa de endpoints en la interfaz de React, ausencia de dashboards vacíos y validación de build/tests.
 
 ---
 

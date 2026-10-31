@@ -282,7 +282,11 @@ def build_prompt(task: CodegenTask) -> str:
     dep_names = [
         (s.get("name") or d) for d in dep_ids for s in task.specs if s.get("id") == d
     ] or dep_ids
-    dep_lines = "\n".join(f"- specs/{d}/design.json define las interfaces del módulo {n}" for d, n in zip(dep_ids, dep_names, strict=True))
+    dep_lines = "\n".join(
+        f"- El área funcional previa '{n}' ya está implementada en 'src/backend/backend/{_slugify(n).replace('-', '_')}/'. "
+        f"Inspecciona directamente sus archivos 'models.py' y 'routes.py' en disco para importar sus modelos o usar sus ForeignKeys."
+        for d, n in zip(dep_ids, dep_names, strict=True)
+    )
 
     implemented_names = [
         s.get("name") for s in task.specs
@@ -321,8 +325,8 @@ def build_prompt(task: CodegenTask) -> str:
         "3. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
         "(por ejemplo: `src/backend/...` o `src/frontend/...`). PROHIBIDO usar rutas absolutas "
         "o que comiencen con `/workspaces/`.\n\n"
-        f"4. ESTRUCTURA Y ARCHIVOS DEL MÓDULO:\n"
-        f"Crea y modifica los archivos definidos en specs/{task.spec_id}/design_files.md dentro de src/:\n"
+        f"4. ARQUITECTURA CANÓNICA DETERMINISTA Y ARCHIVOS DEL MÓDULO:\n"
+        f"Implementa físicamente el módulo en src/ respetando la arquitectura canónica de KOSMO:\n"
         f"   - Backend: Crea el paquete del módulo en `src/backend/backend/{module_name}/` con sus componentes:\n"
         f"     * `src/backend/backend/{module_name}/__init__.py`\n"
         f"     * `src/backend/backend/{module_name}/models.py` (modelos SQLAlchemy vinculados a `backend.database.Base`)\n"
@@ -333,7 +337,8 @@ def build_prompt(task: CodegenTask) -> str:
         f"     `from backend.{module_name}.routes import router as {module_name}_router`\n"
         f"     `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`\n"
         f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
-        f"   - Integración en el Frontend (PARIDAD TOTAL CON BACKEND Y COBERTURA DE UI OBLIGATORIA):\n"
+        f"   - Frontend e Integración en la UI (PARIDAD TOTAL CON BACKEND Y COBERTURA DE UI OBLIGATORIA):\n"
+        f"     * UBICACIÓN CANÓNICA: Crea las vistas y componentes interactivos del módulo en `src/frontend/src/views/{module_name}/` y vincúlalos en `src/frontend/src/App.tsx` con su ruta correspondiente.\n"
         f"     * DISTRIBUCIÓN DE ESFUERZO 50/50: Distribuye tu tiempo equitativamente: 50% Backend y 50% Frontend. Un backend con decenas de endpoints no tiene valor si el frontend solo tiene una pantalla de bienvenida o un dashboard vacío. Los verificadores de KOSMO rechazarán la entrega si los endpoints de la API no tienen vista en React.\n"
         f"     * COBERTURA TOTAL DE RECURSOS EN UI: Por cada entidad o recurso gestionado en el backend de este módulo (ej. {module_name}, usuarios, etc.):\n"
         f"       1. Crea componentes de tabla o listado completos que consuman `GET /api/{module_name}` con datos reales, columnas claras, badges de estado y botones de acción.\n"
@@ -347,11 +352,10 @@ def build_prompt(task: CodegenTask) -> str:
         f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
         f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
         f"{files_section}\n"
-        f"5. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
-        f"specs/{task.spec_id}/design.json.\n"
+        f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
         f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
         "7. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
-        "8. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
+        "8. AUTO-PLANIFICACIÓN Y CONVENCIONES: Sigue specs/project/steering.md (stack bun/uv). Traza mentalmente tu plan de construcción (1. Modelos SQLAlchemy y esquemas Pydantic -> 2. Servicios de negocio y routers FastAPI -> 3. Vistas React completas con Tailwind -> 4. Registro en main.py y App.tsx -> 5. Build y Tests). No requieres listas de tareas externas: tú planificas y ejecutas de inmediato.\n"
         f"9. {implemented_line}\n"
         f"10. {verification_rules(task.level)}\n"
         f"11. {deploy_rules_for(task.stack)}\n"
@@ -865,10 +869,10 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "## DAG de módulos (specs)\n"
         f"{dag_lines or '- (sin specs)'}\n\n"
         "## Alcance por generación\n"
-        "Cada run implementa UNA spec (ver specs/{spec_id}/design_files.md) dentro de src/,\n"
-        "consumiendo las interfaces de sus specs upstream. No modificar módulos ajenos.\n"
-        "- El árbol de design_files.md usa `src/` como raíz; sus rutas coinciden con el repo.\n"
-        "- Paquete Python canónico: src/backend/backend/ (se importa como `backend.main`).\n"
+        f"Cada run implementa UNA área funcional (spec) (ver specs/{task.spec_id}/requirements.md) dentro de src/,\n"
+        "consumiendo directamente los modelos de sus áreas upstream en 'src/backend/backend/<upstream_slug>/models.py'. No modificar módulos ajenos.\n"
+        "- Arquitectura Canónica: Backend en src/backend/backend/<nombre_modulo>/ (se importa como `backend.<nombre_modulo>`).\n"
+        "- Frontend en src/frontend/src/views/<nombre_modulo>/ y registro en App.tsx.\n"
         "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"

@@ -24,21 +24,20 @@ Tu objetivo es realizar un **Análisis Cruzado (Cross-Artifact Analysis)** exhau
 - Términos subjetivos que no permiten una verificación binaria (aprobado / reprobado).
 
 ### 3. `underspecification`
-- Requisitos o historias sin criterios de aceptación explícitos.
-- Componentes o clases del diseño que no definen atributos o contratos clave.
+- Requisitos o historias de usuario sin criterios de aceptación explícitos (Dado/Cuando/Entonces).
+- Escenarios de error o flujos alternos no especificados para acciones críticas del usuario.
 
 ### 4. `constitution_alignment`
 - Violaciones directas a los principios y reglas fijadas en la Constitución (Steering) del proyecto (e.g. tecnologías prohibidas, patrones de acoplamiento no permitidos, arquitectura no modular).
 - Toda violación a la Constitución tiene severidad **CRITICAL**.
 
 ### 5. `coverage`
-- **Requisito sin Tarea / Diseño**: Requisitos funcionales o no funcionales definidos que no tienen componente de diseño o tarea asociada.
-- **Tarea sin Requisito**: Tareas que implementan funcionalidades no justificadas en ninguna especificación.
+- **Capacidad de Visión sin Requisito EARS**: Capacidades funcionales o flujos clave descritos en la Visión (Overview) que no tienen criterios de aceptación EARS formalizados en Requisitos.
+- **Requisito fuera de Alcance (Scope Creep)**: Requisitos definidos que exceden los límites del Overview o contradicen exclusiones explícitas de la fase de Visión y Brief.
 
 ### 6. `inconsistency`
-- **Drift terminológico**: El Overview llama al concepto `Convenio`, el Requirement lo llama `AcuerdoInstitucional` y el Design `PactoConvenio` sin justificación.
-- **Entidades o métodos desalineados**: El diseño crea entidades no contempladas en los requisitos o viceversa.
-- **Contradicciones funcionales**: Decisiones opuestas entre dos documentos.
+- **Drift terminológico**: El Overview llama al concepto `Convenio` y el Requirement lo llama `AcuerdoInstitucional` sin justificación de dominio.
+- **Contradicciones funcionales**: Decisiones o reglas de negocio opuestas entre la Visión y los Requisitos.
 
 ## Reglas Críticas Anti-Bucle y Pragmatismo de Auditoría
 1. **Foco Estricto en el Artefacto Objetivo Actual:**
