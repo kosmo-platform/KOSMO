@@ -18,7 +18,8 @@ import { useTranslation } from "react-i18next";
 import { formatLLMError, type FormattedLLMError } from "@/lib/error-formatter";
 
 function formatLiveStatus(status: string, isEn: boolean): string {
-  if (!status || !isEn) return status;
+  if (!status) return "";
+  if (!isEn) return status;
   return status
     .replace(
       /^Agente Creador \(Iteración (\d+)\): Subsanando observaciones del Revisor\.\.\./i,
@@ -34,14 +35,45 @@ function formatLiveStatus(status: string, isEn: boolean): string {
     )
     .replace(
       /^Agente Revisor: Se detectaron observaciones en la Iteración (\d+)\. Solicitando corrección al Creador\.\.\./i,
-      "Reviewer Agent: Observations found in Iteration $1. Requesting changes...",
+      "Reviewer Agent: Observations found in Iteration $1. Requesting changes from Creator...",
     )
     .replace(
       /^Agente Creador: Detectado límite de tokens\. Extendiendo borrador \(Bloque (\d+)\)\.\.\./i,
       "Creator Agent: Token limit reached. Extending draft (Part $1)...",
     )
+    .replace(
+      /^Agente Revisor: Rúbrica de calidad 100% satisfecha\. Especificación aprobada\./i,
+      "Reviewer Agent: Quality rubric 100% satisfied. Specification approved.",
+    )
+    .replace(
+      /^Límite máximo de iteraciones alcanzado\. Finalizando con la mejor propuesta disponible\./i,
+      "Maximum iterations reached. Finalizing with best available draft.",
+    )
     .replace(/^Paso (\d+): Pre-cargando contexto.*$/i, "Step $1: Loading context...")
     .replace(/^Paso (\d+): Guardando.*$/i, "Step $1: Saving artifacts...")
+    .replace(/Cargando roadmap y dependencias\.\.\./i, "Loading roadmap and dependencies...")
+    .replace(/Cargando brief de descubrimiento\.\.\./i, "Loading discovery brief...")
+    .replace(/Cargando contexto del proyecto\.\.\./i, "Loading project context...")
+    .replace(/Guardando brief\.\.\./i, "Saving brief...")
+    .replace(/Guardando roadmap\.\.\./i, "Saving roadmap...")
+    .replace(/Guardando requisitos\.\.\./i, "Saving requirements...")
+    .replace(/Guardando specs\.\.\./i, "Saving specs...")
+    .replace(/Descomponiendo specs\.\.\./i, "Decomposing specs...")
+    .replace(/\(Iteración (\d+)\)/gi, "(Iteration $1)")
+    .replace(/Iteración (\d+)/gi, "Iteration $1")
+    .replace(/Iteración/gi, "Iteration");
+}
+
+function formatExplanation(text: string | undefined, isEn: boolean): string {
+  if (!text) return "";
+  if (!isEn) return text;
+  return text
+    .replace(
+      /Especificación generada y verificada correctamente\./gi,
+      "Specification generated and verified successfully.",
+    )
+    .replace(/Rúbrica de calidad 100% satisfecha\./gi, "Quality rubric 100% satisfied.")
+    .replace(/Verificación estructural/gi, "Structural verification")
     .replace(/\(Iteración (\d+)\)/gi, "(Iteration $1)")
     .replace(/Iteración (\d+)/gi, "Iteration $1");
 }
@@ -51,11 +83,14 @@ function formatToLabel(toLabel: string, isEn: boolean): string {
   return toLabel
     .replace(/Especificaciones del Producto/gi, "Product Specifications")
     .replace(/Brief de Descubrimiento/gi, "Discovery Brief")
+    .replace(/Descubrimiento/gi, "Discovery")
     .replace(/Hoja de Ruta/gi, "Roadmap")
     .replace(/Visión General/gi, "Overview")
+    .replace(/Visión/gi, "Vision")
     .replace(/Requerimientos/gi, "Requirements")
     .replace(/Requisitos/gi, "Requirements")
-    .replace(/Construir Solución/gi, "Build Solution");
+    .replace(/Construir Solución/gi, "Build Solution")
+    .replace(/Código/gi, "Code");
 }
 
 export function AgentWorkingModal({
@@ -306,7 +341,9 @@ export function AgentWorkingModal({
                     <div className="flex items-center gap-2 pt-3 pb-2">
                       <div className="h-px flex-1 bg-slate-200" />
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        {t("agentWorking.iteration", "Iteración")} {ev.iteration + 1}
+                        {i18n.language.startsWith("en")
+                          ? `Iteration ${ev.iteration + 1}`
+                          : `Iteración ${ev.iteration + 1}`}
                       </span>
                       <div className="h-px flex-1 bg-slate-200" />
                     </div>
@@ -356,7 +393,9 @@ export function AgentWorkingModal({
                             }`}
                           >
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span>{ev.explanation}</span>
+                              <span>
+                                {formatExplanation(ev.explanation, i18n.language.startsWith("en"))}
+                              </span>
                               <Badge tone={ev.result === "satisfied" ? "green" : "amber"}>
                                 {ev.result === "satisfied" ? (
                                   <CheckCircle2 className="h-3 w-3 mr-0.5" />
@@ -395,7 +434,9 @@ export function AgentWorkingModal({
                   <div className="flex items-center gap-2 pt-3 pb-2">
                     <div className="h-px flex-1 bg-slate-200" />
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-500 font-medium">
-                      {t("agentWorking.iteration", "Iteración")} {sseEvaluations.length + 1}
+                      {i18n.language.startsWith("en")
+                        ? `Iteration ${sseEvaluations.length + 1}`
+                        : `Iteración ${sseEvaluations.length + 1}`}
                     </span>
                     <div className="h-px flex-1 bg-slate-200" />
                   </div>
