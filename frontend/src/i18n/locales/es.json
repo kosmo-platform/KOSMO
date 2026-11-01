@@ -396,7 +396,9 @@
     "correctingFromReviewer": "Corrigiendo según feedback del revisor...",
     "criteria": "{{passed}}/{{total}} criterios",
     "creatorWriting": "El creador está escribiendo...",
-    "reviewerAnalyzing": "El revisor está analizando..."
+    "reviewerAnalyzing": "El revisor está analizando...",
+    "iteration": "Iteración",
+    "iterationNum": "Iteración {{num}}"
   },
   "proposalApply": {
     "successTitle": "Propuesta aplicada",

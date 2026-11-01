@@ -1766,7 +1766,7 @@ export function Workspace({
                       specId: null,
                       doc: "brief",
                       mode: "generate-specs",
-                      toLabel: "Especificaciones del Producto",
+                      toLabel: t("workspace.productSpecs", "Especificaciones del Producto"),
                     })
                   }
                 />

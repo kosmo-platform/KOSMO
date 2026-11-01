@@ -17,6 +17,47 @@ import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
 import { formatLLMError, type FormattedLLMError } from "@/lib/error-formatter";
 
+function formatLiveStatus(status: string, isEn: boolean): string {
+  if (!status || !isEn) return status;
+  return status
+    .replace(
+      /^Agente Creador \(Iteración (\d+)\): Subsanando observaciones del Revisor\.\.\./i,
+      "Creator Agent (Iteration $1): Addressing reviewer feedback...",
+    )
+    .replace(
+      /^Agente Creador: Redactando propuesta inicial de (.+?)\.\.\./i,
+      "Creator Agent: Drafting initial proposal...",
+    )
+    .replace(
+      /^Agente Revisor: Evaluando entrega \(Iteración (\d+)\) contra la rúbrica oficial\.\.\./i,
+      "Reviewer Agent: Evaluating submission (Iteration $1) against rubric...",
+    )
+    .replace(
+      /^Agente Revisor: Se detectaron observaciones en la Iteración (\d+)\. Solicitando corrección al Creador\.\.\./i,
+      "Reviewer Agent: Observations found in Iteration $1. Requesting changes...",
+    )
+    .replace(
+      /^Agente Creador: Detectado límite de tokens\. Extendiendo borrador \(Bloque (\d+)\)\.\.\./i,
+      "Creator Agent: Token limit reached. Extending draft (Part $1)...",
+    )
+    .replace(/^Paso (\d+): Pre-cargando contexto.*$/i, "Step $1: Loading context...")
+    .replace(/^Paso (\d+): Guardando.*$/i, "Step $1: Saving artifacts...")
+    .replace(/\(Iteración (\d+)\)/gi, "(Iteration $1)")
+    .replace(/Iteración (\d+)/gi, "Iteration $1");
+}
+
+function formatToLabel(toLabel: string, isEn: boolean): string {
+  if (!toLabel || !isEn) return toLabel;
+  return toLabel
+    .replace(/Especificaciones del Producto/gi, "Product Specifications")
+    .replace(/Brief de Descubrimiento/gi, "Discovery Brief")
+    .replace(/Hoja de Ruta/gi, "Roadmap")
+    .replace(/Visión General/gi, "Overview")
+    .replace(/Requerimientos/gi, "Requirements")
+    .replace(/Requisitos/gi, "Requirements")
+    .replace(/Construir Solución/gi, "Build Solution");
+}
+
 export function AgentWorkingModal({
   mode,
   toLabel,
@@ -201,7 +242,9 @@ export function AgentWorkingModal({
                 </span>
               )}
             </h3>
-            <p className="text-xs text-muted-foreground truncate">{toLabel}</p>
+            <p className="text-xs text-muted-foreground truncate">
+              {formatToLabel(toLabel, i18n.language.startsWith("en"))}
+            </p>
           </div>
           {!sseFinished && !sseError && !notConfigured && (
             <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
@@ -263,7 +306,7 @@ export function AgentWorkingModal({
                     <div className="flex items-center gap-2 pt-3 pb-2">
                       <div className="h-px flex-1 bg-slate-200" />
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        Iteración {ev.iteration + 1}
+                        {t("agentWorking.iteration", "Iteración")} {ev.iteration + 1}
                       </span>
                       <div className="h-px flex-1 bg-slate-200" />
                     </div>
@@ -352,7 +395,7 @@ export function AgentWorkingModal({
                   <div className="flex items-center gap-2 pt-3 pb-2">
                     <div className="h-px flex-1 bg-slate-200" />
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-500 font-medium">
-                      Iteración {sseEvaluations.length + 1}
+                      {t("agentWorking.iteration", "Iteración")} {sseEvaluations.length + 1}
                     </span>
                     <div className="h-px flex-1 bg-slate-200" />
                   </div>
@@ -374,7 +417,9 @@ export function AgentWorkingModal({
                         {liveStatus && (
                           <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-100 rounded-md px-2 py-1 w-fit">
                             <Loader2 className="h-3 w-3 animate-spin text-indigo-500 shrink-0" />
-                            <span className="truncate max-w-xs">{liveStatus}</span>
+                            <span className="truncate max-w-xs">
+                              {formatLiveStatus(liveStatus, i18n.language.startsWith("en"))}
+                            </span>
                           </div>
                         )}
                       </div>
