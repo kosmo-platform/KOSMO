@@ -35,6 +35,7 @@ export function useProjectsRaw() {
         id: r.id,
         name: r.name,
         description: r.description ?? "",
+        contentLanguage: r.content_language ?? "es",
         status: (r.status as ProjectStatus) ?? "active",
         updatedAt: r.updated_at,
         cost: Number(r.cost) || 0,
@@ -78,9 +79,21 @@ export function useCreateProject() {
   const token = session?.access_token ?? null;
 
   return useMutation({
-    mutationFn: async ({ name, idea }: { name: string; idea: string }) => {
+    mutationFn: async ({
+      name,
+      idea,
+      contentLanguage,
+    }: {
+      name: string;
+      idea: string;
+      contentLanguage?: "es" | "en";
+    }) => {
       if (!user || !token) throw new Error("not authenticated");
-      const project = await createProject(token, { name, description: idea });
+      const project = await createProject(token, {
+        name,
+        description: idea,
+        content_language: contentLanguage ?? "es",
+      });
       return project.id;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["projects", user?.id] }),
@@ -94,7 +107,13 @@ export function useUpdateProject(projectId: string) {
 
   return useMutation({
     mutationFn: async (
-      patch: Partial<{ name: string; description: string; tags: string[]; status: ProjectStatus }>,
+      patch: Partial<{
+        name: string;
+        description: string;
+        tags: string[];
+        status: ProjectStatus;
+        content_language: "es" | "en";
+      }>,
     ) => {
       if (!token) throw new Error("not authenticated");
       await updateProject(token, projectId, patch);

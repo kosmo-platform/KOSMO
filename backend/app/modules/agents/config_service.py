@@ -29,6 +29,7 @@ from app.modules.agents.prompts import (
 from app.modules.api_keys.models import ApiKey
 
 DEFAULT_CONFIGS: dict[str, dict] = {
+    "translator": {"provider": "", "model": "", "system_prompt": "", "source": "none"},
     "code": {
         "provider": "",
         "model": "",
@@ -136,7 +137,9 @@ class AgentConfigService:
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
         provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
         if provider:
-            for cfg in merged.values():
+            for slot, cfg in merged.items():
+                if slot == "translator":
+                    continue
                 cfg["provider"] = provider
                 cfg["model"] = default_model_for(provider)
         local_overrides = []
@@ -151,7 +154,9 @@ class AgentConfigService:
             if sk in merged:
                 if row.provider and row.provider in LLM_PROVIDERS:
                     merged[sk]["provider"] = row.provider
-                    merged[sk]["model"] = row.model or default_model_for(row.provider)
+                    merged[sk]["model"] = row.model if sk == "translator" else row.model or default_model_for(row.provider)
+                    if sk == "translator":
+                        merged[sk]["source"] = "global"
                 merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
                     sk, {}
                 ).get("system_prompt", "")
@@ -163,7 +168,9 @@ class AgentConfigService:
                 if base_sk in merged:
                     if row.provider and row.provider in LLM_PROVIDERS:
                         merged[base_sk]["provider"] = row.provider
-                        merged[base_sk]["model"] = row.model or default_model_for(row.provider)
+                        merged[base_sk]["model"] = row.model if base_sk == "translator" else row.model or default_model_for(row.provider)
+                        if base_sk == "translator":
+                            merged[base_sk]["source"] = "project"
                     if row.system_prompt:
                         merged[base_sk]["system_prompt"] = row.system_prompt
 
@@ -183,6 +190,9 @@ class AgentConfigService:
 
         from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
         if provider and provider not in LLM_PROVIDERS:
+            if slot_key.rsplit(".", 1)[-1] == "translator":
+                from fastapi import HTTPException
+                raise HTTPException(400, detail="translation_invalid_provider")
             provider = "deepseek"
             model = default_model_for(provider)
 

@@ -35,7 +35,7 @@ def run_specs_agent(context: PhaseExecutionContext) -> dict:
         raise ValueError(SpecsPhaseMessages.MISSING_ROADMAP_ERROR)
 
     report_progress(context.status_listener, SpecsPhaseMessages.DECOMPOSING_SPECS)
-    prompt_messages = build_specs_prompt_messages(roadmap_content, context.custom_template)
+    prompt_messages = build_specs_prompt_messages(roadmap_content, context.custom_template, content_language=context.content_language)
 
     try:
         model_response = chat_model.invoke(prompt_messages, config={"callbacks": [token_tracker]})

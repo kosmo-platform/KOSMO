@@ -1,3 +1,4 @@
+import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { useState } from "react";
 import { Briefcase, AlertTriangle, AlertCircle, Plus } from "lucide-react";
 import { MAX_PROJECTS } from "@/lib/constants";
@@ -7,10 +8,13 @@ import { Card } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
 
 export function NewProjectView({ onCreated }: { onCreated: (projectId: string) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const PROJECTS = useVisibleProjects();
   const [name, setName] = useState("");
   const [idea, setIdea] = useState("");
+  const [contentLanguage, setContentLanguage] = useState<"es" | "en">(() =>
+    (i18n.resolvedLanguage ?? i18n.language).startsWith("en") ? "en" : "es",
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const createProject = useCreateProject();
   const projectCount = PROJECTS.length;
@@ -31,7 +35,11 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
     if (!canCreate) return;
     setErrorMessage(null);
     try {
-      const id = await createProject.mutateAsync({ name: name.trim(), idea: idea.trim() });
+      const id = await createProject.mutateAsync({
+        name: name.trim(),
+        idea: idea.trim(),
+        contentLanguage,
+      });
       onCreated(id);
     } catch (e: unknown) {
       const msg = (e as Error)?.message ?? t("newProject.errorCreating", "Error creando proyecto");
@@ -139,6 +147,15 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
             rows={5}
             className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
+
+          <div className="mt-5">
+            <ProjectLanguageField
+              id="new-project-content-language"
+              value={contentLanguage}
+              onChange={setContentLanguage}
+              disabled={createProject.isPending}
+            />
+          </div>
 
           <div className="mt-6 flex items-center justify-end gap-2">
             <button

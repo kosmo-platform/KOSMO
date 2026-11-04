@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import json_repair
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.modules.agents.common.document_language import DOCUMENT_PHASES, DocumentLanguageModel
 from app.modules.agents.propagation.schemas import DownstreamImpact
 
 logger = logging.getLogger(__name__)
@@ -255,7 +256,14 @@ def analyze_downstream_impact(
     full_prompt = f"{system_prompt}\n\n{user_prompt}"
 
     try:
-        res = model.invoke([HumanMessage(content=full_prompt)])
+        # Keep instructions separate from immutable source documents. A project-bound
+        # chat model carries the same language snapshot through the whole cascade.
+        if art_doc_key in DOCUMENT_PHASES:
+            res = model.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+        else:
+            # Legacy Design/Tasks and code retain their existing behavior.
+            original_model = model.raw_model if isinstance(model, DocumentLanguageModel) else model
+            res = original_model.invoke([HumanMessage(content=full_prompt)])
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(

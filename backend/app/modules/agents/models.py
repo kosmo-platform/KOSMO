@@ -110,7 +110,7 @@ class TokenUsageLog(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "feature IN ('phase_generation', 'chat_assistant', 'code_generation', 'ai_repair')",
+            "feature IN ('phase_generation', 'chat_assistant', 'code_generation', 'ai_repair', 'translation')",
             name="token_usage_logs_feature_check",
         ),
         Index("idx_token_usage_logs_project_lookup", "project_id", "created_at"),

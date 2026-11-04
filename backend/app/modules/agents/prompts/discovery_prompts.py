@@ -1,12 +1,13 @@
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage
 
+from app.modules.agents.common.document_language import phase_prompt_messages
 from app.modules.agents.prompts.templates import DISCOVERY_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import DISCOVERY_CREATOR_SYSTEM
 
 
-def build_discovery_prompt_messages(project_info: Any, custom_template: str | None = None) -> list[BaseMessage]:
+def build_discovery_prompt_messages(project_info: Any, custom_template: str | None = None, *, content_language: str = "es") -> list[BaseMessage]:
     product_name = getattr(project_info, "name", None) or (project_info.get("name") if isinstance(project_info, dict) else "Nuevo Proyecto") or "Nuevo Proyecto"
     product_description = getattr(project_info, "description", None) or (project_info.get("description") if isinstance(project_info, dict) else "Sin descripción") or "Sin descripción"
     tags_val = getattr(project_info, "tags", None) or (project_info.get("tags") if isinstance(project_info, dict) else [])
@@ -26,7 +27,4 @@ def build_discovery_prompt_messages(project_info: Any, custom_template: str | No
         f"4. Comienza DIRECTAMENTE con el título '# {product_name}' y cubre las 11 secciones requeridas sin preámbulos."
     )
 
-    return [
-        SystemMessage(content=system_content),
-        HumanMessage(content=human_content),
-    ]
+    return phase_prompt_messages(system_content, human_content, content_language, protected_terms=(product_name,))

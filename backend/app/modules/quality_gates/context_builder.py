@@ -36,6 +36,7 @@ class QualityGatesContext:
         design: str = "",
         design_files: str = "",
         tasks: str = "",
+        content_language: str = "es",
     ):
         self.project_id = project_id
         self.doc_key = "brief" if doc_key == "discovery" else doc_key
@@ -52,6 +53,7 @@ class QualityGatesContext:
         self.design = design
         self.design_files = design_files
         self.tasks = tasks
+        self.content_language = content_language
 
     @property
     def spec_name(self) -> str:
@@ -223,6 +225,7 @@ def build_quality_gates_context(
             spec_id=spec_id,
             project_name=project_name,
             project_description=project_description,
+            content_language=proj.content_language if proj else "es",
             steering=steering_content or DEFAULT_STEERING,
             discovery=discovery_content,
             roadmap=roadmap_content,

@@ -24,6 +24,7 @@ from app.modules.agents.chat.chat_persistence import (
     save_chat_message_to_db as _raw_save_chat_message_to_db,
 )
 from app.modules.agents.common.content_sanitizers import sanitize_brief_content
+from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.common.model_factory import get_chat_model as _raw_resolve_model
 from app.modules.agents.common.persistence_helpers import (
     read_brief_document as _raw_read_brief_from_db,
@@ -143,6 +144,9 @@ def run_discovery_chat_agent(
     current_brief = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'brief', language=proj_info.get("content_language", "es")
+    )
 
     system_prompt = _load_discovery_chat_system()
 
@@ -239,6 +243,9 @@ def run_roadmap_chat_agent(
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'roadmap', language=proj_info.get("content_language", "es")
+    )
 
     system_prompt = _load_roadmap_chat_system()
 
@@ -346,6 +353,9 @@ def run_specs_chat_agent(
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'specs', language=proj_info.get("content_language", "es")
+    )
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
 
@@ -445,6 +455,9 @@ def run_overview_chat_agent(
     spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'overview', language=proj_info.get("content_language", "es")
+    )
     spec_name = spec_info.get("name", "Módulo Actual")
 
     system_prompt = _load_overview_chat_system()
@@ -540,6 +553,9 @@ def run_requirements_chat_agent(
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'requirements', language=proj_info.get("content_language", "es")
+    )
     spec_name = spec_info.get("name", "Módulo Actual")
 
     system_prompt = _load_requirements_chat_system()
@@ -813,6 +829,9 @@ async def stream_chat_agent(
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, raw_doc_key, language=proj_info.get("content_language", "es")
+    )
 
     user_prompt = (
         f"PROYECTO: {proj_name}\n\n"

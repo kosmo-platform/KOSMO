@@ -55,11 +55,12 @@ def test_github_then_first_llm_configures_every_global_slot_and_new_projects(sto
     assert masked["deepseek"]
     with store() as db:
         rows = db.scalars(select(AgentConfig)).all()
-        assert {row.slot_key for row in rows} == set(DEFAULT_CONFIGS)
+        assert {row.slot_key for row in rows} == set(DEFAULT_CONFIGS) - {"translator"}
         assert all(row.provider == "deepseek" for row in rows)
     configs = AgentConfigService().get_or_default("", user, str(uuid.uuid4()))
     assert len(configs) == len(DEFAULT_CONFIGS)
-    assert all(cfg["model"] == default_model_for("deepseek") for cfg in configs.values())
+    assert all(cfg["model"] == default_model_for("deepseek") for slot, cfg in configs.items() if slot != "translator")
+    assert configs["translator"]["provider"] == configs["translator"]["model"] == ""
 
 
 def test_replacing_or_adding_key_preserves_choices_prompts_and_project_overrides(store):
@@ -113,7 +114,7 @@ def test_existing_valid_key_repairs_legacy_missing_code_and_is_tenant_scoped(sto
         db.add(ApiKey(user_id=uuid.UUID(owner), encrypted_keys=encrypt_keys({"github": credential(), "deepseek": credential()}, user_id=owner)))
         db.add(AgentConfig(user_id=uuid.UUID(owner), slot_key="code", provider="", model="", system_prompt="legacy prompt"))
     configs = AgentConfigService().get_or_default("", owner)
-    assert all(cfg["provider"] == "deepseek" for cfg in configs.values())
+    assert all(cfg["provider"] == "deepseek" for slot, cfg in configs.items() if slot != "translator")
     assert configs["code"]["system_prompt"] == "legacy prompt"
     assert all(cfg["provider"] == "" for cfg in AgentConfigService().get_or_default("", other).values())
 
@@ -129,3 +130,27 @@ def test_second_provider_only_fills_missing_slots(store):
     configs = AgentConfigService().get_or_default("", user)
     assert configs["code"]["provider"] == "openai"
     assert configs["discovery.creator"]["provider"] == "deepseek"
+
+
+def test_translator_requires_explicit_configuration_and_project_can_override_or_inherit(store):
+    user, project = str(uuid.uuid4()), str(uuid.uuid4())
+    agents = AgentConfigService()
+    assert agents.get_or_default("", user)["translator"]["source"] == "none"
+    agents.save("", user, "translator", "deepseek", "chosen-global", None)
+    inherited = agents.get_or_default("", user, project)["translator"]
+    assert inherited["model"] == "chosen-global" and inherited["source"] == "global"
+    agents.save("", user, f"project_{project}.translator", "openai", "chosen-project", None)
+    own = agents.get_or_default("", user, project)["translator"]
+    assert own["model"] == "chosen-project" and own["source"] == "project"
+    agents.save("", user, f"project_{project}.translator", "", "", None)
+    assert agents.get_or_default("", user, project)["translator"]["model"] == "chosen-global"
+    assert agents.get_or_default("", str(uuid.uuid4()))["translator"]["source"] == "none"
+
+
+def test_new_api_keys_do_not_implicitly_configure_translator(store):
+    user = str(uuid.uuid4())
+    ApiKeysService().save_key("", user, "deepseek", credential())
+    config = AgentConfigService().get_or_default("", user)["translator"]
+    assert config["provider"] == config["model"] == ""
+    with store() as session:
+        assert session.scalar(select(AgentConfig).where(AgentConfig.slot_key == "translator")) is None

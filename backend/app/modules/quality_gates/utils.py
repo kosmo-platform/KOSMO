@@ -84,18 +84,18 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
         "name": "Roadmap (Plan Maestro)",
         "structure": (
             "# Roadmap del Producto: {Nombre del Producto}\n"
-            "## 1. Visión y Estrategia de Arquitectura\n"
-            "## 2. Módulos del Sistema (Specs)\n"
-            "### Módulo 1: {spec_name} (ID: {spec_id})\n"
+            "## 1. Visión General de la Solución\n"
+            "## 2. Áreas Funcionales del Sistema (Specs)\n"
+            "### 1. {spec_name}\n"
             "...\n"
-            "## 3. Matriz de Dependencias y Orden de Ejecución"
+            "## 3. Secuencia de Hitos de Implementación"
         ),
         "integration_guide": (
             "1. **PROHIBICIÓN ESTRICTA DE NUEVAS SECCIONES '##':** NUNCA crees secciones adicionales como '## 4. ...' ni anexos al final.\n"
             "2. **Fusión en Secciones Existentes:**\n"
-            "   - Decisiones transversales de arquitectura, autenticación, seguridad o infraestructura -> se incorporan en '## 1. Visión y Estrategia de Arquitectura' o en el 'Módulo 1: core_foundation'.\n"
-            "   - Decisiones sobre el alcance o reglas de un módulo específico -> se incorporan dentro de '### Módulo X: ...' correspondiente en la sección 2.\n"
-            "   - Conserva la tabla completa de '## 3. Matriz de Dependencias y Orden de Ejecución'.\n"
+            "   - Decisiones generales del negocio -> se incorporan en '## 1. Visión General de la Solución'.\n"
+            "   - Decisiones sobre un área funcional -> se incorporan en su apartado numerado dentro de la sección 2.\n"
+            "   - Conserva la tabla completa de '## 3. Secuencia de Hitos de Implementación'.\n"
             "3. **Copia Única Sin Duplicación:** Genera exactamente UNA única copia completa y limpia del documento."
         ),
     },
@@ -258,10 +258,10 @@ def clean_integrated_document(text: str, doc_key: str, original_content: str = "
     # 4. Truncation recovery for Requirements: check if original had later requirements not in cleaned
     norm_key = "brief" if doc_key in ("brief", "discovery") else doc_key
     if norm_key == "requirements" and original_content:
-        orig_req_matches = list(re.finditer(r"(###\s*Requisito\s*(\d+):[^\n]*)", original_content, flags=re.IGNORECASE))
+        orig_req_matches = list(re.finditer(r"(###\s*(?:Requisito|Requirement)\s*(\d+):[^\n]*)", original_content, flags=re.IGNORECASE))
         if orig_req_matches:
             # Check the highest requirement number in cleaned
-            cleaned_req_matches = list(re.finditer(r"(###\s*Requisito\s*(\d+):[^\n]*)", cleaned, flags=re.IGNORECASE))
+            cleaned_req_matches = list(re.finditer(r"(###\s*(?:Requisito|Requirement)\s*(\d+):[^\n]*)", cleaned, flags=re.IGNORECASE))
             if cleaned_req_matches:
                 cleaned_numbers = {int(m.group(2)) for m in cleaned_req_matches}
                 last_cleaned_num = max(cleaned_numbers)

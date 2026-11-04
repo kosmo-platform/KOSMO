@@ -21,13 +21,13 @@ def sanitize_brief_text(content: str | None) -> str | None:
     if not content:
         return content
     cleaned = re.sub(
-        r"##\s*Especificaciones\s+del\s+Producto\s+por\s+Módulo[\s\S]*?(?=\n##\s|\Z)",
+        r"##\s*(?:Especificaciones\s+del\s+Producto\s+por\s+Módulo|Product\s+Specifications\s+by\s+Module)[\s\S]*?(?=\n##\s|\Z)",
         "",
         content,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(
-        r"##\s*Matriz\s+de\s+Dependencias\s+entre\s+Módulos[\s\S]*?(?=\n##\s|\Z)",
+        r"##\s*(?:Matriz\s+de\s+Dependencias\s+entre\s+Módulos|Dependency\s+Matrix\s+between\s+Modules)[\s\S]*?(?=\n##\s|\Z)",
         "",
         cleaned,
         flags=re.IGNORECASE,

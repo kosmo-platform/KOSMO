@@ -23,6 +23,7 @@ class PhaseExecutionContext:
     reviewer_api_key: str | None = None
     reviewer_rubric: str | None = None
     max_iterations: int = 3
+    content_language: str = "es"
 
     @classmethod
     def create_or_resolve(
@@ -75,6 +76,7 @@ class PhaseExecutionContext:
             reviewer_api_key=kwargs.get("reviewer_api_key"),
             reviewer_rubric=kwargs.get("reviewer_rubric"),
             max_iterations=kwargs.get("max_iterations", 3),
+            content_language=kwargs.get("content_language", "es"),
         )
 
 

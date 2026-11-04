@@ -53,3 +53,9 @@ informe/
 dist-install/
 install/.env.docker*
 install/backups/
+
+# Archivos cientificos
+preparacion-cientifica/
+
+# Archivos temporales
+tmp/

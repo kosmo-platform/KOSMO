@@ -76,6 +76,7 @@ export type SpecRef = {
 export type ProjectStatus = "active" | "paused" | "archived";
 
 export type ProjectMeta = {
+  contentLanguage?: "es" | "en";
   id: string;
   name: string;
   description: string;

@@ -196,6 +196,15 @@ export function PhaseEditor({
   const [loadedFromBackend, setLoadedFromBackend] = useState(false);
   const storageKey = `kosmo.phase.${projectId}.${scopeKey}`;
 
+  useEffect(() => {
+    const check = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; blocked: boolean }>).detail;
+      if (detail.projectId === projectId && (dirty || isSaving)) detail.blocked = true;
+    };
+    window.addEventListener("kosmo:translation-check", check);
+    return () => window.removeEventListener("kosmo:translation-check", check);
+  }, [projectId, dirty, isSaving]);
+
   const isContentReady = isGenerated || loadedFromBackend;
 
   const editor = useEditor({
@@ -375,9 +384,9 @@ export function PhaseEditor({
       setTimeout(() => setShowToast(false), 2000);
     } catch (err) {
       console.error("Error guardando documento:", err);
-      // Fallback a solo local si falla
-      seedRef.current = editor.getHTML();
-      setDirty(false);
+      // Keep dirty state so a translation cannot overwrite unsaved edits.
+      setToastMessage(t("translation.errors.translation_save_failed"));
+      setShowToast(true);
     } finally {
       setIsSaving(false);
     }

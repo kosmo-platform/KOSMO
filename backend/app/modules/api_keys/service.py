@@ -105,7 +105,8 @@ def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
 
 
 class ApiKeysService:
-    SLOTS = tuple(DEFAULT_CONFIGS)
+    # Translation is opt-in, even when credentials initialize the other agents.
+    SLOTS = tuple(slot for slot in DEFAULT_CONFIGS if slot != "translator")
 
     @staticmethod
     def _locked_record(session, user_uuid: uuid.UUID) -> ApiKey:
@@ -219,8 +220,9 @@ class ApiKeysService:
 
             if fallback_provider:
                 for cfg in affected:
-                    cfg.provider = fallback_provider
-                    cfg.model = fallback_model
+                    explicit_translator = cfg.slot_key.rsplit(".", 1)[-1] == "translator"
+                    cfg.provider = "" if explicit_translator else fallback_provider
+                    cfg.model = "" if explicit_translator else fallback_model
                     cfg.updated_at = datetime.now(UTC)
             else:
                 for cfg in affected:

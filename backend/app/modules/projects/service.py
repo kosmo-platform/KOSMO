@@ -21,6 +21,7 @@ def _to_response(p: Project) -> ProjectResponse:
         owner_id=str(p.owner_id),
         name=p.name,
         description=p.description or "",
+        content_language=p.content_language or "es",
         status=p.status,
         tags=p.tags or [],
         cost=p.cost if p.cost is not None else Decimal("0"),
@@ -87,6 +88,7 @@ class ProjectService:
                 owner_id=user_uuid,
                 name=name_clean,
                 description=payload.description.strip(),
+                content_language=payload.content_language,
                 tags=self._normalize_tags(payload.tags),
             )
             session.add(p)
@@ -118,6 +120,9 @@ class ProjectService:
             if not p:
                 raise http_error("Project not found", status_code=404)
 
+            from app.modules.projects.translation_lock import assert_translation_idle
+            assert_translation_idle(project_id)
+
             patch = payload.model_dump(exclude_unset=True)
             if "name" in patch and patch["name"] is not None:
                 new_name = patch["name"].strip()
@@ -142,6 +147,9 @@ class ProjectService:
                 p.description = patch["description"].strip()
             if "tags" in patch and patch["tags"] is not None:
                 p.tags = self._normalize_tags(patch["tags"])
+            if patch.get("content_language") is not None:
+                # Generation preference only. Existing documents are not translated here.
+                p.content_language = patch["content_language"]
 
             p.updated_at = datetime.now(UTC)
             try:
@@ -165,6 +173,9 @@ class ProjectService:
             ).first()
             if not p:
                 raise http_error("Project not found", status_code=404)
+
+            from app.modules.projects.translation_lock import assert_translation_idle
+            assert_translation_idle(project_id)
             p.deleted_at = datetime.now(UTC)
             p.status = "archived"
             session.flush()

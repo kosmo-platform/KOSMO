@@ -38,6 +38,7 @@ import {
   ProjectSettings,
 } from "@/components/kosmo/views";
 import { Workspace } from "@/components/kosmo/workspace";
+import { ProjectTranslationModal } from "@/components/kosmo/modals/ProjectTranslationModal";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -83,6 +84,7 @@ function KosmoApp() {
 function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const { t, i18n } = useTranslation();
   const [view, setView] = useState<View>({ kind: "home" });
+  const [translationRevision, setTranslationRevision] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
@@ -620,6 +622,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           )}
           {view.kind === "workspace" && (
             <Workspace
+              key={`${view.projectId}:${translationRevision}`}
               projectId={view.projectId}
               specId={view.specId}
               doc={view.doc}
@@ -651,6 +654,13 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
       </main>
 
       {/* Floating Pill Toast Notification */}
+      <ProjectTranslationModal
+        activeProjectId={view.kind === "workspace" ? view.projectId : null}
+        onTranslated={() => setTranslationRevision((revision) => revision + 1)}
+        onConfigure={(projectId) =>
+          setView({ kind: "project-settings", projectId, tab: "Coding Agents" })
+        }
+      />
       {globalToast && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[9999] rounded-full bg-slate-900/90 backdrop-blur-md text-white px-5 py-2.5 text-sm font-medium shadow-2xl flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-4 duration-300 border border-slate-700/50">
           <CheckCircle2 className="h-4.5 w-4.5 text-emerald-400 shrink-0" />

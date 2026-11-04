@@ -6,6 +6,7 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { PromptEditorModal } from "@/components/kosmo/agents/PromptEditorModal";
 import { FlowCanvas, type FlowPhaseKey } from "./FlowCanvas";
 import { PhaseConfigModal } from "./PhaseConfigModal";
+import { TranslatorConfigCard } from "./TranslatorConfigCard";
 
 export function CodingAgentsTab({
   agents,
@@ -81,6 +82,11 @@ export function CodingAgentsTab({
           keys={keys}
         />
       </div>
+
+      <TranslatorConfigCard
+        projectId={scope === "project" ? scopeId : undefined}
+        onOpenApiKeys={onOpenApiKeys}
+      />
 
       {/* Phase Configuration Modal (Opens upon phase click) */}
       {modalPhase && (

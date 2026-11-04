@@ -29,7 +29,7 @@ def run_roadmap_agent(context: PhaseExecutionContext) -> dict:
         raise ValueError(RoadmapPhaseMessages.MISSING_BRIEF_ERROR)
 
     project_metadata = read_project_info(context.access_token, context.project_id)
-    prompt_messages = build_roadmap_prompt_messages(project_metadata, brief_content, context.custom_template)
+    prompt_messages = build_roadmap_prompt_messages(project_metadata, brief_content, context.custom_template, content_language=context.content_language)
 
     graph_result = execute_phase_creator_reviewer_graph(
         context=context,

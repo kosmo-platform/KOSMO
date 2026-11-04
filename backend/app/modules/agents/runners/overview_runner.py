@@ -32,7 +32,7 @@ def run_overview_agent(context: PhaseExecutionContext) -> dict:
         raise ValueError(OverviewPhaseMessages.MISSING_ROADMAP_ERROR)
 
     prompt_messages = build_overview_prompt_messages(
-        spec_metadata, roadmap_text, upstream_requirements, steering_text, context.custom_template
+        spec_metadata, roadmap_text, upstream_requirements, steering_text, context.custom_template, content_language=context.content_language
     )
 
     graph_result = execute_phase_creator_reviewer_graph(

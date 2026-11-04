@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
 from app.db.session import get_sync_session
+from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
@@ -191,7 +192,9 @@ def handle_clarify_turn(
         f"o 'questions': [] si el documento ya está claro y resuelto."
     )
 
-    resolved_model = _resolve_model(provider, model_name, api_key)
+    resolved_model = project_document_model(
+        _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
+    )
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
@@ -373,6 +376,8 @@ def apply_clarify_batch_proposals(
             raise HTTPException(status_code=404, detail="Sesión de Clarify no encontrada")
 
         history_raw = session_entity.history or []
+        if session_entity.status == "cancelled":
+            raise HTTPException(status_code=409, detail="translation_source_changed")
         session_coverage_map = session_entity.coverage_map or {}
         session_created_at = str(session_entity.created_at)
 
@@ -434,7 +439,9 @@ def apply_clarify_batch_proposals(
         )
 
         try:
-            model = _resolve_model(provider, model_name, api_key)
+            model = project_document_model(
+                _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
+            )
             messages = [
                 SystemMessage(content=system_instruction),
                 HumanMessage(content=user_integration_prompt),

@@ -27,6 +27,7 @@ export type AuthSessionResponse = {
 };
 
 export type ProjectResponse = {
+  content_language: "es" | "en";
   id: string;
   owner_id: string;
   name: string;
@@ -44,12 +45,14 @@ export type ProjectListResponse = {
 };
 
 export type ProjectCreateBody = {
+  content_language?: "es" | "en";
   name: string;
   description?: string;
   tags?: string[];
 };
 
 export type ProjectUpdateBody = {
+  content_language?: "es" | "en";
   name?: string;
   description?: string;
   status?: "active" | "paused" | "archived";

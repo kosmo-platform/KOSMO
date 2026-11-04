@@ -32,7 +32,7 @@ def run_requirements_agent(context: PhaseExecutionContext) -> dict:
         raise ValueError(RequirementsPhaseMessages.MISSING_OVERVIEW_ERROR)
 
     prompt_messages = build_requirements_prompt_messages(
-        spec_metadata, overview_text, upstream_requirements, steering_text, context.custom_template
+        spec_metadata, overview_text, upstream_requirements, steering_text, context.custom_template, content_language=context.content_language
     )
 
     graph_result = execute_phase_creator_reviewer_graph(

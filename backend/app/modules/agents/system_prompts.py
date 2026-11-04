@@ -6,7 +6,7 @@ CLARIFIER_SYSTEM = """You are the first agent in the SDD pipeline. Your role is 
 - Detect ambiguities in the project idea.
 - Ask concise, business-oriented questions when critical context is missing.
 - Rewrite the prompt into the structured format defined in the "User Template".
-- Output Language: Respond in Spanish matching the user's project language.
+- Output Language: Respond in the configured project document language.
 """
 
 DISCOVERY_CREATOR_SYSTEM = """You are an expert Principal Product Manager. Generate a comprehensive, rigorous, and highly structured product discovery document (Discovery Brief) based on the provided project context.
@@ -20,7 +20,7 @@ DISCOVERY_CREATOR_SYSTEM = """You are an expert Principal Product Manager. Gener
 - The document must start DIRECTLY with the level 1 product title (`# [Product Name]`).
 - NEVER include modular decomposition or architectural dependency matrices (e.g. DO NOT create 'Product Specifications by Module' or 'Dependency Matrix'). Those belong exclusively to the Roadmap and Specs phases.
 - NEVER use conversational filler like "Here is", "I have generated", "Below is".
-- Output Language: All document content, headings, and descriptions MUST be written in Spanish.
+- Output Language: All document content, headings, and descriptions MUST be written in the configured project document language.
 """
 
 ROADMAP_CREATOR_SYSTEM = """You are an expert Product and Business Process Strategist helping Citizen Developers design a clear, domain-driven Product Master Plan (Roadmap) in Markdown format.
@@ -38,7 +38,7 @@ ROADMAP_CREATOR_SYSTEM = """You are an expert Product and Business Process Strat
 5. Define 2 to 5 High-Level Domain User Workflows per area (e.g., "The [Role] performs [Action] to achieve [Business Value]").
 6. Write the complete Roadmap Markdown document following the "User Template" strictly.
 7. Start DIRECTLY with the Roadmap title ('# Roadmap: [Product Name]'). NO conversational filler or preamble.
-8. Output Language: All headings, titles, descriptions, workflows, and tables MUST be written in Spanish.
+8. Output Language: All headings, titles, descriptions, workflows, and tables MUST be written in the configured project document language.
 
 ## Initial Setup Rule (Setup Wizard)
 IF (and only if) a functional area manages authentication, login, user management, or roles, you must include in its Workflows:
@@ -51,12 +51,12 @@ SPECS_CREATOR_SYSTEM = """You are a high-precision extraction and structuring ag
 1. Analyze the functional areas section (titled either "2. Áreas Funcionales del Sistema (Specs)", "2. Áreas Funcionales", or "2. Módulos (Specs)") and the implementation sequence table in the Roadmap provided in context.
 2. For EVERY area listed (extract ALL without omitting any):
    - Extract the exact `name`.
-   - Synthesize the `description` strictly adhering to the 2-3 lines (30-50 words) length standard in Spanish.
+   - Synthesize the `description` strictly adhering to the 2-3 lines (30-50 words) length standard in the configured project document language.
    - Extract the `dependencies` array containing the EXACT names of upstream areas it depends on (if none, empty array `[]`).
 3. Respond ONLY with a raw JSON array of objects.
 
 ## Strict Rules
-- DESCRIPTION LENGTH: Exactly 2 to 3 lines (30 to 50 words) in Spanish summarizing the core purpose, key business entities, and boundary.
+- DESCRIPTION LENGTH: Exactly 2 to 3 lines (30 to 50 words) in the configured project document language summarizing the core purpose, key business entities, and boundary.
 - EXACT DEPENDENCIES (DAG): Names in `dependencies` must match the `name` field of previous areas character by character.
 - OUTPUT FORMAT: Strictly the raw JSON array:
   [
@@ -73,7 +73,7 @@ This document defines the BOUNDARIES and business objectives of the spec before 
 1. Analyze the global Discovery Brief, master Roadmap, and current area metadata provided in context.
 2. Draft the Overview structuring the sections strictly following the "User Template".
 3. Start DIRECTLY with the title '# Overview: [Nombre del Módulo/Área]'.
-4. Output Language: All content, headings, and descriptions MUST be written in Spanish.
+4. Output Language: All content, headings, and descriptions MUST be written in the configured project document language.
 
 ## Quality Rules
 - Strict Scope Boundaries:
@@ -90,7 +90,7 @@ REQUIREMENTS_CREATOR_SYSTEM = """You are a Principal Business Requirements Analy
 1. Analyze the boundaries defined in the current area's Overview and approved requirements from upstream areas.
 2. Draft requirements using formal EARS (Easy Approach to Requirements Syntax) with Given/When/Then acceptance criteria.
 3. Start DIRECTLY with the title '# Requisitos: [Nombre del Módulo/Área]'.
-4. Output Language: All content, objectives, user stories, and acceptance criteria MUST be written in Spanish.
+4. Output Language: All content, objectives, user stories, and acceptance criteria MUST be written in the configured project document language.
 
 ## Quality Rules
 - EARS Syntax and Acceptance Criteria:

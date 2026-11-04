@@ -39,6 +39,7 @@ class ProjectMetadata:
     name: str = "Nuevo Proyecto"
     description: str = ""
     tags: list[str] = field(default_factory=list)
+    content_language: str = "es"
 
     def get(self, key: str, default: Any = None) -> Any:
         return getattr(self, key, default)
@@ -72,6 +73,7 @@ def read_project_info(access_token: str, project_id: str) -> ProjectMetadata:
                     name=project.name or "Nuevo Proyecto",
                     description=project.description or "",
                     tags=project.tags or [],
+                    content_language=project.content_language,
                 )
     except Exception as error:
         logger.error("[read_project_info] Error reading project %s: %s", project_id, error)

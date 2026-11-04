@@ -1,7 +1,8 @@
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage
 
+from app.modules.agents.common.document_language import phase_prompt_messages
 from app.modules.agents.prompts.templates import SPECS_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import SPECS_CREATOR_SYSTEM
 
@@ -10,6 +11,8 @@ def build_specs_prompt_messages(
     roadmap_or_project: Any,
     custom_template_or_roadmap: str | None = None,
     custom_template: str | None = None,
+    *,
+    content_language: str = "es",
 ) -> list[BaseMessage]:
     if isinstance(roadmap_or_project, str):
         product_name = "Proyecto"
@@ -32,7 +35,4 @@ def build_specs_prompt_messages(
         f"3. Responde ÚNICA Y EXCLUSIVAMENTE con el array JSON plano."
     )
 
-    return [
-        SystemMessage(content=system_content),
-        HumanMessage(content=human_content),
-    ]
+    return phase_prompt_messages(system_content, human_content, content_language, protected_terms=(product_name,))

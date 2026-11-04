@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from app.core.limiter import rate_limit
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
+from app.modules.agents.common.document_language import DOCUMENT_PHASES
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
 from app.modules.agents.design_generation import DESIGN_TIMEOUT_SECONDS
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
@@ -214,6 +215,7 @@ async def generate_discovery_stream(
             reviewer_api_key=rev_api_key,
             reviewer_rubric=rev_rubric,
             max_iterations=3,
+            content_language=_project.content_language if doc_key in DOCUMENT_PHASES else "es",
         )
 
         if doc_key == "design":

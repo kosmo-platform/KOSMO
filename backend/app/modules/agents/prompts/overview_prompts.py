@@ -1,7 +1,8 @@
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage
 
+from app.modules.agents.common.document_language import phase_prompt_messages
 from app.modules.agents.prompts.templates import OVERVIEW_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import OVERVIEW_CREATOR_SYSTEM
 
@@ -12,6 +13,8 @@ def build_overview_prompt_messages(
     upstream_requirements: str | None = None,
     steering_text: str | None = None,
     custom_template: str | None = None,
+    *,
+    content_language: str = "es",
 ) -> list[BaseMessage]:
     spec_name = getattr(spec_info, "name", None) or (spec_info.get("name") if isinstance(spec_info, dict) else "Módulo Actual")
     spec_desc = getattr(spec_info, "description", None) or (spec_info.get("description") if isinstance(spec_info, dict) else "")
@@ -35,7 +38,4 @@ def build_overview_prompt_messages(
         f"3. Cubre con rigurosidad las 4 secciones: Problema y Objetivo, Usuarios Involucrados, Alcance (In/Out) y Dependencias Upstream."
     )
 
-    return [
-        SystemMessage(content=system_content),
-        HumanMessage(content=human_content),
-    ]
+    return phase_prompt_messages(system_content, human_content, content_language, protected_terms=(spec_name,))

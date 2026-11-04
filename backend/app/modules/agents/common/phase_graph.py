@@ -15,6 +15,7 @@ from app.modules.agents.common.content_sanitizers import (
     is_model_output_truncated,
     strip_markdown_code_fences,
 )
+from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.common.execution_context import (
     PhaseExecutionContext,
     create_phase_token_tracker,
@@ -148,6 +149,9 @@ def execute_phase_creator_reviewer_graph(
             )
         except Exception:
             reviewer_model = creator_model
+
+    creator_model = project_document_model(creator_model, context.project_id, stage, language=context.content_language)
+    reviewer_model = project_document_model(reviewer_model, context.project_id, stage, language=context.content_language)
 
     rubric_text = (
         reviewer_rubric

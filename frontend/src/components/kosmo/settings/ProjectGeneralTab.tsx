@@ -1,3 +1,4 @@
+import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
@@ -209,6 +210,24 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
             />
           </PField>
         </div>
+      </Card>
+
+      <Card>
+        <ProjectLanguageField
+          id="project-content-language"
+          value={project.contentLanguage ?? "es"}
+          disabled={update.isPending || !project.name}
+          onChange={(targetLanguage) => {
+            if (targetLanguage === (project.contentLanguage ?? "es")) return;
+            // Preserve the persisted selection until consent and translation succeed.
+            window.dispatchEvent(
+              new CustomEvent("kosmo:translate-project", {
+                detail: { projectId, targetLanguage, intent: "project-language" },
+              }),
+            );
+          }}
+          existingProject
+        />
       </Card>
 
       <div className="flex items-center justify-between">

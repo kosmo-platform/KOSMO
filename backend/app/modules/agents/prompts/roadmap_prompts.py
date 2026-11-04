@@ -1,8 +1,9 @@
 import re
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage
 
+from app.modules.agents.common.document_language import phase_prompt_messages
 from app.modules.agents.prompts.templates import ROADMAP_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import ROADMAP_CREATOR_SYSTEM
 
@@ -11,6 +12,8 @@ def build_roadmap_prompt_messages(
     brief_or_project: Any,
     custom_template_or_brief: str | None = None,
     custom_template: str | None = None,
+    *,
+    content_language: str = "es",
 ) -> list[BaseMessage]:
     if isinstance(brief_or_project, str):
         brief_content = brief_or_project
@@ -47,8 +50,5 @@ def build_roadmap_prompt_messages(
         f"4. Comienza DIRECTAMENTE con '# Roadmap: {product_name}' sin preámbulos conversacionales."
     )
 
-    return [
-        SystemMessage(content=system_content),
-        HumanMessage(content=human_content),
-    ]
+    return phase_prompt_messages(system_content, human_content, content_language, protected_terms=(product_name,))
 

@@ -65,6 +65,7 @@ class Project(Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
+    content_language: Mapped[str] = mapped_column(Text, default="es", server_default="es", nullable=False)
     status: Mapped[str] = mapped_column(Text, default="active")
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     cost: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal("0"))
@@ -110,6 +111,7 @@ class Project(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("content_language IN ('es', 'en')", name="projects_content_language_check"),
         CheckConstraint("status IN ('active', 'paused', 'archived')", name="projects_status_check"),
         Index("projects_owner_active_idx", "owner_id", "updated_at", postgresql_where="deleted_at IS NULL"),
     )
