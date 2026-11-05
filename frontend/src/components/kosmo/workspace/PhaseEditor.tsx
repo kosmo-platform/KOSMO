@@ -1,6 +1,6 @@
 import { authenticatedFetch } from "@/lib/api/client";
-import { useState, useEffect, useRef, useCallback } from "react";
-import type { ReactNode } from "react";
+import { useState, useEffect, useRef, useCallback, useImperativeHandle } from "react";
+import type { ReactNode, Ref } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
@@ -110,6 +110,12 @@ import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import {
+  runDocumentAction,
+  type DocumentAction,
+  type MissingDocumentSection,
+} from "@/lib/document-structure";
+import { DocumentStructureModal } from "./DocumentStructureModal";
+import {
   useDeletedProjects,
   useGenerated,
   useProjectDisplayName,
@@ -154,7 +160,10 @@ function isProjectLevelBrief(doc: DocKey, projectId: string): boolean {
   return doc === "brief" && !!projectId;
 }
 
+export type PhaseEditorHandle = { prepareToLeave: () => Promise<boolean> };
+
 export function PhaseEditor({
+  ref,
   projectId,
   specId,
   scopeKey,
@@ -170,6 +179,7 @@ export function PhaseEditor({
   isGenerated,
   readOnly = false,
 }: {
+  ref?: Ref<PhaseEditorHandle>;
   projectId: string;
   specId?: string | null;
   scopeKey: string;
@@ -196,12 +206,23 @@ export function PhaseEditor({
   const [toastMessage, setToastMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [loadedFromBackend, setLoadedFromBackend] = useState(false);
+  const [toastIsError, setToastIsError] = useState(false);
+  const [structureWarning, setStructureWarning] = useState<{
+    missing: MissingDocumentSection[];
+    action: DocumentAction;
+    changed: boolean;
+  } | null>(null);
+  const pendingWarning = useRef<{ resolve: (accepted: boolean) => void; html: string } | null>(
+    null,
+  );
+  const actionPending = useRef(false);
   const storageKey = `kosmo.phase.${projectId}.${scopeKey}`;
 
   useEffect(() => {
     const check = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; blocked: boolean }>).detail;
-      if (detail.projectId === projectId && (dirty || isSaving)) detail.blocked = true;
+      if (detail.projectId === projectId && (dirty || isSaving || actionPending.current))
+        detail.blocked = true;
     };
     window.addEventListener("kosmo:translation-check", check);
     return () => window.removeEventListener("kosmo:translation-check", check);
@@ -246,7 +267,7 @@ export function PhaseEditor({
       },
     },
     content: "",
-    editable: isContentReady && !readOnly,
+    editable: isContentReady && !readOnly && !isSaving,
     onUpdate: ({ editor }) => {
       const html = editor.getHTML();
       if (html !== seedRef.current) {
@@ -268,10 +289,10 @@ export function PhaseEditor({
 
   useEffect(() => {
     // El lock puede activarse a mitad de sesión (arranca un run): reflejar en el editor.
-    if (editor && editor.isEditable !== (isContentReady && !readOnly)) {
-      editor.setEditable(isContentReady && !readOnly);
+    if (editor && editor.isEditable !== (isContentReady && !readOnly && !isSaving)) {
+      editor.setEditable(isContentReady && !readOnly && !isSaving);
     }
-  }, [editor, isContentReady, readOnly]);
+  }, [editor, isContentReady, readOnly, isSaving]);
 
   // Re-seed editor whenever the active doc/scope changes. Load saved content
   // from localStorage (per project + scope) if any, else use the template.
@@ -365,13 +386,9 @@ export function PhaseEditor({
     setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
   }, [storageKey, doc, specName, isGenerated, projectId, token, specId, editor]);
 
-  const onSave = useCallback(async () => {
-    if (isSaving || !editor || readOnly) return;
+  const persistDocument = useCallback(async (): Promise<boolean> => {
+    if (isSaving || !editor || editor.isDestroyed || readOnly) return false;
     const html = editor.getHTML();
-    try {
-      localStorage.setItem(storageKey, html);
-    } catch {}
-
     setIsSaving(true);
     try {
       await apiClient.put(
@@ -379,20 +396,97 @@ export function PhaseEditor({
         { content: html, spec_id: specId || null },
         token,
       );
-      seedRef.current = editor.getHTML();
-      setDirty(false);
+      // Only cache a version after the server has accepted that exact snapshot.
+      try {
+        localStorage.setItem(storageKey, html);
+      } catch {}
+      seedRef.current = html;
+      const unchanged = !editor.isDestroyed && editor.getHTML() === html;
+      setDirty(!unchanged);
+      setToastIsError(!unchanged);
+      if (!unchanged) {
+        setToastMessage(t("documentStructure.changedWhileSaving"));
+        setShowToast(true);
+        return false;
+      }
       setToastMessage(t("common.saved", "Guardado exitosamente"));
       setShowToast(true);
       setTimeout(() => setShowToast(false), 2000);
+      return true;
     } catch (err) {
       console.error("Error guardando documento:", err);
       // Keep dirty state so a translation cannot overwrite unsaved edits.
-      setToastMessage(t("translation.errors.translation_save_failed"));
+      setToastIsError(true);
+      setToastMessage(t("documentStructure.saveFailed"));
       setShowToast(true);
+      return false;
     } finally {
       setIsSaving(false);
     }
   }, [isSaving, projectId, doc, specId, token, storageKey, editor, t, readOnly]);
+
+  const settleWarning = useCallback(
+    (accepted: boolean) => {
+      const pending = pendingWarning.current;
+      pendingWarning.current = null;
+      setStructureWarning(null);
+      if (!pending) return;
+      const unchanged = editor && !editor.isDestroyed && editor.getHTML() === pending.html;
+      if (accepted && !unchanged) {
+        setToastIsError(true);
+        setToastMessage(t("documentStructure.changedWhileReviewing"));
+        setShowToast(true);
+      }
+      pending.resolve(accepted && !!unchanged);
+    },
+    [editor, t],
+  );
+  const cancelWarning = useCallback(() => settleWarning(false), [settleWarning]);
+
+  useEffect(
+    () => () => {
+      pendingWarning.current?.resolve(false);
+      pendingWarning.current = null;
+    },
+    [],
+  );
+
+  const requestDocumentAction = useCallback(
+    async (action: DocumentAction): Promise<boolean> => {
+      if (actionPending.current || isSaving) return false;
+      if (!editor || editor.isDestroyed || !isContentReady) return action === "continue";
+      if (readOnly) return action === "continue" && !dirty;
+      actionPending.current = true;
+      const html = editor.getHTML();
+      const changed = html !== seedRef.current;
+      try {
+        return await runDocumentAction({
+          doc,
+          document: editor.getJSON(),
+          action,
+          changed,
+          confirm: (missing) =>
+            new Promise<boolean>((resolve) => {
+              pendingWarning.current = { resolve, html };
+              setStructureWarning({ missing, action, changed });
+            }),
+          save: persistDocument,
+        });
+      } finally {
+        actionPending.current = false;
+      }
+    },
+    [isSaving, editor, isContentReady, readOnly, dirty, doc, persistDocument],
+  );
+
+  const onSave = useCallback(() => requestDocumentAction("save"), [requestDocumentAction]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      prepareToLeave: () => requestDocumentAction("continue"),
+    }),
+    [requestDocumentAction],
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -709,11 +803,24 @@ export function PhaseEditor({
           </div>
           {showToast && (
             <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-50 rounded-full bg-slate-800 text-white px-4 py-2 text-sm shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-4 duration-300">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" /> {toastMessage}
+              {toastIsError ? (
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              )}{" "}
+              {toastMessage}
             </div>
           )}
         </div>
       </div>
+      {structureWarning && (
+        <DocumentStructureModal
+          doc={doc}
+          {...structureWarning}
+          onCancel={cancelWarning}
+          onConfirm={() => settleWarning(true)}
+        />
+      )}
     </>
   );
 }

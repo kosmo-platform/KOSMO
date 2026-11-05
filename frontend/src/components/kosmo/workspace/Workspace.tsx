@@ -145,7 +145,11 @@ import {
 } from "@/components/kosmo/common";
 
 import { DocOutline } from "@/components/kosmo/workspace/DocOutline";
-import { PhaseEditor, phaseInitialHtml } from "@/components/kosmo/workspace/PhaseEditor";
+import {
+  PhaseEditor,
+  phaseInitialHtml,
+  type PhaseEditorHandle,
+} from "@/components/kosmo/workspace/PhaseEditor";
 import { VibeChat } from "@/components/kosmo/workspace/VibeChat";
 import { AgentWorkingModal } from "@/components/kosmo/workspace/AgentWorkingModal";
 import { DesignPhaseView } from "@/components/kosmo/workspace/DesignPhaseView";
@@ -246,6 +250,8 @@ export function Workspace({
   const token = session?.access_token ?? null;
   const [agents] = useProjectAgents(projectId);
   const project = useProjectById(projectId);
+  const phaseEditorRef = useRef<PhaseEditorHandle>(null);
+  const phaseNavigationPending = useRef(false);
   const [specs] = useProjectSpecs(projectId);
   const {
     repoName: gitRepoName,
@@ -1037,12 +1043,24 @@ export function Workspace({
     );
   };
 
-  const navigateTo = (targetSpecId: string | null, targetDoc: DocKey) => {
+  const navigateTo = async (targetSpecId: string | null, targetDoc: DocKey) => {
     if (!isSpecPhaseUnlocked(targetSpecId, targetDoc)) {
       toast.info(t("workspace.completePreviousPhaseFirst"));
       return;
     }
-    onNav(targetSpecId, targetDoc);
+    if (phaseNavigationPending.current) return;
+    const targetIndex = seq.findIndex(
+      (target) => target.specId === targetSpecId && target.doc === targetDoc,
+    );
+    phaseNavigationPending.current = true;
+    try {
+      if (targetIndex > idx && phaseEditorRef.current) {
+        if (!(await phaseEditorRef.current.prepareToLeave())) return;
+      }
+      onNav(targetSpecId, targetDoc);
+    } finally {
+      phaseNavigationPending.current = false;
+    }
   };
 
   // Si la fase es 'code' pero el servidor no tiene código generado y no hay generación en curso,
@@ -1776,6 +1794,7 @@ export function Workspace({
                 />
               ) : (
                 <PhaseEditor
+                  ref={phaseEditorRef}
                   key={`${currentKey}-${editorKey}`}
                   projectId={projectId}
                   specId={slot.specId}
