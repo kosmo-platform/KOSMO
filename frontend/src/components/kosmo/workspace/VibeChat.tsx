@@ -122,6 +122,9 @@ export function VibeChat({
       textareaRef.current.style.height = "auto";
       textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 160)}px`;
     }
+    if (isAtBottomRef.current && feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
   }, [input]);
 
   const isAtBottomRef = useRef(true);
@@ -573,9 +576,9 @@ export function VibeChat({
   };
 
   return (
-    <aside className="relative flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors">
+    <aside className="relative flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors h-full min-h-0 overflow-hidden">
       {/* Header */}
-      <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
         <div
           className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}
         >
@@ -611,7 +614,7 @@ export function VibeChat({
       <div
         ref={feedRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll relative"
+        className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll relative min-h-0"
       >
         {messages.map((m, i) => (
           <div key={i} className={m.from === "user" ? "flex justify-end" : "space-y-2"}>
@@ -637,7 +640,7 @@ export function VibeChat({
                 </div>
               )}
               <div
-                className={`text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 ${
+                className={`text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 [&_table]:w-full [&_table]:overflow-x-auto [&_table]:block [&_pre]:overflow-x-auto [&_pre]:max-w-full [&_pre]:rounded-lg [&_pre]:p-2.5 [&_pre]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_code]:break-words ${
                   m.from === "user"
                     ? "text-white [&_strong]:text-white"
                     : "text-slate-800 dark:text-slate-100"
@@ -648,7 +651,7 @@ export function VibeChat({
 
             {/* Architecture Alert Card */}
             {m.architecture_alert && onOpenAuditModal && (
-              <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300">
+              <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 break-words overflow-hidden">
                 <div className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-200">
                   <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   <span>
@@ -674,7 +677,7 @@ export function VibeChat({
             {/* Proposal Card Attached to Agent Message */}
             {m.proposal && (
               <div
-                className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 ${
+                className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 break-words overflow-hidden ${
                   m.proposal.status === "applied"
                     ? "bg-emerald-50/90 border-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-700/60"
                     : m.proposal.status === "discarded"
@@ -790,7 +793,7 @@ export function VibeChat({
               </div>
               {streamingText ? (
                 <div
-                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 text-slate-800 dark:text-slate-100 mb-2"
+                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 [&_table]:w-full [&_table]:overflow-x-auto [&_table]:block [&_pre]:overflow-x-auto [&_pre]:max-w-full [&_pre]:rounded-lg [&_pre]:p-2.5 [&_pre]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_code]:break-words text-slate-800 dark:text-slate-100 mb-2"
                   dangerouslySetInnerHTML={{ __html: formatChatMessage(streamingText) }}
                 />
               ) : (
@@ -845,29 +848,31 @@ export function VibeChat({
         )}
 
         {/* Scroll End Anchor */}
-        <div ref={messagesEndRef} />
+        <div ref={messagesEndRef} className="h-px shrink-0" />
       </div>
 
-      {/* Floating Scroll to Bottom Button */}
-      {!isAtBottom && (
-        <button
-          onClick={() => scrollToBottom(true)}
-          title={t("chat.scrollToLatest")}
-          className={`absolute bottom-16 right-5 z-30 flex items-center gap-1.5 rounded-full ${stageTheme.btnBg} text-white px-3 py-1.5 text-[11px] font-semibold shadow-lg transition-all transform hover:scale-105 animate-in fade-in zoom-in duration-200`}
-        >
-          <ChevronDown className="h-3.5 w-3.5" />
-          <span>{t("chat.newMessages")}</span>
-          {unreadCount > 0 && (
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-          )}
-        </button>
-      )}
+      {/* Floating Scroll to Bottom Indicator Pin (Anchored relative to Input Form) */}
+      <div className="relative w-full">
+        {!isAtBottom && (
+          <button
+            onClick={() => scrollToBottom(true)}
+            title={t("chat.scrollToLatest")}
+            className={`absolute bottom-3 right-4 z-30 flex items-center gap-1.5 rounded-full ${stageTheme.btnBg} text-white px-3 py-1.5 text-[11px] font-semibold shadow-lg transition-all transform hover:scale-105 animate-in fade-in zoom-in duration-200 cursor-pointer`}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span>{t("chat.newMessages")}</span>
+            {unreadCount > 0 && (
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+            )}
+          </button>
+        )}
+      </div>
 
       {/* Input Form */}
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
         <div className="flex items-end gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-500/30">
           <textarea
             ref={textareaRef}
