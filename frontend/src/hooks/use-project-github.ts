@@ -112,6 +112,8 @@ export function useProjectGithub(projectId: string) {
     repoName: config.repo_name,
     branch: config.branch,
     githubConnected,
+    githubUsername: githubStatus?.username ?? null,
+    githubAvatarUrl: githubStatus?.avatar_url ?? null,
     patConfigured,
     isLoading: isLoading || githubStatusLoading,
     keysLoading,
