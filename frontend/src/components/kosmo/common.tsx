@@ -110,12 +110,14 @@ export function SidebarProjectRow({
   onToggle,
   isGenerating = false,
   onBlockedClick,
+  isActive = false,
 }: {
   project: ProjectMeta;
   isOpen: boolean;
   onToggle: () => void;
   isGenerating?: boolean;
   onBlockedClick?: () => void;
+  isActive?: boolean;
 }) {
   const name = useProjectDisplayName(project);
   const { t } = useTranslation();
@@ -131,22 +133,30 @@ export function SidebarProjectRow({
       className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition ${
         isGenerating
           ? "bg-amber-50/70 text-amber-900 border border-amber-200 shadow-2xs cursor-not-allowed"
-          : "text-slate-700 hover:bg-white hover:shadow-sm"
+          : isActive
+            ? "bg-indigo-50/80 text-indigo-900 font-semibold"
+            : "text-slate-700 hover:bg-white hover:shadow-sm"
       }`}
       title={isGenerating ? t("codegen.projectGeneratingLocked", { name }) : name}
     >
       {isGenerating ? (
         <Loader2 className="h-3.5 w-3.5 text-amber-600 animate-spin shrink-0" />
       ) : isOpen ? (
-        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+        <ChevronDown className={`h-3.5 w-3.5 ${isActive ? "text-indigo-600" : "text-slate-400"}`} />
       ) : (
-        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+        <ChevronRight
+          className={`h-3.5 w-3.5 ${isActive ? "text-indigo-600" : "text-slate-400"}`}
+        />
       )}
       {isOpen && !isGenerating ? (
-        <FolderOpen className="h-4 w-4 text-indigo-500 shrink-0" />
+        <FolderOpen
+          className={`h-4 w-4 shrink-0 ${isActive ? "text-indigo-600" : "text-indigo-500"}`}
+        />
       ) : (
         <Folder
-          className={`h-4 w-4 shrink-0 ${isGenerating ? "text-amber-500" : "text-slate-400"}`}
+          className={`h-4 w-4 shrink-0 ${
+            isGenerating ? "text-amber-500" : isActive ? "text-indigo-600" : "text-slate-400"
+          }`}
         />
       )}
       <span className="truncate flex-1 text-left">{name}</span>

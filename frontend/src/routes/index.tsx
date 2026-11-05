@@ -175,6 +175,30 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
+  // Auto-expand and smoothly scroll to active project in sidebar when opening a project workspace or settings
+  const activeProjectId =
+    view.kind === "workspace" || view.kind === "project-settings" ? view.projectId : null;
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+
+    // 1. Auto-expand project tree if not already expanded
+    setExpanded((prev) => (prev[activeProjectId] ? prev : { ...prev, [activeProjectId]: true }));
+
+    // 2. Smoothly scroll into view in the sidebar
+    const timer = setTimeout(() => {
+      const elementId = sidebarCollapsed
+        ? `sidebar-project-collapsed-${activeProjectId}`
+        : `sidebar-project-${activeProjectId}`;
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }, 80);
+
+    return () => clearTimeout(timer);
+  }, [activeProjectId, sidebarCollapsed]);
+
   const toggleProject = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
   const toggleTheme = () => setTheme((t) => (t === "light" ? "dark" : "light"));
 
@@ -282,7 +306,8 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 return (
                   <div
                     key={p.id}
-                    className="relative group/proj flex items-center justify-center w-full"
+                    id={`sidebar-project-collapsed-${p.id}`}
+                    className="relative group/proj flex items-center justify-center w-full scroll-mt-2"
                     onMouseEnter={(e) => !isProjectGenerating && handleProjectMouseEnter(p.id, e)}
                     onMouseLeave={handleProjectMouseLeave}
                   >
@@ -382,13 +407,15 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
             <>
               {visibleProjects.map((p) => {
                 const isOpen = !!expanded[p.id];
+                const isCurrent = activeProjectId === p.id;
                 const isGenerating =
                   codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
                 return (
-                  <div key={p.id} className="mb-0.5">
+                  <div key={p.id} id={`sidebar-project-${p.id}`} className="mb-0.5 scroll-mt-2">
                     <SidebarProjectRow
                       project={p}
                       isOpen={isOpen}
+                      isActive={isCurrent}
                       isGenerating={isGenerating}
                       onBlockedClick={() =>
                         triggerToast(t("codegen.projectGeneratingFollowProgress"))
