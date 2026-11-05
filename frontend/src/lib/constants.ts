@@ -466,7 +466,12 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
       icon: Map,
     },
     tasks: { label: "Tasks", sub: "Tareas", file: "tasks.md", icon: ListChecks },
-    code: { label: "Construir Solución", sub: "Generar aplicación", file: "src/", icon: Terminal },
+    code: {
+      label: "Generación de Código",
+      sub: "Generar aplicación",
+      file: "src/",
+      icon: Terminal,
+    },
   };
 
 export const SPEC_DOCS: DocKey[] = ["overview", "requirements", "code"];

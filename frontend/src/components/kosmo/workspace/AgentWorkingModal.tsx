@@ -89,7 +89,7 @@ function formatToLabel(toLabel: string, isEn: boolean): string {
     .replace(/Visión/gi, "Vision")
     .replace(/Requerimientos/gi, "Requirements")
     .replace(/Requisitos/gi, "Requirements")
-    .replace(/Construir Solución/gi, "Build Solution")
+    .replace(/Generación de Código|Construir Solución/gi, "Code Generation")
     .replace(/Código/gi, "Code");
 }
 

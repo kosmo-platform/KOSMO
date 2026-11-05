@@ -60,7 +60,7 @@ class AuthService:
         with get_sync_session() as session:
             prof = session.get(Profile, user_uuid)
             if not prof:
-                raise http_error("Profile not found", status_code=404)
+                raise http_error("profile_not_found", status_code=404)
             prof.display_name = display_name.strip()
             prof.updated_at = datetime.now(UTC)
             session.flush()

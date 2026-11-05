@@ -78,7 +78,7 @@
     "design": "Design",
     "design_files": "Directory Tree",
     "tasks": "Tasks",
-    "code": "Build Solution",
+    "code": "Code Generation",
     "brief": "Discovery",
     "brief_sub": "Initial brief and project context.",
     "roadmap": "Roadmap",
@@ -178,7 +178,20 @@
     "loadingDiagramEditor": "Loading diagram editor...",
     "emptyDiagram": "Empty diagram",
     "emptyDiagramDesc": "This diagram has not been generated yet. Use the \"Generate\" button below so the AI can propose the initial architecture.",
-    "configureAgentsToEnable": "Configure agents to enable the workspace"
+    "configureAgentsToEnable": "Configure agents to enable the workspace",
+    "reviewChangesDiff": "Review Changes (Diff)",
+    "readOnly": "Read-only",
+    "readOnlyDuringCodeGen": "Read-only during code generation",
+    "codeGenBannerRunning": "Code generation in progress{{spec}} — documents are read-only. You can create/edit documents of ungenerated specs.",
+    "clarifyStepConsolidating": "Consolidating {{count}} selected decisions",
+    "clarifyStepRefining": "AI Agent integrating decisions and refining {{phase}}",
+    "clarifyStepPersisting": "Persisting refined specification to database",
+    "clarifyStepUpdating": "Updating editor and synchronizing live view",
+    "analyzeStepConsolidating": "Consolidating {{count}} selected remediations",
+    "analyzeStepRefining": "AI Agent integrating remediations and fixing {{phase}}",
+    "analyzeStepPersisting": "Persisting corrected specification to database",
+    "checklistStepConsolidating": "Consolidating {{count}} checklist criteria to remediate",
+    "checklistStepRefining": "AI Agent remediating criteria and refining {{phase}}"
   },
   "status": {
     "pending": "Pending",
@@ -404,7 +417,24 @@
     "waitingForModel": "Waiting for the model...",
     "scrollToLatest": "Scroll to latest message",
     "newMessages": "New messages",
-    "inputPlaceholder": "Ask about {{phase}}..."
+    "inputPlaceholder": "Ask about {{phase}}...",
+    "conflictDetected": "Conflict Detected in Request",
+    "reviewArchitectureAudit": "Review Architecture Audit",
+    "proposalApplied": "Proposal Applied",
+    "proposalDiscarded": "Proposal Discarded",
+    "proposalReady": "Changes Proposal Ready",
+    "applied": "Applied",
+    "discarded": "Discarded",
+    "pending": "Pending",
+    "viewAppliedDiff": "View Applied Changes (Split-View Diff)",
+    "reviewDiscardedProposal": "Review Discarded Proposal",
+    "viewDiff": "View Changes (Split-View Diff)",
+    "apply": "Apply",
+    "discard": "Discard",
+    "readOnlyDuringCodeGen": "Read-only during code generation",
+    "greetingMessage": "Hello! 👋 I am your AI Co-pilot for **{{phase}}**. What changes or adjustments would you like to explore in this document?",
+    "processedSuccessfully": "Processed successfully.",
+    "proposalChangesForPhase": "Changes Proposal for {{phase}}"
   },
   "agentWorking": {
     "liveThought": "Live agent reasoning",
@@ -940,7 +970,7 @@
       "requirements": "Requirements",
       "design": "Design",
       "tasks": "Tasks",
-      "code": "Build Solution",
+      "code": "Code Generation",
       "transversal": "Cross-cutting"
     }
   },
@@ -1084,7 +1114,12 @@
       "undo": "Undo",
       "runError": "The analysis could not be completed. Please try again.",
       "applyError": "The selected remediations could not be applied. Please try again.",
-      "loading": "Loading analysis..."
+      "loading": "Loading analysis...",
+      "runNow": "Run Analysis Now",
+      "auditingTitle": "Auditing consistency and cross-artifact alignment...",
+      "auditingDesc": "Comparing current specification against technical Constitution and upstream artifacts.",
+      "noReportTitle": "No previous analysis report",
+      "noReportDesc": "Run Analyze to detect coverage gaps, inconsistencies, and misalignments with the technical Constitution."
     },
     "checklist": {
       "title": "Checklist",
@@ -1289,7 +1324,7 @@
     "title": "How does the agent architecture in KOSMO work?",
     "subtitle": "Idea-refinement-driven development with collaborative agents.",
     "pipelineTitle": "1. Structured Progressive Refinement Workflow",
-    "pipelineText": "In KOSMO, software construction never jumps straight into unguided code. It is organized into 3 global project phases (Discovery → Roadmap → Specs) and 3 stages per functional area (Vision → Requirements → Build Solution), allowing you to refine your idea step by step and ensuring every increment faithfully delivers real business value.",
+    "pipelineText": "In KOSMO, software construction never jumps straight into unguided code. It is organized into 3 global project phases (Discovery → Roadmap → Specs) and 3 stages per functional area (Vision → Requirements → Code Generation), allowing you to refine your idea step by step and ensuring every increment faithfully delivers real business value.",
     "duoTitle": "2. Creator — Reviewer Duo per Phase",
     "creatorAgent": "Creator Agent",
     "creatorAgentDesc": "Drafts the formal proposal of the phase (discovery brief, functional business areas, or EARS-structured requirements).",
@@ -1329,7 +1364,14 @@
     "translation_structure_changed": "The response changed document structure. No changes were applied.",
     "translation_literals_changed": "The response changed protected content. No changes were applied.",
     "translation_numbers_changed": "The response changed document values. No changes were applied.",
-    "translation_checkboxes_changed": "The response changed checklist states. No changes were applied."
+    "translation_checkboxes_changed": "The response changed checklist states. No changes were applied.",
+    "project_not_found": "Project not found.",
+    "invalid_credentials": "Incorrect email or password.",
+    "account_deactivated": "This account has been deactivated. Contact the administrator.",
+    "session_expired": "Your session has expired. Please log in again.",
+    "unauthorized_token": "Invalid or expired token.",
+    "unsupported_provider": "Unsupported provider.",
+    "profile_not_found": "Profile not found."
   },
   "githubDevice": {
     "title": "Authorize KOSMO on GitHub",
@@ -1431,7 +1473,14 @@
     "translation_provider_auth": "The provider rejected authorization. Check the API key and permission to use the selected model. No changes were applied.",
     "translation_provider_unavailable": "The AI service could not be reached or the provider had a temporary problem. Try again later. No changes were applied.",
     "translation_context_limit": "The provider reported that the request exceeds its context limit. Try a model with a larger context window. No changes were applied.",
-    "translation_provider_request": "The provider did not accept the request. Check that the selected model supports the translation configuration. No changes were applied."
+    "translation_provider_request": "The provider did not accept the request. Check that the selected model supports the translation configuration. No changes were applied.",
+    "project_not_found": "Project not found.",
+    "invalid_credentials": "Incorrect email or password.",
+    "account_deactivated": "This account has been deactivated. Contact the administrator.",
+    "session_expired": "Your session has expired. Please log in again.",
+    "unauthorized_token": "Invalid or expired token.",
+    "unsupported_provider": "Unsupported provider.",
+    "profile_not_found": "Profile not found."
   },
   "translation": {
     "agentTitle": "Translation agent",

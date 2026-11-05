@@ -60,7 +60,7 @@ class ProjectService:
                 .first()
             )
             if not p:
-                raise http_error("Project not found", status_code=404)
+                raise http_error("project_not_found", status_code=404)
             return _to_response(p)
 
     def create_project(
@@ -118,7 +118,7 @@ class ProjectService:
                 Project.deleted_at.is_(None),
             ).first()
             if not p:
-                raise http_error("Project not found", status_code=404)
+                raise http_error("project_not_found", status_code=404)
 
             from app.modules.projects.translation_lock import assert_translation_idle
             assert_translation_idle(project_id)
@@ -172,7 +172,7 @@ class ProjectService:
                 Project.owner_id == user_uuid,
             ).first()
             if not p:
-                raise http_error("Project not found", status_code=404)
+                raise http_error("project_not_found", status_code=404)
 
             from app.modules.projects.translation_lock import assert_translation_idle
             assert_translation_idle(project_id)

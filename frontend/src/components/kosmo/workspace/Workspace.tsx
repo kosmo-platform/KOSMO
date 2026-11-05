@@ -642,28 +642,42 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "clarify_1",
-        label: `Consolidando ${approvedQuestionIds.length} decisiones seleccionadas`,
+        label: t(
+          "workspace.clarifyStepConsolidating",
+          `Consolidando ${approvedQuestionIds.length} decisiones seleccionadas`,
+          { count: approvedQuestionIds.length },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "completed",
       },
       {
         id: "clarify_2",
-        label: `Agente IA integrando decisiones y refinando ${phaseName}`,
+        label: t(
+          "workspace.clarifyStepRefining",
+          `Agente IA integrando decisiones y refinando ${phaseName}`,
+          { phase: phaseName },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "running",
       },
       {
         id: "clarify_3",
-        label: "Persistiendo especificación refinada en la base de datos",
+        label: t(
+          "workspace.clarifyStepPersisting",
+          "Persistiendo especificación refinada en la base de datos",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
       },
       {
         id: "clarify_4",
-        label: "Actualizando editor y sincronizando vista en vivo",
+        label: t(
+          "workspace.clarifyStepUpdating",
+          "Actualizando editor y sincronizando vista en vivo",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -742,28 +756,42 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "analyze_1",
-        label: `Consolidando ${acceptedFindingIds.length} remediaciones seleccionadas`,
+        label: t(
+          "workspace.analyzeStepConsolidating",
+          `Consolidando ${acceptedFindingIds.length} remediaciones seleccionadas`,
+          { count: acceptedFindingIds.length },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "completed",
       },
       {
         id: "analyze_2",
-        label: `Agente IA integrando remediaciones y corrigiendo ${phaseName}`,
+        label: t(
+          "workspace.analyzeStepRefining",
+          `Agente IA integrando remediaciones y corrigiendo ${phaseName}`,
+          { phase: phaseName },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "running",
       },
       {
         id: "analyze_3",
-        label: "Persistiendo especificación corregida en la base de datos",
+        label: t(
+          "workspace.analyzeStepPersisting",
+          "Persistiendo especificación corregida en la base de datos",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
       },
       {
         id: "analyze_4",
-        label: "Actualizando editor y sincronizando vista en vivo",
+        label: t(
+          "workspace.clarifyStepUpdating",
+          "Actualizando editor y sincronizando vista en vivo",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -838,28 +866,42 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "checklist_1",
-        label: `Consolidando ${failedItemIds.length} criterios del checklist a corregir`,
+        label: t(
+          "workspace.checklistStepConsolidating",
+          `Consolidando ${failedItemIds.length} criterios del checklist a corregir`,
+          { count: failedItemIds.length },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "completed",
       },
       {
         id: "checklist_2",
-        label: `Agente IA remediando criterios y refinando ${phaseName}`,
+        label: t(
+          "workspace.checklistStepRefining",
+          `Agente IA remediando criterios y refinando ${phaseName}`,
+          { phase: phaseName },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "running",
       },
       {
         id: "checklist_3",
-        label: "Persistiendo especificación corregida en la base de datos",
+        label: t(
+          "workspace.analyzeStepPersisting",
+          "Persistiendo especificación corregida en la base de datos",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
       },
       {
         id: "checklist_4",
-        label: "Actualizando editor y sincronizando vista en vivo",
+        label: t(
+          "workspace.clarifyStepUpdating",
+          "Actualizando editor y sincronizando vista en vivo",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -1326,13 +1368,14 @@ export function Workspace({
               onClick={() => setDiffModalProposal(activeProposal)}
               className={`flex items-center gap-1.5 font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition-all ${stageTheme.iconBg} hover:opacity-90 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700`}
             >
-              <FileDiff className="h-3.5 w-3.5" /> Revisar Cambios (Diff)
+              <FileDiff className="h-3.5 w-3.5" />{" "}
+              {t("workspace.reviewChangesDiff", "Revisar Cambios (Diff)")}
             </button>
             <button
               onClick={() => handleApplyProposal(activeProposal)}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition cursor-pointer"
             >
-              <Check className="h-3.5 w-3.5" /> Aplicar Directo
+              <Check className="h-3.5 w-3.5" /> {t("workspace.applyDirect", "Aplicar Directo")}
             </button>
             <button
               onClick={() => handleDiscardProposal(activeProposal)}
@@ -1653,9 +1696,11 @@ export function Workspace({
         <div className="border-b border-amber-200 bg-amber-50 px-8 py-2.5 flex items-center gap-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-300">
           <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>
-            Generación de código en curso
-            {lock.runningSpecName ? ` (${lock.runningSpecName})` : ""} — documentos en solo lectura.
-            Puedes crear/editar documentos de specs no generadas.
+            {t(
+              "workspace.codeGenBannerRunning",
+              "Generación de código en curso{{spec}} — documentos en solo lectura. Puedes crear/editar documentos de specs no generadas.",
+              { spec: lock.runningSpecName ? ` (${lock.runningSpecName})` : "" },
+            )}
           </span>
         </div>
       )}

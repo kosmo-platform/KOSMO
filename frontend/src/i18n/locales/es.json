@@ -78,7 +78,7 @@
     "design": "Diseño",
     "design_files": "Árbol de Directorios",
     "tasks": "Tareas",
-    "code": "Construir Solución",
+    "code": "Generación de Código",
     "brief": "Descubrimiento",
     "brief_sub": "Brief inicial y contexto del proyecto.",
     "roadmap": "Hoja de Ruta",
@@ -178,7 +178,20 @@
     "loadingDiagramEditor": "Cargando editor de diagramas...",
     "emptyDiagram": "Diagrama vacío",
     "emptyDiagramDesc": "Este diagrama aún no ha sido generado. Usa el botón \"Generar\" en la parte inferior para que la IA proponga la arquitectura inicial.",
-    "configureAgentsToEnable": "Configura los agentes para habilitar el espacio de trabajo"
+    "configureAgentsToEnable": "Configura los agentes para habilitar el espacio de trabajo",
+    "reviewChangesDiff": "Revisar Cambios (Diff)",
+    "readOnly": "Solo lectura",
+    "readOnlyDuringCodeGen": "Solo lectura durante la generación de código",
+    "codeGenBannerRunning": "Generación de código en curso{{spec}} — documentos en solo lectura. Puedes crear/editar documentos de specs no generadas.",
+    "clarifyStepConsolidating": "Consolidando {{count}} decisiones seleccionadas",
+    "clarifyStepRefining": "Agente IA integrando decisiones y refinando {{phase}}",
+    "clarifyStepPersisting": "Persistiendo especificación refinada en la base de datos",
+    "clarifyStepUpdating": "Actualizando editor y sincronizando vista en vivo",
+    "analyzeStepConsolidating": "Consolidando {{count}} remediaciones seleccionadas",
+    "analyzeStepRefining": "Agente IA integrando remediaciones y corrigiendo {{phase}}",
+    "analyzeStepPersisting": "Persistiendo especificación corregida en la base de datos",
+    "checklistStepConsolidating": "Consolidando {{count}} criterios del checklist a corregir",
+    "checklistStepRefining": "Agente IA remediando criterios y refinando {{phase}}"
   },
   "settings": {
     "proPlan": "Plan Pro"
@@ -389,7 +402,24 @@
     "waitingForModel": "Esperando al modelo...",
     "scrollToLatest": "Ir al mensaje más reciente",
     "newMessages": "Mensajes nuevos",
-    "inputPlaceholder": "Pregunta sobre {{phase}}..."
+    "inputPlaceholder": "Pregunta sobre {{phase}}...",
+    "conflictDetected": "Conflicto Detectado en la Solicitud",
+    "reviewArchitectureAudit": "Revisar Auditoría de Arquitectura",
+    "proposalApplied": "Propuesta Aplicada",
+    "proposalDiscarded": "Propuesta Descartada",
+    "proposalReady": "Propuesta de Cambios Lista",
+    "applied": "Aplicada",
+    "discarded": "Descartada",
+    "pending": "Pendiente",
+    "viewAppliedDiff": "Ver Cambios Realizados (Split-View Diff)",
+    "reviewDiscardedProposal": "Revisar Propuesta Descartada",
+    "viewDiff": "Ver Cambios (Split-View Diff)",
+    "apply": "Aplicar",
+    "discard": "Descartar",
+    "readOnlyDuringCodeGen": "Solo lectura durante la generación de código",
+    "greetingMessage": "¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **{{phase}}**. ¿Qué cambios o ajustes deseas explorar en este documento?",
+    "processedSuccessfully": "Procesado correctamente.",
+    "proposalChangesForPhase": "Propuesta de Cambios en {{phase}}"
   },
   "agentWorking": {
     "liveThought": "Pensamiento del agente en vivo",
@@ -940,7 +970,7 @@
       "requirements": "Requerimientos",
       "design": "Diseño",
       "tasks": "Tareas",
-      "code": "Construir Solución",
+      "code": "Generación de Código",
       "transversal": "Transversal"
     }
   },
@@ -1084,7 +1114,12 @@
       "undo": "Deshacer",
       "runError": "No se pudo completar el análisis. Inténtalo de nuevo.",
       "applyError": "No se pudieron aplicar las remediaciones seleccionadas. Inténtalo de nuevo.",
-      "loading": "Cargando análisis..."
+      "loading": "Cargando análisis...",
+      "runNow": "Ejecutar Análisis Ahora",
+      "auditingTitle": "Auditando coherencia y alineación cross-artifact...",
+      "auditingDesc": "Comparando la especificación actual contra la Constitución técnica y artefactos upstream.",
+      "noReportTitle": "Sin reporte de análisis previo",
+      "noReportDesc": "Ejecuta Analyze para detectar brechas de cobertura, inconsistencias y desalineaciones con la Constitución técnica."
     },
     "checklist": {
       "title": "Checklist",
@@ -1289,7 +1324,7 @@
     "title": "¿Cómo funciona la arquitectura de agentes en KOSMO?",
     "subtitle": "Desarrollo guiado por refinamiento de ideas con agentes colaborativos.",
     "pipelineTitle": "1. Flujo Estructurado de Refinamiento Progresivo",
-    "pipelineText": "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Descubrimiento → Hoja de Ruta → Especificaciones) y 3 etapas por área funcional (Visión → Requisitos → Construir Solución), permitiendo refinar la idea paso a paso y asegurando que cada incremento responda fielmente a las necesidades del negocio.",
+    "pipelineText": "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Descubrimiento → Hoja de Ruta → Especificaciones) y 3 etapas por área funcional (Visión → Requisitos → Generación de Código), permitiendo refinar la idea paso a paso y asegurando que cada incremento responda fielmente a las necesidades del negocio.",
     "duoTitle": "2. Pareja Creador — Revisor por Fase",
     "creatorAgent": "Agente Creador",
     "creatorAgentDesc": "Redacta la propuesta formal de la fase (brief de descubrimiento, áreas funcionales de negocio o requerimientos estructurados EARS).",
@@ -1329,7 +1364,14 @@
     "translation_structure_changed": "La respuesta alteró la estructura del documento. No se aplicaron los cambios.",
     "translation_literals_changed": "La respuesta alteró contenido protegido. No se aplicaron los cambios.",
     "translation_numbers_changed": "La respuesta alteró los valores del documento. No se aplicaron los cambios.",
-    "translation_checkboxes_changed": "La respuesta alteró los criterios marcados. No se aplicaron los cambios."
+    "translation_checkboxes_changed": "La respuesta alteró los criterios marcados. No se aplicaron los cambios.",
+    "project_not_found": "Proyecto no encontrado.",
+    "invalid_credentials": "Correo electrónico o contraseña incorrectos.",
+    "account_deactivated": "Esta cuenta ha sido desactivada. Contacta al administrador.",
+    "session_expired": "Tu sesión ha expirado. Por favor, vuelve a iniciar sesión.",
+    "unauthorized_token": "Token inválido o expirado.",
+    "unsupported_provider": "Proveedor no soportado.",
+    "profile_not_found": "Perfil no encontrado."
   },
   "githubDevice": {
     "title": "Autoriza KOSMO en GitHub",
@@ -1431,7 +1473,14 @@
     "translation_provider_auth": "El proveedor rechazó la autorización. Revisa la API key y los permisos para usar el modelo seleccionado. No se aplicaron cambios.",
     "translation_provider_unavailable": "No se pudo contactar con el servicio de IA o el proveedor tuvo un problema temporal. Vuelve a intentarlo más tarde. No se aplicaron cambios.",
     "translation_context_limit": "El proveedor indicó que la solicitud supera el contexto admitido. Prueba un modelo con una ventana de contexto mayor. No se aplicaron cambios.",
-    "translation_provider_request": "El proveedor no aceptó la solicitud. Revisa que el modelo seleccionado sea compatible con la configuración del traductor. No se aplicaron cambios."
+    "translation_provider_request": "El proveedor no aceptó la solicitud. Revisa que el modelo seleccionado sea compatible con la configuración del traductor. No se aplicaron cambios.",
+    "project_not_found": "Proyecto no encontrado.",
+    "invalid_credentials": "Correo electrónico o contraseña incorrectos.",
+    "account_deactivated": "Esta cuenta ha sido desactivada. Contacta al administrador.",
+    "session_expired": "Tu sesión ha expirado. Por favor, vuelve a iniciar sesión.",
+    "unauthorized_token": "Token inválido o expirado.",
+    "unsupported_provider": "Proveedor no soportado.",
+    "profile_not_found": "Perfil no encontrado."
   },
   "translation": {
     "agentTitle": "Agente traductor",

@@ -4,7 +4,7 @@
 
 # KOSMO — Spec-Driven Software Development Platform (SDD)
 
-KOSMO is a web platform designed to build modular software (Requirements, Architecture, Tasks) and generate functional source code assisted by Artificial Intelligence (OpenAI, Anthropic, Google Gemini, DeepSeek).
+KOSMO is a web platform designed to build modular software (Vision, Requirements, Build Solution) and generate functional source code assisted by Artificial Intelligence (OpenAI, Anthropic, Google Gemini, DeepSeek).
 
 ---
 

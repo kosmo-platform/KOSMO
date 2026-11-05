@@ -43,10 +43,10 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
 1. **Aislamiento de Sesión y Purga de Caché (`use-auth.tsx`):**
-   - *Amenaza:* Persistencia de tokens o datos sensibles de un usuario anterior en la caché de React Query o en `localStorage` al iniciar sesión con otra cuenta en una máquina compartida.
-   - *Prevención:* La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el estado singleton de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
+   - _Amenaza:_ Persistencia de tokens o datos sensibles de un usuario anterior en la caché de React Query o en `localStorage` al iniciar sesión con otra cuenta en una máquina compartida.
+   - _Prevención:_ La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el estado singleton de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
 2. **Autorización GitHub Device Flow (`use-github-oauth.ts`):**
    - El backend vincula el intento al usuario y conserva el `device_code` y token. El hook solo mantiene el identificador opaco/código visible en memoria, hace polling secuencial y respeta el intervalo y rate limiting. Cancela al desmontar o cambiar de usuario; renovar el JWT del mismo usuario no cancela el intento.
 3. **Consumo Seguro de API Keys (`use-api-keys.ts`):**
-   - *Amenaza:* Exfiltración innecesaria de credenciales en texto claro.
-   - *Prevención:* Las claves se muestran siempre enmascaradas en la UI (`••••••••`). La invocación al endpoint `/reveal` exige confirmación explícita del usuario y captura errores de rate limiting (10 req/min) evitando peticiones en cascada.
+   - _Amenaza:_ Exfiltración innecesaria de credenciales en texto claro.
+   - _Prevención:_ Las claves se muestran siempre enmascaradas en la UI (`••••••••`). La invocación al endpoint `/reveal` exige confirmación explícita del usuario y captura errores de rate limiting (10 req/min) evitando peticiones en cascada.

@@ -52,7 +52,7 @@ def fetch_downstream_generated_artifacts(
     - For source_doc_key == "overview":
         * Requirements of the module (doc_key="requirements", spec_id=source_spec_id)
     - For source_doc_key == "requirements":
-        * Design (Class Diagram) of the module (doc_key="design", spec_id=source_spec_id)
+        * Requirements of downstream dependent specs in the DAG (doc_key="requirements", spec_id=dependent_spec_id)
     """
     dk = source_doc_key.lower()
     valid_sources = ("brief", "discovery", "roadmap", "specs", "overview", "requirements")
@@ -74,7 +74,7 @@ def fetch_downstream_generated_artifacts(
             stmt = select(Document.doc_key, Document.spec_id, Document.content).where(
                 Document.project_id == p_uuid
             )
-            if source_spec_id and dk in ("overview", "requirements"):
+            if source_spec_id and dk == "overview":
                 s_uuid = uuid.UUID(source_spec_id)
                 stmt = stmt.where(or_(Document.spec_id == s_uuid, Document.spec_id.is_(None)))
 

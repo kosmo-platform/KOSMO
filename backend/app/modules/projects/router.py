@@ -121,7 +121,7 @@ def get_project_github_config(
     with get_sync_session() as session:
         proj = session.get(Project, p_uuid)
         if not proj or proj.owner_id != user_uuid or proj.deleted_at is not None:
-            raise http_error("Project not found", status_code=404)
+            raise http_error("project_not_found", status_code=404)
         repo_name = proj.github_repo_name
         branch = proj.github_branch or "main"
         return ProjectGithubConfigResponse(repo_name=repo_name, branch=branch, linked=bool(repo_name))
@@ -139,7 +139,7 @@ def update_project_github_config(
     with get_sync_session() as session:
         proj = session.get(Project, p_uuid)
         if not proj or proj.owner_id != user_uuid or proj.deleted_at is not None:
-            raise http_error("Project not found", status_code=404)
+            raise http_error("project_not_found", status_code=404)
 
         current_repo = proj.github_repo_name
         current_branch = proj.github_branch or "main"

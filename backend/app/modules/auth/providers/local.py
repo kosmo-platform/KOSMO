@@ -118,13 +118,13 @@ class LocalAuthProvider(BaseAuthProvider):
             ).scalar_one_or_none()
 
             if not user or not user.hashed_password:
-                raise http_error("Correo electrónico o contraseña incorrectos.", status_code=401)
+                raise http_error("invalid_credentials", status_code=401)
 
             if not bcrypt.checkpw(payload.password.encode("utf-8"), user.hashed_password.encode("utf-8")):
-                raise http_error("Correo electrónico o contraseña incorrectos.", status_code=401)
+                raise http_error("invalid_credentials", status_code=401)
 
             if not user.is_active:
-                raise http_error("Esta cuenta ha sido desactivada. Contacta al administrador.", status_code=403)
+                raise http_error("account_deactivated", status_code=403)
 
             profile = session.get(Profile, user.id)
             if not profile:
@@ -173,9 +173,9 @@ class LocalAuthProvider(BaseAuthProvider):
                 access_token=token,
             )
         except jwt.ExpiredSignatureError as exc:
-            raise http_error("Tu sesión ha expirado. Por favor, vuelve a iniciar sesión.", status_code=401) from exc
+            raise http_error("session_expired", status_code=401) from exc
         except jwt.InvalidTokenError as exc:
-            raise http_error("Token de sesión inválido o corrupto.", status_code=401) from exc
+            raise http_error("unauthorized_token", status_code=401) from exc
 
     def refresh_token(self, refresh_token: str) -> AuthSessionResponse:
         try:

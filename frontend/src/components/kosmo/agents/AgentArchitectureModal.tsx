@@ -61,7 +61,7 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
             <p>
               {t(
                 "agentModal.pipelineText",
-                "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Descubrimiento → Hoja de Ruta → Especificaciones) y 3 etapas por área funcional (Visión → Requisitos → Construir Solución), permitiendo refinar la idea paso a paso y asegurando que cada incremento responda fielmente a las necesidades del negocio.",
+                "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Descubrimiento → Hoja de Ruta → Especificaciones) y 3 etapas por área funcional (Visión → Requisitos → Generación de Código), permitiendo refinar la idea paso a paso y asegurando que cada incremento responda fielmente a las necesidades del negocio.",
               )}
             </p>
           </div>

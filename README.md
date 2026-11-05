@@ -4,7 +4,7 @@
 
 # KOSMO — Plataforma de Desarrollo Guiada por Especificaciones (SDD)
 
-KOSMO es una plataforma web para diseñar software modular (Requisitos, Arquitectura, Tareas) y generar código fuente funcional con asistencia de Inteligencia Artificial (OpenAI, Anthropic, Google Gemini, DeepSeek).
+KOSMO es una plataforma web para diseñar software modular (Visión, Requisitos, Construir Solución) y generar código fuente funcional con asistencia de Inteligencia Artificial (OpenAI, Anthropic, Google Gemini, DeepSeek).
 
 ---
 

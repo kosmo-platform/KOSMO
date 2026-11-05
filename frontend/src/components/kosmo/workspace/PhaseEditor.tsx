@@ -507,7 +507,10 @@ export function PhaseEditor({
                 disabled={readOnly}
                 title={
                   readOnly
-                    ? "Solo lectura durante la generación de código"
+                    ? t(
+                        "workspace.readOnlyDuringCodeGen",
+                        "Solo lectura durante la generación de código",
+                      )
                     : t("workspace.regeneratePhaseTooltip", "Regenerate this phase with AI")
                 }
                 className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mr-1"
@@ -518,7 +521,8 @@ export function PhaseEditor({
             )}
             {readOnly && (
               <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-1 text-[10px] font-semibold text-amber-700 mr-1">
-                <Lock className="h-3 w-3 text-amber-600" /> Solo lectura
+                <Lock className="h-3 w-3 text-amber-600" />{" "}
+                {t("workspace.readOnly", "Solo lectura")}
               </span>
             )}
             <IconBtn title={t("common.copy")} onClick={onCopyMd}>

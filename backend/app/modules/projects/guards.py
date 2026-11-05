@@ -31,12 +31,12 @@ def assert_project_owner(project_id: str, user_id: str, session: Session | None 
         p_uuid = uuid.UUID(str(project_id).strip())
         u_uuid = uuid.UUID(str(user_id).strip())
     except (ValueError, AttributeError) as exc:
-        raise http_error("Project not found", status_code=404) from exc
+        raise http_error("project_not_found", status_code=404) from exc
 
     def _query(s: Session) -> Project:
         proj = s.get(Project, p_uuid)
         if not proj or proj.deleted_at is not None or proj.owner_id != u_uuid:
-            raise http_error("Project not found", status_code=404)
+            raise http_error("project_not_found", status_code=404)
         return proj
 
     if session is not None:

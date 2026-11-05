@@ -10,7 +10,7 @@
   backend falla, se muestra una advertencia con CTAs ("Configurar agente" → Ajustes del proyecto →
   Coding Agents; "Ir a API Keys" → Ajustes globales). No reintroducir `SCRIPTS`/`MOCK_VARIANTS` en
   flujos de generación.
-- `AgentWorkingModal` es la interfaz estándar y unificada para las fases 1 a 7 (Brief, Roadmap, Overview, Requisitos, Diseño y Tareas vía `streamDiscovery`). Presenta el flujo iterativo de Creador y Revisor en tarjetas de diálogo limpias, con el estado de avance en vivo (`liveStatus`) integrado de forma fluida. Se prohíben terminales o consolas negras incrustadas en este modal para evitar saltos de interfaz (*layout shifts*) y preservar la coherencia visual con el resto de la aplicación.
+- `AgentWorkingModal` es la interfaz estándar y unificada para las fases 1 a 7 (Brief, Roadmap, Overview, Requisitos, Diseño y Tareas vía `streamDiscovery`). Presenta el flujo iterativo de Creador y Revisor en tarjetas de diálogo limpias, con el estado de avance en vivo (`liveStatus`) integrado de forma fluida. Se prohíben terminales o consolas negras incrustadas en este modal para evitar saltos de interfaz (_layout shifts_) y preservar la coherencia visual con el resto de la aplicación.
 - La terminal negra/consola técnica (`CodeGenDetailModal`) es de uso exclusivo y reservado para la fase de Código (`doc_key="code"` / Codegen Runner con contenedor Docker), donde se ejecutan procesos reales del sistema operativo, compilaciones y suites de pruebas CLI. La fase `code` se enruta en `Workspace.startGenerate` al singleton `useCodeGen` (SSE `/codegen/...`); el backend rechaza `doc_key="code"` en el endpoint de fases (400).
 - Conserva la navegación por `projectId`, `specId` y fase; no asumas que la primera spec o documento existe.
 - `PhaseEditor`, `VibeChat`, `DesignPhaseView` y `CodeGenView` tienen contratos de datos distintos: actualiza su hook/API y tipos de forma coordinada.
@@ -97,14 +97,14 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
 1. **Sanitización Estricta de Chat y Propuestas (`VibeChat.tsx`):**
-   - *Amenaza:* Ejecución de scripts maliciosos (XSS reflejado o almacenado) a través de respuestas generadas por agentes o payloads inyectados en propuestas (`ProposalData`). Históricamente existía un bypass que retornaba texto crudo si comenzaba con `<`.
-   - *Prevención:* Se eliminó cualquier excepción de texto crudo en `formatChatMessage`. Todo mensaje se formatea con `mdToHtml()` y se pasa por `DOMPurify.sanitize()`. Si el parser falla, se ejecuta `escapeHtml()` transformando caracteres reservados en entidades HTML seguras (`&lt;`, `&gt;`).
+   - _Amenaza:_ Ejecución de scripts maliciosos (XSS reflejado o almacenado) a través de respuestas generadas por agentes o payloads inyectados en propuestas (`ProposalData`). Históricamente existía un bypass que retornaba texto crudo si comenzaba con `<`.
+   - _Prevención:_ Se eliminó cualquier excepción de texto crudo en `formatChatMessage`. Todo mensaje se formatea con `mdToHtml()` y se pasa por `DOMPurify.sanitize()`. Si el parser falla, se ejecuta `escapeHtml()` transformando caracteres reservados en entidades HTML seguras (`&lt;`, `&gt;`).
 2. **Aislamiento de Estado ante Respuestas 404 (Anti-IDOR):**
-   - *Amenaza:* Retención de datos confidenciales o artefactos de un proyecto en memoria al intentar navegar hacia un proyecto no autorizado.
-   - *Prevención:* Si el backend responde 404 al consultar un documento o spec, `Workspace` limpia el estado local de propuestas, cierra modales de auditoría y redirige a la vista de proyectos.
+   - _Amenaza:_ Retención de datos confidenciales o artefactos de un proyecto en memoria al intentar navegar hacia un proyecto no autorizado.
+   - _Prevención:_ Si el backend responde 404 al consultar un documento o spec, `Workspace` limpia el estado local de propuestas, cierra modales de auditoría y redirige a la vista de proyectos.
 3. **Respeto a Cuotas de Rate Limiting en la UI:**
-   - *Amenaza:* Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
-   - *Prevención:* Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).
+   - _Amenaza:_ Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
+   - _Prevención:_ Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).
 
 ## Resultado durable y publicación
 
