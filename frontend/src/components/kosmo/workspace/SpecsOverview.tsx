@@ -65,12 +65,29 @@ function getCleanDescription(description?: string): string {
     .trim();
 }
 
-const PHASE_INDICATORS: { key: DocKey; label: string; color: string }[] = [
-  { key: "overview", label: "O", color: "orange" },
-  { key: "requirements", label: "R", color: "indigo" },
-  { key: "design", label: "D", color: "emerald" },
-  { key: "tasks", label: "T", color: "amber" },
-  { key: "code", label: "C", color: "violet" },
+const PHASE_INDICATORS: {
+  key: DocKey;
+  label: string;
+  activeClass: string;
+}[] = [
+  {
+    key: "overview",
+    label: "O",
+    activeClass:
+      "bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 ring-1 ring-orange-200 dark:ring-orange-800",
+  },
+  {
+    key: "requirements",
+    label: "R",
+    activeClass:
+      "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-200 dark:ring-indigo-800",
+  },
+  {
+    key: "code",
+    label: "C",
+    activeClass:
+      "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-200 dark:ring-emerald-800",
+  },
 ];
 
 /* ── Main Component ── */
@@ -273,7 +290,7 @@ export function SpecsOverview({
 
                   {/* Phase indicators */}
                   <div className="flex items-center gap-1.5 justify-end">
-                    {PHASE_INDICATORS.map(({ key, label, color }) => {
+                    {PHASE_INDICATORS.map(({ key, label, activeClass }) => {
                       const isGen = generatedLoaded && !!generated[docKey(spec.id, key)];
                       return (
                         <div
@@ -281,8 +298,8 @@ export function SpecsOverview({
                           title={`${DOCS[key].label}: ${isGen ? t("workspace.generated", "Generado") : t("workspace.pending", "Pendiente")}`}
                           className={`grid h-7 w-7 place-items-center rounded-lg text-xs font-bold transition ${
                             isGen
-                              ? `bg-${color}-100 text-${color}-700 ring-1 ring-${color}-200`
-                              : "bg-slate-50 text-slate-300 border border-slate-100"
+                              ? activeClass
+                              : "bg-slate-50 dark:bg-slate-900/50 text-slate-300 dark:text-slate-600 border border-slate-100 dark:border-slate-800"
                           }`}
                         >
                           {label}

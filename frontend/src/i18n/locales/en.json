@@ -110,7 +110,7 @@
     "nextPhase": "Next:",
     "completePreviousPhaseFirst": "Generate all previous phases of this specification first.",
     "specsTitle": "Define the product specs",
-    "specsDesc": "The AI will analyze your Discovery document to identify and propose the functional modules (specs) of your project. Each module will go through the Requirements, Design, Tasks, and Code phases.",
+    "specsDesc": "The AI will analyze your Discovery document to identify and propose the functional modules (specs) of your project. Each module will go through the Overview, Requirements, and Build Solution phases.",
     "specsFooter": "You can manually edit or add specs after generation.",
     "productSpecs": "Product Specifications",
     "modulesIdentified": "{{count}} module(s) identified. Click on a module to view its development phases.",
