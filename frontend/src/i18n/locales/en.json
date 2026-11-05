@@ -1525,7 +1525,7 @@
       "error": "Error"
     },
     "complete": "Translation applied",
-    "completeText": "{{count}} documents and descriptions were translated and saved. Future generations will use {{language}}.",
+    "completeText": "{{count}} project items were translated and saved. Future generations will use {{language}}.",
     "retry": "Try again",
     "errors": {
       "translation_failed": "Translation could not be completed. Check the configured provider and model and try again. No changes were applied.",
@@ -1578,7 +1578,7 @@
     "keepOpen": "Keep this window open until translation is complete.",
     "projectLanguage": "Project language",
     "applied": "Applied",
-    "updatedDocuments": "documents and descriptions",
+    "updatedDocuments": "updated items",
     "savedTogether": "All changes saved",
     "contentUpToDate": "Content up to date",
     "backToProject": "Back to project",
@@ -1595,6 +1595,9 @@
     "failedDocument": "Affected document",
     "usedModel": "Model used",
     "errorReference": "Error reference",
-    "changeTranslator": "Change translation model"
+    "changeTranslator": "Change translation model",
+    "specName": "Specification name",
+    "nameOnlyTitle": "Translate specification names?",
+    "nameOnlyText": "The documents already use {{language}}. Some specification display names still need translation. Only those names will be translated, keeping technical references and code unchanged."
   }
 }

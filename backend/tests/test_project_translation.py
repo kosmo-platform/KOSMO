@@ -437,7 +437,7 @@ def test_parallel_translation_is_atomic_preserves_technical_identity_and_invalid
 
     pid, sid, owner = stored_project
     before, version, _, _ = service.manifest(pid, owner.id)
-    assert len(before) == 6
+    assert len(before) == 7
     model, events = FakeModel(), []
     monkeypatch.setattr(service, "translator_config", lambda *_: ("deepseek", "fake", "fake"))
     monkeypatch.setattr(service, "get_chat_model", lambda *_args, **_kw: model)
@@ -501,7 +501,7 @@ def test_failed_translation_does_not_change_any_document_or_project_language(
             )
         )
     assert failure.value.code == "translation_failed"
-    assert failure.value.context["doc_key"] in service.MARKDOWN_KEYS | {"specs"}
+    assert failure.value.context["doc_key"] in service.MARKDOWN_KEYS | {"specs", "spec_name"}
     assert len(failure.value.context["reference"]) == 12
     after, current, language, _ = service.manifest(pid, owner.id)
     assert current == version and language == "es" and before == after

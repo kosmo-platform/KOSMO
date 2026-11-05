@@ -1525,7 +1525,7 @@
       "error": "Error"
     },
     "complete": "Traducción aplicada",
-    "completeText": "Se tradujeron y guardaron {{count}} documentos y descripciones. Las próximas generaciones usarán {{language}}.",
+    "completeText": "Se tradujeron y guardaron {{count}} elementos del proyecto. Las próximas generaciones usarán {{language}}.",
     "retry": "Volver a intentar",
     "errors": {
       "translation_failed": "No se pudo completar la traducción. Revisa el proveedor y el modelo configurados y vuelve a intentarlo. No se aplicaron los cambios.",
@@ -1578,7 +1578,7 @@
     "keepOpen": "Mantén esta ventana abierta hasta que termine la traducción.",
     "projectLanguage": "Idioma del proyecto",
     "applied": "Aplicado",
-    "updatedDocuments": "documentos y descripciones",
+    "updatedDocuments": "elementos actualizados",
     "savedTogether": "Guardado completo",
     "contentUpToDate": "Contenido actualizado",
     "backToProject": "Volver al proyecto",
@@ -1595,6 +1595,9 @@
     "failedDocument": "Documento afectado",
     "usedModel": "Modelo utilizado",
     "errorReference": "Referencia del error",
-    "changeTranslator": "Cambiar modelo traductor"
+    "changeTranslator": "Cambiar modelo traductor",
+    "specName": "Nombre de especificación",
+    "nameOnlyTitle": "¿Traducir los nombres de las especificaciones?",
+    "nameOnlyText": "Los documentos ya usan {{language}}. Faltan los nombres visibles de algunas especificaciones. Se traducirán esos nombres conservando las referencias técnicas y el código."
   }
 }

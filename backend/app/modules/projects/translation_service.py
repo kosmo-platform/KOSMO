@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -38,6 +38,7 @@ class Item:
     label: str
     content: str
     doc_key: str
+    localized_names: dict[str, str] = field(default_factory=dict)
 
     def public(self):
         return {"id": self.id, "label": self.label, "doc_key": self.doc_key}
@@ -67,6 +68,15 @@ def manifest(project_id: str, user_id: str):
                 items.append(Item(str(doc.id), label, doc.content, doc.doc_key))
         # Specs is structured data. Translate descriptions, never IDs/names/dependencies.
         for spec in specs:
+            items.append(
+                Item(
+                    f"spec-name:{spec.id}",
+                    f"{spec.display_name(project.content_language)} / Name",
+                    spec.name,
+                    "spec_name",
+                    dict(spec.localized_names or {}),
+                )
+            )
             if spec.description and spec.description.strip():
                 items.append(
                     Item(f"spec:{spec.id}", f"{spec.name} / Specs", spec.description, "specs")
@@ -88,7 +98,14 @@ def manifest(project_id: str, user_id: str):
                         for d in docs
                     ),
                     "specs": [
-                        (str(s.id), s.name, s.description, s.position, str(s.updated_at))
+                        (
+                            str(s.id),
+                            s.name,
+                            s.description,
+                            s.position,
+                            str(s.updated_at),
+                            s.localized_names,
+                        )
                         for s in specs
                     ],
                 },
@@ -121,6 +138,18 @@ def preview(project_id: str, user, target: str):
     except HTTPException:
         configured = False
 
+    items = pending_items(items, language, names, target)
+    return {
+        "items": [item.public() for item in items],
+        "version": version,
+        "source_language": language,
+        "target_language": target,
+        "configured": configured,
+        "needs_translation": bool(items),
+    }
+
+
+def pending_items(items: list[Item], language: str, names: tuple[str, ...], target: str):
     # Stable names may remain Spanish in an English document and are not evidence
     # that its prose still needs translation.
     def prose_language(item):
@@ -130,16 +159,15 @@ def preview(project_id: str, user, target: str):
                 text = text.replace(name, "")
         return guess_language(text)
 
-    detected = {prose_language(item) for item in items} - {None}
-    return {
-        "items": [item.public() for item in items],
-        "version": version,
-        "source_language": next(iter(detected)) if len(detected) == 1 else language,
-        "target_language": target,
-        "configured": configured,
-        "needs_translation": bool(items)
-        and (language != target or any(lang != target for lang in detected)),
-    }
+    documents = [item for item in items if item.doc_key != "spec_name"]
+    detected = {prose_language(item) for item in documents} - {None}
+    translate_prose = language != target or any(lang != target for lang in detected)
+    titles = [
+        item
+        for item in items
+        if item.doc_key == "spec_name" and not item.localized_names.get(target)
+    ]
+    return (documents if translate_prose else []) + titles
 
 
 def guess_language(content: str) -> str | None:
@@ -183,6 +211,11 @@ def apply_batch(
             if str(doc.id) in translations:
                 doc.content = translations[str(doc.id)]
         for spec in specs:
+            if f"spec-name:{spec.id}" in translations:
+                spec.localized_names = {
+                    **(spec.localized_names or {}),
+                    target: translations[f"spec-name:{spec.id}"].strip(),
+                }
             if f"spec:{spec.id}" in translations:
                 spec.description = translations[f"spec:{spec.id}"]
         # Keep any durable Specs JSON mirror consistent, without running spec sync.
@@ -199,7 +232,8 @@ def apply_batch(
                             row["description"] = descriptions[row["name"]]
                     doc.content = json.dumps(value, ensure_ascii=False)
         project.content_language = target
-        invalidate_pending_reviews(session, project.id)
+        if any(not key.startswith("spec-name:") for key in translations):
+            invalidate_pending_reviews(session, project.id)
         session.flush()
 
 
@@ -244,7 +278,8 @@ async def translate_project(project_id: str, user, target: str, expected: str, e
 
     if CodegenService.active_run(project_id):
         raise HTTPException(409, detail="translation_project_busy")
-    items, version, _, names = manifest(project_id, user.id)
+    items, version, language, names = manifest(project_id, user.id)
+    items = pending_items(items, language, names, target)
     if version != expected:
         raise HTTPException(409, detail="translation_source_changed")
     emit("inventory", {"items": [item.public() for item in items]})
@@ -279,13 +314,15 @@ async def translate_project(project_id: str, user, target: str, expected: str, e
                         model,
                         item.content,
                         target,
-                        names,
+                        () if item.doc_key == "spec_name" else names,
                         [tracker],
                         diagnostics=diagnostics,
                     )
                 except Exception as error:
                     emit("document", {"id": item.id, "status": "error"})
-                    raise TranslationFailureError(translation_error_code(error), diagnostics) from error
+                    raise TranslationFailureError(
+                        translation_error_code(error), diagnostics
+                    ) from error
                 emit("document", {"id": item.id, "status": "ready"})
 
         tasks = [asyncio.create_task(translate(item)) for item in items]

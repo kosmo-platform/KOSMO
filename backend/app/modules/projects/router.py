@@ -282,6 +282,7 @@ def get_project_specs(
                     "id": str(s.id),
                     "project_id": str(s.project_id),
                     "name": s.name,
+                    "display_name": s.display_name(project.content_language),
                     "description": s.description,
                     "position": s.position,
                     "dependencies": deps_names,
@@ -447,11 +448,13 @@ def sync_project_specs(
                 session.flush()
 
             processed_ids.add(spec_obj.id)
+            spec_obj.remember_name(project.content_language)
             created_list.append(
                 {
                     "id": str(spec_obj.id),
                     "project_id": str(p_uuid),
                     "name": spec_name,
+                    "display_name": spec_obj.display_name(project.content_language),
                     "description": spec_desc,
                     "position": i,
                     "dependencies": spec_deps,

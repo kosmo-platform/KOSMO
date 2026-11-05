@@ -49,6 +49,7 @@ export function TranslationDialogView({
   const complete = dialog.stage === "complete";
   const changingLanguage = dialog.intent === "project-language";
   const items = dialog.preview?.items ?? [];
+  const namesOnly = items.length > 0 && items.every((item) => item.doc_key === "spec_name");
   const ready = Object.values(dialog.statuses).filter((status) => status === "ready").length;
   const target: Language = dialog.preview?.target_language ?? dialog.targetLanguage ?? "en";
   const canConfirm =
@@ -59,7 +60,9 @@ export function TranslationDialogView({
   const targetName = languageName(target);
   const stageIndex = dialog.stage === "loading" ? 0 : dialog.stage === "saving" ? 2 : 1;
   const phaseName = (key: string) =>
-    t(`workspace.${key === "brief" ? "discovery" : key}`, { defaultValue: key });
+    key === "spec_name"
+      ? t("translation.specName")
+      : t(`workspace.${key === "brief" ? "discovery" : key}`, { defaultValue: key });
   const integrityError = [
     "translation_structure_changed",
     "translation_literals_changed",
@@ -139,7 +142,9 @@ export function TranslationDialogView({
                         ? "translation.errorTitle"
                         : changingLanguage
                           ? "translation.changeLanguageTitle"
-                          : "translation.promptTitle",
+                          : namesOnly
+                            ? "translation.nameOnlyTitle"
+                            : "translation.promptTitle",
                 )}
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -167,9 +172,11 @@ export function TranslationDialogView({
                     ? items.length
                       ? "translation.changeLanguageText"
                       : "translation.changeEmptyLanguageText"
-                    : items.length
-                      ? "translation.promptText"
-                      : "translation.empty"
+                    : namesOnly
+                      ? "translation.nameOnlyText"
+                      : items.length
+                        ? "translation.promptText"
+                        : "translation.empty"
                   : working
                     ? "translation.progressDescription"
                     : "translation.errorDescription",
@@ -179,29 +186,31 @@ export function TranslationDialogView({
 
           {dialog.stage === "prompt" && items.length > 0 && (
             <>
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-2xl border border-border/80 bg-slate-50/60 dark:bg-slate-900/30 p-4">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <LanguageFlag language={source} />
-                  <div className="min-w-0">
-                    <p className="text-[10px] text-muted-foreground mb-0.5">
-                      {t("translation.currentContent")}
-                    </p>
-                    <p className="text-sm font-semibold truncate">{languageName(source)}</p>
+              {!namesOnly && (
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-2xl border border-border/80 bg-slate-50/60 dark:bg-slate-900/30 p-4">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <LanguageFlag language={source} />
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-muted-foreground mb-0.5">
+                        {t("translation.currentContent")}
+                      </p>
+                      <p className="text-sm font-semibold truncate">{languageName(source)}</p>
+                    </div>
+                  </div>
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-background border border-border">
+                    <ArrowRight className="h-3.5 w-3.5 text-violet-500" />
+                  </span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <LanguageFlag language={target} />
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-violet-600 dark:text-violet-400 mb-0.5">
+                        {t("translation.targetContent")}
+                      </p>
+                      <p className="text-sm font-semibold truncate">{targetName}</p>
+                    </div>
                   </div>
                 </div>
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-background border border-border">
-                  <ArrowRight className="h-3.5 w-3.5 text-violet-500" />
-                </span>
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <LanguageFlag language={target} />
-                  <div className="min-w-0">
-                    <p className="text-[10px] text-violet-600 dark:text-violet-400 mb-0.5">
-                      {t("translation.targetContent")}
-                    </p>
-                    <p className="text-sm font-semibold truncate">{targetName}</p>
-                  </div>
-                </div>
-              </div>
+              )}
               <div className="rounded-2xl border border-border overflow-hidden">
                 <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50/60 dark:bg-slate-900/40 border-b border-border">
                   <span className="inline-flex items-center gap-2 text-xs font-semibold">
@@ -219,14 +228,18 @@ export function TranslationDialogView({
                 >
                   {items.map((item) => {
                     const PhaseIcon =
-                      DOCS[(item.doc_key === "discovery" ? "brief" : item.doc_key) as DocKey]
-                        ?.icon ?? FileText;
+                      DOCS[
+                        (item.doc_key === "discovery"
+                          ? "brief"
+                          : item.doc_key === "spec_name"
+                            ? "specs"
+                            : item.doc_key) as DocKey
+                      ]?.icon ?? FileText;
                     const separator = item.label.lastIndexOf(" / ");
                     const name = separator >= 0 ? item.label.slice(0, separator) : item.label;
-                    const title =
-                      item.doc_key === "specs"
-                        ? `${name} / ${phaseName(item.doc_key)}`
-                        : phaseName(item.doc_key);
+                    const title = ["specs", "spec_name"].includes(item.doc_key)
+                      ? `${name} / ${phaseName(item.doc_key)}`
+                      : phaseName(item.doc_key);
                     return (
                       <li key={item.id} className="flex items-center gap-2.5 px-3.5 py-3 text-xs">
                         <PhaseIcon className="h-3.5 w-3.5 shrink-0 text-violet-500" />

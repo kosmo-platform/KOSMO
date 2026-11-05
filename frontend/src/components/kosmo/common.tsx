@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { specDisplayName } from "@/lib/spec-labels";
 import {
   Home,
   Briefcase,
@@ -567,7 +568,7 @@ export function ProjectTree({
                       <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
                     )}
                     <Box className="h-3 w-3 shrink-0 text-violet-500" />
-                    <span className="truncate">{s.name}</span>
+                    <span className="truncate">{specDisplayName(s)}</span>
                   </button>
                   {open && (
                     <div className="ml-4 border-l border-border pl-2">

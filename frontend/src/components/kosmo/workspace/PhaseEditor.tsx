@@ -161,6 +161,7 @@ export function PhaseEditor({
   doc,
   fileName,
   specName,
+  displaySpecName,
   chatOpen,
   onToggleChat,
   outlineOpen,
@@ -175,6 +176,7 @@ export function PhaseEditor({
   doc: DocKey;
   fileName: string;
   specName: string | null;
+  displaySpecName?: string | null;
   chatOpen: boolean;
   onToggleChat: () => void;
   outlineOpen: boolean;
@@ -473,7 +475,9 @@ export function PhaseEditor({
               return <Icon className="h-4 w-4 text-muted-foreground" />;
             })()}
             <span className="text-sm font-semibold text-slate-800">{fileName}</span>
-            {specName && <span className="text-[11px] text-slate-400">· {specName}</span>}
+            {(displaySpecName || specName) && (
+              <span className="text-[11px] text-slate-400">· {displaySpecName || specName}</span>
+            )}
             {dirty && (
               <div
                 className="h-2.5 w-2.5 rounded-full bg-amber-500 flex-shrink-0"

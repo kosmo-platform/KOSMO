@@ -57,6 +57,12 @@ if (process.argv[8] === "specs" && dialog.preview) {
     { id: "spec-stock", label: "Inventario / Productos / Specs", doc_key: "specs" },
   );
 }
+if (process.argv[8] === "names" && dialog.preview) {
+  dialog.preview.source_language = "en";
+  dialog.preview.items = [
+    { id: "spec-name:example", label: "Núcleo de Identidad / Name", doc_key: "spec_name" },
+  ];
+}
 process.stdout.write(
   renderToStaticMarkup(
     <I18nextProvider i18n={instance}>

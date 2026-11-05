@@ -8,7 +8,7 @@ function render(
   intent = "",
   target = "en",
   empty = false,
-  specs = false,
+  specs: boolean | "names" = false,
   errorCode = "",
 ) {
   const fixture = fileURLToPath(
@@ -23,7 +23,7 @@ function render(
     intent,
     target,
     empty ? "empty" : "documents",
-    specs ? "specs" : "phases",
+    specs === "names" ? "names" : specs ? "specs" : "phases",
     errorCode,
   ]);
   expect(result.exitCode).toBe(0);
@@ -31,6 +31,13 @@ function render(
 }
 
 describe("Translation dialog presentation", () => {
+  test("missing names in an already translated project have an explicit, names-only confirmation", () => {
+    const html = render("en", "prompt", false, "", "en", false, "names");
+    expect(html).toContain("Translate specification names?");
+    expect(html).toContain("Only those names will be translated");
+    expect(html).toContain("Núcleo de Identidad / Specification name");
+    expect(html).not.toContain("Current content");
+  });
   test("consent shows actual languages, document inventory and explicit choices", () => {
     const html = render("en", "prompt");
     expect(html).toContain("Current content");
@@ -63,11 +70,9 @@ describe("Translation dialog presentation", () => {
     expect(html).not.toContain('aria-label="Close"');
   });
   test("completion identifies saved count and target language in both locales", () => {
-    expect(render("en", "complete")).toContain(
-      "4 documents and descriptions were translated and saved",
-    );
+    expect(render("en", "complete")).toContain("4 project items were translated and saved");
     const spanish = render("es", "complete");
-    expect(spanish).toContain("Se tradujeron y guardaron 4 documentos y descripciones");
+    expect(spanish).toContain("Se tradujeron y guardaron 4 elementos del proyecto");
     expect(spanish).toContain("Volver al proyecto");
   });
   test("failure preserves an actionable translated error and retry", () => {

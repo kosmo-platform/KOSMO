@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { specDisplayName } from "@/lib/spec-labels";
 import {
   Layers,
   Sparkles,
@@ -20,16 +21,14 @@ import { useTranslation } from "react-i18next";
 
 /* ── Helpers ── */
 
-const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-
 function getDependencies(spec: SpecRef, allSpecs: SpecRef[] = []): string | null {
   const idToName: Record<string, string> = {};
   for (const s of allSpecs) {
-    if (s.id) idToName[s.id] = s.name;
+    if (s.id) idToName[s.id] = specDisplayName(s);
+    idToName[s.name] = specDisplayName(s);
   }
 
-  const resolveName = (val: string): string =>
-    UUID_RE.test(val.trim()) ? (idToName[val.trim()] ?? val) : val;
+  const resolveName = (val: string): string => idToName[val.trim()] ?? val;
 
   if (spec.dependencies) {
     if (Array.isArray(spec.dependencies) && spec.dependencies.length > 0) {
@@ -242,7 +241,7 @@ export function SpecsOverview({
                   </div>
                   <div className="flex-1 min-w-0">
                     <h3 className="text-base font-semibold text-slate-800 group-hover:text-indigo-700 transition-colors">
-                      {spec.name}
+                      {specDisplayName(spec)}
                     </h3>
                     {getCleanDescription(spec.description) && (
                       <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">

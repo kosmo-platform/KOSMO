@@ -19,7 +19,9 @@ El selector del proyecto solicita primero confirmación. Cancelar conserva el id
 4. El aviso no se repite al cambiar de fase dentro del mismo proyecto. Cambiar explícitamente de idioma o salir y volver al proyecto permite una nueva comprobación. Fuera del workspace no aparece automáticamente.
 5. En Configuración del proyecto, General, seleccionar **Español** o **Inglés** inicia el flujo para ese idioma, aunque sea distinto al de la interfaz. No hay un botón adicional de traducción. La lista de confirmación muestra las fases y permite desplazarse por todos los documentos incluidos.
 
-El inventario incluye los documentos generados de Discovery, Roadmap, Overview, Requirements y las normas documentales (Steering), además de las descripciones de Specs. No traduce código, Design, Tasks, historial de chat ni resultados históricos de calidad. Los nombres de proyecto y especificaciones se conservan porque actualmente también identifican dependencias y rutas usadas por la generación de código.
+El inventario incluye los documentos generados de Discovery, Roadmap, Overview, Requirements y las normas documentales (Steering), además de las descripciones de Specs. No traduce código, Design, Tasks, historial de chat ni resultados históricos de calidad. El nombre del proyecto y los nombres originales de las especificaciones se conservan porque también identifican dependencias y rutas usadas por la generación de código. Las traducciones visibles de las especificaciones se guardan aparte en `specs.localized_names`, por idioma. La API conserva `name` y añade `display_name`, resuelto según el idioma del proyecto, con respaldo en el nombre original. Las tarjetas, dependencias, navegación y encabezados utilizan el nombre visible sin enviarlo como identidad técnica.
+
+Si los documentos ya están en el idioma seleccionado pero faltan nombres visibles, el aviso solicita traducir solo esos nombres. Las traducciones existentes se reutilizan al volver a un idioma. Los nombres se guardan en la misma transacción que los documentos. Un fallo conserva todo el estado anterior. Al generar especificaciones se registra su nombre en el idioma de origen. Un cambio real del nombre original invalida sus traducciones anteriores.
 
 La comparación usa la preferencia del proyecto y una comprobación local del contenido en español e inglés. Esta última reconoce rótulos y palabras frecuentes, y permite detectar documentos anteriores aunque se haya cambiado antes la preferencia de generación. Es una heurística conservadora, no un clasificador universal ni una llamada adicional al LLM.
 
@@ -45,7 +47,7 @@ Discovery, Roadmap, Specs, Overview y Requirements reciben el idioma del proyect
 
 La configuración se toma del proyecto en el servidor. La política documental se aplica por operación sobre el modelo ya elegido, sin modificar la instancia de proveedor compartida. Se conservan esquemas JSON, valores de estado, identificadores y referencias de dependencias.
 
-Los nombres existentes de productos y especificaciones se mantienen al cambiar de idioma. Los rótulos de las plantillas pueden traducirse, pero no deben reemplazarse palabras dentro de esos nombres. Los lectores de propuestas de Specs y la recuperación de requisitos incompletos aceptan los rótulos en español e inglés.
+Los nombres originales existentes de productos y especificaciones se mantienen dentro de los documentos al cambiar de idioma. Sus etiquetas visibles se resuelven por separado. Los rótulos de las plantillas pueden traducirse, pero no deben reemplazarse palabras dentro de esos nombres. Los lectores de propuestas de Specs y la recuperación de requisitos incompletos aceptan los rótulos en español e inglés.
 
 Codegen y los flujos heredados de Design y Tasks quedan fuera de la política nueva. No se cambia su implementación, navegación ni plantillas.
 
@@ -75,3 +77,5 @@ Las pruebas de proveedores usan dobles y no llaman a APIs reales. La prueba de t
 - Los fallos previos son dos casos de `test_agent_initialization.py` y `test_fetch_requirements_downstream` en `test_cascade_propagation.py`. Este último todavía espera la antigua relación Requirements hacia Design. No se modificó ese comportamiento ni la prueba porque pertenece a la refactorización del compañero.
 - Frontend: 40 pruebas aprobadas, compilación y TypeScript correctos. Lint sin errores, con 23 advertencias existentes.
 - Migración verificada en PostgreSQL aislado: subida, reversión, valor inicial para filas anteriores, rechazo de idioma inválido y coincidencia del esquema con los modelos.
+
+La revisión Alembic `ad91eed00af6` añade únicamente `specs.localized_names` como JSONB con valor inicial vacío. No renombra especificaciones ni modifica IDs, dependencias o carpetas existentes.

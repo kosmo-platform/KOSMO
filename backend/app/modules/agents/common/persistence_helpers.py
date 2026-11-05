@@ -229,6 +229,7 @@ def sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
     project_uuid = uuid.UUID(str(project_id))
     with get_sync_session() as session:
         query = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
+        project = session.get(Project, project_uuid)
         existing_specs = list(session.scalars(query).all())
         existing_by_name = {s.name.strip().lower(): s for s in existing_specs if s.name}
         existing_by_pos = {s.position: s for s in existing_specs}
@@ -260,6 +261,8 @@ def sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
                 session.flush()
 
             processed_ids.add(spec_record.id)
+            if project:
+                spec_record.remember_name(project.content_language)
             created_map[spec_name] = spec_record.id
 
         for old_spec in existing_specs:

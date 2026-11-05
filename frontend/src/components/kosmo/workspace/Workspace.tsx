@@ -2,6 +2,7 @@ import { parseSpecsMarkdown } from "@/lib/specs-markdown";
 import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { specDisplayName } from "@/lib/spec-labels";
 import {
   Home,
   Briefcase,
@@ -1013,6 +1014,9 @@ export function Workspace({
   const seq = buildSequence(specs);
   const idx = seq.findIndex((x) => x.specId === specId && x.doc === doc);
   const slot = seq[idx] ?? seq[0];
+  const visibleSpecName = slot.specId
+    ? specDisplayName(specs.find((spec) => spec.id === slot.specId)) || slot.specName
+    : null;
   const prev = idx > 0 ? seq[idx - 1] : null;
   const next = idx >= 0 && idx < seq.length - 1 ? seq[idx + 1] : null;
 
@@ -1408,7 +1412,7 @@ export function Workspace({
                 onClick={() => navigateTo(contextSpec.id, "overview")}
                 className="hover:text-indigo-600 hover:underline"
               >
-                {contextSpec.name}
+                {specDisplayName(contextSpec)}
               </button>
             </>
           )}
@@ -1422,7 +1426,9 @@ export function Workspace({
           <h1 className="text-xl font-semibold tracking-tight">
             {project.name}
             {contextSpec && (
-              <span className="ml-2 text-slate-400 font-normal text-lg">/ {contextSpec.name}</span>
+              <span className="ml-2 text-slate-400 font-normal text-lg">
+                / {specDisplayName(contextSpec)}
+              </span>
             )}
           </h1>
 
@@ -1743,6 +1749,7 @@ export function Workspace({
                   projectName={project.name}
                   specId={slot.specId}
                   specName={slot.specName}
+                  displaySpecName={visibleSpecName}
                   onGenerated={() =>
                     setGenerated((prev) => ({ ...prev, [docKey(slot.specId, "code")]: true }))
                   }
@@ -1776,6 +1783,7 @@ export function Workspace({
                   doc={slot.doc}
                   fileName={DOCS[slot.doc].file}
                   specName={slot.specName}
+                  displaySpecName={visibleSpecName}
                   chatOpen={chatOpen}
                   onToggleChat={onToggleChat}
                   outlineOpen={outlineOpen}
@@ -1795,7 +1803,7 @@ export function Workspace({
             <div className="text-xs text-muted-foreground">
               <span className="text-slate-700 font-medium">
                 {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
-                {slot.specName ? ` · ${slot.specName}` : ""}
+                {visibleSpecName ? ` · ${visibleSpecName}` : ""}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -2144,7 +2152,7 @@ export function Workspace({
         projectId={projectId}
         docKey={slot.doc}
         specId={slot.specId}
-        specName={slot.specName}
+        specName={visibleSpecName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyChecklistRemediations}
         applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
@@ -2182,7 +2190,7 @@ export function Workspace({
         projectId={projectId}
         docKey={slot.doc}
         specId={slot.specId}
-        specName={slot.specName}
+        specName={visibleSpecName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyBatch={handleApplyClarifyBatch}
         applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
@@ -2211,7 +2219,7 @@ export function Workspace({
         projectId={projectId}
         docKey={slot.doc}
         specId={slot.specId}
-        specName={slot.specName}
+        specName={visibleSpecName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyAnalyzeRemediations}
         applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}

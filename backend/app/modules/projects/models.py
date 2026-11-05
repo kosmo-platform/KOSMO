@@ -19,8 +19,8 @@ from sqlalchemy import (
     Numeric,
     Text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.db.base import Base
 
@@ -127,6 +127,9 @@ class Spec(Base):
         UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    localized_names: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False,
+    )
     description: Mapped[str] = mapped_column(Text, default="")
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(
@@ -152,6 +155,21 @@ class Spec(Base):
         secondaryjoin="Spec.id == SpecDependency.depends_on_spec_id",
         backref="dependents",
     )
+
+    def display_name(self, language: str) -> str:
+        return (self.localized_names or {}).get(language) or self.name
+
+    def remember_name(self, language: str) -> None:
+        """Seed the source label, without replacing an existing translated label."""
+        if language in {"es", "en"}:
+            self.localized_names = {language: self.name, **(self.localized_names or {})}
+
+    @validates("name")
+    def invalidate_old_labels(self, _key, value):
+        # Actual specification edits may rename it. Translation never assigns name.
+        if self.name is not None and self.name != value:
+            self.localized_names = {}
+        return value
 
     __table_args__ = (
         Index("specs_project_position_idx", "project_id", "position"),

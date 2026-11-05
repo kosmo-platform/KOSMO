@@ -23,6 +23,7 @@ export function CodeGenView({
   projectId,
   specId,
   specName,
+  displaySpecName,
   projectName,
   onGenerated,
   onOpenSettings,
@@ -33,6 +34,7 @@ export function CodeGenView({
   projectId: string;
   specId: string | null;
   specName: string | null;
+  displaySpecName?: string | null;
   projectName?: string;
   onGenerated?: () => void;
   onOpenSettings?: () => void;
@@ -180,7 +182,7 @@ export function CodeGenView({
             </div>
             {specName && (
               <p className="text-[11px] text-muted-foreground">
-                {t("codegen.activeModule", { name: specName })}
+                {t("codegen.activeModule", { name: displaySpecName || specName })}
               </p>
             )}
           </div>

@@ -69,6 +69,8 @@ export type AgentSlotKey = "clarifier" | `${StageKey}.creator` | `${StageKey}.re
 export type SpecRef = {
   id: string;
   name: string;
+  /** Project-language label for presentation. Never use as a technical identifier. */
+  display_name?: string;
   description?: string;
   dependencies?: string | string[] | Record<string, unknown>;
 };
