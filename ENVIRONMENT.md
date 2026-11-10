@@ -92,7 +92,7 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.0` | Cuota máxima de núcleos asignados por contenedor de generación. |
 | `CODEGEN_CONTAINER_MEMORY` | String | No | `4g` | Límite máximo de memoria física asignado por contenedor. |
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |
-| `CODEGEN_MAX_CONCURRENT` | Int | No | `3` | Límite de tareas de generación de código simultáneas en el servidor. |
+| `CODEGEN_MAX_CONCURRENT` | Int | No | `5` | Límite de tareas de generación de código simultáneas en el servidor. |
 | `CODEGEN_TIMEOUT_MINUTES` | Int | No | `45` | Tiempo límite antes de abortar una generación por timeout. |
 | `CODEGEN_LOCK_MODE` | String | No | `blocking` | Bloqueo de proyecto durante generación: `'blocking'`, `'read-only'`, `'free'`. |
 

@@ -88,6 +88,11 @@ def normalize_opencode_model(provider: str, model: str) -> str:
     m = (model or "").strip()
     if not p or not m:
         return ""
+    if p == "deepseek":
+        if m in ("deepseek-chat", "deepseek-v4-flash", "deepseek-flash"):
+            return "deepseek/deepseek-flash"
+        if m in ("deepseek-reasoner", "deepseek-v4-pro"):
+            return "deepseek/deepseek-v4-pro"
     if "/" in m:
         return m
     return f"{p}/{m}"

@@ -37,7 +37,7 @@ class Settings(BaseSettings):
 
     # Code generation (opencode)
     generated_code_root: str = "generated_projects"
-    codegen_max_concurrent: int = 3
+    codegen_max_concurrent: int = 5
     codegen_timeout_minutes: int = 45
     opencode_binary: str = "opencode"
     codegen_skills_path: str = ""

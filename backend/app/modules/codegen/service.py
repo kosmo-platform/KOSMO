@@ -149,6 +149,17 @@ class CodegenService:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
         provider, model = ("", "") if payload.publish_only else self._resolve_slot(token, user_id, project_id, api_keys)
 
+        if payload.spec_id and not payload.publish_only and provider and model:
+            self._ensure_headless_tasks(
+                project_id=project_id,
+                spec_id=payload.spec_id,
+                spec_name=spec_name,
+                documents=documents,
+                provider=provider,
+                model=model,
+                api_keys=api_keys,
+            )
+
         task = CodegenTask(
             user_id=user_id,
             access_token=token,
@@ -193,6 +204,62 @@ class CodegenService:
         if not model or model not in models_for(provider):
             model = default_model_for(provider)
         return provider, model
+
+    @staticmethod
+    def _ensure_headless_tasks(
+        project_id: str,
+        spec_id: str,
+        spec_name: str | None,
+        documents: dict[str, Any],
+        provider: str,
+        model: str,
+        api_keys: dict[str, str],
+    ) -> None:
+        """Deriva silenciosamente el plan de tareas técnicas (tasks.md) si no existe.
+
+        Utiliza el mismo proveedor y modelo configurados para codegen (JIT), garantizando
+        trazabilidad directa EARS -> TASK y prescriptividad determinista para OpenCode.
+        """
+        spec_docs = documents.get("specs", {}).get(spec_id, {})
+        existing_tasks = spec_docs.get("tasks", "")
+        if existing_tasks and len(str(existing_tasks).strip()) > 50:
+            return
+
+        requirements_text = spec_docs.get("requirements", "")
+        overview_text = spec_docs.get("overview", "")
+        steering_text = documents.get("project", {}).get("steering", "")
+
+        if not requirements_text or not str(requirements_text).strip():
+            return
+
+        api_key = api_keys.get(provider, "")
+        if not api_key:
+            return
+
+        try:
+            from app.modules.agents.common.content_sanitizers import strip_markdown_code_fences
+            from app.modules.agents.common.model_factory import get_chat_model
+            from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
+            from app.modules.agents.tools import _save_document
+
+            chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
+            messages = build_tasks_prompt_messages(
+                spec_info={"name": spec_name or "Módulo", "id": spec_id},
+                overview_text=overview_text,
+                requirements_text=requirements_text,
+                steering_text=steering_text,
+            )
+            response = chat_model.invoke(messages)
+            raw_content = getattr(response, "content", "")
+            if isinstance(raw_content, list):
+                raw_content = "".join(str(p.get("text", "") if isinstance(p, dict) else p) for p in raw_content)
+            tasks_content = strip_markdown_code_fences(str(raw_content)).strip()
+            if len(tasks_content) > 30:
+                _save_document(project_id, "tasks", tasks_content, spec_id)
+                documents["specs"].setdefault(spec_id, {})["tasks"] = tasks_content
+                logger.info("[CodegenService] Plan de tareas derivado exitosamente para spec %s", spec_id)
+        except Exception as exc:
+            logger.warning("[CodegenService] No se pudo derivar tareas para spec %s: %s", spec_id, exc)
 
     # ── Preflight ────────────────────────────────────────────────────────
 

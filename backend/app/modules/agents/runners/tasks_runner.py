@@ -31,8 +31,8 @@ def run_tasks_agent(context: PhaseExecutionContext) -> dict:
     overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
     steering_text = read_phase_document(context.access_token, context.project_id, "steering") or DEFAULT_STEERING
 
-    if not design_content and not design_files:
-        raise ValueError(TasksPhaseMessages.MISSING_DESIGN_ERROR)
+    if not requirements_text.strip():
+        raise ValueError("No se encontraron los requisitos aprobados (formato EARS) necesarios para derivar el plan de tareas técnicas.")
 
     prompt_messages = build_tasks_prompt_messages(
         spec_metadata,

@@ -37,6 +37,10 @@ def generate_html_report(
                         "ram_sys": float(r.get("system_ram_used_gb", 0)),
                         "ram_pct": float(r.get("system_ram_percent", 0)),
                         "cpu_sys": float(r.get("system_cpu_percent", 0)),
+                        "max_cont_ram": float(r.get("docker_max_container_ram_mb", 0)),
+                        "avg_cont_ram": float(r.get("docker_avg_container_ram_mb", 0)),
+                        "net_rx": float(r.get("net_rx_mb_s", 0)),
+                        "net_tx": float(r.get("net_tx_mb_s", 0)),
                         "disk_w": float(r.get("disk_write_mb_s", 0)),
                         "disk_r": float(r.get("disk_read_mb_s", 0)),
                     })
@@ -59,6 +63,10 @@ def generate_html_report(
                 "ram_sys": 0,
                 "ram_pct": 0,
                 "cpu_sys": 0,
+                "max_cont_ram": 0,
+                "avg_cont_ram": 0,
+                "net_rx": 0,
+                "net_tx": 0,
                 "disk_w": 0,
                 "disk_r": 0,
             }
@@ -71,6 +79,9 @@ def generate_html_report(
     runners = [r["jobs"] for r in sampled]
     disk_w = [round(r["disk_w"], 2) for r in sampled]
     disk_r = [round(r["disk_r"], 2) for r in sampled]
+    net_rx = [round(r.get("net_rx", 0), 2) for r in sampled]
+    net_tx = [round(r.get("net_tx", 0), 2) for r in sampled]
+    max_cont_ram = [round(r.get("max_cont_ram", 0), 1) for r in sampled]
 
     # Cálculos globales
     peak_ram_sys = max([r["ram_sys"] for r in rows], default=0.0)
@@ -126,6 +137,7 @@ def generate_html_report(
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Informe Técnico de Rendimiento: {concurrency} Contenedores Docker - KOSMO SDD</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
     <style>
         :root {{
             --bg-page: #f8fafc;
@@ -312,46 +324,51 @@ def generate_html_report(
                 <h1 class="doc-title">Informe de Rendimiento: {concurrency} Contenedores Docker</h1>
                 <p class="doc-subtitle">Evaluación de Capacidad de Carga y Aislamiento de Código en Linux</p>
                 <div class="doc-meta">
-                    <span><strong>Muestreo:</strong> 1.0 Hz ({len(rows)} muestras)</span>
+                    <span id="metaSamples"><strong>Muestreo:</strong> 1.0 Hz ({len(rows)} muestras)</span>
                     <span><strong>Plataforma:</strong> {platform_info}</span>
                     <span><strong>Proveedor / Modelo:</strong> {provider} / {model}</span>
                     <span><strong>Estrategia:</strong> ContainerStrategy (DooD / kosmo-codegen-runner)</span>
                 </div>
             </div>
-            <button class="btn-print" onclick="window.print()">Imprimir / Guardar PDF</button>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <input type="file" id="csvPicker" accept=".csv" style="display:none;" onchange="handleCsvFile(this.files[0])">
+                <button class="btn-print" onclick="document.getElementById('csvPicker').click()">📂 Cargar CSV</button>
+                <button class="btn-print" onclick="window.print()">Imprimir / Guardar PDF</button>
+                <span id="csvBadge" class="code-pill">CSV: {csv_path.name}</span>
+            </div>
         </header>
 
         <!-- KPIs Maestros -->
         <div class="kpi-grid">
             <div class="kpi-card">
                 <div class="kpi-label">Tasa de Éxito</div>
-                <div class="kpi-val" style="color: var(--status-success-text);">{len(successful)} / {len(workspaces)}</div>
-                <div class="kpi-subtext">{success_rate}% finalizados OK</div>
+                <div class="kpi-val" id="kpiSuccessVal" style="color: var(--status-success-text);">{len(successful)} / {len(workspaces)}</div>
+                <div class="kpi-subtext" id="kpiSuccessSub">{success_rate}% finalizados OK</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Archivos Generados</div>
-                <div class="kpi-val" style="color: var(--brand-navy);">{total_files}</div>
-                <div class="kpi-subtext">{total_backend} back + {total_frontend} front</div>
+                <div class="kpi-val" id="kpiFilesVal" style="color: var(--brand-navy);">{total_files}</div>
+                <div class="kpi-subtext" id="kpiFilesSub">{total_backend} back + {total_frontend} front</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Pico RAM Docker</div>
-                <div class="kpi-val" style="color: var(--brand-blue);">{peak_ram_docker:.2f} GB</div>
+                <div class="kpi-val" id="kpiRamDocker" style="color: var(--brand-blue);">{peak_ram_docker:.2f} GB</div>
                 <div class="kpi-subtext">Aislado en runners</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Pico RAM Host</div>
-                <div class="kpi-val">{peak_ram_sys:.2f} GB</div>
-                <div class="kpi-subtext">{peak_ram_pct:.1f}% de memoria global</div>
+                <div class="kpi-val" id="kpiRamSys">{peak_ram_sys:.2f} GB</div>
+                <div class="kpi-subtext" id="kpiRamSysPct">{peak_ram_pct:.1f}% de memoria global</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Pico CPU Host</div>
-                <div class="kpi-val">{peak_cpu:.1f}%</div>
+                <div class="kpi-val" id="kpiCpu">{peak_cpu:.1f}%</div>
                 <div class="kpi-subtext">Carga concurrente</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Duración Total</div>
-                <div class="kpi-val">{fmt_dur(total_dur_sec)}</div>
-                <div class="kpi-subtext">{int(total_dur_sec)} seg desatendidos</div>
+                <div class="kpi-val" id="kpiDur">{fmt_dur(total_dur_sec)}</div>
+                <div class="kpi-subtext" id="kpiDurSec">{int(total_dur_sec)} seg desatendidos</div>
             </div>
         </div>
 
@@ -385,6 +402,17 @@ def generate_html_report(
             </div>
             <div class="chart-box">
                 <canvas id="chartDisk"></canvas>
+            </div>
+        </div>
+
+        <!-- Gráfico 4: Red y Memoria por Runner -->
+        <div class="card" id="cardNet" style="{'' if any(r.get('net_rx', 0) > 0 or r.get('max_cont_ram', 0) > 0 for r in rows) else 'display: none;'}">
+            <div class="card-top">
+                <span class="card-heading">4.0 Tráfico de Red (LLM Streaming) y Consumo por Contenedor</span>
+                <span class="code-pill">MB/s & MB</span>
+            </div>
+            <div class="chart-box">
+                <canvas id="chartNet"></canvas>
             </div>
         </div>
 
@@ -443,168 +471,334 @@ def generate_html_report(
     </div>
 
     <script>
-        const labels = {json.dumps(labels)};
-        
-        // Gráfico 1: RAM
-        new Chart(document.getElementById('chartRam'), {{
-            type: 'line',
-            data: {{
-                labels: labels,
-                datasets: [
-                    {{
-                        label: 'RAM Sistema Host (GB)',
-                        data: {json.dumps(ram_sys)},
-                        borderColor: '#991b1b',
-                        backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                        borderWidth: 2,
-                        fill: true,
-                        tension: 0.2,
-                        pointRadius: 0
-                    }},
-                    {{
-                        label: 'RAM Contenedores Docker (GB)',
-                        data: {json.dumps(ram_docker)},
-                        borderColor: '#2563eb',
-                        backgroundColor: 'rgba(37, 99, 235, 0.12)',
-                        borderWidth: 2,
-                        fill: true,
-                        tension: 0.2,
-                        pointRadius: 0,
-                        pointHoverRadius: 5,
-                        pointHitRadius: 10
-                    }},
-                    {{
-                        label: 'RAM Contenedores Docker (GB)',
-                        data: {json.dumps(ram_docker)},
-                        borderColor: '#2563eb',
-                        backgroundColor: 'rgba(37, 99, 235, 0.12)',
-                        borderWidth: 2,
-                        fill: true,
-                        tension: 0.2,
-                        pointRadius: 0,
-                        pointHoverRadius: 5,
-                        pointHitRadius: 10
-                    }}
-                ]
-            }},
-            options: {{
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {{
-                    mode: 'index',
-                    intersect: false,
+        let chartRam, chartCpu, chartDisk, chartNet;
+
+        function fmtDur(sec) {{
+            const m = Math.floor(sec / 60);
+            const s = Math.floor(sec % 60);
+            return `${{m}}m ${{String(s).padStart(2, '0')}}s`;
+        }}
+
+        function sampleData(data, maxPoints = 220) {{
+            if (!data || data.length <= maxPoints) return data;
+            const step = Math.ceil(data.length / maxPoints);
+            const sampled = [];
+            for (let i = 0; i < data.length; i += step) {{
+                sampled.push(data[i]);
+            }}
+            if (data.length > 0 && sampled[sampled.length - 1] !== data[data.length - 1]) {{
+                sampled.push(data[data.length - 1]);
+            }}
+            return sampled;
+        }}
+
+        function initCharts(labels, ramSys, ramDocker, cpuSys, runners, diskW, diskR, netRx, netTx, maxCont) {{
+            chartRam = new Chart(document.getElementById('chartRam'), {{
+                type: 'line',
+                data: {{
+                    labels: labels,
+                    datasets: [
+                        {{
+                            label: 'RAM Sistema Host (GB)',
+                            data: ramSys,
+                            borderColor: '#991b1b',
+                            backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                            borderWidth: 2,
+                            fill: true,
+                            tension: 0.2,
+                            pointRadius: 0
+                        }},
+                        {{
+                            label: 'RAM Contenedores Docker (GB)',
+                            data: ramDocker,
+                            borderColor: '#2563eb',
+                            backgroundColor: 'rgba(37, 99, 235, 0.12)',
+                            borderWidth: 2,
+                            fill: true,
+                            tension: 0.2,
+                            pointRadius: 0,
+                            pointHoverRadius: 5,
+                            pointHitRadius: 10
+                        }}
+                    ]
                 }},
-                plugins: {{
-                    tooltip: {{
-                        enabled: true,
-                        mode: 'index',
-                        intersect: false,
-                    }}
+                options: {{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {{ mode: 'index', intersect: false }},
+                    scales: {{ y: {{ beginAtZero: true, title: {{ display: true, text: 'Gigabytes' }} }} }}
+                }}
+            }});
+
+            chartCpu = new Chart(document.getElementById('chartCpu'), {{
+                type: 'line',
+                data: {{
+                    labels: labels,
+                    datasets: [
+                        {{
+                            label: 'CPU Sistema (%)',
+                            data: cpuSys,
+                            borderColor: '#1e3a8a',
+                            borderWidth: 1.5,
+                            pointRadius: 0,
+                            pointHoverRadius: 5,
+                            pointHitRadius: 10,
+                            tension: 0.2,
+                            yAxisID: 'y'
+                        }},
+                        {{
+                            label: 'Runners Docker Activos',
+                            data: runners,
+                            borderColor: '#059669',
+                            backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                            borderWidth: 2,
+                            fill: true,
+                            pointRadius: 0,
+                            pointHoverRadius: 5,
+                            pointHitRadius: 10,
+                            stepped: true,
+                            yAxisID: 'y1'
+                        }}
+                    ]
                 }},
-                scales: {{
-                    y: {{ beginAtZero: true, title: {{ display: true, text: 'Gigabytes' }} }}
+                options: {{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {{ mode: 'index', intersect: false }},
+                    scales: {{
+                        y: {{ beginAtZero: true, max: 100, title: {{ display: true, text: '% CPU' }} }},
+                        y1: {{ beginAtZero: true, position: 'right', grid: {{ drawOnChartArea: false }}, title: {{ display: true, text: 'Runners' }} }}
+                    }}
+                }}
+            }});
+
+            chartDisk = new Chart(document.getElementById('chartDisk'), {{
+                type: 'line',
+                data: {{
+                    labels: labels,
+                    datasets: [
+                        {{
+                            label: 'Escritura Disco (MB/s)',
+                            data: diskW,
+                            borderColor: '#d97706',
+                            borderWidth: 1.5,
+                            pointRadius: 0,
+                            tension: 0.1
+                        }},
+                        {{
+                            label: 'Lectura Disco (MB/s)',
+                            data: diskR,
+                            borderColor: '#6366f1',
+                            borderWidth: 1.5,
+                            pointRadius: 0,
+                            tension: 0.1
+                        }}
+                    ]
+                }},
+                options: {{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {{ mode: 'index', intersect: false }},
+                    scales: {{ y: {{ beginAtZero: true, title: {{ display: true, text: 'MB / s' }} }} }}
+                }}
+            }});
+
+            const cardNet = document.getElementById('cardNet');
+            if (cardNet) {{
+                chartNet = new Chart(document.getElementById('chartNet'), {{
+                    type: 'line',
+                    data: {{
+                        labels: labels,
+                        datasets: [
+                            {{
+                                label: 'Descarga Red / API LLM (MB/s)',
+                                data: netRx || [],
+                                borderColor: '#0284c7',
+                                borderWidth: 1.5,
+                                pointRadius: 0,
+                                tension: 0.1,
+                                yAxisID: 'y'
+                            }},
+                            {{
+                                label: 'Subida Red (MB/s)',
+                                data: netTx || [],
+                                borderColor: '#8b5cf6',
+                                borderWidth: 1.5,
+                                pointRadius: 0,
+                                tension: 0.1,
+                                yAxisID: 'y'
+                            }},
+                            {{
+                                label: 'RAM Máx Runner Individual (MB)',
+                                data: maxCont || [],
+                                borderColor: '#ea580c',
+                                backgroundColor: 'rgba(234, 88, 12, 0.1)',
+                                borderWidth: 1.5,
+                                fill: true,
+                                pointRadius: 0,
+                                tension: 0.1,
+                                yAxisID: 'y1'
+                            }}
+                        ]
+                    }},
+                    options: {{
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: {{ mode: 'index', intersect: false }},
+                        scales: {{
+                            y: {{ beginAtZero: true, title: {{ display: true, text: 'Red (MB/s)' }} }},
+                            y1: {{ beginAtZero: true, position: 'right', grid: {{ drawOnChartArea: false }}, title: {{ display: true, text: 'Runner RAM (MB)' }} }}
+                        }}
+                    }}
+                }});
+            }}
+        }}
+
+        function updateDashboardFromRows(rawRows, sourceName) {{
+            if (!rawRows || rawRows.length === 0) return;
+            const rows = rawRows.map(r => ({{
+                timestamp: r.timestamp || '',
+                time_sec: parseFloat(r.time_sec || 0),
+                jobs: parseInt(r.active_runners || 0),
+                ram_docker: parseFloat(r.docker_ram_gb || 0),
+                ram_sys: parseFloat(r.system_ram_used_gb || 0),
+                ram_pct: parseFloat(r.system_ram_percent || 0),
+                cpu_sys: parseFloat(r.system_cpu_percent || 0),
+                max_cont_ram: parseFloat(r.docker_max_container_ram_mb || 0),
+                avg_cont_ram: parseFloat(r.docker_avg_container_ram_mb || 0),
+                net_rx: parseFloat(r.net_rx_mb_s || 0),
+                net_tx: parseFloat(r.net_tx_mb_s || 0),
+                disk_r: parseFloat(r.disk_read_mb_s || 0),
+                disk_w: parseFloat(r.disk_write_mb_s || 0)
+            }})).filter(r => r.timestamp !== '');
+
+            if (rows.length === 0) return;
+
+            const peakRamDocker = Math.max(...rows.map(r => r.ram_docker), 0);
+            const peakRamSys = Math.max(...rows.map(r => r.ram_sys), 0);
+            const peakRamPct = Math.max(...rows.map(r => r.ram_pct), 0);
+            const peakCpu = Math.max(...rows.map(r => r.cpu_sys), 0);
+            const totalDur = Math.max(...rows.map(r => r.time_sec), 0);
+
+            const elRamDocker = document.getElementById('kpiRamDocker');
+            if (elRamDocker) elRamDocker.innerText = peakRamDocker.toFixed(2) + ' GB';
+
+            const elRamSys = document.getElementById('kpiRamSys');
+            if (elRamSys) elRamSys.innerText = peakRamSys.toFixed(2) + ' GB';
+
+            const elRamSysPct = document.getElementById('kpiRamSysPct');
+            if (elRamSysPct) elRamSysPct.innerText = peakRamPct.toFixed(1) + '% de memoria global';
+
+            const elCpu = document.getElementById('kpiCpu');
+            if (elCpu) elCpu.innerText = peakCpu.toFixed(1) + '%';
+
+            const elDur = document.getElementById('kpiDur');
+            if (elDur) elDur.innerText = fmtDur(totalDur);
+
+            const elDurSec = document.getElementById('kpiDurSec');
+            if (elDurSec) elDurSec.innerText = Math.round(totalDur) + ' seg desatendidos';
+
+            const elSamples = document.getElementById('metaSamples');
+            if (elSamples) elSamples.innerHTML = `<strong>Muestreo:</strong> 1.0 Hz (${{rows.length}} muestras)`;
+
+            const badge = document.getElementById('csvBadge');
+            if (badge && sourceName) badge.innerText = 'CSV: ' + sourceName;
+
+            const sampled = sampleData(rows, 220);
+            const labels = sampled.map(r => r.timestamp);
+            const ramSys = sampled.map(r => Number(r.ram_sys.toFixed(2)));
+            const ramDocker = sampled.map(r => Number(r.ram_docker.toFixed(2)));
+            const cpuSys = sampled.map(r => Number(r.cpu_sys.toFixed(1)));
+            const runners = sampled.map(r => r.jobs);
+            const diskW = sampled.map(r => Number(r.disk_w.toFixed(2)));
+            const diskR = sampled.map(r => Number(r.disk_r.toFixed(2)));
+            const netRx = sampled.map(r => Number(r.net_rx.toFixed(2)));
+            const netTx = sampled.map(r => Number(r.net_tx.toFixed(2)));
+            const maxCont = sampled.map(r => Number(r.max_cont_ram.toFixed(1)));
+
+            if (chartRam) {{
+                chartRam.data.labels = labels;
+                chartRam.data.datasets[0].data = ramSys;
+                chartRam.data.datasets[1].data = ramDocker;
+                chartRam.update();
+            }}
+            if (chartCpu) {{
+                chartCpu.data.labels = labels;
+                chartCpu.data.datasets[0].data = cpuSys;
+                chartCpu.data.datasets[1].data = runners;
+                chartCpu.update();
+            }}
+            if (chartDisk) {{
+                chartDisk.data.labels = labels;
+                chartDisk.data.datasets[0].data = diskW;
+                chartDisk.data.datasets[1].data = diskR;
+                chartDisk.update();
+            }}
+            if (chartNet) {{
+                const hasNet = maxCont.some(v => v > 0) || netRx.some(v => v > 0);
+                const cardNet = document.getElementById('cardNet');
+                if (cardNet) cardNet.style.display = hasNet ? 'block' : 'none';
+                if (hasNet) {{
+                    chartNet.data.labels = labels;
+                    chartNet.data.datasets[0].data = netRx;
+                    chartNet.data.datasets[1].data = netTx;
+                    chartNet.data.datasets[2].data = maxCont;
+                    chartNet.update();
                 }}
             }}
-        }});
+        }}
 
-        // Gráfico 2: CPU y Runners
-        new Chart(document.getElementById('chartCpu'), {{
-            type: 'line',
-            data: {{
-                labels: labels,
-                datasets: [
-                    {{
-                        label: 'CPU Sistema (%)',
-                        data: {json.dumps(cpu_sys)},
-                        borderColor: '#1e3a8a',
-                        borderWidth: 1.5,
-                        pointRadius: 0,
-                        pointHoverRadius: 5,
-                        pointHitRadius: 10,
-                        tension: 0.2,
-                        yAxisID: 'y'
-                    }},
-                    {{
-                        label: 'Runners Docker Activos',
-                        data: {json.dumps(runners)},
-                        borderColor: '#059669',
-                        backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                        borderWidth: 2,
-                        fill: true,
-                        pointRadius: 0,
-                        pointHoverRadius: 5,
-                        pointHitRadius: 10,
-                        stepped: true,
-                        yAxisID: 'y1'
+        function handleCsvFile(file) {{
+            if (!file) return;
+            if (window.Papa) {{
+                Papa.parse(file, {{
+                    header: true,
+                    dynamicTyping: true,
+                    skipEmptyLines: true,
+                    complete: function(results) {{
+                        if (results && results.data && results.data.length > 0) {{
+                            updateDashboardFromRows(results.data, file.name);
+                        }}
                     }}
-                ]
-            }},
-            options: {{
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {{
-                    mode: 'index',
-                    intersect: false,
-                }},
-                plugins: {{
-                    tooltip: {{
-                        enabled: true,
-                        mode: 'index',
-                        intersect: false,
-                    }}
-                }},
-                scales: {{
-                    y: {{ beginAtZero: true, max: 100, title: {{ display: true, text: '% CPU' }} }},
-                    y1: {{ beginAtZero: true, position: 'right', grid: {{ drawOnChartArea: false }}, title: {{ display: true, text: 'Runners' }} }}
-                }}
+                }});
             }}
-        }});
+        }}
 
-        // Gráfico 3: Disco
-        new Chart(document.getElementById('chartDisk'), {{
-            type: 'line',
-            data: {{
-                labels: labels,
-                datasets: [
-                    {{
-                        label: 'Escritura Disco (MB/s)',
-                        data: {json.dumps(disk_w)},
-                        borderColor: '#d97706',
-                        borderWidth: 1.5,
-                        pointRadius: 0,
-                        pointHoverRadius: 5,
-                        pointHitRadius: 10,
-                        tension: 0.1
-                    }},
-                    {{
-                        label: 'Lectura Disco (MB/s)',
-                        data: {json.dumps(disk_r)},
-                        borderColor: '#6366f1',
-                        borderWidth: 1.5,
-                        pointRadius: 0,
-                        pointHoverRadius: 5,
-                        pointHitRadius: 10,
-                        tension: 0.1
+        initCharts(
+            {json.dumps(labels)},
+            {json.dumps(ram_sys)},
+            {json.dumps(ram_docker)},
+            {json.dumps(cpu_sys)},
+            {json.dumps(runners)},
+            {json.dumps(disk_w)},
+            {json.dumps(disk_r)},
+            {json.dumps(net_rx)},
+            {json.dumps(net_tx)},
+            {json.dumps(max_cont_ram)}
+        );
+
+        if (window.location.protocol.startsWith('http')) {{
+            fetch('{csv_path.name}')
+                .then(res => {{
+                    if (res.ok) return res.text();
+                    throw new Error('HTTP ' + res.status);
+                }})
+                .then(csvText => {{
+                    if (window.Papa) {{
+                        const parsed = Papa.parse(csvText, {{ header: true, dynamicTyping: true, skipEmptyLines: true }});
+                        if (parsed.data && parsed.data.length > 0) {{
+                            updateDashboardFromRows(parsed.data, '{csv_path.name}');
+                        }}
                     }}
-                ]
-            }},
-            options: {{
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {{
-                    mode: 'index',
-                    intersect: false,
-                }},
-                plugins: {{
-                    tooltip: {{
-                        enabled: true,
-                        mode: 'index',
-                        intersect: false,
-                    }}
-                }},
-                scales: {{
-                    y: {{ beginAtZero: true, title: {{ display: true, text: 'MB / s' }} }}
-                }}
+                }})
+                .catch(() => {{ /* Fallback transparente a datos precargados */ }});
+        }}
+
+        window.addEventListener('dragover', e => e.preventDefault());
+        window.addEventListener('drop', e => {{
+            e.preventDefault();
+            if (e.dataTransfer && e.dataTransfer.files.length > 0) {{
+                handleCsvFile(e.dataTransfer.files[0]);
             }}
         }});
     </script>
