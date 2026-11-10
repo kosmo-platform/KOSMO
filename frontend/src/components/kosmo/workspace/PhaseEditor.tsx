@@ -100,7 +100,7 @@ import type {
   View,
 } from "@/lib/types";
 import { DOCS, SPEC_DOCS } from "@/lib/constants";
-import { mdToHtml, htmlToMd } from "@/lib/markdown";
+import { mdToHtml, htmlToMd, sanitizeHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAuth } from "@/hooks/use-auth";
@@ -319,7 +319,7 @@ export function PhaseEditor({
     // 1. If we have local storage content, display it immediately
     const cleanHtml = html.replace(/<[^>]*>?/gm, "").trim();
     if (html && cleanHtml.length > 0) {
-      const contentToSet = html.trim().startsWith("<") ? html : mdToHtml(html);
+      const contentToSet = html.trim().startsWith("<") ? sanitizeHtml(html) : mdToHtml(html);
       setEditorContent(contentToSet);
       setLoadedFromBackend(true);
       return;

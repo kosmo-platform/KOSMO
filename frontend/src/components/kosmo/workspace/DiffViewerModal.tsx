@@ -24,7 +24,7 @@ import {
   FileCode2,
   Loader2,
 } from "lucide-react";
-import { mdToHtml } from "@/lib/markdown";
+import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import type { SpecRef } from "@/lib/types";
@@ -986,7 +986,7 @@ function formatToHtml(content: string, isDesign: boolean = false): string {
     text = normalizeDesignContent(text);
   }
   if (text.startsWith("<")) {
-    return text;
+    return sanitizeHtml(text);
   }
   return mdToHtml(text);
 }

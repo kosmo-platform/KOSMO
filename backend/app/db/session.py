@@ -70,17 +70,19 @@ def resolve_sync_database_url() -> str:
 @lru_cache
 def get_async_engine() -> AsyncEngine:
     url = resolve_database_url()
-    return create_async_engine(
-        url,
-        echo=False,
-        pool_pre_ping=True,
-    )
+    kwargs: dict[str, object] = {"echo": False, "pool_pre_ping": True}
+    if not url.startswith("sqlite"):
+        kwargs.update(pool_size=20, max_overflow=20, pool_timeout=30)
+    return create_async_engine(url, **kwargs)
 
 
 @lru_cache
 def get_sync_engine() -> Engine:
     url = resolve_sync_database_url()
-    return create_engine(url, pool_pre_ping=True, echo=False)
+    kwargs: dict[str, object] = {"echo": False, "pool_pre_ping": True}
+    if not url.startswith("sqlite"):
+        kwargs.update(pool_size=20, max_overflow=20, pool_timeout=30)
+    return create_engine(url, **kwargs)
 
 
 @lru_cache

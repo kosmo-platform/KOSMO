@@ -95,7 +95,7 @@ import type {
 } from "@/lib/types";
 import { DOCS, SPEC_DOCS, STAGE_COLORS } from "@/lib/constants";
 import { docKey, generatedKey } from "@/lib/storage";
-import { mdToHtml } from "@/lib/markdown";
+import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
@@ -375,7 +375,7 @@ export function Workspace({
     try {
       const primaryContent = proposalObj.proposed_content;
       const htmlContent = primaryContent.trim().startsWith("<")
-        ? primaryContent
+        ? sanitizeHtml(primaryContent)
         : mdToHtml(primaryContent);
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
@@ -475,7 +475,7 @@ export function Workspace({
 
       try {
         const htmlContent = impact.proposed_content.trim().startsWith("<")
-          ? impact.proposed_content
+          ? sanitizeHtml(impact.proposed_content)
           : mdToHtml(impact.proposed_content);
 
         const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
@@ -1080,7 +1080,7 @@ export function Workspace({
   const handleApplyProposalContent = async (proposedContent: string) => {
     try {
       const htmlContent = proposedContent.trim().startsWith("<")
-        ? proposedContent
+        ? sanitizeHtml(proposedContent)
         : mdToHtml(proposedContent);
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;

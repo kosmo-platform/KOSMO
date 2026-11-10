@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -939,19 +940,25 @@ async def stream_chat_agent(
                         )
                     )
 
-                    while not cascade_task.done():
-                        try:
-                            log_msg = await asyncio.wait_for(log_queue.get(), timeout=0.15)
+                    try:
+                        while not cascade_task.done():
+                            try:
+                                log_msg = await asyncio.wait_for(log_queue.get(), timeout=0.15)
+                                yield {"event": "log", "data": {"text": log_msg}}
+                            except TimeoutError:
+                                pass
+
+                        while not log_queue.empty():
+                            log_msg = log_queue.get_nowait()
                             yield {"event": "log", "data": {"text": log_msg}}
-                        except TimeoutError:
-                            pass
 
-                    while not log_queue.empty():
-                        log_msg = log_queue.get_nowait()
-                        yield {"event": "log", "data": {"text": log_msg}}
-
-                    impacts = await cascade_task
-                    parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
+                        impacts = await cascade_task
+                        parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
+                    finally:
+                        if not cascade_task.done():
+                            cascade_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
+                                await cascade_task
                 except Exception as p_err:
                     logger.error("[stream_chat_agent] Propagation error: %s", p_err)
                     yield {"event": "log", "data": {"text": f"Nota: Propagación completada con observaciones ({p_err})"}}

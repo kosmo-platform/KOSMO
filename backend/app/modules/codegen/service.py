@@ -95,7 +95,10 @@ class CodegenService:
     def build_task(self, current_user: CurrentUser, project_id: str, payload: CodegenRequest) -> CodegenTask:
         token = current_user.access_token
         user_id = current_user.id
-        p_uuid = uuid.UUID(project_id)
+        try:
+            p_uuid = uuid.UUID(str(project_id).strip())
+        except (ValueError, TypeError, AttributeError):
+            raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
 
         with get_sync_session() as session:
             project = session.get(Project, p_uuid)
@@ -364,6 +367,11 @@ class CodegenService:
             if t.project_id == project_id and not t.finished:
                 return t
         return None
+
+    @classmethod
+    def evict_project(cls, project_id: str) -> None:
+        """Remueve locks y recursos en memoria asociados a un proyecto eliminado."""
+        cls._project_locks.pop(project_id, None)
 
     @staticmethod
     def _guard_violation(task: CodegenTask) -> tuple[str, str] | None:
@@ -1184,28 +1192,39 @@ class CodegenService:
         if task is None or task.user_id != user_id:
             raise CodegenError("run_not_found", "La generación no existe o ya expiró", 404)
 
-        # Replay desde el log (el evento final también está en el log).
-        for entry in task.event_log:
-            if entry["seq"] > after:
-                yield CodegenEvent(kind=entry["kind"], payload=entry["payload"], seq=entry["seq"])
-
-        if task.finished:
-            return
-
         queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAX)
         task.subscribers.add(queue)
+        highest_replayed_seq = after
+
         try:
+            # Replay desde el log asegurando no perder eventos emitidos durante la conexión
+            for entry in list(task.event_log):
+                if entry["seq"] > after:
+                    yield CodegenEvent(kind=entry["kind"], payload=entry["payload"], seq=entry["seq"])
+                    highest_replayed_seq = max(highest_replayed_seq, entry["seq"])
+
+            if task.finished and not any(entry["seq"] > highest_replayed_seq for entry in task.event_log):
+                return
+
             while True:
                 try:
                     ev = await asyncio.wait_for(queue.get(), timeout=15.0)
                 except TimeoutError:
+                    if task.finished:
+                        break
                     yield CodegenEvent(kind="ping", payload={})
                     continue
                 if ev is None:
                     break
-                if ev.seq is not None and ev.seq <= after:
+                if ev.seq is not None and ev.seq <= highest_replayed_seq:
                     continue
                 yield ev
+                if ev.seq is not None:
+                    highest_replayed_seq = max(highest_replayed_seq, ev.seq)
+                if task.finished and queue.empty():
+                    break
+                if queue not in task.subscribers and queue.empty():
+                    break
         finally:
             task.subscribers.discard(queue)
 
@@ -1395,7 +1414,10 @@ class CodegenService:
         from_phase: str | None = None,
     ) -> dict[str, Any]:
         """Elimina el registro de fases generadas en BD y purga el workspace local."""
-        p_uuid = uuid.UUID(project_id)
+        try:
+            p_uuid = uuid.UUID(str(project_id).strip())
+        except (ValueError, TypeError, AttributeError):
+            raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
         docs_to_delete = ["code"]
         if from_phase == "design":
             docs_to_delete = ["code", "tasks", "design", "design_files"]

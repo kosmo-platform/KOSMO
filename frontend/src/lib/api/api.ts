@@ -945,41 +945,46 @@ async function consumeSseFrames(
   let eventType = "";
   let sawTerminal = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(":")) {
-        eventType = "";
-        continue;
-      }
-      if (line.startsWith("event: ")) {
-        eventType = line.slice(7).trim();
-      } else if (line.startsWith("data: ")) {
-        const data = line.slice(6);
-        try {
-          const parsed = JSON.parse(data) as Record<string, unknown>;
-          if (withRunFrame && eventType === "run") {
-            handlers.onRun?.(String(parsed.run_id ?? ""));
-            continue;
-          }
-          if (eventType) {
-            if (eventType === "done" || eventType === "error") {
-              sawTerminal = true;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith(":")) {
+          eventType = "";
+          continue;
+        }
+        if (line.startsWith("event: ")) {
+          eventType = line.slice(7).trim();
+        } else if (line.startsWith("data: ")) {
+          const data = line.slice(6);
+          try {
+            const parsed = JSON.parse(data) as Record<string, unknown>;
+            if (withRunFrame && eventType === "run") {
+              handlers.onRun?.(String(parsed.run_id ?? ""));
+              continue;
             }
-            handlers.onEvent?.(eventType, parsed);
+            if (eventType) {
+              if (eventType === "done" || eventType === "error") {
+                sawTerminal = true;
+              }
+              handlers.onEvent?.(eventType, parsed);
+            }
+          } catch {
+            /* frame inválido */
           }
-        } catch {
-          /* frame inválido */
         }
       }
     }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 
   // Cierre sin frame terminal (done/error): el backend pudo reiniciarse o la
