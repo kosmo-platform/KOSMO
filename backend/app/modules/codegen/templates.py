@@ -263,6 +263,20 @@ def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
     return module_name or "modulo", new_files
 
 
+def _format_tasks_execution_rule(task: CodegenTask) -> str:
+    spec_tasks = task.documents.get("specs", {}).get(task.spec_id, {}).get("tasks")
+    if not spec_tasks:
+        return ""
+    return (
+        f"0. PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL (specs/{task.spec_id}/tasks.md):\n"
+        f"Tu guía de ingeniería obligatoria es el plan de tareas detallado en `specs/{task.spec_id}/tasks.md`. "
+        "Ejecuta de forma secuencial y estricta cada una de las tareas: "
+        "primero modelos de persistencia (Fase 1), luego rutas y lógica API (Fase 2), "
+        "después vistas e interfaz de usuario (Fase 3), y finalmente verificación automatizada (Fase 4). "
+        "Cada tarea declara explícitamente el requisito EARS que satisface y los archivos específicos a tocar.\n\n"
+    )
+
+
 def build_prompt(task: CodegenTask) -> str:
     if not task.spec_id:
         return (
@@ -304,16 +318,7 @@ def build_prompt(task: CodegenTask) -> str:
         if files_hint else ""
     )
 
-    has_tasks = bool(task.documents.get("specs", {}).get(task.spec_id, {}).get("tasks"))
-    tasks_rule = (
-        f"0. PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL (specs/{task.spec_id}/tasks.md):\n"
-        f"Tu guía de ingeniería obligatoria es el plan de tareas detallado en `specs/{task.spec_id}/tasks.md`. "
-        "Ejecuta de forma secuencial y estricta cada una de las tareas: "
-        "primero modelos de persistencia (Fase 1), luego rutas y lógica API (Fase 2), "
-        "después vistas e interfaz de usuario (Fase 3), y finalmente verificación automatizada (Fase 4). "
-        "Cada tarea declara explícitamente el requisito EARS que satisface y los archivos específicos a tocar.\n\n"
-        if has_tasks else ""
-    )
+    tasks_rule = _format_tasks_execution_rule(task)
 
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"

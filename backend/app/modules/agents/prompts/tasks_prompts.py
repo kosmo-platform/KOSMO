@@ -6,6 +6,26 @@ from app.modules.agents.prompts.templates import TASKS_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import TASKS_CREATOR_SYSTEM
 
 
+def _extract_spec_property(spec_info: Any, property_name: str, fallback_value: str = "") -> str:
+    if isinstance(spec_info, dict):
+        return str(spec_info.get(property_name) or fallback_value)
+    return str(getattr(spec_info, property_name, None) or fallback_value)
+
+
+def _are_design_artifacts_swapped(design_files: str, design_classes: str) -> bool:
+    return "{" in (design_files or "") and "src/" in (design_classes or "")
+
+
+def _format_design_context(design_files: str, design_classes: str) -> str:
+    if not (design_files or design_classes):
+        return ""
+    return (
+        "=== ESPECIFICACIÓN TÉCNICA Y ARQUITECTURA ===\n"
+        f"```text\n{design_files}\n```\n"
+        f"```markdown\n{design_classes}\n```\n\n"
+    )
+
+
 def build_tasks_prompt_messages(
     spec_info: Any,
     overview_text: str,
@@ -15,28 +35,20 @@ def build_tasks_prompt_messages(
     steering_text: str | None = None,
     custom_template: str | None = None,
 ) -> list[BaseMessage]:
-    spec_name = getattr(spec_info, "name", None) or (spec_info.get("name") if isinstance(spec_info, dict) else "Módulo Actual")
-    spec_desc = getattr(spec_info, "description", None) or (spec_info.get("description") if isinstance(spec_info, dict) else "")
-    spec_deps = getattr(spec_info, "dependencies", None) or (spec_info.get("dependencies") if isinstance(spec_info, dict) else "Ninguna")
+    spec_name = _extract_spec_property(spec_info, "name", "Módulo Actual")
+    spec_description = _extract_spec_property(spec_info, "description", "")
+    spec_dependencies = _extract_spec_property(spec_info, "dependencies", "Ninguna")
 
-    # Detección inteligente de orden en caso de inversión entre árbol de archivos y especificación de clases
-    if "{" in (design_files or "") and "src/" in (design_classes or ""):
+    if _are_design_artifacts_swapped(design_files, design_classes):
         design_files, design_classes = design_classes, design_files
 
-    design_section = ""
-    if design_files or design_classes:
-        design_section = (
-            f"=== ESPECIFICACIÓN TÉCNICA Y ARQUITECTURA ===\n"
-            f"```text\n{design_files}\n```\n"
-            f"```markdown\n{design_classes}\n```\n\n"
-        )
-
+    design_section = _format_design_context(design_files, design_classes)
     system_content = f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template or TASKS_CREATOR_TEMPLATE}"
     human_content = (
         f"Información del módulo funcional a planificar:\n"
         f"- Nombre del Módulo: {spec_name}\n"
-        f"- Propósito: {spec_desc}\n"
-        f"- Módulos Precedentes / Dependencias: {spec_deps}\n\n"
+        f"- Propósito: {spec_description}\n"
+        f"- Módulos Precedentes / Dependencias: {spec_dependencies}\n\n"
         f"=== VISIÓN Y ALCANCE (OVERVIEW) ===\n"
         f"```markdown\n{overview_text or 'Sin overview especificado.'}\n```\n\n"
         f"=== REQUISITOS DEL MÓDULO (FORMATO EARS) ===\n"

@@ -68,6 +68,8 @@ SPEC_DOC_KEYS = (
 )
 
 EVENT_LOG_MAX = 500
+MIN_EXISTING_TASKS_LENGTH = 50
+MIN_GENERATED_TASKS_LENGTH = 30
 SUBSCRIBER_QUEUE_MAX = 100
 FINISH_GRACE_SECONDS = 600  # gracia post-fin: el run sigue consultable 10 min
 
@@ -149,7 +151,8 @@ class CodegenService:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
         provider, model = ("", "") if payload.publish_only else self._resolve_slot(token, user_id, project_id, api_keys)
 
-        if payload.spec_id and not payload.publish_only and provider and model:
+        should_synthesize_tasks = bool(payload.spec_id and not payload.publish_only and provider and model)
+        if should_synthesize_tasks:
             self._ensure_headless_tasks(
                 project_id=project_id,
                 spec_id=payload.spec_id,
@@ -205,42 +208,31 @@ class CodegenService:
             model = default_model_for(provider)
         return provider, model
 
-    @staticmethod
-    def _ensure_headless_tasks(
-        project_id: str,
+    @classmethod
+    def _has_tasks_specification(cls, documents: dict[str, Any], spec_id: str) -> bool:
+        spec_documents = documents.get("specs", {}).get(spec_id, {})
+        existing_tasks = spec_documents.get("tasks", "")
+        return bool(existing_tasks and len(str(existing_tasks).strip()) >= MIN_EXISTING_TASKS_LENGTH)
+
+    @classmethod
+    def _generate_tasks_plan(
+        cls,
         spec_id: str,
         spec_name: str | None,
-        documents: dict[str, Any],
+        overview_text: str,
+        requirements_text: str,
+        steering_text: str,
         provider: str,
         model: str,
-        api_keys: dict[str, str],
-    ) -> None:
-        """Deriva silenciosamente el plan de tareas técnicas (tasks.md) si no existe.
-
-        Utiliza el mismo proveedor y modelo configurados para codegen (JIT), garantizando
-        trazabilidad directa EARS -> TASK y prescriptividad determinista para OpenCode.
-        """
-        spec_docs = documents.get("specs", {}).get(spec_id, {})
-        existing_tasks = spec_docs.get("tasks", "")
-        if existing_tasks and len(str(existing_tasks).strip()) > 50:
-            return
-
-        requirements_text = spec_docs.get("requirements", "")
-        overview_text = spec_docs.get("overview", "")
-        steering_text = documents.get("project", {}).get("steering", "")
-
-        if not requirements_text or not str(requirements_text).strip():
-            return
-
-        api_key = api_keys.get(provider, "")
-        if not api_key:
-            return
-
+        api_key: str,
+    ) -> str | None:
         try:
-            from app.modules.agents.common.content_sanitizers import strip_markdown_code_fences
+            from app.modules.agents.common.content_sanitizers import (
+                extract_response_text,
+                strip_markdown_code_fences,
+            )
             from app.modules.agents.common.model_factory import get_chat_model
             from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
-            from app.modules.agents.tools import _save_document
 
             chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
             messages = build_tasks_prompt_messages(
@@ -250,16 +242,59 @@ class CodegenService:
                 steering_text=steering_text,
             )
             response = chat_model.invoke(messages)
-            raw_content = getattr(response, "content", "")
-            if isinstance(raw_content, list):
-                raw_content = "".join(str(p.get("text", "") if isinstance(p, dict) else p) for p in raw_content)
-            tasks_content = strip_markdown_code_fences(str(raw_content)).strip()
-            if len(tasks_content) > 30:
-                _save_document(project_id, "tasks", tasks_content, spec_id)
-                documents["specs"].setdefault(spec_id, {})["tasks"] = tasks_content
-                logger.info("[CodegenService] Plan de tareas derivado exitosamente para spec %s", spec_id)
+            extracted_text = extract_response_text(response)
+            sanitized_content = strip_markdown_code_fences(extracted_text).strip()
+
+            if len(sanitized_content) >= MIN_GENERATED_TASKS_LENGTH:
+                return sanitized_content
+            return None
         except Exception as exc:
             logger.warning("[CodegenService] No se pudo derivar tareas para spec %s: %s", spec_id, exc)
+            return None
+
+    @classmethod
+    def _ensure_headless_tasks(
+        cls,
+        project_id: str,
+        spec_id: str,
+        spec_name: str | None,
+        documents: dict[str, Any],
+        provider: str,
+        model: str,
+        api_keys: dict[str, str],
+    ) -> None:
+        if cls._has_tasks_specification(documents, spec_id):
+            return
+
+        spec_documents = documents.get("specs", {}).get(spec_id, {})
+        requirements_text = str(spec_documents.get("requirements") or "").strip()
+        if not requirements_text:
+            return
+
+        api_key = api_keys.get(provider, "")
+        if not api_key:
+            return
+
+        from app.modules.agents.tools import _save_document
+
+        overview_text = str(spec_documents.get("overview") or "")
+        steering_text = str(documents.get("project", {}).get("steering") or "")
+
+        tasks_content = cls._generate_tasks_plan(
+            spec_id=spec_id,
+            spec_name=spec_name,
+            overview_text=overview_text,
+            requirements_text=requirements_text,
+            steering_text=steering_text,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+        )
+
+        if tasks_content:
+            _save_document(project_id, "tasks", tasks_content, spec_id)
+            documents.setdefault("specs", {}).setdefault(spec_id, {})["tasks"] = tasks_content
+            logger.info("[CodegenService] Plan de tareas derivado exitosamente para spec %s", spec_id)
 
     # ── Preflight ────────────────────────────────────────────────────────
 

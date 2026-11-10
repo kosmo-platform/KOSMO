@@ -27,21 +27,21 @@ def run_tasks_agent(context: PhaseExecutionContext) -> dict:
     spec_metadata = read_spec_info(context.access_token, context.project_id, context.spec_id)
     design_content = read_design_document(context.access_token, context.project_id, context.spec_id)
     design_files = read_phase_document(context.access_token, context.project_id, "design_files", context.spec_id)
-    requirements_text = read_requirements_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
-    overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
+    requirements_text = read_requirements_document(context.access_token, context.project_id, context.spec_id) or ""
+    overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or ""
     steering_text = read_phase_document(context.access_token, context.project_id, "steering") or DEFAULT_STEERING
 
     if not requirements_text.strip():
         raise ValueError("No se encontraron los requisitos aprobados (formato EARS) necesarios para derivar el plan de tareas técnicas.")
 
     prompt_messages = build_tasks_prompt_messages(
-        spec_metadata,
-        overview_text,
-        requirements_text,
-        design_files or "",
-        design_content or "",
-        steering_text,
-        context.custom_template,
+        spec_info=spec_metadata,
+        overview_text=overview_text,
+        requirements_text=requirements_text,
+        design_files=design_files or "",
+        design_classes=design_content or "",
+        steering_text=steering_text,
+        custom_template=context.custom_template,
     )
 
     graph_result = execute_phase_creator_reviewer_graph(
