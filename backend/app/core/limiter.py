@@ -32,6 +32,9 @@ class SlidingWindowLimiter:
             valid = [t for t in timestamps if t > cutoff]
             self._history[key] = valid
 
+            if len(self._history) > 500:
+                self._prune_inactive_keys_locked(now)
+
             if len(valid) >= max_requests:
                 earliest = valid[0]
                 retry_after = max(1, int(earliest + window_seconds - now))
@@ -39,6 +42,14 @@ class SlidingWindowLimiter:
 
             valid.append(now)
             return True, 0
+
+    def _prune_inactive_keys_locked(self, now: float) -> None:
+        keys_to_delete = [
+            k for k, ts_list in self._history.items()
+            if not any(t > now - 3600 for t in ts_list)
+        ]
+        for k in keys_to_delete:
+            self._history.pop(k, None)
 
     def cleanup_old_keys(self) -> None:
         now = time.time()

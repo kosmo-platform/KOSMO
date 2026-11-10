@@ -11,9 +11,9 @@ Este paquete analiza los efectos colaterales de modificaciones realizadas en fas
 ```
 app/modules/agents/propagation/
 ├── AGENTS.md                  # Este documento de arquitectura y reglas
-├── downstream_collector.py    # Recolección del Grafo Dirigido Acíclico (DAG) y ordenamiento topológico
-├── impact_analyzer.py         # Evaluación estructurada de impacto asistida por LLM
-├── propagation_coordinator.py # Orquestador de flujos de actualización secuencial/paralela
+├── downstream_fetcher.py      # Recolección del Grafo Dirigido Acíclico (DAG) y artefactos downstream
+├── downstream_analyzer.py     # Evaluación estructurada de impacto asistida por LLM
+├── parallel_propagation.py    # Orquestador de flujos de actualización y paralelización
 └── schemas.py                 # Contratos de datos Pydantic para propuestas de cambio y trazabilidad
 ```
 
@@ -21,12 +21,12 @@ app/modules/agents/propagation/
 
 ## Descripción Detallada por Archivo
 
-### 1. `downstream_collector.py` (Recorrido del Grafo de Dependencias)
+### 1. `downstream_fetcher.py` (Recorrido del Grafo de Dependencias)
 - **Extracción del DAG**: Consulta la tabla relacional `spec_dependencies` de PostgreSQL usando SQLAlchemy para construir el subgrafo de especificaciones afectadas a partir de un nodo raíz modificado (`spec_id`).
 - **Orden Topológico**: Ordena los módulos dependientes según su posición y relaciones topológicas para asegurar que los módulos upstream se procesen antes que sus hijos dependientes.
 - **Detección y Prevención de Ciclos**: Valida la aciclicidad del grafo para evitar bucles infinitos de propagación.
 
-### 2. `impact_analyzer.py` (Evaluación de Impacto con LLM)
+### 2. `downstream_analyzer.py` (Evaluación de Impacto con LLM)
 - **Comparación Semántica**: Compara el contenido modificado (antiguo vs. nuevo) de la fase afectada contra los documentos de las especificaciones downstream.
 - **Clasificación de Severidad**: Clasifica el impacto en tres niveles:
   - `NO_IMPACT`: La modificación no altera contratos ni dependencias del módulo downstream.
@@ -34,8 +34,8 @@ app/modules/agents/propagation/
   - `BREAKING_CHANGE`: Ruptura de interfaces, eliminación de entidades o cambios de flujo que requieren regeneración o revisión manual.
 - **Generación de Propuestas Estructuradas**: Retorna objetos Pydantic validados que contienen la justificación técnica, fragmentos afectados y propuesta de ajuste redactada.
 
-### 3. `propagation_coordinator.py` (Coordinación y Aplicación)
-- **Orquestación de la Cascada**: Recibe las decisiones del usuario o del sistema sobre las propuestas de impacto y coordina la actualización en los documentos downstream (`overview`, `requirements`, `design`, `tasks`).
+### 3. `parallel_propagation.py` (Coordinación y Aplicación)
+- **Orquestación de la Cascada**: Recibe las decisiones del usuario o del sistema sobre las propuestas de impacto y coordina la actualización en los documentos downstream (`overview`, `requirements`, etc.).
 - **Control de Concurrencia**: Limita el número de llamadas simultáneas a los proveedores LLM para evitar bloqueos por límites de tasa (*rate limits*) o consumo excesivo de tokens.
 - **Smart Cutoff**: Si un análisis downstream concluye que no hay impacto en un módulo intermedio, detiene la propagación por esa rama del DAG para ahorrar cómputo innecesario.
 

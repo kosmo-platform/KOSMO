@@ -2,16 +2,14 @@
 
 ## Responsabilidad y Propósito
 
-Este módulo gestiona el ciclo de vida completo de las 7 fases del pipeline Spec-Driven Development (SDD) asistidas por Inteligencia Artificial:
-1. **Discovery (Brief)**: Definición del alcance del producto, arquitectura de alto nivel y stack técnico.
+Este módulo gestiona el ciclo de vida del pipeline Spec-Driven Development (SDD) asistido por Inteligencia Artificial:
+1. **Discovery (Brief)**: Definición del alcance del producto, visión de negocio y stack técnico de alto nivel.
 2. **Roadmap**: Desglose secuencial del sistema en módulos funcionales y Grafo Dirigido Acíclico (DAG) de dependencias.
 3. **Specs**: Extracción formal y registro en base de datos de cada módulo especificado en el Roadmap, preservando el orden estricto (`position`) y la matriz de dependencias (`SpecDependency`).
 4. **Overview**: Delimitación funcional, límites de responsabilidad ("Qué hace" y "Qué NO hace") y contratos de integración para cada módulo individual.
 5. **Requirements**: Especificación formal de requisitos funcionales en sintaxis EARS (*Easy Approach to Requirements Syntax*) con criterios de aceptación estructurados en formato *Given-When-Then*.
-6. **Design**: Especificación de arquitectura interna del módulo en dos artefactos complementarios:
-   - Árbol canónico de directorios con raíz única en `src/` marcando explícitamente `[Existente]` y `[Nuevo]`.
-   - Diagrama y especificación exhaustiva de clases de software (Entidades, Servicios, Controladores/Routers, Repositorios, Esquemas) con tipado estricto de Python 3.12+ (PEP 484/526), atributos, métodos, invariantes y relaciones.
-7. **Tasks**: Plan de implementación atómico dividido en fases lógicas con identificadores únicos (`TASK-XXX`), asignación exacta a los archivos del diseño y pasos de verificación automatizada.
+6. **Headless Tasks (Compilación Técnica JIT)**: Derivación automatizada en backend del plan prescriptivo de implementación atómico dividido en 4 fases lógicas (Modelos, Endpoints/Lógica, Vistas React, Verificación), asignando a cada tarea el requisito EARS que satisface (`[Satisface REQ-XX]`). En el paradigma *Citizen Developer*, esta fase opera silenciosamente (headless) antes de la generación de código para reducir la variabilidad del LLM sin exponer jerga técnica al usuario.
+7. **Design (Legado / Opcional)**: Especificación de arquitectura interna del módulo (árbol canónico de directorios y modelo de clases de dominio).
 
 Adicionalmente, el módulo proporciona el asistente conversacional interactivo para refinamiento y propagación de cambios en cascada entre especificaciones downstream.
 
@@ -32,9 +30,9 @@ app/modules/agents/
 ├── config_service.py            # Jerarquía y resolución de configuraciones de agentes por proyecto y usuario
 └── propagation/                 # Submódulo para análisis y propagación de impactos downstream
     ├── AGENTS.md                # Guía de orquestación de propagación
-    ├── downstream_collector.py  # Algoritmo de recolección de dependencias y recorrido del DAG
-    ├── impact_analyzer.py       # Análisis de impacto asistido por LLM ante modificaciones
-    ├── propagation_coordinator.py # Coordinación de propagaciones paralelas o secuenciales
+    ├── downstream_fetcher.py    # Recolección del Grafo Dirigido Acíclico (DAG) y artefactos downstream
+    ├── downstream_analyzer.py   # Evaluación estructurada de impacto asistida por LLM
+    ├── parallel_propagation.py  # Orquestador de flujos de actualización y paralelización
     └── schemas.py               # Contratos Pydantic de propuestas de impacto y trazabilidad
 ```
 

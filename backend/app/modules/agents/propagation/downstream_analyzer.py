@@ -231,15 +231,15 @@ def analyze_downstream_impact(
         )
     elif dk == "requirements":
         user_prompt = (
-            f"REQUISITOS ANTERIORES DEL MÓDULO:\n"
+            f"REQUISITOS ANTERIORES DEL MÓDULO (UPSTREAM):\n"
             f"```markdown\n{source_original_content}\n```\n\n"
-            f"REQUISITOS PROPUESTOS DEL MÓDULO:\n"
+            f"REQUISITOS PROPUESTOS DEL MÓDULO (UPSTREAM):\n"
             f"```markdown\n{source_proposed_content}\n```\n\n"
-            f"RESUMEN DEL CAMBIO EN REQUISITOS:\n"
+            f"RESUMEN DEL CAMBIO EN REQUISITOS UPSTREAM:\n"
             f"{proposed_change_summary}\n\n"
-            f"DISEÑO ACTUAL DE CLASES DEL MÓDULO (design.md):\n"
+            f"REQUISITOS ACTUALES DEL MÓDULO DEPENDIENTE (requirements.md):\n"
             f"- Nombre del Módulo: {art_spec_name or art_name}\n"
-            f"- Contenido Actual:\n```python\n{orig_content}\n```\n\n"
+            f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )

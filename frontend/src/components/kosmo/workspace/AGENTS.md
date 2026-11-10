@@ -10,7 +10,8 @@
   backend falla, se muestra una advertencia con CTAs ("Configurar agente" → Ajustes del proyecto →
   Coding Agents; "Ir a API Keys" → Ajustes globales). No reintroducir `SCRIPTS`/`MOCK_VARIANTS` en
   flujos de generación.
-- `AgentWorkingModal` es la interfaz estándar y unificada para las fases 1 a 7 (Brief, Roadmap, Overview, Requisitos, Diseño y Tareas vía `streamDiscovery`). Presenta el flujo iterativo de Creador y Revisor en tarjetas de diálogo limpias, con el estado de avance en vivo (`liveStatus`) integrado de forma fluida. Se prohíben terminales o consolas negras incrustadas en este modal para evitar saltos de interfaz (_layout shifts_) y preservar la coherencia visual con el resto de la aplicación.
+- `AgentWorkingModal` es la interfaz estándar y unificada para las fases asistidas por agentes (`brief`, `roadmap`, `specs`, `overview` y `requirements` vía `streamDiscovery`). Presenta el flujo iterativo de Creador y Revisor en tarjetas de diálogo limpias, con el estado de avance en vivo (`liveStatus`) integrado de forma fluida. Se prohíben terminales o consolas negras incrustadas en este modal para evitar saltos de interfaz (_layout shifts_) y preservar la coherencia visual con el resto de la aplicación.
+- En el paradigma *Citizen Developer*, el stepper de la especificación expone 3 fases (`SPEC_DOCS = ["overview", "requirements", "code"]`). Las tareas técnicas se sintetizan de forma *headless* (JIT) en el backend previo a la invocación de OpenCode, garantizando trazabilidad EARS sin sobrecargar cognitivamente al usuario.
 - La terminal negra/consola técnica (`CodeGenDetailModal`) es de uso exclusivo y reservado para la fase de Código (`doc_key="code"` / Codegen Runner con contenedor Docker), donde se ejecutan procesos reales del sistema operativo, compilaciones y suites de pruebas CLI. La fase `code` se enruta en `Workspace.startGenerate` al singleton `useCodeGen` (SSE `/codegen/...`); el backend rechaza `doc_key="code"` en el endpoint de fases (400).
 - Conserva la navegación por `projectId`, `specId` y fase; no asumas que la primera spec o documento existe.
 - `PhaseEditor`, `VibeChat`, `DesignPhaseView` y `CodeGenView` tienen contratos de datos distintos: actualiza su hook/API y tipos de forma coordinada.
@@ -46,7 +47,7 @@
   (`startGenerate` bloquea con toast y el backend con `spec_out_of_order`); un segundo intento con
   run activo se rechaza con `project_busy` (nunca cola silenciosa).
 - **Orden spec-por-spec de FASES** (`CODEGEN_STRICT_SPEC_ORDER`, default true): las fases de una
-  spec (overview/requirements/design/tasks) solo se generan/editan cuando TODAS las specs
+  spec (overview/requirements/code, así como los artefactos heredados design/tasks) solo se generan/editan cuando TODAS las specs
   anteriores están terminadas (código generado). Frontend espejo: `lock.specUnlocked(specId)` →
   editor en `readOnly`, botón "Generar" de la barra de fases deshabilitado con aviso "Termina
   primero la spec anterior" y toast en `startGenerate`; backend: `assert_phase_order` en agents/

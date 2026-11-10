@@ -99,6 +99,8 @@ sequenceDiagram
     participant DB as PostgreSQL (SQLAlchemy ORM)
 
     R->>S: build_task (keys + slot code + artefactos + specs implementadas)
+    Note over S: Síntesis Headless JIT: deriva tasks.md desde requisitos EARS si no existe (temp=0.0)
+    S->>S: _ensure_headless_tasks (trazabilidad EARS -> TASK en 4 fases)
     R->>S: start() → register en _runs + create_task(_pipeline)
     Note over S: el pipeline NUNCA se cancela por desconexión del cliente
     S->>S: preflight: lock → opencode_not_found → llm_key_missing
@@ -124,6 +126,16 @@ sequenceDiagram
   sea None — y además aplican `assert_phase_order` (orden spec-por-spec, flag
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
+
+- **Tareas Técnicas Ocultas (Headless Tasks JIT con Trazabilidad EARS)**:
+  Para reconciliar el paradigma *Citizen Developer* (cero exposición de jerga técnica o UML en la interfaz)
+  con el rigor formal de la ingeniería de software guiada por especificaciones (SDD), `build_task()` ejecuta
+  `_ensure_headless_tasks()`. Si `specs/{spec_id}/tasks.md` no existe en la BD, se sintetiza de forma automatizada
+  utilizando el mismo proveedor, modelo (`temperature=0.0`) y credenciales configurados para codegen.
+  El modelo (`TASKS_CREATOR_SYSTEM`) actúa como *Principal Software Architect*, traduciendo los requisitos EARS
+  a 4 fases prescriptivas (Modelos, Endpoints/Routers, UI React y Tests) con mapeo estricto `[Satisface REQ-XX]`.
+  En tiempo de codegen, `build_prompt()` inyecta `tasks.md` como Regla 0 (`PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL`),
+  colapsando los grados de libertad de OpenCode y garantizando determinismo sin sobrecargar al usuario.
 
 - **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
   `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea
