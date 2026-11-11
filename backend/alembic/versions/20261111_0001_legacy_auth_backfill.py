@@ -87,6 +87,14 @@ def upgrade() -> None:
                 FROM pg_constraint
                 WHERE contype = 'f'
                   AND confrelid = 'auth.users'::regclass
+                  AND conrelid::regclass::text IN (
+                      'profiles', 'public.profiles',
+                      'projects', 'public.projects',
+                      'api_keys', 'public.api_keys',
+                      'agent_configs', 'public.agent_configs',
+                      'chat_messages', 'public.chat_messages',
+                      'token_usage_logs', 'public.token_usage_logs'
+                  )
             LOOP
                 EXECUTE format(
                     'ALTER TABLE %s DROP CONSTRAINT %I',

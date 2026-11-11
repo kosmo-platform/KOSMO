@@ -220,6 +220,8 @@ let lastToken: string | null = null;
 let onDoneCallback: (() => void) | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let backoffMs = 2000;
+let reconnectAttempts = 0;
+const MAX_RECONNECT_ATTEMPTS = 5;
 // El stream POST inicial está sano y abierto: NO re-conectarse (se auto-mataría).
 let initialStreamOpen = false;
 
@@ -437,6 +439,14 @@ function stopReconnect() {
 function scheduleReconnect() {
   if (globalState.status !== "generating" || !globalState.runId) return;
   stopReconnect();
+  reconnectAttempts += 1;
+  if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+    applyEvent("error", {
+      code: "connection_lost",
+      message: i18n.t("codegen.serverRestarted"),
+    });
+    return;
+  }
   const delay = backoffMs;
   backoffMs = Math.min(backoffMs * 2, 30000);
   reconnectTimer = setTimeout(() => {
@@ -596,7 +606,11 @@ function connect() {
     activeAbort?.abort();
     stopReconnect();
     activeAbort = attachCodegenStream(token, globalState.runId as string, lastSeq, {
-      onEvent: (kind, data) => applyEvent(kind, data),
+      onEvent: (kind, data) => {
+        reconnectAttempts = 0;
+        backoffMs = 2000;
+        applyEvent(kind, data);
+      },
       onError: ({ code, message }) => handleStreamError(code, message),
     });
   });
@@ -610,6 +624,8 @@ export function resetCodeGenState() {
   onDoneCallback = null;
   initialStreamOpen = false;
   lastToken = null;
+  reconnectAttempts = 0;
+  backoffMs = 2000;
   clearPersisted();
   updateGlobalState(INITIAL_STATE);
 }
@@ -681,6 +697,8 @@ export function useCodeGen() {
       }
       lastToken = opts.token;
       lastSeq = 0;
+      reconnectAttempts = 0;
+      backoffMs = 2000;
       initialStreamOpen = true;
       onDoneCallback = opts.onDone || null;
       startedAtRef = Date.now();
@@ -737,7 +755,11 @@ export function useCodeGen() {
           onRun: (runId) => {
             updateGlobalState((prev) => ({ ...prev, runId }));
           },
-          onEvent: (kind, data) => applyEvent(kind, data),
+          onEvent: (kind, data) => {
+            reconnectAttempts = 0;
+            backoffMs = 2000;
+            applyEvent(kind, data);
+          },
           onError: ({ code, message }) => handleStreamError(code, message),
         },
       );

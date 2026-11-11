@@ -278,15 +278,17 @@ async def translate_project(project_id: str, user, target: str, expected: str, e
 
     if CodegenService.active_run(project_id):
         raise HTTPException(409, detail="translation_project_busy")
-    items, version, language, names = manifest(project_id, user.id)
+    items, version, language, names = await asyncio.to_thread(manifest, project_id, user.id)
     items = pending_items(items, language, names, target)
     if version != expected:
         raise HTTPException(409, detail="translation_source_changed")
     emit("inventory", {"items": [item.public() for item in items]})
     translations = {}
     if items:
-        provider, model_name, key = translator_config(user, project_id)
-        model = get_chat_model(provider, model_name, key, timeout=120, max_retries=1)
+        provider, model_name, key = await asyncio.to_thread(translator_config, user, project_id)
+        model = await asyncio.to_thread(
+            get_chat_model, provider, model_name, key, 120, 1
+        )
         slots = asyncio.Semaphore(3)
 
         async def translate(item):
@@ -338,5 +340,5 @@ async def translate_project(project_id: str, user, target: str, expected: str, e
     if CodegenService.active_run(project_id):
         raise HTTPException(409, detail="translation_project_busy")
     emit("saving", {})
-    apply_batch(project_id, user.id, target, version, translations)
+    await asyncio.to_thread(apply_batch, project_id, user.id, target, version, translations)
     emit("complete", {"language": target, "count": len(items)})

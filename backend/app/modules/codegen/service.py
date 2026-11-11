@@ -28,6 +28,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -58,10 +59,26 @@ from app.modules.codegen.events import (
 )
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import strategy_for
+from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
 from app.modules.codegen.templates import write_deploy_files
 from app.modules.codegen.verification import SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
+
+
+def _read_generated_text(path: Path, max_bytes: int = 2_000_000) -> str:
+    """Read a regular, bounded generated file; never follow symlinks or FIFOs."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return ""
+    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
 
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
 SPEC_DOC_KEYS = (
@@ -95,16 +112,25 @@ class CodegenService:
     # ── Construcción del task ────────────────────────────────────────────
 
     def build_task(self, current_user: CurrentUser, project_id: str, payload: CodegenRequest) -> CodegenTask:
+        if settings.app_env.lower() in ("production", "prod") and settings.codegen_strategy.strip().lower() == "local":
+            raise CodegenError(
+                "codegen_strategy_invalid",
+                "CODEGEN_STRATEGY=local no está permitido en producción; usa container/docker.",
+                400,
+            )
         token = current_user.access_token
-        user_id = current_user.id
         try:
             p_uuid = uuid.UUID(str(project_id).strip())
+            u_uuid = uuid.UUID(str(current_user.id).strip())
+            spec_id = str(uuid.UUID(str(payload.spec_id).strip())) if payload.spec_id else None
         except (ValueError, TypeError, AttributeError):
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
+        project_id = str(p_uuid)
+        user_id = str(u_uuid)
 
         with get_sync_session() as session:
             project = session.get(Project, p_uuid)
-            if not project or project.deleted_at is not None or project.owner_id != uuid.UUID(user_id):
+            if not project or project.deleted_at is not None or project.owner_id != u_uuid:
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
             project_name = project.name or "Proyecto"
             github_repo_name = project.github_repo_name
@@ -123,8 +149,8 @@ class CodegenService:
             ]
 
             spec_name = None
-            if payload.spec_id:
-                spec_name = next((s.get("name") for s in specs if s.get("id") == payload.spec_id), None)
+            if spec_id:
+                spec_name = next((s.get("name") for s in specs if s.get("id") == spec_id), None)
 
             doc_stmt = select(Document.doc_key, Document.spec_id, Document.content, Document.generated).where(
                 Document.project_id == p_uuid
@@ -137,7 +163,7 @@ class CodegenService:
         for doc_key, spec_id_uuid, content, generated in docs_rows:
             spec_id_str = str(spec_id_uuid) if spec_id_uuid else None
             if doc_key == "code" and generated:
-                if spec_id_str == payload.spec_id:
+                if spec_id_str == spec_id:
                     with contextlib.suppress(ValueError, AttributeError, TypeError):
                         publishable = json.loads(content).get("status") in ("completed", "push_failed")
                 if spec_id_str:
@@ -156,12 +182,12 @@ class CodegenService:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
         provider, model = ("", "") if payload.publish_only else self._resolve_slot(token, user_id, project_id, api_keys)
 
-        should_synthesize_tasks = bool(payload.spec_id and not payload.publish_only and provider and model)
+        should_synthesize_tasks = bool(spec_id and not payload.publish_only and provider and model)
         if should_synthesize_tasks:
             self._ensure_headless_tasks(
                 project_id=project_id,
                 user_id=user_id,
-                spec_id=payload.spec_id,
+                spec_id=spec_id,
                 spec_name=spec_name,
                 documents=documents,
                 provider=provider,
@@ -174,7 +200,7 @@ class CodegenService:
             access_token=token,
             project_id=project_id,
             project_name=project_name,
-            spec_id=payload.spec_id,
+            spec_id=spec_id,
             spec_name=spec_name,
             level=settings.codegen_level if payload.publish_only else payload.level or settings.codegen_level,
             retention="keep" if payload.publish_only else payload.retention or settings.codegen_retention,
@@ -432,15 +458,23 @@ class CodegenService:
     @classmethod
     def active_run(cls, project_id: str) -> CodegenTask | None:
         """Run de codegen activo del proyecto (o None). Fuente única para guards/locks."""
+        try:
+            normalized = str(uuid.UUID(str(project_id).strip()))
+        except (ValueError, TypeError, AttributeError):
+            normalized = str(project_id)
         for t in cls._runs.values():
-            if t.project_id == project_id and not t.finished:
+            if t.project_id == normalized and not t.finished:
                 return t
         return None
 
     @classmethod
     def evict_project(cls, project_id: str) -> None:
         """Remueve locks y recursos en memoria asociados a un proyecto eliminado."""
-        cls._project_locks.pop(project_id, None)
+        try:
+            normalized = str(uuid.UUID(str(project_id).strip()))
+        except (ValueError, TypeError, AttributeError):
+            normalized = str(project_id)
+        cls._project_locks.pop(normalized, None)
 
     @staticmethod
     def _guard_violation(task: CodegenTask) -> tuple[str, str] | None:
@@ -480,8 +514,15 @@ class CodegenService:
             await self._publish_existing(task)
             return
         started_monotonic = time.monotonic()
-        engine = OpenCodeEngine()
-        strategy = strategy_for(settings.codegen_strategy)
+        try:
+            engine = OpenCodeEngine()
+            strategy = strategy_for(settings.codegen_strategy)
+        except Exception as exc:
+            logger.exception("Estrategia de codegen inválida: %s", exc)
+            self._publish(task, error_event("internal", "Estrategia de codegen inválida"))
+            self._finish(task, "error", {})
+            self._schedule_eviction(task)
+            return
         handle = None
         push_ok = False
         commit_info: dict[str, Any] = {}
@@ -510,8 +551,13 @@ class CodegenService:
 
                 if task.requires_github:
                     try:
-                        was_cloned = GitHubService().prepare_workspace_repo(
-                            task.access_token, task.user_id, task.repo_name, task.branch, str(task.workspace_dir)
+                        was_cloned = await asyncio.to_thread(
+                            GitHubService().prepare_workspace_repo,
+                            task.access_token,
+                            task.user_id,
+                            task.repo_name,
+                            task.branch,
+                            str(task.workspace_dir),
                         )
                     except HTTPException as exc:
                         raise CodegenError("github_push_failed", f"GitHub: {exc.detail}") from exc
@@ -619,9 +665,14 @@ class CodegenService:
                     self._publish(task, status_event("pushing", "subiendo commit a GitHub"))
                     message = self._commit_message(task)
                     try:
-                        commit_info = GitHubService().commit_and_push_workspace(
-                            task.access_token, task.user_id, task.repo_name, task.branch,
-                            str(task.workspace_dir), message,
+                        commit_info = await asyncio.to_thread(
+                            GitHubService().commit_and_push_workspace,
+                            task.access_token,
+                            task.user_id,
+                            task.repo_name,
+                            task.branch,
+                            str(task.workspace_dir),
+                            message,
                         )
                     except HTTPException as exc:
                         # El código SÍ existe y se conserva (push_ok=False → nunca se borra).
@@ -633,6 +684,14 @@ class CodegenService:
                         self._publish(task, error_event("github_push_failed", f"GitHub: {exc.detail}"))
                         return
                     push_ok = True
+
+                if task.cancel_requested:
+                    outcome = "cancelled"
+                    self._safe_persist(
+                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+                    )
+                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    return
 
                 outcome = "completed"
                 duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
@@ -664,7 +723,7 @@ class CodegenService:
             tb = traceback.format_exc()
             logger.error("Error interno en run %s: %s\n%s", task.run_id, exc, tb)
             self._safe_persist(task, artifacts, {}, status="internal", generated=False, error=str(exc))
-            self._publish(task, error_event("internal", f"{type(exc).__name__}: {exc}", detail=tb[-2000:]))
+            self._publish(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
         finally:
             retain = True
             if handle is not None:
@@ -700,6 +759,7 @@ class CodegenService:
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
                 self._preflight(task)
+                write_deploy_files(task.workspace_dir, task)
                 artifacts = OpenCodeEngine().collect(task.workspace_dir)
                 if not artifacts.files:
                     raise CodegenError("workspace_missing", "No hay archivos de código local para publicar", 409)
@@ -741,10 +801,6 @@ class CodegenService:
                     task.process.kill()
             from app.modules.codegen.engine import kill_process_tree
             kill_process_tree(task.process)
-
-        # Si se cancela la tarea (esté en curso o ya terminada/fallida), purgar cualquier workspace residual
-        if task.workspace_dir and task.workspace_dir.exists():
-            shutil.rmtree(task.workspace_dir, ignore_errors=True)
 
         task.finished = True
         task.final_info = {"status": "cancelled", "error": "Cancelado por el usuario"}
@@ -867,7 +923,7 @@ class CodegenService:
             )
         main_file = backend_root / "backend" / "main.py"
         if main_file.exists():
-            main_text = main_file.read_text(encoding="utf-8", errors="replace")
+            main_text = _read_generated_text(main_file)
             if "/health" not in main_text:
                 violations.append("main.py no expone GET /health (health check de Render)")
             if "CORSMiddleware" not in main_text:
@@ -878,7 +934,7 @@ class CodegenService:
         api_dir = frontend / "src" / "api"
         if api_dir.exists():
             found = any(
-                "import.meta.env.VITE_API_URL" in f.read_text(encoding="utf-8", errors="replace")
+                "import.meta.env.VITE_API_URL" in _read_generated_text(f)
                 for f in api_dir.glob("*.ts*")
             )
             if not found:
@@ -895,7 +951,7 @@ class CodegenService:
             for ts_file in frontend_src.rglob("*.ts*"):
                 if "tests" in ts_file.parts or "node_modules" in ts_file.parts:
                     continue
-                content = ts_file.read_text(encoding="utf-8", errors="replace")
+                content = _read_generated_text(ts_file)
                 if localhost_pattern.search(content):
                     bad_files.append(ts_file.name)
             if bad_files:
@@ -912,7 +968,7 @@ class CodegenService:
         warnings: list[str] = []
         py_files = cls._backend_py_files(workspace)
         if py_files:
-            all_text = "\n".join(p.read_text(encoding="utf-8", errors="replace").lower() for p in py_files)
+            all_text = "\n".join(_read_generated_text(p).lower() for p in py_files)
             # Tolerante: pydantic-settings (backend_cors_origins), os.environ o getenv,
             # cualquier caso del nombre — render.yaml expone BACKEND_CORS_ORIGINS.
             if "cors_origins" not in all_text:
@@ -946,7 +1002,7 @@ class CodegenService:
         main_py = backend_pkg / "main.py"
         has_router_included = False
         if main_py.exists():
-            main_content = main_py.read_text(encoding="utf-8", errors="replace")
+            main_content = _read_generated_text(main_py)
             has_router_included = "include_router" in main_content
 
         violations: list[str] = []
@@ -964,7 +1020,7 @@ class CodegenService:
             ]
             app_tsx = frontend_src / "App.tsx"
             if len(all_ts) <= 1 and app_tsx.exists():
-                app_text = app_tsx.read_text(encoding="utf-8", errors="replace")
+                app_text = _read_generated_text(app_tsx)
                 if (
                     "Módulos de la aplicación inicializados." in app_text
                     or "Los servicios de backend están listos y conectados." in app_text
@@ -1005,7 +1061,7 @@ class CodegenService:
         for p in backend_pkg.rglob("*.py"):
             if "tests" in p.parts:
                 continue
-            content = p.read_text(encoding="utf-8", errors="replace")
+            content = _read_generated_text(p)
             for m in route_regex.finditer(content):
                 path = m.group("path")
                 segments = [seg.strip().lower() for seg in path.split("/") if seg.strip()]
@@ -1023,7 +1079,7 @@ class CodegenService:
         for f in frontend_src.rglob("*.ts*"):
             if "tests" in f.parts or "node_modules" in f.parts:
                 continue
-            frontend_texts.append(f.read_text(encoding="utf-8", errors="replace").lower())
+            frontend_texts.append(_read_generated_text(f).lower())
         all_frontend = "\n".join(frontend_texts)
 
         missing_entities: list[str] = []
@@ -1165,7 +1221,7 @@ class CodegenService:
             has_build = False
             if pkg_json.exists():
                 try:
-                    data = json.loads(pkg_json.read_text(encoding="utf-8"))
+                    data = json.loads(_read_generated_text(pkg_json))
                     has_build = bool(data.get("scripts", {}).get("build"))
                 except Exception:
                     pass
@@ -1357,13 +1413,22 @@ class CodegenService:
 
         for pid_file in root.glob("*/*/.run.pid"):
             try:
-                pid = int(pid_file.read_text(encoding="utf-8").strip())
+                pid = int(_read_generated_text(pid_file, max_bytes=128).strip())
             except (OSError, ValueError):
                 pid_file.unlink(missing_ok=True)
                 continue
             try:
                 proc = psutil.Process(pid)
+                cmdline = " ".join(proc.cmdline()).lower()
+                cwd = Path(proc.cwd()).resolve()
+                workspace = pid_file.parent.resolve()
+                if "opencode" not in cmdline or (cwd != workspace and workspace not in cwd.parents):
+                    pid_file.unlink(missing_ok=True)
+                    continue
             except psutil.NoSuchProcess:
+                pid_file.unlink(missing_ok=True)
+                continue
+            except Exception:
                 pid_file.unlink(missing_ok=True)
                 continue
             try:
@@ -1396,6 +1461,17 @@ class CodegenService:
                 logger.warning("Reaper: matado smoke server huérfano (pid=%s)", proc.info.get("pid"))
             except Exception:
                 logger.warning("Reaper: no se pudo matar smoke pid=%s", proc.info.get("pid"), exc_info=True)
+
+        try:
+            client = RuntimeEnvironment.get_docker_client()
+            for container in client.containers.list(
+                all=True, filters={"label": "kosmo_managed=true"}
+            ):
+                with contextlib.suppress(Exception):
+                    container.remove(force=True)
+                    logger.warning("Reaper: eliminado contenedor huérfano %s", container.id[:12])
+        except Exception:
+            logger.debug("Reaper: Docker no disponible para reconciliar contenedores", exc_info=True)
 
     # ── Persistencia ─────────────────────────────────────────────────────
 
@@ -1497,8 +1573,13 @@ class CodegenService:
         try:
             p_uuid = uuid.UUID(str(project_id).strip())
             u_uuid = uuid.UUID(str(user_id).strip())
+            spec_uuid = uuid.UUID(str(spec_id).strip()) if spec_id else None
         except (ValueError, TypeError, AttributeError):
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
+        project_id = str(p_uuid)
+        user_id = str(u_uuid)
+        if self.active_run(project_id):
+            raise CodegenError("project_busy", "Hay una generación de código en curso en este proyecto", 409)
         docs_to_delete = ["code"]
         if from_phase == "design":
             docs_to_delete = ["code", "tasks", "design", "design_files"]
@@ -1514,14 +1595,15 @@ class CodegenService:
                 Document.project_id == p_uuid,
                 Document.doc_key.in_(docs_to_delete),
             )
-            if spec_id:
-                stmt = stmt.where(Document.spec_id == uuid.UUID(spec_id))
+            if spec_uuid:
+                stmt = stmt.where(Document.spec_id == spec_uuid)
             session.execute(stmt)
             session.commit()
 
-        ws = project_workspace(user_id, project_id)
-        if ws.exists():
-            shutil.rmtree(ws, ignore_errors=True)
+        if spec_uuid is None:
+            ws = project_workspace(user_id, project_id)
+            if ws.exists():
+                shutil.rmtree(ws, ignore_errors=True)
 
         logger.info(
             "Reset de codegen completado para user=%s project=%s spec=%s from_phase=%s",

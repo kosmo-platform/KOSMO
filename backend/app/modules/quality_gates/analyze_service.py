@@ -415,8 +415,14 @@ def apply_analyze_remediations(
 
     with get_sync_session() as session:
         # 1. Fetch report
-        rep_data = session.get(AnalysisReport, rep_uuid)
-        if not rep_data:
+        rep_data = session.scalar(
+            select(AnalysisReport).where(
+                AnalysisReport.id == rep_uuid,
+                AnalysisReport.project_id == p_uuid,
+                AnalysisReport.doc_key == real_doc_key,
+            )
+        )
+        if not rep_data or rep_data.spec_id != s_uuid:
             raise HTTPException(status_code=404, detail="Reporte de análisis no encontrado")
 
         raw_findings = rep_data.findings or []
@@ -453,6 +459,7 @@ def apply_analyze_remediations(
 
         doc_res = session.execute(doc_stmt).scalar_one_or_none()
         current_content = doc_res.content if doc_res and doc_res.content else ""
+        original_content = current_content
         coverage_map_data = rep_data.coverage_map or []
         old_metrics = rep_data.metrics or {}
 
@@ -528,6 +535,8 @@ def apply_analyze_remediations(
                 doc_stmt = doc_stmt.where(Document.spec_id.is_(None))
 
             doc_entity = session.execute(doc_stmt).scalar_one_or_none()
+            if doc_entity and doc_entity.content != original_content:
+                raise HTTPException(status_code=409, detail="document_changed")
             if doc_entity:
                 doc_entity.content = current_content
                 doc_entity.generated = True
@@ -557,8 +566,14 @@ def apply_analyze_remediations(
             inconsistencies=sum(1 for f in open_findings if f.get("category") == "inconsistency"),
         )
 
-        rep_entity = session.get(AnalysisReport, rep_uuid)
-        if rep_entity:
+        rep_entity = session.scalar(
+            select(AnalysisReport).where(
+                AnalysisReport.id == rep_uuid,
+                AnalysisReport.project_id == p_uuid,
+                AnalysisReport.doc_key == real_doc_key,
+            )
+        )
+        if rep_entity and rep_entity.spec_id == s_uuid:
             rep_entity.findings = updated_findings
             rep_entity.metrics = metrics.model_dump()
             rep_entity.updated_at = datetime.now(UTC)

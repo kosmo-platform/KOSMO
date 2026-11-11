@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
@@ -220,9 +220,16 @@ def update_document(
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
 
     p_uuid = project.id
-    s_uuid = uuid.UUID(payload.spec_id) if payload.spec_id else None
+    try:
+        s_uuid = uuid.UUID(str(payload.spec_id)) if payload.spec_id else None
+    except (ValueError, TypeError):
+        raise http_error("spec_not_found", status_code=404) from None
 
     with get_sync_session() as session:
+        if s_uuid is not None:
+            spec = session.scalar(select(Spec).where(Spec.id == s_uuid, Spec.project_id == p_uuid))
+            if spec is None:
+                raise http_error("spec_not_found", status_code=404)
         stmt = select(Document).where(
             Document.project_id == p_uuid,
             Document.doc_key == doc_key,
@@ -251,7 +258,7 @@ def update_document(
 
 
 class SpecsSyncRequest(BaseModel):
-    specs: list[dict]
+    specs: list[dict] = Field(max_length=200)
 
 
 @router.get("/{project_id}/specs")
@@ -420,6 +427,7 @@ def sync_project_specs(
         existing_by_pos = {s.position: s for s in existing_specs}
 
         created_list: list[dict[str, Any]] = []
+        spec_objects: list[Spec] = list(existing_specs)
         processed_ids: set[uuid.UUID] = set()
 
         for i, spec in enumerate(payload.specs):
@@ -428,7 +436,6 @@ def sync_project_specs(
 
             spec_name = str(spec["name"]).strip()
             spec_desc = str(spec.get("description", ""))
-            spec_deps = _format_deps(spec.get("dependencies", "Ninguna"), existing_specs)
 
             match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
             if match:
@@ -446,6 +453,7 @@ def sync_project_specs(
                 )
                 session.add(spec_obj)
                 session.flush()
+                spec_objects.append(spec_obj)
 
             processed_ids.add(spec_obj.id)
             spec_obj.remember_name(project.content_language)
@@ -457,9 +465,13 @@ def sync_project_specs(
                     "display_name": spec_obj.display_name(project.content_language),
                     "description": spec_desc,
                     "position": i,
-                    "dependencies": spec_deps,
+                    "dependencies": [],
+                    "_deps_raw": spec.get("dependencies", "Ninguna"),
                 }
             )
+
+        for item in created_list:
+            item["dependencies"] = _format_deps(item.pop("_deps_raw", "Ninguna"), spec_objects)
 
         # 2. Cleanup unreferenced specs
         for old_spec in existing_specs:
@@ -468,28 +480,25 @@ def sync_project_specs(
         session.flush()
 
         # 3. Transitive reduction & topological sort
-        try:
-            reduced_list = reduce_transitive_dependencies(created_list)
-            sorted_list = topological_sort_specs(reduced_list)
+        reduced_list = reduce_transitive_dependencies(created_list)
+        sorted_list = topological_sort_specs(reduced_list)
 
-            for s in sorted_list:
-                s_id = uuid.UUID(s["id"])
-                pos = s.get("position", 0)
-                spec_item = session.get(Spec, s_id)
-                if spec_item:
-                    spec_item.position = pos
+        for s in sorted_list:
+            s_id = uuid.UUID(s["id"])
+            pos = s.get("position", 0)
+            spec_item = session.get(Spec, s_id)
+            if spec_item:
+                spec_item.position = pos
 
-                # Sync spec_dependencies table
-                dep_raw_ids = [uuid.UUID(d) for d in s.get("dependencies", []) if d]
-                session.execute(delete(SpecDependency).where(SpecDependency.spec_id == s_id))
-                for did in dep_raw_ids:
-                    if did != s_id:
-                        session.add(SpecDependency(spec_id=s_id, depends_on_spec_id=did))
+            # Sync spec_dependencies table
+            dep_raw_ids = [uuid.UUID(d) for d in s.get("dependencies", []) if d]
+            session.execute(delete(SpecDependency).where(SpecDependency.spec_id == s_id))
+            for did in dep_raw_ids:
+                if did != s_id:
+                    session.add(SpecDependency(spec_id=s_id, depends_on_spec_id=did))
 
-            session.flush()
-            created_list = sorted_list
-        except Exception as e:
-            print(f"[sync_project_specs] Warning during dependency sort: {e}")
+        session.flush()
+        created_list = sorted_list
 
         return {"status": "success", "specs": created_list}
 

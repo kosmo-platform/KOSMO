@@ -12,7 +12,9 @@ from app.main import app
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.strategies._container_runtime import build_container_config
+from app.modules.codegen.templates import write_deploy_files
 from app.modules.codegen.verification import SandboxVerifier, sandbox_environment_names
+from app.modules.github.service import _git_environment, _sanitize_git_workspace
 
 
 def _task(tmp_path: Path, api_keys: dict[str, str]) -> CodegenTask:
@@ -85,3 +87,48 @@ def test_verifier_container_environment_has_no_backend_secrets(tmp_path):
     assert "DOCKER_HOST" not in environment
     assert "OPENAI_API_KEY" not in environment
     assert "github" not in environment
+
+
+def test_symlink_is_not_followed_by_deploy_writer(tmp_path):
+    target = tmp_path / "outside.py"
+    target.write_text("ORIGINAL")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "render.yaml").symlink_to(target)
+    task = _task(workspace, {"openai": "sk-test"})
+    write_deploy_files(workspace, task)
+    assert target.read_text() == "ORIGINAL"
+    assert not (workspace / "render.yaml").is_symlink()
+
+
+def test_sandbox_verification_fails_closed_without_docker(tmp_path, monkeypatch):
+    (tmp_path / "src" / "backend").mkdir(parents=True)
+    task = _task(tmp_path, {"openai": "sk-test"})
+    verifier = SandboxVerifier(task, [])
+    monkeypatch.setattr(
+        "app.modules.codegen.verification.RuntimeEnvironment.get_docker_client",
+        lambda: (_ for _ in ()).throw(RuntimeError("daemon down")),
+    )
+    ok, message = verifier.run_check("import app", "src/backend", ["python3", "-c", "print('ok')"])
+    assert ok is False
+    assert "sandbox_unavailable" in message
+
+
+def test_git_environment_excludes_backend_secrets(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    monkeypatch.setenv("JWT_SECRET_KEY", "secret-jwt")
+    env = _git_environment()
+    assert "DATABASE_URL" not in env
+    assert "JWT_SECRET_KEY" not in env
+    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+
+
+def test_git_hooks_are_removed_before_backend_git(tmp_path):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    _sanitize_git_workspace(tmp_path)
+    assert not hook.exists()

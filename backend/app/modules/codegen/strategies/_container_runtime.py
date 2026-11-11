@@ -14,23 +14,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.config import settings
-from app.core.provider_catalog import LLM_PROVIDERS
 from app.modules.codegen.engine import build_prompt, normalize_opencode_model
 from app.modules.codegen.schemas import CodegenTask
 
 logger = logging.getLogger("kosmo.codegen.container")
-
-CONTAINER_API_KEY_ENV_NAMES = frozenset(
-    {
-        *LLM_PROVIDERS,
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GOOGLE_GENERATIVE_AI_API_KEY",
-        "GEMINI_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "GROQ_API_KEY",
-    }
-)
 
 FORBIDDEN_ENV_KEYS = frozenset({
     "DATABASE_URL",
@@ -159,45 +146,29 @@ def resolve_volume_binding(
     resolved_path = workspace_dir.resolve()
 
     if is_dood:
-        # En DooD, si se especificó host_root explícito (p.ej. bind mount del host)
         host_root = host_workspace_root or os.environ.get("CODEGEN_HOST_WORKSPACE_ROOT")
-        if host_root:
-            # A dedicated Docker daemon sees /workspaces too. Preserve the user /
-            # project hierarchy, and bind only the project's workspace to its runner.
-            generated_root = os.environ.get("GENERATED_CODE_ROOT")
-            relative = (
-                resolved_path.relative_to(Path(generated_root).resolve()).as_posix()
-                if generated_root
-                else resolved_path.name
+        if not host_root:
+            raise ValueError(
+                "CODEGEN_HOST_WORKSPACE_ROOT must be configured in Docker-out-of-Docker mode"
             )
-            host_path = f"{host_root.rstrip('/')}/{relative}"
-            return {
-                host_path: {
-                    "bind": "/workspace",
-                    "mode": "rw",
-                }
+        generated_root = os.environ.get("GENERATED_CODE_ROOT")
+        if generated_root:
+            try:
+                relative = resolved_path.relative_to(Path(generated_root).resolve()).as_posix()
+            except ValueError as exc:
+                raise ValueError("workspace is outside GENERATED_CODE_ROOT") from exc
+        else:
+            relative = resolved_path.name
+        host_path = f"{host_root.rstrip('/')}/{relative}"
+        return {
+            host_path: {
+                "bind": "/workspace",
+                "mode": "rw",
             }
-
-        # En DooD sin host_root explícito, montar el volumen Docker compartido
-        docker_vol = _detect_docker_volume(resolved_path) or "kosmo_generated_projects"
-        gen_root = os.environ.get("GENERATED_CODE_ROOT", "/workspaces").rstrip("/")
-        resolved_str = str(resolved_path).replace("\\", "/")
-        resolved_posix = resolved_str[2:] if re.match(r"^[a-zA-Z]:", resolved_str) else resolved_str
-
-        if resolved_posix.startswith(gen_root) or resolved_str.startswith(gen_root):
-            return {
-                docker_vol: {
-                    "bind": gen_root,
-                    "mode": "rw",
-                }
-            }
-
-        host_path = docker_vol
-    else:
-        host_path = str(resolved_path)
+        }
 
     return {
-        host_path: {
+        str(resolved_path): {
             "bind": "/workspace",
             "mode": "rw",
         }
@@ -240,11 +211,6 @@ def build_container_config(
     for k, v in task.env_extra.items():
         if k not in FORBIDDEN_ENV_KEYS:
             env[k] = str(v)
-
-    if task.api_keys:
-        for k, v in task.api_keys.items():
-            if k in CONTAINER_API_KEY_ENV_NAMES and k not in FORBIDDEN_ENV_KEYS:
-                env[k] = str(v)
 
     env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
     env.setdefault("HOME", "/tmp")
@@ -292,6 +258,17 @@ def build_container_config(
 
     if cpus and cpus > 0:
         config["nano_cpus"] = int(cpus * 1_000_000_000)
+
+    config.update(
+        {
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges"],
+            "pids_limit": 512,
+            "shm_size": "256m",
+            "read_only": True,
+            "tmpfs": {"/tmp": "rw,exec,nosuid,nodev"},
+        }
+    )
 
     # En Linux no-DooD, pasar uid:gid para preservar permisos en los archivos generados
     current_os = RuntimeEnvironment.get_os()

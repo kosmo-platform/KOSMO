@@ -65,7 +65,6 @@ function AuthPage() {
       // Save session in local storage for agnostic auth
       const localSession = {
         access_token: session.access_token,
-        refresh_token: session.refresh_token,
         expires_in: session.expires_in,
         user: {
           id: session.user.id,
@@ -306,7 +305,7 @@ function AuthPage() {
                 <input
                   type={showPwd ? "text" : "password"}
                   required
-                  minLength={6}
+                  minLength={8}
                   value={pwd}
                   onChange={(e) => setPwd(e.target.value)}
                   placeholder={t("auth.passwordPlaceholder", "••••••••")}

@@ -137,7 +137,7 @@ export function CodeGenView({
       resetState();
       queryClient.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
       queryClient.invalidateQueries({ queryKey: ["project_documents", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["codegen_result", projectId, specId] });
+      queryClient.invalidateQueries({ queryKey: ["codegen_result"] });
       toast.success(
         t(
           "codegen.resetSuccess",

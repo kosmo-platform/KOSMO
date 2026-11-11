@@ -112,13 +112,24 @@ async def generate_discovery_stream(
     # Guard de integridad codegen: mientras haya un run activo en el proyecto,
     # las fases globales se bloquean; las de spec solo si está implementada/en
     # curso/es upstream. Fases de specs no generadas siguen permitidas.
-    _assert_phase_writable(
-        current_user.access_token, project_id, doc_key, body.spec_id if body else None
+    await asyncio.to_thread(
+        _assert_phase_writable,
+        current_user.access_token,
+        project_id,
+        doc_key,
+        body.spec_id if body else None,
     )
 
-    # Load user config
-    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
-    configs = AgentConfigService().get_or_default(current_user.access_token, current_user.id, project_id)
+    # Load user config without blocking the event loop
+    keys = await asyncio.to_thread(
+        ApiKeysService().get_keys, current_user.access_token, current_user.id
+    )
+    configs = await asyncio.to_thread(
+        AgentConfigService().get_or_default,
+        current_user.access_token,
+        current_user.id,
+        project_id,
+    )
 
     # Choose agent function and config
     if doc_key == "roadmap":
@@ -303,7 +314,7 @@ async def generate_discovery_stream(
 
 @router.get("/configs", response_model=AgentConfigsResponse)
 @rate_limit("60/minute")
-async def get_configs(
+def get_configs(
     request: Request,
     project_id: str | None = None,
     current_user: CurrentUser = Depends(get_current_user),
@@ -319,7 +330,7 @@ async def get_configs(
 
 @router.put("/configs/{slot_key}")
 @rate_limit("30/minute")
-async def save_config(
+def save_config(
     slot_key: str,
     request: Request,
     body: AgentConfigRequest,
@@ -337,7 +348,7 @@ async def save_config(
 
 @router.patch("/configs/{slot_key}")
 @rate_limit("30/minute")
-async def update_prompt(
+def update_prompt(
     slot_key: str,
     request: Request,
     body: PromptUpdateRequest,
@@ -352,7 +363,7 @@ async def update_prompt(
 
 
 @router.get("/configs/defaults")
-async def get_defaults():
+def get_defaults():
     from app.modules.agents.config_service import DEFAULT_CONFIGS
 
     rubrics = dict(DEFAULT_RUBRICS)
@@ -381,7 +392,7 @@ async def get_project_chat_history(
 
 @router.post("/projects/{project_id}/chat")
 @rate_limit("15/minute")
-async def project_phase_chat(
+def project_phase_chat(
     project_id: str,
     request: Request,
     body: ChatRequest,
@@ -391,7 +402,9 @@ async def project_phase_chat(
     """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
     keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
     configs = AgentConfigService().get_or_default(
-        current_user.access_token, current_user.id, project_id
+        current_user.access_token,
+        current_user.id,
+        project_id,
     )
 
     dk = body.doc_key if body and body.doc_key else "discovery"
@@ -551,9 +564,14 @@ async def project_phase_chat_stream(
     _project=Depends(get_authorized_project),
 ):
     """SSE streaming endpoint for in-context chat assistant per phase. Streams real-time chunks and completes with proposal."""
-    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
-    configs = AgentConfigService().get_or_default(
-        current_user.access_token, current_user.id, project_id
+    keys = await asyncio.to_thread(
+        ApiKeysService().get_keys, current_user.access_token, current_user.id
+    )
+    configs = await asyncio.to_thread(
+        AgentConfigService().get_or_default,
+        current_user.access_token,
+        current_user.id,
+        project_id,
     )
 
     dk = body.doc_key if body and body.doc_key else "discovery"
@@ -583,8 +601,9 @@ async def project_phase_chat_stream(
             detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
         )
 
-    # 1. Save user message to DB immediately
-    save_chat_message_to_db(
+    # 1. Save user message to DB without blocking the event loop
+    await asyncio.to_thread(
+        save_chat_message_to_db,
         access_token=current_user.access_token,
         user_id=current_user.id,
         project_id=project_id,

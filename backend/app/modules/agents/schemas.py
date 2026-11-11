@@ -34,4 +34,4 @@ class ChatRequest(BaseModel):
     spec_id: str | None = Field(default=None)
     provider: str | None = Field(default=None)
     model: str | None = Field(default=None)
-    current_content: str | None = Field(default=None)
+    current_content: str | None = Field(default=None, max_length=2_000_000)

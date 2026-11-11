@@ -1,7 +1,6 @@
 import logging
 import re
 import sys
-import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -115,8 +114,11 @@ def read_spec_info(access_token: str, project_id: str, spec_id: str | None) -> S
         return SpecMetadata()
     try:
         spec_uuid = uuid.UUID(spec_id)
+        project_uuid = uuid.UUID(str(project_id))
         with get_sync_session() as session:
-            spec = session.get(Spec, spec_uuid)
+            spec = session.scalar(
+                select(Spec).where(Spec.id == spec_uuid, Spec.project_id == project_uuid)
+            )
             if spec:
                 dependency_ids = [d.id for d in (spec.dependencies or [])]
                 dependency_names = []
@@ -163,6 +165,7 @@ def read_upstream_requirements(project_id: str, spec_id: str | None) -> str:
         return ""
     try:
         spec_uuid = uuid.UUID(str(spec_id))
+        project_uuid = uuid.UUID(str(project_id))
         with get_sync_session() as session:
             dependency_ids = list(session.scalars(
                 select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == spec_uuid)
@@ -171,6 +174,7 @@ def read_upstream_requirements(project_id: str, spec_id: str | None) -> str:
                 return "Módulo fundacional (sin dependencias upstream)."
             requirements_list = list(session.scalars(
                 select(Document.content).where(
+                    Document.project_id == project_uuid,
                     Document.spec_id.in_(dependency_ids),
                     Document.doc_key == "requirements",
                 )
@@ -217,7 +221,7 @@ def parse_specs_json(content_text: str) -> list[dict]:
     return []
 
 
-def sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
+def sync_specs_to_db(project_id: str, specs_data: list[dict], *, prune: bool = False) -> None:
     if not specs_data:
         return
     project_uuid = uuid.UUID(str(project_id))
@@ -259,17 +263,18 @@ def sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
                 spec_record.remember_name(project.content_language)
             created_map[spec_name] = spec_record.id
 
-        for old_spec in existing_specs:
-            if old_spec.id not in processed_ids:
-                session.delete(old_spec)
+        if prune:
+            for old_spec in existing_specs:
+                if old_spec.id not in processed_ids:
+                    session.delete(old_spec)
         session.flush()
 
         for spec in specs_data:
             if not isinstance(spec, dict) or "name" not in spec:
                 continue
             dependencies = spec.get("dependencies", [])
-            if not isinstance(dependencies, list) or not dependencies:
-                continue
+            if not isinstance(dependencies, list):
+                dependencies = []
 
             current_spec_id = created_map.get(str(spec["name"]).strip())
             if not current_spec_id:
@@ -289,13 +294,11 @@ def sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
 
 
 def save_phase_document(access_token: str, project_id: str, doc_key: str, content: str, spec_id: str | None = None) -> None:
-    def write_worker():
-        try:
-            _save_document(project_id, doc_key, content, spec_id)
-        except Exception as error:
-            logger.error("[save_phase_document] Error saving %s: %s", doc_key, error)
-
-    threading.Thread(target=write_worker, daemon=True).start()
+    try:
+        _save_document(project_id, doc_key, content, spec_id)
+    except Exception as error:
+        logger.error("[save_phase_document] Error saving %s: %s", doc_key, error)
+        raise
 
 
 _read_project_info_from_db = read_project_info

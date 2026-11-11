@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     backend_cors_origins: str = Field(default="http://localhost:3000,http://localhost:5173")
+    trusted_proxy_ips: str = ""
 
     jwt_secret_key: str = "kosmo-super-secret-jwt-key-change-in-production-min-32-chars"
     jwt_algorithm: str = "HS256"

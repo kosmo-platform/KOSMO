@@ -1193,61 +1193,76 @@ function diffHighlightHtml(
               ? i18n.t("diff.deletedModule")
               : i18n.t("diff.modifiedModule");
 
-        let statusBadgeHtml = "";
-        if (isAccepted) {
-          statusBadgeHtml = `
-            <div class="flex items-center gap-2 text-emerald-700 font-semibold text-[11px] min-w-0">
-              <span class="inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-emerald-600 text-white text-[9px] font-bold">✓</span>
-              <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">${actionVerb}: ${shortTitle}</span>
-            </div>
-          `;
-        } else if (isRejected) {
-          statusBadgeHtml = `
-            <div class="flex items-center gap-2 text-rose-700 font-semibold text-[11px] min-w-0">
-              <span class="inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-rose-600 text-white text-[9px] font-bold">✕</span>
-              <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">${i18n.t("diff.rejectedPrefix")}: ${shortTitle}</span>
-            </div>
-          `;
-        } else {
-          statusBadgeHtml = `
-            <div class="flex items-center gap-2 text-slate-700 font-medium text-[11px] min-w-0">
-              <span class="h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse"></span>
-              <span class="inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}">${actionTag}</span>
-              <span class="truncate max-w-[280px]" title="${rawTitle} — ${g.detail}">${actionVerb}: ${shortTitle}</span>
-            </div>
-          `;
+        const statusRow = doc.createElement("div");
+        statusRow.className = isAccepted
+          ? "flex items-center gap-2 text-emerald-700 font-semibold text-[11px] min-w-0"
+          : isRejected
+            ? "flex items-center gap-2 text-rose-700 font-semibold text-[11px] min-w-0"
+            : "flex items-center gap-2 text-slate-700 font-medium text-[11px] min-w-0";
+
+        const statusDot = doc.createElement("span");
+        statusDot.className = isAccepted
+          ? "inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-emerald-600 text-white text-[9px] font-bold"
+          : isRejected
+            ? "inline-flex items-center justify-center h-4 w-4 shrink-0 rounded-full bg-rose-600 text-white text-[9px] font-bold"
+            : "h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse";
+        statusDot.textContent = isAccepted ? "✓" : isRejected ? "✕" : "";
+
+        const actionBadge = doc.createElement("span");
+        actionBadge.className = `inline-block px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold uppercase border ${actionBadgeClass}`;
+        actionBadge.textContent = actionTag;
+
+        const statusLabel = doc.createElement("span");
+        statusLabel.className = "truncate max-w-[280px]";
+        statusLabel.title = `${rawTitle} — ${String(g.detail ?? "")}`;
+        statusLabel.textContent = isRejected
+          ? `${i18n.t("diff.rejectedPrefix")}: ${shortTitle}`
+          : `${actionVerb}: ${shortTitle}`;
+
+        statusRow.append(statusDot, actionBadge, statusLabel);
+
+        const actionsRow = doc.createElement("div");
+        actionsRow.className = "flex items-center gap-1.5 shrink-0";
+
+        const addActionButton = (action: string, label: string, className: string) => {
+          const button = doc.createElement("button");
+          button.dataset.action = action;
+          button.dataset.idx = String(primaryIdx);
+          button.className = className;
+          button.textContent = label;
+          actionsRow.appendChild(button);
+        };
+
+        addActionButton(
+          "accept",
+          `✓ ${i18n.t("diff.acceptModule")}`,
+          `inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+            isAccepted
+              ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500"
+              : "bg-slate-100 text-slate-700 hover:bg-emerald-600 hover:text-white"
+          }`,
+        );
+        addActionButton(
+          "reject",
+          `✕ ${i18n.t("diff.reject")}`,
+          `inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+            isRejected
+              ? "bg-rose-600 text-white shadow-xs ring-1 ring-rose-500"
+              : "bg-slate-100 text-slate-700 hover:bg-rose-600 hover:text-white"
+          }`,
+        );
+        if (decision !== "pending") {
+          const resetButton = doc.createElement("button");
+          resetButton.dataset.action = "reset";
+          resetButton.dataset.idx = String(primaryIdx);
+          resetButton.title = i18n.t("diff.resetStatus");
+          resetButton.className =
+            "inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer";
+          resetButton.textContent = "↺";
+          actionsRow.appendChild(resetButton);
         }
 
-        toolbarContainer.innerHTML = `
-          ${statusBadgeHtml}
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button data-action="accept" data-idx="${primaryIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-              isAccepted
-                ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500"
-                : "bg-slate-100 text-slate-700 hover:bg-emerald-600 hover:text-white"
-            }">
-              ✓ ${i18n.t("diff.acceptModule")}
-            </button>
-
-            <button data-action="reject" data-idx="${primaryIdx}" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-              isRejected
-                ? "bg-rose-600 text-white shadow-xs ring-1 ring-rose-500"
-                : "bg-slate-100 text-slate-700 hover:bg-rose-600 hover:text-white"
-            }">
-              ✕ ${i18n.t("diff.reject")}
-            </button>
-
-            ${
-              decision !== "pending"
-                ? `<button data-action="reset" data-idx="${primaryIdx}" title="${i18n.t("diff.resetStatus")}" class="inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer">
-                    ↺
-                  </button>`
-                : ""
-            }
-          </div>
-        `;
+        toolbarContainer.append(statusRow, actionsRow);
 
         targetEl.classList.add(
           isAccepted ? "bg-emerald-50/70" : isRejected ? "bg-rose-50/70" : "bg-amber-50/70",

@@ -29,11 +29,11 @@ const failures = new Map<string, { until: number; error: ApiError }>();
 
 function isSameSession(original: Session): boolean {
   const current = readAuthSession();
-  return current?.user.id === original.user.id && current?.refresh_token === original.refresh_token;
+  return current?.user.id === original.user.id;
 }
 
 async function renewSession(original: Session): Promise<string | null> {
-  const key = original.refresh_token;
+  const key = original.refresh_token || `cookie:${original.user.id}`;
   const pending = renewals.get(key);
   if (pending) return pending;
   const failure = failures.get(key);
@@ -42,11 +42,15 @@ async function renewSession(original: Session): Promise<string | null> {
 
   const renewal = (async () => {
     try {
-      const response = await fetch(`${API_URL}/auth/refresh`, {
+      const refreshInit: RequestInit = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: original.refresh_token }),
-      });
+        credentials: "include",
+      };
+      if (original.refresh_token) {
+        refreshInit.body = JSON.stringify({ refresh_token: original.refresh_token });
+      }
+      const response = await fetch(`${API_URL}/auth/refresh`, refreshInit);
       if (!response.ok) {
         const retryAfter = retryAfterSeconds(response);
         throw new ApiError(
@@ -62,7 +66,9 @@ async function renewSession(original: Session): Promise<string | null> {
       const fresh: Session = {
         ...original,
         access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token || original.refresh_token,
+        ...(original.refresh_token
+          ? { refresh_token: tokens.refresh_token || original.refresh_token }
+          : {}),
         expires_in: tokens.expires_in,
         expires_at: Math.floor(Date.now() / 1000) + tokens.expires_in,
       };
@@ -128,10 +134,10 @@ export async function authenticatedFetch(url: string, init: RequestInit = {}): P
   const sentToken = headers.get("Authorization");
   const send = () => {
     init.signal?.throwIfAborted();
-    return fetch(target.href, { ...init, headers });
+    return fetch(target.href, { credentials: "include", ...init, headers });
   };
   const response = await send();
-  if (response.status !== 401 || publicRequest || !original?.refresh_token) return response;
+  if (response.status !== 401 || publicRequest || !original) return response;
 
   init.signal?.throwIfAborted();
   let current = readAuthSession();

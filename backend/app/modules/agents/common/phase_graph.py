@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
@@ -130,12 +131,17 @@ def execute_phase_creator_reviewer_graph(
     Compila y ejecuta un StateGraph cíclico de 3 nodos (Creador <-> Extensor <-> Revisor)
     con prevención determinista de truncamiento y parada temprana (early exit) en LangGraph.
     """
+    remaining = (
+        max(0.1, context.deadline - time.monotonic())
+        if context.deadline is not None
+        else 300.0
+    )
     if creator_model is None:
         creator_model = get_chat_model(
             context.provider,
             context.model_name,
             context.api_key,
-            timeout=context.deadline,
+            timeout=remaining,
         )
     if reviewer_model is None:
         rev_provider = context.reviewer_provider or context.provider
@@ -146,7 +152,7 @@ def execute_phase_creator_reviewer_graph(
                 rev_provider,
                 rev_model,
                 rev_api_key,
-                timeout=context.deadline,
+                timeout=remaining,
             )
         except Exception:
             reviewer_model = creator_model
@@ -164,7 +170,14 @@ def execute_phase_creator_reviewer_graph(
     creator_tracker = create_phase_token_tracker(context, stage=stage, agent_role="Creador")
     reviewer_tracker = create_phase_token_tracker(context, stage=stage, agent_role="Revisor")
 
+    def _check_active() -> None:
+        if context.cancelled is not None and context.cancelled.is_set():
+            raise TimeoutError("Generación cancelada por el cliente")
+        if context.deadline is not None and time.monotonic() >= context.deadline:
+            raise TimeoutError("Tiempo máximo de generación superado")
+
     def generate_draft_node(state: PhaseGraphState) -> dict:
+        _check_active()
         iteration = state["iteration"]
         if iteration == 1:
             report_progress(
@@ -204,6 +217,7 @@ def execute_phase_creator_reviewer_graph(
         }
 
     def extend_truncated_draft_node(state: PhaseGraphState) -> dict:
+        _check_active()
         continuation_count = state.get("continuation_count", 0) + 1
         report_progress(
             context.status_listener,
@@ -246,6 +260,7 @@ def execute_phase_creator_reviewer_graph(
         }
 
     def audit_quality_node(state: PhaseGraphState) -> dict:
+        _check_active()
         iteration = state["iteration"]
         raw_content = state["current_content"]
 

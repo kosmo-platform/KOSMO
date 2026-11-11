@@ -292,11 +292,6 @@ def create_specs(specs_json: str) -> str:
             created_map[spec_name] = spec_obj.id
             created_list.append({"id": str(spec_obj.id), "name": spec_name, "dependencies": deps_str})
 
-        # Cleanup unreferenced specs
-        for old_spec in existing_specs:
-            if old_spec.id not in processed_ids:
-                session.delete(old_spec)
-
         session.flush()
 
         # Pass 2: Synchronize dependencies in spec_dependencies junction table
@@ -304,8 +299,8 @@ def create_specs(specs_json: str) -> str:
             if not isinstance(spec, dict) or "name" not in spec:
                 continue
             deps = spec.get("dependencies", [])
-            if not isinstance(deps, list) or not deps:
-                continue
+            if not isinstance(deps, list):
+                deps = []
 
             spec_id = created_map.get(str(spec["name"]).strip())
             if not spec_id:
@@ -317,11 +312,10 @@ def create_specs(specs_json: str) -> str:
                 if matches:
                     dep_ids.append(created_map[matches[0]])
 
-            if dep_ids:
-                session.execute(delete(SpecDependency).where(SpecDependency.spec_id == spec_id))
-                for did in dep_ids:
-                    if did != spec_id:
-                        session.add(SpecDependency(spec_id=spec_id, depends_on_spec_id=did))
+            session.execute(delete(SpecDependency).where(SpecDependency.spec_id == spec_id))
+            for did in dep_ids:
+                if did != spec_id:
+                    session.add(SpecDependency(spec_id=spec_id, depends_on_spec_id=did))
 
         return f"Created {len(created_list)} specs: {json.dumps(created_list)}"
 
@@ -357,8 +351,9 @@ def read_spec_info() -> str:
         return "Error: No spec_id in context."
 
     s_uuid = uuid.UUID(spec_id)
+    p_uuid = uuid.UUID(str(ctx.get("project_id")))
     with get_sync_session() as session:
-        s = session.get(Spec, s_uuid)
+        s = session.scalar(select(Spec).where(Spec.id == s_uuid, Spec.project_id == p_uuid))
         if not s:
             return "Error: Spec not found."
 
@@ -540,6 +535,7 @@ def read_upstream_requirements() -> str:
         return "Error: No spec_id in context."
 
     s_uuid = uuid.UUID(spec_id)
+    p_uuid = uuid.UUID(str(ctx.get("project_id")))
     with get_sync_session() as session:
         dep_ids = session.scalars(
             select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
@@ -549,6 +545,7 @@ def read_upstream_requirements() -> str:
 
         reqs = session.scalars(
             select(Document.content).where(
+                Document.project_id == p_uuid,
                 Document.spec_id.in_(dep_ids),
                 Document.doc_key == "requirements",
             )
@@ -636,6 +633,7 @@ def read_upstream_architecture() -> str:
         return "Error: No spec_id in context."
 
     s_uuid = uuid.UUID(spec_id)
+    p_uuid = uuid.UUID(str(ctx.get("project_id")))
     with get_sync_session() as session:
         dep_ids = session.scalars(
             select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
@@ -645,6 +643,7 @@ def read_upstream_architecture() -> str:
 
         designs = session.execute(
             select(Document.doc_key, Document.content).where(
+                Document.project_id == p_uuid,
                 Document.spec_id.in_(dep_ids),
                 Document.doc_key.in_(["design_json", "design"]),
             )

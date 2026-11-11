@@ -29,6 +29,8 @@ export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) 
   const { user, session } = useAuth();
   const token = session?.access_token ?? null;
   const isBackendSlot = BACKEND_SLOTS.has(slot);
+  const projectId = scope === "global" ? null : scope;
+  const backendSlot = projectId ? `project_${projectId}.${slot}` : slot;
   const key = useMemo(() => ["prompt", user?.id, scope, slot], [user?.id, scope, slot]);
 
   // For backend-managed slots: load from backend agent_configs
@@ -37,23 +39,25 @@ export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) 
     enabled: isBackendSlot && !!token,
     staleTime: 60_000,
     queryFn: async () => {
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
       return apiClient.get<{ configs: Record<string, { system_prompt: string }> }>(
-        "/agents/configs",
+        `/agents/configs${query}`,
         token,
       );
     },
     initialData: { configs: {} },
   });
 
-  const backendPrompt = isBackendSlot ? backendData?.configs?.[slot]?.system_prompt : undefined;
+  const backendPrompt = isBackendSlot
+    ? backendData?.configs?.[backendSlot]?.system_prompt
+    : undefined;
 
   const fallback = DEFAULT_PROMPTS[slot] ?? "";
 
   const { data } = useQuery({
     queryKey: key,
     enabled: false,
-    queryFn: async (): Promise<string> => fallback,
-    initialData: backendPrompt || fallback,
+    queryFn: async (): Promise<string> => backendPrompt ?? fallback,
   });
 
   const setContent = useCallback(
@@ -62,15 +66,19 @@ export function usePromptTemplate(scope: "global" | string, slot: AgentSlotKey) 
       // For backend slots: persist to backend
       if (isBackendSlot && token) {
         try {
-          await apiClient.patch(`/agents/configs/${slot}`, { system_prompt: next }, token);
+          await apiClient.patch(
+            `/agents/configs/${encodeURIComponent(backendSlot)}`,
+            { system_prompt: next },
+            token,
+          );
           qc.invalidateQueries({ queryKey: ["agent_configs"] });
         } catch {
           /* save failed silently — prompt stays in local state */
         }
       }
     },
-    [qc, token, isBackendSlot, slot, key],
+    [qc, token, isBackendSlot, backendSlot, key],
   );
 
-  return [data ?? fallback, setContent] as const;
+  return [data ?? backendPrompt ?? fallback, setContent] as const;
 }

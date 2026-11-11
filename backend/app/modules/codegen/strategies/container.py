@@ -112,14 +112,21 @@ class ContainerStrategy(CodegenStrategy):
 
         def runner() -> None:
             try:
+                buffer = ""
                 for raw_chunk in container.logs(stream=True, follow=True, stdout=True, stderr=True):
                     text = raw_chunk.decode("utf-8", "replace") if isinstance(raw_chunk, bytes) else str(raw_chunk)
-                    for line in text.splitlines():
+                    buffer += text
+                    lines = buffer.split("\n")
+                    buffer = lines.pop()
+                    for line in lines:
                         clean = line.strip()
                         if not clean:
                             continue
                         for ev in parser.parse_line(clean):
                             emit(ev)
+                if buffer.strip():
+                    for ev in parser.parse_line(buffer.strip()):
+                        emit(ev)
 
                 wait_res = container.wait()
                 status_code = (

@@ -80,10 +80,20 @@ class TestContainerRuntime(unittest.TestCase):
 
     def test_resolve_volume_binding_dood_named_volume(self) -> None:
         p = Path("/app/generated_projects/usr123/proj456")
-        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "true", "CODEGEN_DOCKER_VOLUME": "kosmo_generated_projects", "GENERATED_CODE_ROOT": "/app/generated_projects"}):
+        with patch.dict(
+            os.environ,
+            {
+                "KOSMO_IN_CONTAINER": "true",
+                "GENERATED_CODE_ROOT": "/app/generated_projects",
+                "CODEGEN_HOST_WORKSPACE_ROOT": "/host/workspaces",
+            },
+        ):
             binding = resolve_volume_binding(p, is_dood=True)
-            self.assertIn("kosmo_generated_projects", binding)
-            self.assertEqual(binding["kosmo_generated_projects"], {"bind": "/app/generated_projects", "mode": "rw"})
+            self.assertIn("/host/workspaces/usr123/proj456", binding)
+            self.assertEqual(
+                binding["/host/workspaces/usr123/proj456"],
+                {"bind": "/workspace", "mode": "rw"},
+            )
 
         task = CodegenTask(
             user_id="usr_test",

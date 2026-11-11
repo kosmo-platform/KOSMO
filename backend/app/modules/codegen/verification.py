@@ -65,7 +65,7 @@ class SandboxVerifier:
         if not cmd:
             return []
         if _is_ruff_command(cmd):
-            rest = cmd[2:] if len(cmd) >= 3 and cmd[1:3] == ["-m", "ruff"] else cmd[1:]
+            rest = cmd[3:] if len(cmd) >= 3 and cmd[1:3] == ["-m", "ruff"] else cmd[1:]
             return ["ruff", *rest]
         if _is_python_binary(cmd[0]):
             return [self._container_python(), *cmd[1:]]
@@ -99,8 +99,8 @@ class SandboxVerifier:
         try:
             client = RuntimeEnvironment.get_docker_client()
         except Exception as exc:
-            logger.warning("Verificación %s omitida: Docker no disponible: %s", name, exc)
-            return True, f"{name}: sandbox_unavailable (verificación omitida): {exc}"
+            logger.warning("Verificación %s no disponible: Docker no disponible: %s", name, exc)
+            return False, f"{name}: sandbox_unavailable: {exc}"
 
         cwd = posixpath.join(self.work_dir, cwd_rel)
         translated = self._translate_command(cmd)

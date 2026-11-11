@@ -377,8 +377,6 @@ export function Workspace({
         : mdToHtml(primaryContent);
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
-      localStorage.setItem(storageKey, htmlContent);
-      setCurrentDocContent(htmlContent);
 
       if (slot.doc === "specs") {
         const parsedSpecs = parseSpecsMarkdown(primaryContent);
@@ -434,15 +432,18 @@ export function Workspace({
         }
       }
 
-      if (token) {
-        const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
-        await apiClient.put(
-          `/projects/${projectId}/documents/${realDocKey}`,
-          { content: primaryContent, spec_id: slot.specId || null },
-          token,
-        );
+      if (!token) {
+        throw new Error("No hay sesión activa para guardar el documento.");
       }
+      const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
+      await apiClient.put(
+        `/projects/${projectId}/documents/${realDocKey}`,
+        { content: primaryContent, spec_id: slot.specId || null },
+        token,
+      );
 
+      localStorage.setItem(storageKey, htmlContent);
+      setCurrentDocContent(htmlContent);
       setGenerated((prev) => ({ ...prev, [currentKey]: true }));
 
       // Update primary step to completed
@@ -459,9 +460,11 @@ export function Workspace({
         ...prev,
         steps: prev.steps.map((s, i) => (i === 0 ? { ...s, status: "error" } : s)),
       }));
+      return;
     }
 
     // 2. Apply downstream impacts sequentially
+    let downstreamFailed = false;
     for (let i = 0; i < downstreamValid.length; i++) {
       const impact = downstreamValid[i];
       const stepIndex = i + 1;
@@ -562,6 +565,7 @@ export function Workspace({
           ),
         }));
       } catch (impErr) {
+        downstreamFailed = true;
         console.error(
           `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
           impErr,
@@ -571,6 +575,11 @@ export function Workspace({
           steps: prev.steps.map((s, idx) => (idx === stepIndex ? { ...s, status: "error" } : s)),
         }));
       }
+    }
+
+    if (downstreamFailed) {
+      setApplyingModalState((prev) => ({ ...prev, isFinished: true }));
+      return;
     }
 
     // 3. Mark proposal as applied and cleanup local storage proposal draft
@@ -1082,8 +1091,6 @@ export function Workspace({
         : mdToHtml(proposedContent);
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
-      localStorage.setItem(storageKey, htmlContent);
-      setCurrentDocContent(htmlContent);
 
       if (slot.doc === "specs") {
         const parsedSpecs = parseSpecsMarkdown(proposedContent);

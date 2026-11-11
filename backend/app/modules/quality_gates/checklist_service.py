@@ -275,8 +275,14 @@ def apply_checklist_remediations(
 
     # 1. Fetch current checklist
     with get_sync_session() as session:
-        chk = session.get(Checklist, c_uuid)
-        if not chk:
+        chk = session.scalar(
+            select(Checklist).where(
+                Checklist.id == c_uuid,
+                Checklist.project_id == p_uuid,
+                Checklist.doc_key == real_doc_key,
+            )
+        )
+        if not chk or chk.spec_id != s_uuid:
             raise HTTPException(status_code=404, detail=f"Checklist with ID {checklist_id} not found.")
 
         raw_items = chk.items or []
@@ -316,6 +322,7 @@ def apply_checklist_remediations(
             stmt = stmt.where(Document.spec_id.is_(None))
         existing_doc = session.execute(stmt).scalar_one_or_none()
         current_content = existing_doc.content if existing_doc else ""
+        original_content = current_content
 
     # 3. Single LLM batch rewrite
     ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
@@ -373,6 +380,8 @@ def apply_checklist_remediations(
             else:
                 doc_stmt = doc_stmt.where(Document.spec_id.is_(None))
             target_doc = session.execute(doc_stmt).scalar_one_or_none()
+            if target_doc and target_doc.content != original_content:
+                raise HTTPException(status_code=409, detail="document_changed")
             if target_doc:
                 target_doc.content = updated_content
                 target_doc.generated = True
@@ -388,8 +397,14 @@ def apply_checklist_remediations(
                     )
                 )
 
-        target_chk = session.get(Checklist, c_uuid)
-        if target_chk:
+        target_chk = session.scalar(
+            select(Checklist).where(
+                Checklist.id == c_uuid,
+                Checklist.project_id == p_uuid,
+                Checklist.doc_key == real_doc_key,
+            )
+        )
+        if target_chk and target_chk.spec_id == s_uuid:
             target_chk.items = [it.model_dump() for it in updated_items]
             target_chk.updated_at = datetime.now(UTC)
             session.flush()

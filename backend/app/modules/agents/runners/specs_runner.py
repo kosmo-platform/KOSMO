@@ -1,6 +1,9 @@
 import logging
 
-from app.modules.agents.common.content_sanitizers import extract_response_text
+from app.modules.agents.common.content_sanitizers import (
+    extract_response_text,
+    is_model_output_truncated,
+)
 from app.modules.agents.common.execution_context import (
     PhaseExecutionContext,
     create_phase_token_tracker,
@@ -39,6 +42,9 @@ def run_specs_agent(context: PhaseExecutionContext) -> dict:
 
     try:
         model_response = chat_model.invoke(prompt_messages, config={"callbacks": [token_tracker]})
+        truncated, _ = is_model_output_truncated(model_response)
+        if truncated:
+            raise RuntimeError("La respuesta del modelo se truncó; no se modificaron las specs existentes.")
         raw_specs_text = extract_response_text(model_response)
     except Exception as error:
         logger.error(SpecsPhaseMessages.LLM_INVOCATION_ERROR, error)

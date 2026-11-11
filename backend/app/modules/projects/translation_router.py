@@ -48,11 +48,11 @@ async def translation_stream(
     _project=Depends(get_authorized_project),
 ):
     # Configuration errors are regular HTTP responses, before starting an SSE stream.
-    inventory = preview(project_id, current_user, body.target_language)
+    inventory = await asyncio.to_thread(preview, project_id, current_user, body.target_language)
     if inventory["version"] != body.version:
         raise HTTPException(409, detail="translation_source_changed")
     if inventory["items"]:
-        translator_config(current_user, project_id)
+        await asyncio.to_thread(translator_config, current_user, project_id)
 
     async def events():
         queue = asyncio.Queue()

@@ -265,7 +265,7 @@ def _get_conversation_history_messages(
             for r in rows:
                 if r.role == "user":
                     langchain_msgs.append(HumanMessage(content=r.message_text or ""))
-                elif r.role == "assistant":
+                elif r.role in ("assistant", "agent"):
                     langchain_msgs.append(AIMessage(content=r.message_text or ""))
             return langchain_msgs
     except Exception as error:

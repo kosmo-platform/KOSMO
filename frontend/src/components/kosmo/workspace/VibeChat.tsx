@@ -115,6 +115,13 @@ export function VibeChat({
   const [liveLogs, setLiveLogs] = useState<string[]>([]);
   const streamAbortRef = useRef<AbortController | null>(null);
   const logBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+    };
+  }, []);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -338,45 +345,12 @@ export function VibeChat({
     }
   }, [messages.length]);
 
-  const handleApplyMessageProposal = async (msgIndex: number, prop: ProposalData) => {
+  const handleApplyMessageProposal = async (_msgIndex: number, prop: ProposalData) => {
     onApplyProposal(prop);
     setActiveProposal(null);
     try {
       localStorage.removeItem(proposalStorageKey);
     } catch {}
-
-    setMessages((prev) => {
-      const next = [...prev];
-      if (next[msgIndex] && next[msgIndex].proposal) {
-        next[msgIndex] = {
-          ...next[msgIndex],
-          proposal: {
-            ...next[msgIndex].proposal!,
-            status: "applied",
-          },
-        };
-      }
-      return next;
-    });
-
-    const msgId = prop.messageId || prop.id;
-    if (msgId && token && !msgId.startsWith("prop_")) {
-      try {
-        const backendUrl =
-          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-          "http://localhost:8000";
-        await authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: "applied" }),
-        });
-      } catch (e) {
-        console.error("Error updating proposal status to applied:", e);
-      }
-    }
   };
 
   const handleDiscardMessageProposal = async (msgIndex: number, prop: ProposalData) => {

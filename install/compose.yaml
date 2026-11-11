@@ -20,15 +20,16 @@ services:
 
   codegen-daemon:
     image: docker:29-dind
-    # Dedicated daemon: no host Docker socket, and no published Docker API port.
+    # Dedicated daemon: only a socket shared with trusted KOSMO services. Untrusted runners never see it.
     privileged: true
     restart: unless-stopped
     environment:
-      DOCKER_TLS_CERTDIR: ""
-    command: [dockerd, --host=tcp://0.0.0.0:2375, --host=unix:///var/run/docker.sock, --tls=false]
+      DOCKER_HOST: unix:///run/docker.sock
+    command: [dockerd, --host=unix:///run/docker.sock]
     volumes:
       - runner_cache:/var/lib/docker
       - workspaces:/workspaces
+      - docker_socket:/run
     healthcheck:
       test: [CMD, docker, info]
       interval: 5s
@@ -40,13 +41,14 @@ services:
   codegen-init:
     image: docker:29-cli
     environment:
-      DOCKER_HOST: tcp://codegen-daemon:2375
-      DOCKER_TLS_CERTDIR: ""
+      DOCKER_HOST: unix:///run/docker.sock
       RUNNER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION:?Falta KOSMO_VERSION}
     command:
       - sh
       - -ec
       - 'docker image inspect "$$RUNNER_IMAGE" >/dev/null 2>&1 || docker pull "$$RUNNER_IMAGE"; docker run --rm "$$RUNNER_IMAGE" --version'
+    volumes:
+      - docker_socket:/run
     depends_on:
       codegen-daemon:
         condition: service_healthy
@@ -69,7 +71,7 @@ services:
       REFRESH_TOKEN_EXPIRE_DAYS: "7"
       GENERATED_CODE_ROOT: /workspaces
       KOSMO_IN_CONTAINER: "true"
-      DOCKER_HOST: tcp://codegen-daemon:2375
+      DOCKER_HOST: unix:///run/docker.sock
       CODEGEN_HOST_WORKSPACE_ROOT: /workspaces
       CODEGEN_STRATEGY: container
       CODEGEN_CONTAINER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION}
@@ -84,6 +86,7 @@ services:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-Ov23liVKBmHHgKKF9vld}
     volumes:
       - workspaces:/workspaces
+      - docker_socket:/run
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 10s
@@ -113,6 +116,7 @@ volumes:
   postgres_data:
   workspaces:
   runner_cache:
+  docker_socket:
 
 networks:
   app:

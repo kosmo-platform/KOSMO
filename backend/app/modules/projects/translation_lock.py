@@ -1,6 +1,7 @@
 """Cross-worker translation reservation using a session-scoped PostgreSQL advisory lock."""
 
 import hashlib
+import uuid
 from contextlib import contextmanager
 
 from fastapi import HTTPException
@@ -10,8 +11,12 @@ from app.db.session import get_sync_engine
 
 
 def lock_key(project_id: str) -> int:
+    try:
+        normalized = str(uuid.UUID(str(project_id).strip()))
+    except (ValueError, TypeError, AttributeError):
+        normalized = str(project_id)
     return int.from_bytes(
-        hashlib.blake2b(f"kosmo-translation:{project_id}".encode(), digest_size=8).digest(),
+        hashlib.blake2b(f"kosmo-translation:{normalized}".encode(), digest_size=8).digest(),
         "big",
         signed=True,
     )

@@ -312,6 +312,7 @@ export function streamChatMessage(
         const decoder = new TextDecoder();
         let buffer = "";
         let eventType = "";
+        let terminalEvent = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -362,6 +363,7 @@ export function streamChatMessage(
                   }
                 }
               } else if (eventType === "complete" || eventType === "final_response") {
+                terminalEvent = true;
                 try {
                   const parsed = JSON.parse(data);
                   onComplete(parsed);
@@ -370,6 +372,7 @@ export function streamChatMessage(
                 }
                 return;
               } else if (eventType === "error") {
+                terminalEvent = true;
                 try {
                   const parsed = JSON.parse(data);
                   onError(parsed.error || "Error en el chat");
@@ -380,6 +383,9 @@ export function streamChatMessage(
               }
             }
           }
+        }
+        if (!terminalEvent) {
+          onError("La conexión terminó sin una respuesta completa.");
         }
       } finally {
         await reader.cancel().catch(() => {});

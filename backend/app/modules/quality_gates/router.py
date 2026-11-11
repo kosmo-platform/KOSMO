@@ -108,7 +108,7 @@ def _resolve_llm_credentials(
 
 @router.post("/projects/{project_id}/checklist/generate", response_model=ChecklistResponse)
 @rate_limit("10/minute")
-async def generate_checklist_endpoint(
+def generate_checklist_endpoint(
     project_id: str,
     request: Request,
     body: ChecklistGenerateRequest,
@@ -138,7 +138,7 @@ async def generate_checklist_endpoint(
 
 @router.get("/projects/{project_id}/checklist", response_model=ChecklistResponse | None)
 @rate_limit("60/minute")
-async def get_checklist_endpoint(
+def get_checklist_endpoint(
     project_id: str,
     request: Request,
     doc_key: str = Query(..., description="Target phase doc_key"),
@@ -156,7 +156,7 @@ async def get_checklist_endpoint(
 
 @router.patch("/checklist/{checklist_id}", response_model=ChecklistResponse)
 @rate_limit("30/minute")
-async def update_checklist_endpoint(
+def update_checklist_endpoint(
     checklist_id: str,
     request: Request,
     body: ChecklistUpdateRequest,
@@ -175,7 +175,7 @@ async def update_checklist_endpoint(
 
 @router.post("/projects/{project_id}/checklist/remediate", response_model=ChecklistResponse)
 @rate_limit("10/minute")
-async def remediate_checklist_endpoint(
+def remediate_checklist_endpoint(
     project_id: str,
     request: Request,
     body: ChecklistRemediateRequest,
@@ -209,7 +209,7 @@ async def remediate_checklist_endpoint(
 
 @router.post("/projects/{project_id}/clarify", response_model=ClarifySessionResponse)
 @rate_limit("10/minute")
-async def clarify_turn_endpoint(
+def clarify_turn_endpoint(
     project_id: str,
     request: Request,
     body: ClarifyRequest,
@@ -241,7 +241,7 @@ async def clarify_turn_endpoint(
 
 @router.post("/projects/{project_id}/clarify/reset")
 @rate_limit("30/minute")
-async def reset_clarify_endpoint(
+def reset_clarify_endpoint(
     project_id: str,
     request: Request,
     doc_key: str = Query(...),
@@ -260,7 +260,7 @@ async def reset_clarify_endpoint(
 
 @router.post("/projects/{project_id}/clarify/apply", response_model=ClarifySessionResponse)
 @rate_limit("10/minute")
-async def apply_clarify_batch_endpoint(
+def apply_clarify_batch_endpoint(
     project_id: str,
     request: Request,
     body: ClarifyApplyRequest,
@@ -295,7 +295,7 @@ async def apply_clarify_batch_endpoint(
 
 @router.post("/projects/{project_id}/analyze", response_model=AnalysisReportResponse)
 @rate_limit("10/minute")
-async def analyze_endpoint(
+def analyze_endpoint(
     project_id: str,
     request: Request,
     body: AnalyzeRequest,
@@ -324,7 +324,7 @@ async def analyze_endpoint(
 
 @router.get("/projects/{project_id}/analyze", response_model=AnalysisReportResponse | None)
 @rate_limit("60/minute")
-async def get_analysis_endpoint(
+def get_analysis_endpoint(
     project_id: str,
     request: Request,
     doc_key: str = Query(...),
@@ -342,7 +342,7 @@ async def get_analysis_endpoint(
 
 @router.patch("/analyze/findings/{finding_id}")
 @rate_limit("30/minute")
-async def update_finding_endpoint(
+def update_finding_endpoint(
     finding_id: str,
     request: Request,
     body: UpdateFindingStatusRequest,
@@ -361,7 +361,7 @@ async def update_finding_endpoint(
 
 @router.post("/projects/{project_id}/analyze/apply", response_model=AnalysisReportResponse)
 @rate_limit("10/minute")
-async def apply_analyze_remediations_endpoint(
+def apply_analyze_remediations_endpoint(
     project_id: str,
     request: Request,
     body: AnalyzeApplyRequest,

@@ -39,7 +39,7 @@ class ProjectListResponse(BaseModel):
 
 
 class DocumentUpdateRequest(BaseModel):
-    content: str
+    content: str = Field(max_length=2_000_000)
     spec_id: str | None = None
 
 

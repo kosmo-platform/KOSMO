@@ -378,8 +378,14 @@ def apply_clarify_batch_proposals(
     sess_uuid = uuid.UUID(session_id)
 
     with get_sync_session() as session:
-        session_entity = session.get(ClarifySession, sess_uuid)
-        if not session_entity:
+        session_entity = session.scalar(
+            select(ClarifySession).where(
+                ClarifySession.id == sess_uuid,
+                ClarifySession.project_id == p_uuid,
+                ClarifySession.doc_key == real_doc_key,
+            )
+        )
+        if not session_entity or session_entity.spec_id != s_uuid:
             raise HTTPException(status_code=404, detail="Sesión de Clarify no encontrada")
 
         history_raw = session_entity.history or []
@@ -400,6 +406,7 @@ def apply_clarify_batch_proposals(
 
         doc_obj = session.execute(stmt).scalar_one_or_none()
         current_content = doc_obj.content if doc_obj and doc_obj.content else ""
+        original_content = current_content
 
     allowed_ids = set(question_ids) if question_ids else None
     answers_map = answers or {}
@@ -497,6 +504,8 @@ def apply_clarify_batch_proposals(
                 stmt = stmt.where(Document.spec_id.is_(None))
 
             doc_entity = session.execute(stmt).scalar_one_or_none()
+            if doc_entity and doc_entity.content != original_content:
+                raise HTTPException(status_code=409, detail="document_changed")
             if doc_entity:
                 doc_entity.content = current_content
                 doc_entity.generated = True
@@ -512,8 +521,14 @@ def apply_clarify_batch_proposals(
                 session.add(doc_entity)
 
         # Update session
-        session_entity = session.get(ClarifySession, sess_uuid)
-        if session_entity:
+        session_entity = session.scalar(
+            select(ClarifySession).where(
+                ClarifySession.id == sess_uuid,
+                ClarifySession.project_id == p_uuid,
+                ClarifySession.doc_key == real_doc_key,
+            )
+        )
+        if session_entity and session_entity.spec_id == s_uuid:
             session_entity.status = "completed"
             session_entity.history = updated_history
             session_entity.updated_at = datetime.now(UTC)

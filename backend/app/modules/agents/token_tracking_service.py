@@ -62,7 +62,16 @@ def calculate_token_cost(
     """Estimate standard text API cost; DeepSeek uses conservative peak rates."""
     provider = "google" if provider.lower() == "google_genai" else provider.lower()
     models = MODEL_METADATA.get(provider, {})
-    rates = models.get(model.lower())
+    requested = (model or "").strip().lower()
+    rates = models.get(requested)
+    if rates is None:
+        aliases = [
+            (name, details)
+            for name, details in models.items()
+            if requested.startswith(name) or name.startswith(requested)
+        ]
+        if aliases:
+            rates = max(aliases, key=lambda item: len(item[0]))[1]
     if rates is None:
         logger.warning("No verified token tariff available for this provider/model")
         return {"input_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0}

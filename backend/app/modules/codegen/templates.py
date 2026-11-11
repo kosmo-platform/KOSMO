@@ -10,7 +10,9 @@ TemplateWriter + Simple Factories:
 """
 from __future__ import annotations
 
+import html
 import json
+import os
 import re
 import shutil
 from collections.abc import Callable
@@ -18,6 +20,23 @@ from pathlib import Path
 from typing import Any
 
 from app.modules.codegen.schemas import CodegenTask
+
+
+def _remove_symlinks(root: Path) -> None:
+    """Remove symlinks from an untrusted workspace before KOSMO writes into it."""
+    if not root.exists():
+        return
+    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        for name in list(dirs):
+            candidate = current_path / name
+            if candidate.is_symlink():
+                candidate.unlink(missing_ok=True)
+                dirs.remove(name)
+        for name in files:
+            candidate = current_path / name
+            if candidate.is_symlink():
+                candidate.unlink(missing_ok=True)
 
 LINT_ALLOWLIST = [
     "bun install",
@@ -243,7 +262,7 @@ def verification_rules(level: str) -> str:
 def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
     """Extrae el nombre del paquete del módulo (ej. 'gestion_citas') y los archivos sugeridos en design_files.md."""
     spec_docs = task.documents.get("specs", {}).get(task.spec_id, {}) if task.spec_id else {}
-    design_files_text = spec_docs.get("design_files.md") or ""
+    design_files_text = spec_docs.get("design_files") or spec_docs.get("design_files.md") or ""
 
     module_name = ""
     new_files: list[str] = []
@@ -435,6 +454,7 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     para garantizar que el commit SIEMPRE lleve el deploy config correcto aunque el
     agente los haya tocado.
     """
+    _remove_symlinks(workspace)
     slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
     (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
@@ -447,6 +467,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     (main.py, __init__.py, database.py, pyproject.toml, api/client.ts) existan físicamente,
     satisfaciendo el contrato de despliegue antes de que el agente implemente el módulo.
     """
+    _remove_symlinks(workspace)
     backend_pkg = workspace / "src" / "backend" / "backend"
     main_py = backend_pkg / "main.py"
     if not main_py.exists():
@@ -497,7 +518,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "async def lifespan(app: FastAPI):\n"
             "    init_db()\n"
             "    yield\n\n"
-            f'app = FastAPI(title="{task.project_name}", lifespan=lifespan)\n\n'
+            f'app = FastAPI(title={json.dumps(task.project_name)}, lifespan=lifespan)\n\n'
             'origins = [o.strip() for o in os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",") if o.strip()]\n'
             "app.add_middleware(\n"
             "    CORSMiddleware,\n"
@@ -712,7 +733,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "  <head>\n"
             '    <meta charset="UTF-8" />\n'
             '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
-            f"    <title>{task.project_name}</title>\n"
+            f"    <title>{html.escape(task.project_name)}</title>\n"
             "  </head>\n"
             "  <body>\n"
             '    <div id="root"></div>\n'
@@ -763,7 +784,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "  return (\n"
             "    <div className=\"min-h-screen bg-slate-50 text-slate-900 p-8\">\n"
             "      <div className=\"max-w-4xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6\">\n"
-            f"        <h1 className=\"text-2xl font-bold text-slate-800\">{task.project_name}</h1>\n"
+            f"        <h1 className=\"text-2xl font-bold text-slate-800\">{html.escape(task.project_name)}</h1>\n"
             "        <p className=\"text-slate-500 mt-2\">Módulos de la aplicación inicializados.</p>\n"
             "      </div>\n"
             "    </div>\n"
@@ -774,6 +795,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
 
 
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
+    _remove_symlinks(workspace)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
 
     # Limpieza preventiva de subentornos y cachés efímeros residuales:
@@ -830,6 +852,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
     # Cada run regenera la copia (determinista; fuente: skills/NOTICE.md).
     skills_src = Path(__file__).parent / "skills"
     if skills_src.exists():
+        shutil.rmtree(workspace / ".opencode", ignore_errors=True)
         for skill_dir in skills_src.iterdir():
             if not skill_dir.is_dir():
                 continue

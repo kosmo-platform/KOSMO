@@ -62,9 +62,8 @@ def put_project_deployment(
     """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""
     try:
         service = DeploymentService()
-        deployment = service.update(current_user.access_token, current_user.id, project_id, payload)
-        _, deploy_url, expected = service.get_state(
-            current_user.access_token, current_user.id, project_id
+        deployment, deploy_url, expected = service.update_status(
+            current_user.access_token, current_user.id, project_id, payload
         )
     except DeploymentError as exc:
         logger.warning("PUT /deployment rechazado (project=%s) → %s: %s", project_id, exc.code, exc.message)

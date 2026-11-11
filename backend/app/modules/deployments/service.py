@@ -15,13 +15,13 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 
 from app.db.session import get_sync_session
 from app.modules.deployments.models import Deployment
-from app.modules.deployments.repository import DeploymentRepository
 from app.modules.deployments.schemas import (
     STATUS_AWAITING,
     STATUS_LIVE,
@@ -99,23 +99,34 @@ class DeploymentService:
         except Exception as exc:
             raise DeploymentError(
                 "deployment_storage_error",
-                f"No se pudo leer el estado de despliegue: {exc}",
+                "No se pudo leer el estado de despliegue",
             ) from exc
 
     @staticmethod
     def _save(access_token: str, project_id: str, deployment: DeploymentStatus) -> None:
         p_uuid = uuid.UUID(project_id)
+        urls = deployment.urls or {}
         with get_sync_session() as session:
-            repo = DeploymentRepository(session)
-            urls = deployment.urls or {}
-            repo.upsert(
-                project_id=p_uuid,
-                status=deployment.status,
-                provider=deployment.provider,
-                web_url=urls.get("web"),
-                api_url=urls.get("api"),
-                slug=deployment.slug,
-            )
+            row = session.scalar(select(Deployment).where(Deployment.project_id == p_uuid))
+            if row:
+                row.status = deployment.status
+                row.provider = deployment.provider
+                row.web_url = urls.get("web")
+                row.api_url = urls.get("api")
+                row.slug = deployment.slug
+                row.updated_at = datetime.now(UTC)
+            else:
+                session.add(
+                    Deployment(
+                        project_id=p_uuid,
+                        status=deployment.status,
+                        provider=deployment.provider,
+                        web_url=urls.get("web"),
+                        api_url=urls.get("api"),
+                        slug=deployment.slug,
+                    )
+                )
+            session.flush()
 
     @staticmethod
     def get_deployment(access_token: str, user_id: str, project_id: str) -> DeploymentStatus | None:
@@ -175,7 +186,12 @@ class DeploymentService:
     ) -> tuple[DeploymentStatus, str | None, dict[str, str]]:
         current, deploy_url, expected = self.get_state(access_token, user_id, project_id)
         slug = (current.slug if current and current.slug else None) or (
-            slugify(self._project_row(access_token, project_id).get("github_repo_name", "").split("/")[-1], salt=project_id)
+            slugify(
+                self._project_row(access_token, project_id, user_id=user_id)
+                .get("github_repo_name", "")
+                .split("/")[-1],
+                salt=project_id,
+            )
         )
 
         merged_urls: dict[str, str] = dict(current.urls) if current and current.urls else {}

@@ -155,3 +155,44 @@ def test_get_configs_project_scoping_guard():
         with pytest.raises(HTTPException) as exc_info:
             assert_project_owner(project_id, str(uuid.uuid4()))
         assert exc_info.value.status_code == 404
+
+
+def test_production_secrets_validation_rejects_defaults():
+    from app.core.config import Settings
+
+    with pytest.raises(ValueError):
+        Settings(
+            app_env="production",
+            jwt_secret_key="kosmo-super-secret-jwt-key-change-in-production-min-32-chars",
+            encryption_key="",
+            _env_file=None,
+        ).validate_production_secrets()
+
+
+def test_rate_limit_identity_does_not_collide_for_different_jwts():
+    from starlette.requests import Request
+
+    from app.core.limiter import get_client_identifier
+
+    def request_for(token: str, forwarded: str | None = None) -> Request:
+        headers = [(b"authorization", f"Bearer {token}".encode())]
+        if forwarded:
+            headers.append((b"x-forwarded-for", forwarded.encode()))
+        return Request({"type": "http", "headers": headers, "client": ("10.0.0.1", 1)})
+
+    assert get_client_identifier(request_for("token-a")) != get_client_identifier(request_for("token-b"))
+
+
+def test_untrusted_forwarded_for_header_is_ignored():
+    from starlette.requests import Request
+
+    from app.core.limiter import get_client_identifier
+
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", b"203.0.113.9")],
+            "client": ("10.0.0.1", 1),
+        }
+    )
+    assert get_client_identifier(request, authenticated=False) == "ip:10.0.0.1"

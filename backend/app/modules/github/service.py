@@ -1,5 +1,6 @@
 import base64
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -384,20 +385,22 @@ class GitHubService:
         La identidad del commit es fija (KOSMO). Si no hay cambios, no crea commit.
         El .gitignore del workspace excluye node_modules/.venv/.env/opencode.json.
         """
+        ws = Path(workspace_dir)
+        _sanitize_git_workspace(ws)
         self.prepare_workspace_repo(access_token, user_id, repo_name, branch, workspace_dir)
         gh_token = self._get_gh_token(access_token, user_id)
-        ws = Path(workspace_dir)
+        _sanitize_git_workspace(ws)
 
         _run_git(["add", "-A"], cwd=ws)
         no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
         if not no_changes:
             _run_git(
-                ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "-m", message],
+                ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "--no-verify", "-m", message],
                 cwd=ws,
             )
         sha = _run_git(["rev-parse", "HEAD"], cwd=ws)
         try:
-            _run_git(["push", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
+            _run_git(["push", "--no-verify", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
         except HTTPException:
             raise http_error(
                 "push rechazado: el repositorio cambió externamente. Sincroniza manualmente desde el panel de Git.",
@@ -423,12 +426,92 @@ class GitHubService:
         return gh_token
 
 
+_GIT_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+    }
+)
+
+
+def _git_environment() -> dict[str, str]:
+    """Minimal environment for Git: no backend secrets, no global/system config."""
+    env = {key: value for key, value in os.environ.items() if key in _GIT_ENV_ALLOWLIST}
+    env.setdefault("HOME", "/tmp")
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_SYSTEM"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
+def _sanitize_git_workspace(cwd: Path) -> None:
+    """Remove hooks/config vectors before backend-side Git operations.
+
+    Generated workspaces are untrusted. Hooks, fsmonitor, external worktrees and
+    filters can execute code in the backend process when Git runs.
+    """
+    git_dir = cwd / ".git"
+    if not git_dir.exists():
+        return
+    if git_dir.is_symlink():
+        git_dir.unlink()
+        return
+    if not git_dir.is_dir():
+        return
+    if (git_dir / "config").is_symlink():
+        raise ValueError("workspace .git/config must not be a symlink")
+
+    hooks = git_dir / "hooks"
+    if hooks.is_symlink():
+        hooks.unlink()
+    elif hooks.exists():
+        shutil.rmtree(hooks, ignore_errors=True)
+    hooks.mkdir(parents=True, exist_ok=True)
+
+    quiet_env = _git_environment()
+    for args in (
+        ["config", "--local", "--unset-all", "core.hooksPath"],
+        ["config", "--local", "--unset-all", "core.fsmonitor"],
+        ["config", "--local", "--unset-all", "core.sshCommand"],
+        ["config", "--local", "--unset-all", "core.worktree"],
+        ["config", "--local", "--unset-all", "core.attributesFile"],
+        ["config", "--local", "--unset-all", "credential.helper"],
+        ["config", "--local", "--unset-all", "core.pager"],
+        ["config", "--local", "--unset-all", "core.editor"],
+        ["config", "--local", "--remove-section", "filter"],
+        ["config", "--local", "core.fsmonitor", "false"],
+        ["config", "--local", "core.hooksPath", str(hooks)],
+    ):
+        subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            env=quiet_env,
+            timeout=30,
+        )
+
+
 def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:
     """Ejecuta git con el token OAuth como http.extraHeader vía variables de entorno.
 
     GIT_CONFIG_COUNT/KEY_0/VALUE_0 evita exponer el token en argv (visible en ps).
+    No hereda el entorno del backend y desactiva hooks/configuración no confiable.
     """
-    env = os.environ.copy()
+    env = _git_environment()
     if token:
         auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         env["GIT_CONFIG_COUNT"] = "1"

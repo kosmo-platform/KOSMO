@@ -32,6 +32,7 @@ def _ensure_dns_resolvers() -> None:
 
 
 def create_app() -> FastAPI:
+    settings.validate_production_secrets()
     _ensure_dns_resolvers()
     app = FastAPI(title=settings.app_name)
 

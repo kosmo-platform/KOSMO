@@ -88,8 +88,8 @@ class LocalAuthProvider(BaseAuthProvider):
 
                 session.flush()
 
-                access_token, expires_in = self._generate_access_token(user_id, email, user.role)
-                refresh_token = self._generate_refresh_token(user_id, email)
+                access_token, expires_in = self._generate_access_token(user_id, email, user.role, user.token_version)
+                refresh_token = self._generate_refresh_token(user_id, email, user.token_version)
 
                 return AuthSessionResponse(
                     access_token=access_token,
@@ -141,8 +141,8 @@ class LocalAuthProvider(BaseAuthProvider):
                 session.add(profile)
                 session.flush()
 
-            access_token, expires_in = self._generate_access_token(user.id, user.email, user.role)
-            refresh_token = self._generate_refresh_token(user.id, user.email)
+            access_token, expires_in = self._generate_access_token(user.id, user.email, user.role, user.token_version)
+            refresh_token = self._generate_refresh_token(user.id, user.email, user.token_version)
 
             return AuthSessionResponse(
                 access_token=access_token,
@@ -171,6 +171,15 @@ class LocalAuthProvider(BaseAuthProvider):
             if not user_id:
                 raise http_error("Token sin identificador de usuario válido.", status_code=401)
 
+            with get_sync_session() as session:
+                user = session.get(User, uuid.UUID(str(user_id)))
+                if (
+                    not user
+                    or not user.is_active
+                    or int(payload.get("ver", 0)) != int(user.token_version or 0)
+                ):
+                    raise http_error("Usuario no encontrado o sesión revocada.", status_code=401)
+
             return CurrentUser(
                 id=str(user_id),
                 email=payload.get("email"),
@@ -196,6 +205,8 @@ class LocalAuthProvider(BaseAuthProvider):
                 user = session.get(User, user_uuid)
                 if not user or not user.is_active:
                     raise http_error("Usuario no encontrado o cuenta desactivada.", status_code=401)
+                if int(payload.get("ver", 0)) != int(user.token_version or 0):
+                    raise http_error("Refresh token revocado.", status_code=401)
 
                 profile = session.get(Profile, user_uuid)
                 if not profile:
@@ -208,8 +219,14 @@ class LocalAuthProvider(BaseAuthProvider):
                     session.add(profile)
                     session.flush()
 
-                new_access_token, expires_in = self._generate_access_token(user.id, user.email, user.role)
-                new_refresh_token = self._generate_refresh_token(user.id, user.email)
+                user.token_version += 1
+                session.flush()
+                new_access_token, expires_in = self._generate_access_token(
+                    user.id, user.email, user.role, user.token_version
+                )
+                new_refresh_token = self._generate_refresh_token(
+                    user.id, user.email, user.token_version
+                )
 
                 return AuthSessionResponse(
                     access_token=new_access_token,
@@ -227,7 +244,9 @@ class LocalAuthProvider(BaseAuthProvider):
             raise http_error("Token de actualización inválido o expirado.", status_code=401) from exc
 
     @staticmethod
-    def _generate_access_token(user_id: uuid.UUID, email: str, role: str) -> tuple[str, int]:
+    def _generate_access_token(
+        user_id: uuid.UUID, email: str, role: str, token_version: int = 0
+    ) -> tuple[str, int]:
         expires_delta = timedelta(minutes=settings.access_token_expire_minutes)
         exp = datetime.now(UTC) + expires_delta
         payload = {
@@ -235,6 +254,7 @@ class LocalAuthProvider(BaseAuthProvider):
             "email": email,
             "role": role,
             "type": "access",
+            "ver": int(token_version or 0),
             "exp": exp,
             "iat": datetime.now(UTC),
         }
@@ -242,12 +262,13 @@ class LocalAuthProvider(BaseAuthProvider):
         return token, int(expires_delta.total_seconds())
 
     @staticmethod
-    def _generate_refresh_token(user_id: uuid.UUID, email: str) -> str:
+    def _generate_refresh_token(user_id: uuid.UUID, email: str, token_version: int = 0) -> str:
         expires_delta = timedelta(days=settings.refresh_token_expire_days)
         payload = {
             "sub": str(user_id),
             "email": email,
             "type": "refresh",
+            "ver": int(token_version or 0),
             "exp": datetime.now(UTC) + expires_delta,
             "iat": datetime.now(UTC),
         }

@@ -10,6 +10,7 @@ from alembic import context
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 # Import ORM models and Base metadata
+from app.db import models as _models  # noqa: F401 - register ORM metadata
 from app.db.base import Base
 from app.db.session import resolve_sync_database_url
 

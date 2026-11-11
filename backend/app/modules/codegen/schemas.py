@@ -84,14 +84,20 @@ class CodegenTask:
 
     @property
     def env_extra(self) -> dict[str, str]:
-        return {
-            "OPENAI_API_KEY": self.api_keys.get("openai", ""),
-            "ANTHROPIC_API_KEY": self.api_keys.get("anthropic", ""),
-            "GOOGLE_GENERATIVE_AI_API_KEY": self.api_keys.get("google", ""),
-            "GEMINI_API_KEY": self.api_keys.get("google", ""),
-            "DEEPSEEK_API_KEY": self.api_keys.get("deepseek", ""),
-            "GROQ_API_KEY": self.api_keys.get("groq", ""),
-        }
+        provider = (self.provider or "").strip().lower()
+        names = {
+            "openai": ("OPENAI_API_KEY",),
+            "anthropic": ("ANTHROPIC_API_KEY",),
+            "google": ("GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"),
+            "deepseek": ("DEEPSEEK_API_KEY",),
+            "groq": ("GROQ_API_KEY",),
+        }.get(provider, ())
+        value = self.api_keys.get(provider, "")
+        if not value:
+            value = next((self.api_keys.get(name, "") for name in names if self.api_keys.get(name)), "")
+        if not value:
+            return {}
+        return {name: str(value) for name in names}
 
     @property
     def requires_github(self) -> bool:
