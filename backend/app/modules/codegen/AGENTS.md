@@ -127,6 +127,11 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
+- **Contrato técnico oculto**: `technical_requirements.py` genera un JSON interno por spec con
+  contratos API, invariantes, seguridad, errores y tests obligatorios. Se persiste en el doc
+  `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se
+  inyecta en el planificador de tareas y en el prompt de codegen. Si el modelo falla, el pipeline
+  usa un contrato de recuperación determinista y continúa.
 - **Contrato de arquitectura y tareas validadas**: `contracts.py` define una única ruta canónica
   (`src/backend/backend/{slug}/`, `src/frontend/src/views/{slug}/`, prefijo `/api/{slug}`).
   `tasks_contract.py` parsea el plan, exige cobertura de todos los `REQ-XX`, rechaza rutas de

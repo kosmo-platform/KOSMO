@@ -36,6 +36,7 @@ def build_tasks_prompt_messages(
     custom_template: str | None = None,
     architecture_contract: str = "",
     incremental_context: str = "",
+    technical_requirements: str = "",
     validation_errors: list[str] | None = None,
 ) -> list[BaseMessage]:
     spec_name = _extract_spec_property(spec_info, "name", "Módulo Actual")
@@ -68,6 +69,8 @@ def build_tasks_prompt_messages(
         f"```markdown\n{steering_text or ''}\n```\n\n"
         f"{architecture_contract}\n"
         f"{incremental_context}\n"
+        f"=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
+        f"```json\n{technical_requirements or 'No disponible.'}\n```\n\n"
         f"{validation_section}"
         f"INSTRUCCIONES DIRECTIVAS:\n"
         f"1. Analiza cada requisito EARS y tradúcelo en tareas técnicas prescriptivas organizadas en 4 Fases lógicas:\n"

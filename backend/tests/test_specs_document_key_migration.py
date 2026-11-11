@@ -22,9 +22,15 @@ def migration():
     return ScriptDirectory.from_config(config).get_revision("f8d7007fb0cb").module
 
 
+def technical_migration():
+    config = Config()
+    config.set_main_option("script_location", "alembic")
+    return ScriptDirectory.from_config(config).get_revision("20261111_2030").module
+
+
 def test_migration_matches_model_and_only_changes_document_constraint():
     revision = migration()
-    assert set(DOCUMENT_KEYS) == {*revision.LEGACY_KEYS, "specs"}
+    assert set(DOCUMENT_KEYS) == {*revision.LEGACY_KEYS, "specs", "technical_requirements"}
     output = StringIO()
     context = MigrationContext.configure(
         dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
@@ -34,8 +40,21 @@ def test_migration_matches_model_and_only_changes_document_constraint():
     sql = output.getvalue()
     assert "ALTER TABLE documents DROP CONSTRAINT documents_doc_key_check" in sql
     assert "ADD CONSTRAINT documents_doc_key_check CHECK" in sql
-    assert all(f"'{key}'" in sql for key in DOCUMENT_KEYS)
+    assert all(f"'{key}'" in sql for key in (*revision.LEGACY_KEYS, "specs"))
     assert "projects" not in sql and "provider_models" not in sql
+
+
+def test_technical_requirements_migration_adds_hidden_key():
+    revision = technical_migration()
+    output = StringIO()
+    context = MigrationContext.configure(
+        dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
+    )
+    with Operations.context(context):
+        revision.upgrade()
+    sql = output.getvalue()
+    assert "technical_requirements" in sql
+    assert all(f"'{key}'" in sql for key in ("specs", "tasks", "code"))
 
 
 def test_legacy_constraint_reproduces_plan_failure_and_upgrade_allows_retry(store):

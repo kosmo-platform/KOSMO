@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from fastapi import HTTPException
+from langchain_core.messages import HumanMessage
 from sqlalchemy import delete, select
 
 from app.core.config import settings
@@ -67,6 +68,18 @@ from app.modules.codegen.tasks_contract import (
     validate_task_plan,
     verify_task_files,
 )
+from app.modules.codegen.technical_requirements import (
+    DOC_KEY as TECHNICAL_REQUIREMENTS_DOC_KEY,
+)
+from app.modules.codegen.technical_requirements import (
+    build_messages as build_technical_requirements_messages,
+)
+from app.modules.codegen.technical_requirements import (
+    fallback as technical_requirements_fallback,
+)
+from app.modules.codegen.technical_requirements import (
+    validate as validate_technical_requirements,
+)
 from app.modules.codegen.templates import write_deploy_files, write_manifest
 from app.modules.codegen.verification import SandboxVerifier
 from app.modules.github.service import GitHubService
@@ -90,7 +103,7 @@ def _read_generated_text(path: Path, max_bytes: int = 2_000_000) -> str:
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
 SPEC_DOC_KEYS = (
     "overview", "requirements", "design", "design_files", "tasks",
-    "design_doc", "design_research", "design_review",
+    "technical_requirements", "design_doc", "design_research", "design_review",
 )
 
 EVENT_LOG_MAX = 500
@@ -205,6 +218,21 @@ class CodegenService:
 
         should_synthesize_tasks = bool(spec_id and not payload.publish_only and provider and model)
         if should_synthesize_tasks:
+            self._ensure_technical_requirements(
+                project_id=project_id,
+                user_id=user_id,
+                spec_id=spec_id,
+                spec_name=spec_name,
+                spec_description=spec_description,
+                spec_dependencies=spec_dependencies,
+                documents=documents,
+                provider=provider,
+                model=model,
+                api_keys=api_keys,
+                specs=specs,
+                implemented_spec_ids=implemented_spec_ids,
+                workspace=workspace_dir,
+            )
             self._ensure_headless_tasks(
                 project_id=project_id,
                 user_id=user_id,
@@ -291,6 +319,7 @@ class CodegenService:
         design_classes: str = "",
         architecture_contract: str = "",
         incremental_context: str = "",
+        technical_requirements: str = "",
         validation_errors: list[str] | None = None,
     ) -> str | None:
         try:
@@ -317,6 +346,7 @@ class CodegenService:
                 steering_text=steering_text,
                 architecture_contract=architecture_contract,
                 incremental_context=incremental_context,
+                technical_requirements=technical_requirements,
                 validation_errors=validation_errors,
             )
             tracker = TokenUsageLoggerCallback(
@@ -338,6 +368,161 @@ class CodegenService:
         except Exception as exc:
             logger.warning("[CodegenService] No se pudo derivar tareas para spec %s: %s", spec_id, exc)
             return None
+
+    @classmethod
+    def _generate_technical_contract(
+        cls,
+        *,
+        project_id: str,
+        user_id: str,
+        spec_id: str,
+        spec_name: str | None,
+        requirements_text: str,
+        overview_text: str,
+        design_files: str,
+        design_classes: str,
+        steering_text: str,
+        provider: str,
+        model: str,
+        api_key: str,
+        architecture_contract: str,
+        incremental_context: str,
+        validation_errors: list[str] | None = None,
+    ) -> str | None:
+        try:
+            from app.modules.agents.common.content_sanitizers import (
+                extract_response_text,
+                strip_markdown_code_fences,
+            )
+            from app.modules.agents.common.model_factory import get_chat_model
+            from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
+
+            contract = ArchitectureContract.for_spec(spec_name, spec_id)
+            messages = build_technical_requirements_messages(
+                spec_name=spec_name,
+                requirements_text=requirements_text,
+                overview_text=overview_text,
+                design_files=design_files,
+                design_classes=design_classes,
+                steering_text=steering_text,
+                contract=contract,
+                incremental_context=incremental_context,
+            )
+            if validation_errors:
+                messages.append(
+                    HumanMessage(
+                        content=(
+                            "Corrige obligatoriamente estos errores del contrato anterior:\n"
+                            + "\n".join(f"- {issue}" for issue in validation_errors)
+                        )
+                    )
+                )
+            chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
+            tracker = TokenUsageLoggerCallback(
+                project_id=project_id,
+                user_id=user_id,
+                feature="code_generation",
+                stage="ContratoTecnico",
+                agent_role="Arquitecto",
+                provider=provider,
+                model=model,
+            )
+            response = chat_model.invoke(messages, config={"callbacks": [tracker]})
+            return strip_markdown_code_fences(extract_response_text(response)).strip()
+        except Exception as exc:
+            logger.warning("[CodegenService] No se pudo generar contrato técnico para spec %s: %s", spec_id, exc)
+            return None
+
+    @classmethod
+    def _ensure_technical_requirements(
+        cls,
+        *,
+        project_id: str,
+        user_id: str,
+        spec_id: str,
+        spec_name: str | None,
+        spec_description: str,
+        spec_dependencies: list[str],
+        documents: dict[str, Any],
+        provider: str,
+        model: str,
+        api_keys: dict[str, str],
+        specs: list[dict[str, Any]] | None = None,
+        implemented_spec_ids: set[str] | None = None,
+        workspace: Path | None = None,
+    ) -> None:
+        spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
+        requirements_text = str(spec_documents.get("requirements") or "").strip()
+        if not requirements_text:
+            return
+        contract = ArchitectureContract.for_spec(spec_name, spec_id)
+        existing = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+        if existing:
+            _value, issues = validate_technical_requirements(existing, requirements_text, contract)
+            if not issues:
+                spec_documents["technical_requirements_valid"] = True
+                return
+            logger.warning(
+                "[CodegenService] Contrato técnico existente inválido para spec %s: %s",
+                spec_id,
+                "; ".join(issues),
+            )
+
+        api_key = api_keys.get(provider, "")
+        if not api_key:
+            spec_documents["technical_requirements_valid"] = False
+            return
+
+        from app.modules.agents.tools import _save_document
+
+        overview_text = str(spec_documents.get("overview") or "")
+        steering_text = str(documents.get("project", {}).get("steering") or "")
+        design_files = str(spec_documents.get("design_files") or "")
+        design_classes = str(spec_documents.get("design") or "")
+        incremental_context = contract.render_existing_context(specs or [], implemented_spec_ids or set())
+        if workspace is not None:
+            incremental_context += workspace_file_summary(workspace, contract)
+        architecture_contract = contract.render_for_prompt()
+        issues: list[str] = []
+        value: dict[str, Any] | None = None
+        raw = ""
+
+        # Reintentos internos: el contrato técnico no debe bloquear el código.
+        for _attempt in range(5):
+            raw = cls._generate_technical_contract(
+                project_id=project_id,
+                user_id=user_id,
+                spec_id=spec_id,
+                spec_name=spec_name,
+                requirements_text=requirements_text,
+                overview_text=overview_text,
+                design_files=design_files,
+                design_classes=design_classes,
+                steering_text=steering_text,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                architecture_contract=architecture_contract,
+                incremental_context=incremental_context,
+                validation_errors=issues or None,
+            ) or ""
+            value, issues = validate_technical_requirements(raw, requirements_text, contract)
+            if not issues:
+                break
+
+        if not value or issues:
+            value = technical_requirements_fallback(requirements_text, contract)
+            logger.warning(
+                "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
+                spec_id,
+                "; ".join(issues[:6]) or "respuesta vacía",
+            )
+
+        raw = json.dumps(value, ensure_ascii=False, indent=2)
+        _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw, spec_id)
+        spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw
+        spec_documents["technical_requirements_valid"] = not bool(issues)
+        logger.info("[CodegenService] Contrato técnico persistido para spec %s", spec_id)
 
     @classmethod
     def _ensure_headless_tasks(
@@ -390,6 +575,7 @@ class CodegenService:
         steering_text = str(documents.get("project", {}).get("steering") or "")
         design_files = str(spec_documents.get("design_files") or "")
         design_classes = str(spec_documents.get("design") or "")
+        technical_requirements = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
         architecture_contract = contract.render_for_prompt()
         incremental_context = contract.render_existing_context(
             specs or [], implemented_spec_ids or set()
@@ -417,6 +603,7 @@ class CodegenService:
                 design_classes=design_classes,
                 architecture_contract=architecture_contract,
                 incremental_context=incremental_context,
+                technical_requirements=technical_requirements,
                 validation_errors=validation_errors,
             )
             if not tasks_content:
@@ -1722,11 +1909,11 @@ class CodegenService:
         user_id = str(u_uuid)
         if self.active_run(project_id):
             raise CodegenError("project_busy", "Hay una generación de código en curso en este proyecto", 409)
-        docs_to_delete = ["code"]
+        docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code"]
         if from_phase == "design":
-            docs_to_delete = ["code", "tasks", "design", "design_files"]
+            docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code", "tasks", "design", "design_files"]
         elif from_phase == "tasks":
-            docs_to_delete = ["code", "tasks"]
+            docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code", "tasks"]
 
         with get_sync_session() as session:
             project = session.get(Project, p_uuid)

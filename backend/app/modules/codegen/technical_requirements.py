@@ -1,0 +1,201 @@
+"""Contrato técnico oculto que traduce requisitos de negocio a reglas de ingeniería.
+
+El ciudadano ve requisitos EARS. Este documento interno añade contratos API,
+invariantes, casos límite y pruebas obligatorias. Nunca se expone en la UI.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+
+from app.modules.codegen.contracts import ArchitectureContract
+from app.modules.codegen.tasks_contract import requirement_ids_from_text
+
+DOC_KEY = "technical_requirements"
+SYSTEM_PROMPT = """Eres un arquitecto de software senior. Traduce requisitos de negocio EARS a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
+
+Devuelve ÚNICAMENTE un objeto JSON válido, sin markdown, sin explicaciones y sin bloques de código.
+
+Formato obligatorio:
+{
+  "module": "slug del módulo",
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "business_goal": "objetivo de negocio en una frase",
+      "api_contracts": ["método ruta -> comportamiento y códigos"],
+      "data_rules": ["tabla/campo, nulabilidad, unicidad, defaults"],
+      "security_rules": ["autenticación/autorización/validación requerida"],
+      "state_transitions": ["estado anterior -> evento -> estado nuevo"],
+      "error_cases": [{"case": "condición", "expected": "respuesta esperada"}],
+      "required_tests": ["nombre de test o comportamiento que debe probarse"]
+    }
+  ],
+  "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"]
+}
+
+Reglas:
+- Incluye TODOS los REQ-XX del documento de requisitos, sin inventar ni omitir IDs.
+- Cada requisito debe tener al menos un contrato técnico y al menos un test obligatorio.
+- Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
+- Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
+- No incluyas secretos, tokens, contraseñas reales ni datos personales.
+- El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
+"""
+
+
+def build_messages(
+    *,
+    spec_name: str | None,
+    requirements_text: str,
+    overview_text: str,
+    design_files: str,
+    design_classes: str,
+    steering_text: str,
+    contract: ArchitectureContract,
+    incremental_context: str = "",
+) -> list[BaseMessage]:
+    human = (
+        f"Módulo: {spec_name or 'Módulo'}\n"
+        f"Slug canónico: {contract.module_slug}\n"
+        f"Prefijo API: {contract.api_prefix}\n\n"
+        f"=== CONTRATO DE ARQUITECTURA ===\n{contract.render_for_prompt()}\n"
+        f"=== REQUISITOS EARS VISIBLES ===\n{requirements_text}\n\n"
+        f"=== OVERVIEW ===\n{overview_text}\n\n"
+        f"=== DISEÑO / ARCHIVOS ===\n{design_files}\n\n"
+        f"=== CLASES / DIAGRAMA ===\n{design_classes}\n\n"
+        f"=== STEERING ===\n{steering_text}\n\n"
+        f"{incremental_context}\n"
+        "Genera el contrato técnico completo. No omitas ningún REQ-XX."
+    )
+    return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
+
+
+def _extract_json(text: str) -> dict[str, Any] | None:
+    raw = (text or "").strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
+        raw = re.sub(r"\s*```$", "", raw)
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        value = json.loads(raw[start : end + 1])
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def validate(text: str, requirements_text: str, contract: ArchitectureContract) -> tuple[dict[str, Any] | None, list[str]]:
+    value = _extract_json(text)
+    if value is None:
+        return None, ["La respuesta no es un objeto JSON válido."]
+    issues: list[str] = []
+    requirements = value.get("requirements")
+    if not isinstance(requirements, list) or not requirements:
+        return value, ["Debe existir una lista 'requirements' no vacía."]
+    expected = requirement_ids_from_text(requirements_text)
+    seen: set[str] = set()
+    for item in requirements:
+        if not isinstance(item, dict):
+            issues.append("Cada elemento de 'requirements' debe ser un objeto.")
+            continue
+        req_id = str(item.get("id") or "").strip().upper()
+        if not re.fullmatch(r"REQ-\d{2,3}", req_id):
+            issues.append(f"ID de requisito inválido: {req_id or '(vacío)'}.")
+            continue
+        if req_id in seen:
+            issues.append(f"{req_id}: requisito duplicado.")
+        seen.add(req_id)
+        technical_fields = (
+            item.get("api_contracts"),
+            item.get("data_rules"),
+            item.get("security_rules"),
+            item.get("state_transitions"),
+            item.get("error_cases"),
+        )
+        if not any(isinstance(field, list) and field for field in technical_fields):
+            issues.append(f"{req_id}: falta al menos una regla técnica.")
+        tests = item.get("required_tests")
+        if not isinstance(tests, list) or not tests:
+            issues.append(f"{req_id}: falta 'required_tests'.")
+    missing = sorted(expected - seen)
+    if missing:
+        issues.append("Requisitos sin contrato técnico: " + ", ".join(missing))
+    return value, issues
+
+
+def render_markdown(value: dict[str, Any]) -> str:
+    lines = [f"# Contrato técnico oculto: {value.get('module', 'módulo')}", ""]
+    for item in value.get("requirements", []):
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"## {item.get('id', 'REQ-?')}: {item.get('business_goal', '')}")
+        for key, label in (
+            ("api_contracts", "API"),
+            ("data_rules", "Datos"),
+            ("security_rules", "Seguridad"),
+            ("state_transitions", "Estados"),
+            ("required_tests", "Tests obligatorios"),
+        ):
+            values = item.get(key) or []
+            if values:
+                lines.append(f"### {label}")
+                lines.extend(f"- {entry}" for entry in values)
+        errors = item.get("error_cases") or []
+        if errors:
+            lines.append("### Casos de error")
+            for entry in errors:
+                if isinstance(entry, dict):
+                    lines.append(f"- {entry.get('case')}: {entry.get('expected')}")
+        lines.append("")
+    cross = value.get("cross_cutting") or []
+    if cross:
+        lines.append("## Reglas transversales")
+        lines.extend(f"- {entry}" for entry in cross)
+    return "\n".join(lines).strip() + "\n"
+
+
+def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str, Any]:
+    """Contrato mínimo determinista: permite continuar si el modelo no responde."""
+    chunks = re.split(r"(?m)^###\s+Requisito\s+(\d+)[^\n]*\n", requirements_text or "")
+    requirements: list[dict[str, Any]] = []
+    if len(chunks) >= 3:
+        for index in range(1, len(chunks), 2):
+            number = int(chunks[index])
+            body = chunks[index + 1].strip() if index + 1 < len(chunks) else ""
+            requirements.append(
+                {
+                    "id": f"REQ-{number:02d}",
+                    "business_goal": body.splitlines()[0][:300] if body else "Requisito de negocio",
+                    "api_contracts": [f"Implementar el comportamiento de REQ-{number:02d} en {contract.api_prefix}"],
+                    "data_rules": [],
+                    "security_rules": [],
+                    "state_transitions": [],
+                    "error_cases": [],
+                    "required_tests": [f"Verificar REQ-{number:02d} con un test de integración."],
+                }
+            )
+    if not requirements:
+        requirements.append(
+            {
+                "id": "REQ-01",
+                "business_goal": "Implementar el requisito principal del módulo.",
+                "api_contracts": [f"Implementar el contrato en {contract.api_prefix}"],
+                "data_rules": [],
+                "security_rules": [],
+                "state_transitions": [],
+                "error_cases": [],
+                "required_tests": ["Verificar el flujo principal del módulo."],
+            }
+        )
+    return {
+        "module": contract.module_slug,
+        "requirements": requirements,
+        "cross_cutting": ["Contrato generado en modo de recuperación; validar contra requisitos EARS."],
+        "fallback": True,
+    }

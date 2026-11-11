@@ -10,6 +10,7 @@ TemplateWriter + Simple Factories:
 """
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import os
@@ -21,6 +22,9 @@ from typing import Any
 
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
+from app.modules.codegen.technical_requirements import (
+    render_markdown as render_technical_requirements,
+)
 
 
 def _remove_symlinks(root: Path) -> None:
@@ -362,6 +366,21 @@ def build_prompt(task: CodegenTask) -> str:
     )
 
     tasks_rule = _format_tasks_execution_rule(task)
+    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+    technical_raw = str(spec_docs.get("technical_requirements") or "")
+    technical_section = ""
+    if technical_raw:
+        try:
+            technical_section = (
+                "=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
+                + render_technical_requirements(json.loads(technical_raw))
+                + "\n"
+            )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            technical_section = (
+                "=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
+                f"{technical_raw}\n"
+            )
     planning_rule = (
         "8. EJECUCIÓN ESTRICTA DEL PLAN DE TAREAS: La Regla 0 es prescriptiva. "
         "Implementa cada tarea en orden, respeta los archivos indicados y mapea cada cambio "
@@ -379,6 +398,7 @@ def build_prompt(task: CodegenTask) -> str:
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
+        f"{technical_section}"
         f"{tasks_rule}"
         "1. PROHIBICIÓN TERMINANTE DE SALIDA PREMATURA O RESPUESTAS DE SOLO TEXTO:\n"
         "Está TERMINANTEMENTE PROHIBIDO terminar tu turno emitiendo únicamente explicaciones, resúmenes, lecturas "
@@ -880,6 +900,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                 "*.sqlite",
                 "*.sqlite3",
                 ".opencode/",
+                ".kosmo/",
                 "",
             ]
         ),
@@ -936,6 +957,25 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                 if isinstance(content, (list, dict)):
                     content = json.dumps(content, indent=2, ensure_ascii=False)
                 (spec_dir / filename).write_text(str(content), encoding="utf-8")
+
+    # Contrato técnico interno: no se escribe dentro de specs/ ni se publica en GitHub.
+    for spec in task.specs:
+        spec_id = str(spec.get("id"))
+        technical_raw = docs.get("specs", {}).get(spec_id, {}).get("technical_requirements")
+        if not technical_raw:
+            continue
+        hidden_dir = workspace / ".kosmo" / "specs" / spec_id
+        hidden_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(technical_raw, (dict, list)):
+            technical_raw = json.dumps(technical_raw, indent=2, ensure_ascii=False)
+        (hidden_dir / "technical_requirements.json").write_text(
+            str(technical_raw), encoding="utf-8"
+        )
+        with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
+            (hidden_dir / "technical_requirements.md").write_text(
+                render_technical_requirements(json.loads(str(technical_raw))),
+                encoding="utf-8",
+            )
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(

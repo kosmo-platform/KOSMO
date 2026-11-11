@@ -26,10 +26,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.db.base import Base
 
 # Keep historical phase keys valid for already saved projects.
+INTERNAL_DOCUMENT_KEYS = frozenset({"technical_requirements"})
 DOCUMENT_KEYS = (
     "brief", "roadmap", "specs", "overview", "requirements", "design",
     "design_routes", "design_api", "design_files", "design_doc", "design_json",
     "design_research", "design_review", "steering", "tasks", "code",
+    "technical_requirements",
 )
 
 if TYPE_CHECKING:

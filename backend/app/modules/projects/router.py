@@ -13,7 +13,7 @@ from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.service import GitHubService
 from app.modules.projects.guards import get_authorized_project
-from app.modules.projects.models import Document, Project, Spec
+from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
 from app.modules.projects.schemas import (
     DocumentUpdateRequest,
     ProjectCreateRequest,
@@ -96,7 +96,8 @@ def list_documents(
     p_uuid = project.id
     with get_sync_session() as session:
         stmt = select(Document.doc_key, Document.spec_id, Document.generated, Document.content).where(
-            Document.project_id == p_uuid
+            Document.project_id == p_uuid,
+            Document.doc_key.notin_(INTERNAL_DOCUMENT_KEYS),
         )
         rows = session.execute(stmt).all()
         return [
@@ -179,6 +180,8 @@ def get_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get a document."""
+    if doc_key in INTERNAL_DOCUMENT_KEYS:
+        raise http_error("document_not_found", status_code=404)
     _assert_project_accessible(project_id)
     p_uuid = project.id
     s_uuid = uuid.UUID(spec_id) if spec_id else None
@@ -210,6 +213,8 @@ def update_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content cleanly using SQLAlchemy ORM."""
+    if doc_key in INTERNAL_DOCUMENT_KEYS:
+        raise http_error("document_not_found", status_code=404)
     _assert_project_accessible(project_id)
     _assert_doc_writable(current_user.access_token, project_id, doc_key, payload.spec_id)
 

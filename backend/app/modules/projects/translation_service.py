@@ -23,7 +23,7 @@ from app.modules.agents.translation_diagnostics import (
 from app.modules.agents.translation_engine import translate_markdown
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.projects.guards import assert_project_owner
-from app.modules.projects.models import Document, Project, Spec
+from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
 
 MARKDOWN_KEYS = {"brief", "roadmap", "overview", "requirements", "steering"}
 
@@ -58,6 +58,8 @@ def manifest(project_id: str, user_id: str):
         names = {str(spec.id): spec.name for spec in specs}
         items = []
         for doc in docs:
+            if doc.doc_key in INTERNAL_DOCUMENT_KEYS:
+                continue
             if (
                 doc.doc_key in MARKDOWN_KEYS
                 and doc.generated

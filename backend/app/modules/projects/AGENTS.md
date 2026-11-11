@@ -27,6 +27,8 @@ Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}
 - `steering` es la Constitución Técnica **por proyecto**; se edita en Project Settings → Constitution. No hay constitución global en la UI. Al guardar documentos con `spec_id`, valida que la spec pertenezca al proyecto.
 - Las etiquetas se editan en Project Settings → General y se persisten en `projects.tags`. El filtro de etiquetas del listado está oculto por producto; no lo reactives sin revisar UX.
 - Cambios de métricas o consumo deben partir de datos persistidos mediante SQLAlchemy; no introduzcas valores simulados en endpoints de monitoreo.
+- **Documentos internos**: `technical_requirements` es un documento oculto de codegen. Se excluye
+  de `GET /documents`, `GET/PUT /documents/{doc_key}` y de la traducción; no se muestra al citizen.
 - **Integridad durante codegen**: `PUT /documents/{doc_key}` y `POST /specs/sync` pasan por
   `app/modules/codegen/lock.py` (guard `_assert_doc_writable`/`_assert_specs_writable`): con un
   run de codegen activo en el proyecto se rechazan con 409 (globales + specs implementadas/en
