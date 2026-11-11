@@ -12,7 +12,6 @@ El pipeline corre en background (`CodegenService.start`): el POST solo emite el 
 del cliente nunca cancela la generación.
 """
 import asyncio
-import shutil
 import traceback
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -21,7 +20,6 @@ from fastapi.responses import StreamingResponse
 from app.core.config import settings
 from app.core.errors import http_error
 from app.core.limiter import rate_limit
-from app.core.workspace import project_workspace
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.events import error_event, event, to_sse
 from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest, CodegenResetRequest
@@ -148,10 +146,9 @@ def cancel_codegen(
             status_code=409,
         )
     else:
-        # Solo se purga el workspace validado cuando no existe un run activo.
-        ws = project_workspace(current_user.id, project.id)
-        if ws.exists():
-            shutil.rmtree(ws, ignore_errors=True)
+        # Sin run activo: cancelar equivale a un reset total del código generado.
+        # Conserva specs, requisitos, tareas y diseño; elimina el workspace y los doc_key="code".
+        CodegenService().reset_project_code(current_user.id, project.id)
     return {"status": "cancelled"}
 
 

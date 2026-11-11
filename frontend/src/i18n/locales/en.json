@@ -446,7 +446,8 @@
       "container_error": "The container exited with an execution error.",
       "timeout": "Maximum execution time exceeded for code generation.",
       "verification_failed": "Automated code verification failed."
-    }
+    },
+    "cancelDeletesAll": "All generated code and the local workspace for this project will be deleted. Specifications, requirements and tasks are preserved; code already pushed to GitHub is not deleted. Cancel anyway?"
   },
   "chat": {
     "outputStream": "Output stream",

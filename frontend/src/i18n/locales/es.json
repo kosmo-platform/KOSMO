@@ -431,7 +431,8 @@
       "container_error": "El contenedor terminó con un error de ejecución.",
       "timeout": "Se superó el tiempo límite para la generación de código.",
       "verification_failed": "La verificación automatizada del código falló."
-    }
+    },
+    "cancelDeletesAll": "Se eliminará todo el código generado y el workspace local de este proyecto. Las especificaciones, requisitos y tareas se conservan; el código ya subido a GitHub no se elimina. ¿Cancelar de todos modos?"
   },
   "chat": {
     "outputStream": "Flujo de salida",

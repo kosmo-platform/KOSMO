@@ -768,6 +768,9 @@ export function useCodeGen() {
   );
 
   const cancelGeneration = useCallback(async () => {
+    if (!window.confirm(i18n.t("codegen.cancelDeletesAll"))) {
+      return;
+    }
     activeAbort?.abort();
     stopReconnect();
     initialStreamOpen = false;

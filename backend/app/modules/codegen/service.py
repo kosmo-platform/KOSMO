@@ -725,17 +725,27 @@ class CodegenService:
             self._safe_persist(task, artifacts, {}, status="internal", generated=False, error=str(exc))
             self._publish(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
         finally:
+            # No borrar el workspace si el usuario ya relanzó otro run sobre el mismo
+            # proyecto: ambos comparten ruta y el run nuevo es ahora el dueño.
+            active = self.active_run(task.project_id)
+            owns_workspace = active is None or active.run_id == task.run_id
+            should_purge = task.cancel_requested and owns_workspace
             retain = True
             if handle is not None:
                 # Regla explícita: si se cancela la tarea, SIEMPRE se purga todo (archivos y contenedor)
-                if task.cancel_requested or (task.retention == "delete" and push_ok):
+                if should_purge or (task.retention == "delete" and push_ok):
                     retain = False
                 strategy.cleanup(handle, retain_files=retain)
                 # Defensivo: asegurar borrado completo del directorio de workspace si fue cancelado
-                if task.cancel_requested:
+                if should_purge:
                     with contextlib.suppress(Exception):
                         if handle.workspace_dir.exists():
                             shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+            if should_purge:
+                # Cancelar no deja artefactos de código reutilizables: se purga el workspace
+                # del proyecto y todos los documentos doc_key="code" (specs/tareas se conservan).
+                with contextlib.suppress(Exception):
+                    self.reset_project_code(task.user_id, task.project_id)
             duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
             self._finish(task, outcome, {
                 "files_count": len(artifacts.files),

@@ -46,19 +46,19 @@ def test_project_workspace_rejects_traversal():
         project_workspace("..", str(uuid.uuid4()))
 
 
-def test_cancel_with_path_traversal_is_rejected_before_rmtree():
+def test_cancel_with_path_traversal_is_rejected_before_purge():
     user_id = str(uuid.uuid4())
     app.dependency_overrides[get_current_user] = lambda: CurrentUser(
         id=user_id, email="u@example.com", access_token="token"
     )
     try:
-        with patch("app.modules.codegen.router.shutil.rmtree") as rmtree:
+        with patch("app.modules.codegen.router.CodegenService.reset_project_code") as reset:
             response = TestClient(app).post(
                 "/api/v1/codegen/projects/%2E%2E/cancel",
                 json={"run_id": "missing"},
             )
         assert response.status_code == 404
-        rmtree.assert_not_called()
+        reset.assert_not_called()
     finally:
         app.dependency_overrides.clear()
 

@@ -249,6 +249,9 @@ sequenceDiagram
   FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
 - **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);
   `manifest.json` incluye el flag `implemented` y el prompt lista los módulos ya implementados (no modificarlos).
+- **Cancelación**: cancelar un run de generación purga el workspace local del proyecto y todos los
+  documentos `doc_key="code"`; specs, requisitos, tareas y diseño se conservan. GitHub no se modifica.
+  Si ya existe otro run activo, el cancelado no borra el workspace compartido.
 - **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `container` | `docker` | `cloud`) → `strategy_for()`. En modo contenedor (`CODEGEN_STRATEGY=container` o `docker`), OpenCode corre dentro de la imagen `kosmo-codegen-runner:latest`, aislando el sistema de archivos del host y garantizando compatibilidad multiplataforma (Linux, Windows, macOS y entornos Docker-out-of-Docker).
 - **Multiplataforma**: psutil (kill), `pathlib` (rutas), subprocess con decode `utf-8/errors=replace`.
 - Binario: `settings.opencode_binary` (PATH o ruta absoluta; `resolve_binary()`); ausente →
