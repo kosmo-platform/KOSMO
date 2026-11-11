@@ -276,6 +276,17 @@ export function Workspace({
   const lock = useProjectLock(projectId, specs as ProjectSpecRef[]);
   const autoStartedRef = useRef<string | null>(null);
 
+  const phaseActionLabel = (targetDoc: DocKey) => {
+    const phaseLabel =
+      targetDoc === "code"
+        ? t("workspace.codeButton", "Código")
+        : t(`workspace.${targetDoc}`, DOCS[targetDoc].label);
+    return t("workspace.generatePhase", {
+      phase: phaseLabel,
+      defaultValue: "Generar {{phase}}",
+    });
+  };
+
   // Reanudación robusta: si el estado global está idle, recuperar el run activo del servidor
   // (protege contra Ctrl+Shift+R / storage limpio; el snapshot de localStorage es vía rápida).
   useEffect(() => {
@@ -1747,7 +1758,7 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.discovery", "Discovery")}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("brief")}
                   </button>
                 ) : (
                   <button
@@ -1765,7 +1776,7 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.roadmap", "Roadmap")}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("roadmap")}
                   </button>
                 ) : (
                   <button
@@ -1789,7 +1800,7 @@ export function Workspace({
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.specs", "Specifications")}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("specs")}
                   </button>
                 ) : (
                   <button
@@ -1818,10 +1829,7 @@ export function Workspace({
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />{" "}
-                    {slot.doc === "code"
-                      ? t("workspace.codeButton", "Code")
-                      : t(`workspace.${slot.doc}`, DOCS[slot.doc].label)}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel(slot.doc)}
                   </button>
                 </div>
               ) : (

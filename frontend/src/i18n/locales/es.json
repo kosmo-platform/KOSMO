@@ -226,7 +226,8 @@
     "checklistStepRefining": "Agente IA remediando criterios y refinando {{phase}}",
     "pendingProposal": "Propuesta de cambios pendiente en {{phase}}",
     "proposalChanges": "{{count}} cambios",
-    "codeButton": "Código"
+    "codeButton": "Código",
+    "generatePhase": "Generar {{phase}}"
   },
   "auth": {
     "login": "Iniciar sesión",

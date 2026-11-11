@@ -226,7 +226,8 @@
     "checklistStepRefining": "AI Agent remediating criteria and refining {{phase}}",
     "pendingProposal": "Pending change proposal in {{phase}}",
     "proposalChanges": "{{count}} changes",
-    "codeButton": "Code"
+    "codeButton": "Code",
+    "generatePhase": "Generate {{phase}}"
   },
   "status": {
     "pending": "Pending",

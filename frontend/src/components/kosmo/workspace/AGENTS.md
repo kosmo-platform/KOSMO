@@ -54,7 +54,7 @@
   projects/quality_gates (409 `spec_out_of_order`). Con la bandera en `false`, el orden se relaja.
 - **ÚNICO punto de generación por fase**: la barra inferior de fases. `CodeGenView` NO tiene
   botones propios de generación (se quitaron "Generar Código"/"Iniciar Generación"): el botón de
-  la barra inferior (etiqueta corta de la fase: "Visión", "Requerimientos", "Código", etc., sin prefijo "Generar") pasa por TODO el gating de
+  la barra inferior (etiqueta con prefijo: "Generar Visión", "Generar Requerimientos", "Generar Código", etc.) pasa por TODO el gating de
   `Workspace.startGenerate` (orden + busy + lock) — no reintroducir botones de generación dentro
   de CodeGenView (se saltarían los guards del front). Los textos de fase son cortos (i18n
   `workspace.*_sub`: "código", "requisitos", "diseño", "tareas", "visión general").
