@@ -163,3 +163,41 @@ def test_task_plan_normalizes_legacy_target_paths():
     normalized = normalize_task_plan(legacy, contract)
     assert "src/backend/backend/database.py" in normalized
     assert validate_task_plan(normalized, REQUIREMENTS, contract) == []
+
+
+def test_write_workspace_serializes_structured_tasks(tmp_path):
+    from app.modules.codegen.templates import write_workspace
+
+    task = CodegenTask(
+        user_id="user",
+        access_token="",
+        project_id="project",
+        project_name="Demo",
+        spec_id="spec-1",
+        spec_name="Catalog",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="",
+        model="",
+        api_keys={},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={
+            "project": {},
+            "specs": {
+                "spec-1": {
+                    "requirements": REQUIREMENTS,
+                    "tasks": VALID_TASKS,
+                    "tasks_json": [{"task_id": "TASK-01"}],
+                }
+            },
+        },
+        specs=[{"id": "spec-1", "name": "Catalog", "dependencies": []}],
+    )
+    write_workspace(tmp_path, task, task.documents)
+    written = (tmp_path / "specs" / "spec-1" / "tasks.json").read_text(encoding="utf-8")
+    assert '"task_id": "TASK-01"' in written

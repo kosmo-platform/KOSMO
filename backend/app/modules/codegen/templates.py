@@ -933,7 +933,9 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         for doc_key, filename in mapping.items():
             content = spec_docs.get(doc_key)
             if content:
-                (spec_dir / filename).write_text(content, encoding="utf-8")
+                if isinstance(content, (list, dict)):
+                    content = json.dumps(content, indent=2, ensure_ascii=False)
+                (spec_dir / filename).write_text(str(content), encoding="utf-8")
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(
