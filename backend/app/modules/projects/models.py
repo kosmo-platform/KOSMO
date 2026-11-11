@@ -18,11 +18,19 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
+    column,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.db.base import Base
+
+# Keep historical phase keys valid for already saved projects.
+DOCUMENT_KEYS = (
+    "brief", "roadmap", "specs", "overview", "requirements", "design",
+    "design_routes", "design_api", "design_files", "design_doc", "design_json",
+    "design_research", "design_review", "steering", "tasks", "code",
+)
 
 if TYPE_CHECKING:
     from app.modules.agents.models import ChatMessage, TokenUsageLog
@@ -206,6 +214,7 @@ class Document(Base):
     spec: Mapped[Spec | None] = relationship("Spec", back_populates="documents")
 
     __table_args__ = (
+        CheckConstraint(column("doc_key").in_(DOCUMENT_KEYS), name="documents_doc_key_check"),
         Index("documents_project_dockey_idx", "project_id", "doc_key"),
         Index("idx_documents_project_root_unique", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL"),
         Index("idx_documents_project_spec_unique", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL"),
