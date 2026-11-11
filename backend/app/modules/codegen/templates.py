@@ -338,6 +338,19 @@ def build_prompt(task: CodegenTask) -> str:
     )
 
     tasks_rule = _format_tasks_execution_rule(task)
+    planning_rule = (
+        "8. EJECUCIÓN ESTRICTA DEL PLAN DE TAREAS: La Regla 0 es prescriptiva. "
+        "Implementa cada tarea en orden, respeta los archivos indicados y mapea cada cambio "
+        "al requisito EARS que declara. No improvises un plan alternativo ni omitas tareas.\n"
+        if tasks_rule
+        else (
+            "8. AUTO-PLANIFICACIÓN Y CONVENCIONES: Sigue specs/project/steering.md (stack bun/uv). "
+            "Traza mentalmente tu plan de construcción (1. Modelos SQLAlchemy y esquemas Pydantic -> "
+            "2. Servicios de negocio y routers FastAPI -> 3. Vistas React completas con Tailwind -> "
+            "4. Registro en main.py y App.tsx -> 5. Build y Tests). No requieres listas de tareas "
+            "externas: tú planificas y ejecutas de inmediato.\n"
+        )
+    )
 
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
@@ -392,7 +405,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
         f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
         "7. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
-        "8. AUTO-PLANIFICACIÓN Y CONVENCIONES: Sigue specs/project/steering.md (stack bun/uv). Traza mentalmente tu plan de construcción (1. Modelos SQLAlchemy y esquemas Pydantic -> 2. Servicios de negocio y routers FastAPI -> 3. Vistas React completas con Tailwind -> 4. Registro en main.py y App.tsx -> 5. Build y Tests). No requieres listas de tareas externas: tú planificas y ejecutas de inmediato.\n"
+        f"{planning_rule}"
         f"9. {implemented_line}\n"
         f"10. {verification_rules(task.level)}\n"
         f"11. {deploy_rules_for(task.stack)}\n"
