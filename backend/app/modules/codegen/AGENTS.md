@@ -127,6 +127,11 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
+- **Contrato de arquitectura y tareas validadas**: `contracts.py` define una única ruta canónica
+  (`src/backend/backend/{slug}/`, `src/frontend/src/views/{slug}/`, prefijo `/api/{slug}`).
+  `tasks_contract.py` parsea el plan, exige cobertura de todos los `REQ-XX`, rechaza rutas de
+  compatibilidad y verifica que los archivos declarados existan antes del push. El planificador recibe
+  diseño, dependencias, árbol actual y este contrato; el código no debe crear wrappers paralelos.
 - **Tareas Técnicas Ocultas (Headless Tasks JIT con Trazabilidad EARS)**:
   Para reconciliar el paradigma *Citizen Developer* (cero exposición de jerga técnica o UML en la interfaz)
   con el rigor formal de la ingeniería de software guiada por especificaciones (SDD), `build_task()` ejecuta
@@ -135,7 +140,8 @@ sequenceDiagram
   El modelo (`TASKS_CREATOR_SYSTEM`) actúa como *Principal Software Architect*, traduciendo los requisitos EARS
   a 4 fases prescriptivas (Modelos, Endpoints/Routers, UI React y Tests) con mapeo estricto `[Satisface REQ-XX]`.
   En tiempo de codegen, `build_prompt()` inyecta `tasks.md` como Regla 0 (`PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL`),
-  colapsando los grados de libertad de OpenCode y garantizando determinismo sin sobrecargar al usuario.
+  y `tasks.json` como contrato estructurado, colapsando los grados de libertad de OpenCode y garantizando
+  determinismo sin sobrecargar al usuario.
 
 - **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
   `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea
@@ -249,6 +255,8 @@ sequenceDiagram
   FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
 - **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);
   `manifest.json` incluye el flag `implemented` y el prompt lista los módulos ya implementados (no modificarlos).
+  El manifiesto se reescribe después de verificar la spec actual (antes del commit), no al inicio del run.
+  Los hashes de requisitos/tareas y el commit permiten detectar specs desactualizadas en una siguiente fase.
 - **Cancelación**: cancelar un run de generación purga el workspace local del proyecto y todos los
   documentos `doc_key="code"`; specs, requisitos, tareas y diseño se conservan. GitHub no se modifica.
   Si ya existe otro run activo, el cancelado no borra el workspace compartido.
@@ -328,6 +336,8 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 - `runner/` — Activos de empaquetado del contenedor runner de ejecución. Ver [runner/AGENTS.md](runner/AGENTS.md).
   - `Dockerfile` — `python:3.12-slim-bookworm` con Node 22 LTS, Bun, uv, Ruff, Playwright/Chromium y OpenCode CLI; Bun se copia a `/usr/local/bin` para ejecución no-root.
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
+- `contracts.py` — contrato canónico de arquitectura y resumen del workspace para planificación incremental.
+- `tasks_contract.py` — parser/validador determinista del plan de tareas y verificación de archivos declarados.
 - `templates.py` — TemplateWriter + Simple Factories `level_config(level)` y `STACK_REGISTRY`/`stack_config(stack)`
   (render.yaml + Dockerfile + reglas de deploy-readiness por stack) + `verification_rules` + `project_readme` +
   `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado + copia de skills vendored.

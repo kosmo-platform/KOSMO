@@ -57,8 +57,12 @@ def test_ensure_headless_tasks_generates_when_missing():
         "```markdown\n"
         "# Plan de Tareas: Catálogo\n"
         "### TASK-01.1: Crear modelo Product\n"
-        "- **Requisito Satisfecho:** [REQ-01]\n"
-        "- **Archivo:** src/backend/products/models.py\n"
+        "- **Requisito Satisfecho:** REQ-01\n"
+        "- **Archivo:** src/backend/backend/cat_logo/models.py\n"
+        "- **Capa:** models\n"
+        "- **Descripción:** Crear el modelo Product.\n"
+        "- **Criterio de Aceptación:** El modelo importa y crea la tabla.\n"
+        "- **Dependencias:** Ninguna\n"
         "```"
     )
 
@@ -73,10 +77,14 @@ def test_ensure_headless_tasks_generates_when_missing():
             user_id="user-456",
             spec_id=spec_id,
             spec_name="Catálogo",
+            spec_description="Catálogo",
+            spec_dependencies=[],
             documents=documents,
             provider="openai",
             model="gpt-4o",
             api_keys=api_keys,
+            specs=[{"id": spec_id, "name": "Catálogo", "dependencies": []}],
+            implemented_spec_ids=set(),
         )
 
         mock_get_model.assert_called_once_with("openai", "gpt-4o", "sk-mock-key", temperature=0.0)
@@ -84,12 +92,22 @@ def test_ensure_headless_tasks_generates_when_missing():
         mock_save_doc.assert_called_once_with(project_id, "tasks", mock_llm_response.content.replace("```markdown\n", "").replace("\n```", "").strip(), spec_id)
         assert "tasks" in documents["specs"][spec_id]
         assert "TASK-01.1" in documents["specs"][spec_id]["tasks"]
+        assert documents["specs"][spec_id]["tasks_json"][0]["task_id"].startswith("TASK-01.1")
 
 
 def test_ensure_headless_tasks_noop_if_already_exists():
     service = CodegenService()
     spec_id = "spec-existing"
-    existing_tasks = "# Plan de Tareas\n" + ("### TASK-01: Ya existente con contenido largo " * 5)
+    existing_tasks = (
+        "# Plan de Tareas\n"
+        "### TASK-01: Ya existente\n"
+        "- **Requisito Satisfecho:** REQ-01\n"
+        "- **Archivo:** src/backend/backend/m_dulo/models.py\n"
+        "- **Capa:** models\n"
+        "- **Descripción:** Modelo existente.\n"
+        "- **Criterio de Aceptación:** El modelo existe y compila.\n"
+        "- **Dependencias:** Ninguna\n"
+    )
     documents = {
         "project": {},
         "specs": {
@@ -107,10 +125,14 @@ def test_ensure_headless_tasks_noop_if_already_exists():
             user_id="user-1",
             spec_id=spec_id,
             spec_name="Módulo",
+            spec_description="Módulo",
+            spec_dependencies=[],
             documents=documents,
             provider="openai",
             model="gpt-4o",
             api_keys={"openai": "key"},
+            specs=[{"id": spec_id, "name": "Módulo", "dependencies": []}],
+            implemented_spec_ids=set(),
         )
         mock_get_model.assert_not_called()
 
@@ -153,3 +175,59 @@ def test_build_prompt_includes_tasks_rule_when_tasks_present(tmp_path):
     assert "Fase 1" in prompt
     assert "EJECUCIÓN ESTRICTA DEL PLAN DE TAREAS" in prompt
     assert "No requieres listas de tareas externas" not in prompt
+
+
+def test_invalid_existing_tasks_are_regenerated_with_canonical_contract():
+    service = CodegenService()
+    spec_id = "spec-invalid"
+    documents = {
+        "project": {},
+        "specs": {
+            spec_id: {
+                "overview": "Visión",
+                "requirements": "### Requisito 1: Alta",
+                "tasks": (
+                    "# Plan anterior\n"
+                    "### TASK-01: Viejo\n"
+                    "- **Requisito Satisfecho:** REQ-01\n"
+                    "- **Archivo:** src/backend/models/libro.py\n"
+                    "- **Criterio de Aceptación:** existe\n"
+                ),
+            }
+        },
+    }
+    response = MagicMock()
+    response.content = (
+        "# Plan de Tareas: Módulo\n"
+        "### TASK-01: Modelo\n"
+        "- **Requisito Satisfecho:** REQ-01\n"
+        "- **Archivo:** src/backend/backend/modulo/models.py\n"
+        "- **Criterio de Aceptación:** pytest pasa\n"
+    )
+
+    with (
+        patch("app.modules.agents.common.model_factory.get_chat_model") as get_model,
+        patch("app.modules.agents.tools._save_document") as save_document,
+    ):
+        chat = MagicMock()
+        chat.invoke.return_value = response
+        get_model.return_value = chat
+        service._ensure_headless_tasks(
+            project_id="proj-invalid",
+            user_id="user-invalid",
+            spec_id=spec_id,
+            spec_name="Modulo",
+            spec_description="Módulo",
+            spec_dependencies=[],
+            documents=documents,
+            provider="openai",
+            model="gpt-4o",
+            api_keys={"openai": "key"},
+            specs=[{"id": spec_id, "name": "Modulo", "dependencies": []}],
+            implemented_spec_ids=set(),
+        )
+
+    chat.invoke.assert_called_once()
+    save_document.assert_called_once()
+    assert "src/backend/backend/modulo/models.py" in documents["specs"][spec_id]["tasks"]
+    assert "src/backend/models/libro.py" not in documents["specs"][spec_id]["tasks"]

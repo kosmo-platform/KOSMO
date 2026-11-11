@@ -19,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 
 
@@ -217,6 +218,21 @@ def _manifest(specs: list[dict[str, Any]], implemented_spec_ids: set[str] | None
     }
 
 
+def write_manifest(
+    workspace: Path,
+    task: CodegenTask,
+    implemented_spec_ids: set[str] | None = None,
+) -> None:
+    """Escribe el manifiesto de specs con el estado de implementación explícito."""
+    specs_dir = workspace / "specs" / "project"
+    specs_dir.mkdir(parents=True, exist_ok=True)
+    implemented = implemented_spec_ids if implemented_spec_ids is not None else task.implemented_spec_ids
+    (specs_dir / "manifest.json").write_text(
+        json.dumps(_manifest(task.specs, implemented), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
 def verification_rules(level: str) -> str:
     """Instrucciones de verificación del código generado por nivel (sin levantar servidores)."""
     if level == "static-pure":
@@ -259,8 +275,10 @@ def verification_rules(level: str) -> str:
     return "\n".join(rules)
 
 
-def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
-    """Extrae el nombre del paquete del módulo (ej. 'gestion_citas') y los archivos sugeridos en design_files.md."""
+def _extract_module_hints(
+    task: CodegenTask, contract: ArchitectureContract | None = None
+) -> tuple[str, list[str]]:
+    """Extrae el slug canónico del módulo y los archivos sugeridos compatibles."""
     spec_docs = task.documents.get("specs", {}).get(task.spec_id, {}) if task.spec_id else {}
     design_files_text = spec_docs.get("design_files") or spec_docs.get("design_files.md") or ""
 
@@ -277,7 +295,10 @@ def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
                 if folder not in ("src", "backend", "frontend", "api", "components", "views"):
                     module_name = folder
             new_files.append(item)
-    if not module_name and task.spec_name:
+    if contract is not None:
+        module_name = contract.module_slug
+        new_files = [path for path in new_files if contract.is_allowed_path(path)]
+    elif not module_name and task.spec_name:
         module_name = _slugify(task.spec_name).replace("-", "_")
     return module_name or "modulo", new_files
 
@@ -288,7 +309,8 @@ def _format_tasks_execution_rule(task: CodegenTask) -> str:
         return ""
     return (
         f"0. PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL (specs/{task.spec_id}/tasks.md):\n"
-        f"Tu guía de ingeniería obligatoria es el plan de tareas detallado en `specs/{task.spec_id}/tasks.md`. "
+        f"Tu guía de ingeniería obligatoria es el plan de tareas detallado en `specs/{task.spec_id}/tasks.md` "
+        f"y su contrato estructurado en `specs/{task.spec_id}/tasks.json`. "
         "Ejecuta de forma secuencial y estricta cada una de las tareas: "
         "primero modelos de persistencia (Fase 1), luego rutas y lógica API (Fase 2), "
         "después vistas e interfaz de usuario (Fase 3), y finalmente verificación automatizada (Fase 4). "
@@ -330,7 +352,8 @@ def build_prompt(task: CodegenTask) -> str:
         if implemented_names else ""
     )
 
-    module_name, new_files = _extract_module_hints(task)
+    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+    module_name, new_files = _extract_module_hints(task, contract)
     files_hint = "\n".join(f"   - {f}" for f in new_files[:15]) if new_files else ""
     files_section = (
         f"\nArchivos clave definidos en la especificación:\n{files_hint}\n"
@@ -374,6 +397,7 @@ def build_prompt(task: CodegenTask) -> str:
         "4. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
         "(por ejemplo: `src/backend/...` o `src/frontend/...`). PROHIBIDO usar rutas absolutas "
         "o que comiencen con `/workspaces/`.\n\n"
+        f"{contract.render_for_prompt()}\n"
         f"5. ARQUITECTURA CANÓNICA DETERMINISTA Y FLEXIBILIDAD DOMINIAL:\n"
         f"Implementa físicamente el módulo en src/ respetando la arquitectura modular de KOSMO:\n"
         f"   - Backend: Crea el paquete del módulo en `src/backend/backend/{module_name}/` con sus componentes:\n"
@@ -382,7 +406,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"     * `src/backend/backend/{module_name}/schemas.py` (esquemas Pydantic para request/response)\n"
         f"     * `src/backend/backend/{module_name}/services.py` (lógica y consultas a la base de datos)\n"
         f"     * `src/backend/backend/{module_name}/routes.py` (APIRouter con endpoints REST del módulo)\n"
-        f"   - FLEXIBILIDAD ESTRUCTURAL: Si el dominio del proyecto o las tareas requieren módulos auxiliares, utilitarios de cálculo, exportación de reportes o clientes de servicios externos, tienes PLENA AUTONOMÍA para crear carpetas y archivos adicionales dentro de `src/backend/` o `src/frontend/`.\n"
+        f"   - FLEXIBILIDAD ESTRUCTURAL: Si el dominio del proyecto o las tareas requieren módulos auxiliares, utilitarios de cálculo, exportación de reportes o clientes de servicios externos, crea esos archivos dentro de `{contract.backend_dir}/` o `{contract.frontend_dir}/`. PROHIBIDO crear rutas de compatibilidad fuera del contrato.\n"
         f"   - Integración en el Backend: Registra obligatoriamente el router en `src/backend/backend/main.py` mediante:\n"
         f"     `from backend.{module_name}.routes import router as {module_name}_router`\n"
         f"     `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`\n"
@@ -885,9 +909,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         content = project_docs.get(key)
         if content:
             (specs_dir / "project" / filename).write_text(content, encoding="utf-8")
-    (specs_dir / "project" / "manifest.json").write_text(
-        json.dumps(_manifest(task.specs, task.implemented_spec_ids), indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    write_manifest(workspace, task)
 
     # specs/{spec_id}/*
     for spec in task.specs:
@@ -902,6 +924,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             "design": "design.json",
             "design_files": "design_files.md",
             "tasks": "tasks.md",
+            "tasks_json": "tasks.json",
             "design_doc": "design_doc.md",
             "design_research": "design_research.md",
             "design_review": "design_review.md",

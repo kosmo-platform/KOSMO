@@ -49,6 +49,7 @@ from app.db.session import get_sync_session
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
+from app.modules.codegen.contracts import ArchitectureContract, workspace_file_summary
 from app.modules.codegen.engine import OpenCodeEngine, resolve_binary
 from app.modules.codegen.events import (
     CodegenEvent,
@@ -60,7 +61,12 @@ from app.modules.codegen.events import (
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import strategy_for
 from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
-from app.modules.codegen.templates import write_deploy_files
+from app.modules.codegen.tasks_contract import (
+    tasks_as_json,
+    validate_task_plan,
+    verify_task_files,
+)
+from app.modules.codegen.templates import write_deploy_files, write_manifest
 from app.modules.codegen.verification import SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
@@ -142,6 +148,7 @@ class CodegenService:
                 {
                     "id": str(s.id),
                     "name": s.name,
+                    "description": s.description or "",
                     "position": s.position,
                     "dependencies": [str(d.id) for d in (s.dependencies or [])],
                 }
@@ -149,8 +156,20 @@ class CodegenService:
             ]
 
             spec_name = None
+            spec_description = ""
+            spec_dependencies: list[str] = []
             if spec_id:
-                spec_name = next((s.get("name") for s in specs if s.get("id") == spec_id), None)
+                spec_info = next((s for s in specs if s.get("id") == spec_id), None)
+                spec_name = spec_info.get("name") if spec_info else None
+                spec_description = str(spec_info.get("description") or "") if spec_info else ""
+                dependency_ids = list(spec_info.get("dependencies") or []) if spec_info else []
+                spec_dependencies = [
+                    next(
+                        (s.get("name") for s in specs if s.get("id") == dependency_id),
+                        dependency_id,
+                    )
+                    for dependency_id in dependency_ids
+                ]
 
             doc_stmt = select(Document.doc_key, Document.spec_id, Document.content, Document.generated).where(
                 Document.project_id == p_uuid
@@ -177,6 +196,7 @@ class CodegenService:
             else:
                 documents["specs"].setdefault(spec_id_str, {})[doc_key] = content
 
+        workspace_dir = project_workspace(user_id, project_id)
         api_keys = ApiKeysService().get_keys(token, user_id)
         if payload.publish_only and not publishable:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
@@ -189,10 +209,15 @@ class CodegenService:
                 user_id=user_id,
                 spec_id=spec_id,
                 spec_name=spec_name,
+                spec_description=spec_description,
+                spec_dependencies=spec_dependencies,
                 documents=documents,
                 provider=provider,
                 model=model,
                 api_keys=api_keys,
+                specs=specs,
+                implemented_spec_ids=implemented_spec_ids,
+                workspace=workspace_dir,
             )
 
         task = CodegenTask(
@@ -212,7 +237,7 @@ class CodegenService:
             api_keys=api_keys,
             repo_name=github_repo_name,
             branch=github_branch,
-            workspace_dir=project_workspace(user_id, project_id),
+            workspace_dir=workspace_dir,
             documents=documents,
             specs=specs,
             timeout_minutes=settings.codegen_timeout_minutes,
@@ -253,12 +278,19 @@ class CodegenService:
         user_id: str,
         spec_id: str,
         spec_name: str | None,
+        spec_description: str,
+        spec_dependencies: list[str],
         overview_text: str,
         requirements_text: str,
         steering_text: str,
         provider: str,
         model: str,
         api_key: str,
+        design_files: str = "",
+        design_classes: str = "",
+        architecture_contract: str = "",
+        incremental_context: str = "",
+        validation_errors: list[str] | None = None,
     ) -> str | None:
         try:
             from app.modules.agents.common.content_sanitizers import (
@@ -271,10 +303,20 @@ class CodegenService:
 
             chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
             messages = build_tasks_prompt_messages(
-                spec_info={"name": spec_name or "Módulo", "id": spec_id},
+                spec_info={
+                    "name": spec_name or "Módulo",
+                    "id": spec_id,
+                    "description": spec_description,
+                    "dependencies": ", ".join(spec_dependencies) or "Ninguna",
+                },
                 overview_text=overview_text,
                 requirements_text=requirements_text,
+                design_files=design_files,
+                design_classes=design_classes,
                 steering_text=steering_text,
+                architecture_contract=architecture_contract,
+                incremental_context=incremental_context,
+                validation_errors=validation_errors,
             )
             tracker = TokenUsageLoggerCallback(
                 project_id=project_id,
@@ -303,45 +345,119 @@ class CodegenService:
         user_id: str,
         spec_id: str,
         spec_name: str | None,
+        spec_description: str,
+        spec_dependencies: list[str],
         documents: dict[str, Any],
         provider: str,
         model: str,
         api_keys: dict[str, str],
+        specs: list[dict[str, Any]] | None = None,
+        implemented_spec_ids: set[str] | None = None,
+        workspace: Path | None = None,
     ) -> None:
-        if cls._has_tasks_specification(documents, spec_id):
-            return
-
         spec_documents = documents.get("specs", {}).get(spec_id, {})
         requirements_text = str(spec_documents.get("requirements") or "").strip()
         if not requirements_text:
             return
 
+        contract = ArchitectureContract.for_spec(spec_name, spec_id)
+        existing_tasks = str(spec_documents.get("tasks") or "")
+        if existing_tasks:
+            issues = validate_task_plan(existing_tasks, requirements_text, contract)
+            if not issues:
+                spec_documents["tasks_json"] = tasks_as_json(existing_tasks)
+                return
+            logger.warning(
+                "[CodegenService] Plan de tareas existente inválido para spec %s: %s",
+                spec_id,
+                "; ".join(issues),
+            )
+
         api_key = api_keys.get(provider, "")
         if not api_key:
+            if existing_tasks:
+                raise CodegenError(
+                    "tasks_invalid",
+                    "El plan de tareas existente no cumple el contrato de arquitectura y no hay proveedor para regenerarlo: "
+                    + "; ".join(issues),
+                )
             return
 
         from app.modules.agents.tools import _save_document
 
         overview_text = str(spec_documents.get("overview") or "")
         steering_text = str(documents.get("project", {}).get("steering") or "")
+        design_files = str(spec_documents.get("design_files") or "")
+        design_classes = str(spec_documents.get("design") or "")
+        architecture_contract = contract.render_for_prompt()
+        incremental_context = contract.render_existing_context(
+            specs or [], implemented_spec_ids or set()
+        )
+        if workspace is not None:
+            incremental_context += workspace_file_summary(workspace, contract)
+        validation_errors = issues if existing_tasks else None
 
         tasks_content = cls._generate_tasks_plan(
             project_id=project_id,
             user_id=user_id,
             spec_id=spec_id,
             spec_name=spec_name,
+            spec_description=spec_description,
+            spec_dependencies=spec_dependencies,
             overview_text=overview_text,
             requirements_text=requirements_text,
             steering_text=steering_text,
             provider=provider,
             model=model,
             api_key=api_key,
+            design_files=design_files,
+            design_classes=design_classes,
+            architecture_contract=architecture_contract,
+            incremental_context=incremental_context,
+            validation_errors=validation_errors,
         )
 
-        if tasks_content:
-            _save_document(project_id, "tasks", tasks_content, spec_id)
-            documents.setdefault("specs", {}).setdefault(spec_id, {})["tasks"] = tasks_content
-            logger.info("[CodegenService] Plan de tareas derivado exitosamente para spec %s", spec_id)
+        if not tasks_content:
+            raise CodegenError(
+                "tasks_invalid",
+                "No se pudo generar el plan de tareas alineado con la arquitectura y los requisitos de esta spec.",
+            )
+
+        issues = validate_task_plan(tasks_content, requirements_text, contract)
+        if issues:
+            # Una segunda oportunidad con el diagnóstico exacto antes de bloquear.
+            tasks_content = cls._generate_tasks_plan(
+                project_id=project_id,
+                user_id=user_id,
+                spec_id=spec_id,
+                spec_name=spec_name,
+                spec_description=spec_description,
+                spec_dependencies=spec_dependencies,
+                overview_text=overview_text,
+                requirements_text=requirements_text,
+                steering_text=steering_text,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                design_files=design_files,
+                design_classes=design_classes,
+                architecture_contract=architecture_contract,
+                incremental_context=incremental_context,
+                validation_errors=issues,
+            )
+            issues = validate_task_plan(tasks_content or "", requirements_text, contract)
+
+        if not tasks_content or issues:
+            raise CodegenError(
+                "tasks_invalid",
+                "El plan de tareas no cumple el contrato de arquitectura ni la cobertura de requisitos: "
+                + "; ".join(issues),
+            )
+
+        _save_document(project_id, "tasks", tasks_content, spec_id)
+        spec_documents["tasks"] = tasks_content
+        spec_documents["tasks_json"] = tasks_as_json(tasks_content)
+        logger.info("[CodegenService] Plan de tareas validado y guardado para spec %s", spec_id)
 
     # ── Preflight ────────────────────────────────────────────────────────
 
@@ -657,6 +773,15 @@ class CodegenService:
                         "verification_failed",
                         "No se pudieron resolver las observaciones tras los intentos de autocorrección: "
                         + " | ".join(fatal_problems[:4]),
+                    )
+
+                # La spec actual ya está verificada: el manifiesto debe reflejarlo
+                # antes de crear el commit (no al inicio del run).
+                if task.spec_id:
+                    write_manifest(
+                        task.workspace_dir,
+                        task,
+                        task.implemented_spec_ids | {task.spec_id},
                     )
 
                 artifacts = strategy.collect(handle)
@@ -1297,11 +1422,20 @@ class CodegenService:
         # 1. Contrato de despliegue fatal
         fatal_problems.extend(self._deploy_contract_fatal(ws))
 
-        # 2. Implementación de especificación y paridad API-Frontend
+        # 2. Cumplimiento de las tareas declaradas por el planificador
+        if task.spec_id:
+            spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+            tasks_text = str(spec_docs.get("tasks") or "")
+            if tasks_text:
+                contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+                task_issues = verify_task_files(ws, tasks_text, contract)
+                fatal_problems.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
+
+        # 3. Implementación de especificación y paridad API-Frontend
         module_problems = self._check_spec_implementation(task)
         fatal_problems.extend(module_problems)
 
-        # 3. Advertencias de configuración de despliegue
+        # 4. Advertencias de configuración de despliegue
         warnings.extend(self._deploy_contract_warnings(ws))
 
         # 4. Toolchain determinista (import app, smoke backend, build frontend, smoke playwright, linters)

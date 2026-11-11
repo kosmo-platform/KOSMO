@@ -71,7 +71,7 @@ app/modules/agents/
   - `OVERVIEW_CREATOR_SYSTEM`: Límites explícitos de alcance y contratos con el resto del sistema.
   - `REQUIREMENTS_CREATOR_SYSTEM`: Sintaxis formal EARS (*Ubiquitous*, *Event-driven*, *State-driven*, *Unwanted behaviour*, *Optional*) y criterios de aceptación *Given-When-Then*.
   - `DESIGN_CREATOR_SYSTEM`: Árbol de directorios canónico con raíz `src/` indicando `[Existente]` / `[Nuevo]` y diagrama de clases de software con tipado estricto de Python 3.12+.
-  - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación.
+  - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación. El planificador recibe el contrato canónico de arquitectura y no puede inventar rutas de compatibilidad.
 - **Eliminación Total de Directivas de Herramientas**: No contiene instrucciones que induzcan al LLM a emitir llamadas sintácticas o bloques de herramientas (`<｜DSML｜>`, `read_...()`, `save_...()`).
 
 ### 4. `prompts.py` (Plantillas y Rúbricas)

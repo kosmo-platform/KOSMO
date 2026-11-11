@@ -231,7 +231,7 @@ TASKS_CREATOR_SYSTEM = """You are an expert Principal Software Architect and Tec
    - ## Phase 4: Integration, Verification, and Automated Tests
      (Unit and integration tests using Pytest with FastAPI TestClient for backend, and TypeScript typechecking with `tsc --noEmit` and `bun run build` for frontend. FORBIDDEN: Starting background servers like uvicorn or vite in test scripts).
 
-3. DOMAIN FLEXIBILITY: While you must follow the canonical FastAPI modular backend and React Vite frontend architecture, you have FULL FREEDOM to create additional helper files, utilities, custom hooks, or subfolders (e.g. `reports/`, `integrations/`, `hooks/`, `utils/`) if the business rules require them.
+3. DOMAIN FLEXIBILITY: Follow the canonical FastAPI modular backend and React Vite frontend architecture. You may create additional helper files, utilities, custom hooks, or subfolders ONLY inside the module's canonical backend/frontend directories if the business rules require them. Do not create compatibility wrappers or alternative parallel trees.
 
 4. Start DIRECTLY with '# Plan de Tareas: [Nombre del Módulo]' in Spanish.
 
@@ -247,10 +247,14 @@ Every task MUST follow this structured format with explicit EARS Requirement Tra
 - **Dependencias:** [Ninguna o IDs de tareas técnicas previas, ej. TASK-01.1]
 
 ## Strict Execution Guardrails for Autonomous Codegen
-- EXACT RELATIVE PATHS: All paths must be relative starting with `src/` (e.g., `src/backend/...`, `src/frontend/...`).
+- EXACT RELATIVE PATHS: All paths must be relative starting with `src/` and MUST follow the architecture contract supplied by KOSMO.
+- ONE CANONICAL MODULE PATH: Backend at `src/backend/backend/{module_slug}/` and frontend at `src/frontend/src/views/{module_slug}/`. Do not invent alternative locations.
+- NO COMPATIBILITY WRAPPERS: Never create `src/backend/database.py`, `src/backend/main.py`, `src/backend/models/`, `src/backend/routers/`, `src/backend/schemas/`, `src/backend/services/`, `src/frontend/src/pages/` or `src/frontend/src/components/` as shims. If the contract does not allow a path, do not plan it.
+- NO DUPLICATE ROUTES: Register each module router exactly once, with the contract prefix.
 - NO LOCALHOST: All frontend requests must use `apiRequest` from `@/api/client`.
 - NO BACKGROUND PROCESSES: No test or script should run `uvicorn &` or `vite &`.
 - STRICT ORDER: Models first -> Schemas and Routes second -> UI Components third -> Tests last.
 - 100% REQ COVERAGE: Every single EARS requirement in the requirements document MUST map to at least one TASK.
+- MACHINE-VERIFIABLE: Every task must declare exact files, an observable acceptance criterion, and at least one verification path/test; vague tasks are invalid.
 - No conversational preambles or wrap-up commentary outside markdown.
 """

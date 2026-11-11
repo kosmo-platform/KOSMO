@@ -34,6 +34,9 @@ def build_tasks_prompt_messages(
     design_classes: str = "",
     steering_text: str | None = None,
     custom_template: str | None = None,
+    architecture_contract: str = "",
+    incremental_context: str = "",
+    validation_errors: list[str] | None = None,
 ) -> list[BaseMessage]:
     spec_name = _extract_spec_property(spec_info, "name", "Módulo Actual")
     spec_description = _extract_spec_property(spec_info, "description", "")
@@ -43,6 +46,13 @@ def build_tasks_prompt_messages(
         design_files, design_classes = design_classes, design_files
 
     design_section = _format_design_context(design_files, design_classes)
+    validation_section = ""
+    if validation_errors:
+        validation_section = (
+            "=== ERRORES DEL PLAN ANTERIOR A CORREGIR ===\n"
+            + "\n".join(f"- {error}" for error in validation_errors)
+            + "\n\n"
+        )
     system_content = f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template or TASKS_CREATOR_TEMPLATE}"
     human_content = (
         f"Información del módulo funcional a planificar:\n"
@@ -56,6 +66,9 @@ def build_tasks_prompt_messages(
         f"{design_section}"
         f"=== CONVENCIONES TECNOLÓGICAS (STEERING) ===\n"
         f"```markdown\n{steering_text or ''}\n```\n\n"
+        f"{architecture_contract}\n"
+        f"{incremental_context}\n"
+        f"{validation_section}"
         f"INSTRUCCIONES DIRECTIVAS:\n"
         f"1. Analiza cada requisito EARS y tradúcelo en tareas técnicas prescriptivas organizadas en 4 Fases lógicas:\n"
         f"   - Fase 1: Persistencia y Modelos (SQLAlchemy heredando de Base, llaves foráneas y restricciones)\n"
@@ -63,7 +76,7 @@ def build_tasks_prompt_messages(
         f"   - Fase 3: Vistas y Componentes Frontend (React + Vite, apiRequest con VITE_API_URL)\n"
         f"   - Fase 4: Pruebas Automatizadas y Verificación (Pytest con TestClient, verificación de build)\n"
         f"2. Cada tarea DEBE declarar explícitamente qué requisito satisface: `[Satisface REQ-XX]`.\n"
-        f"3. FLEXIBILIDAD: Tienes plena autonomía para planificar carpetas y archivos adicionales si el dominio lo requiere.\n"
+        f"3. FLEXIBILIDAD CONTROLADA: Puedes proponer archivos auxiliares solo dentro de las carpetas canónicas indicadas en el CONTRATO DE ARQUITECTURA. No crees wrappers, rutas de compatibilidad ni dupliques routers.\n"
         f"4. Comienza DIRECTAMENTE con '# Plan de Tareas: {spec_name}' sin preámbulos conversacionales."
     )
 
