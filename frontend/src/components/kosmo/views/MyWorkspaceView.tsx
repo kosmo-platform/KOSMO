@@ -160,11 +160,7 @@ export function MyWorkspaceView({
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"recent" | "name" | "cost">("recent");
   const [view, setViewMode] = useState<"grid" | "list">("grid");
-  const allTags = Array.from(new Set(PROJECTS.flatMap((p) => p.tags)));
-  const [tag, setTag] = useState<string | "all">("all");
-
   let items = PROJECTS.filter((p) => {
-    if (tag !== "all" && !p.tags.includes(tag)) return false;
     if (q.trim()) {
       const s = q.toLowerCase();
       if (
@@ -211,18 +207,6 @@ export function MyWorkspaceView({
             className="w-full rounded-md border border-border bg-card pl-8 pr-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
         </div>
-        <select
-          value={tag}
-          onChange={(e) => setTag(e.target.value)}
-          className="rounded-md border border-border bg-card px-2.5 py-2 text-sm"
-        >
-          <option value="all">{t("myWorkspace.allTags", "Todas las etiquetas")}</option>
-          {allTags.map((tItem) => (
-            <option key={tItem} value={tItem}>
-              #{tItem}
-            </option>
-          ))}
-        </select>
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as "recent" | "name" | "cost")}
