@@ -1747,7 +1747,7 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateDiscovery")}
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.discovery", "Discovery")}
                   </button>
                 ) : (
                   <button
@@ -1765,8 +1765,7 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />{" "}
-                    {t("workspace.generateRoadmap", "Generar Hoja de Ruta")}
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.roadmap", "Roadmap")}
                   </button>
                 ) : (
                   <button
@@ -1790,7 +1789,7 @@ export function Workspace({
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateSpecsWithAI")}
+                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.specs", "Specifications")}
                   </button>
                 ) : (
                   <button
@@ -1819,8 +1818,10 @@ export function Workspace({
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
-                    {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
+                    <Sparkles className="h-3.5 w-3.5" />{" "}
+                    {slot.doc === "code"
+                      ? t("workspace.codeButton", "Code")
+                      : t(`workspace.${slot.doc}`, DOCS[slot.doc].label)}
                   </button>
                 </div>
               ) : (

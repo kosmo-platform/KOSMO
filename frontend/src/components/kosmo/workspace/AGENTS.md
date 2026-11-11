@@ -37,7 +37,7 @@
     la reanudación automática (`resumeFromServer`) y el guard de ruta lo expulsan inmediatamente a
     "Mis Proyectos", y el backend rechaza cualquier lectura o escritura de documentos con **HTTP 423 Locked**.
   - Con `CODEGEN_LOCK_MODE=read-only`: Workspace muestra banner "Solo lectura", deshabilita
-    Generar/Regenerar por fase, save de PhaseEditor/Apollon/Standards (prop `readOnly`), applies de
+    botones de fase (Descubrimiento, Hoja de Ruta, Especificaciones, Visión, Requerimientos, Diseño, Tareas, Código), save de PhaseEditor/Apollon/Standards (prop `readOnly`), applies de
     VibeChat/Clarify/Analyze/Checklist (prop `applyDisabled`), "Regenerar specs" y el Pull del panel Git.
     Reglas (espejo de `codegen/lock.py`, autoridad = backend): globales bloqueados; spec bloqueada si es la del run,
     upstream, o implementada; specs no generadas → crear/editar permitido.
@@ -49,12 +49,12 @@
 - **Orden spec-por-spec de FASES** (`CODEGEN_STRICT_SPEC_ORDER`, default true): las fases de una
   spec (overview/requirements/code, así como los artefactos heredados design/tasks) solo se generan/editan cuando TODAS las specs
   anteriores están terminadas (código generado). Frontend espejo: `lock.specUnlocked(specId)` →
-  editor en `readOnly`, botón "Generar" de la barra de fases deshabilitado con aviso "Termina
+  editor en `readOnly`, botón de la fase actual deshabilitado con aviso "Termina
   primero la spec anterior" y toast en `startGenerate`; backend: `assert_phase_order` en agents/
   projects/quality_gates (409 `spec_out_of_order`). Con la bandera en `false`, el orden se relaja.
 - **ÚNICO punto de generación por fase**: la barra inferior de fases. `CodeGenView` NO tiene
   botones propios de generación (se quitaron "Generar Código"/"Iniciar Generación"): el botón de
-  la barra inferior ("Generar {fase}", p.ej. "Generar código") pasa por TODO el gating de
+  la barra inferior (etiqueta corta de la fase: "Visión", "Requerimientos", "Código", etc., sin prefijo "Generar") pasa por TODO el gating de
   `Workspace.startGenerate` (orden + busy + lock) — no reintroducir botones de generación dentro
   de CodeGenView (se saltarían los guards del front). Los textos de fase son cortos (i18n
   `workspace.*_sub`: "código", "requisitos", "diseño", "tareas", "visión general").

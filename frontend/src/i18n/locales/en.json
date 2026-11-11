@@ -132,15 +132,11 @@
     "openChat": "Open AI Chat",
     "outline": "Contents",
     "diagram": "Class Diagram",
-    "generate": "Generate",
     "regenerate": "Regenerate",
     "regeneratePhaseTooltip": "Regenerate this phase with AI",
     "regenerateSpecsTooltip": "Regenerate product specifications with AI",
-    "generateDiscovery": "Generate Discovery",
     "goToRoadmap": "Go to Roadmap",
-    "generateRoadmap": "Generate Roadmap",
     "goToSpecs": "Go to Specifications",
-    "generateSpecsWithAI": "Generate Specifications",
     "goToFirstModule": "Go to first module",
     "useAiChatForMods": "Use AI chat for modifications",
     "nextPhase": "Next:",
@@ -229,7 +225,8 @@
     "checklistStepConsolidating": "Consolidating {{count}} checklist criteria to remediate",
     "checklistStepRefining": "AI Agent remediating criteria and refining {{phase}}",
     "pendingProposal": "Pending change proposal in {{phase}}",
-    "proposalChanges": "{{count}} changes"
+    "proposalChanges": "{{count}} changes",
+    "codeButton": "Code"
   },
   "status": {
     "pending": "Pending",

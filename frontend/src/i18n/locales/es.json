@@ -132,15 +132,11 @@
     "openChat": "Abrir chat IA",
     "outline": "Contenido",
     "diagram": "Diagrama de Clases",
-    "generate": "Generar",
     "regenerate": "Regenerar",
     "regeneratePhaseTooltip": "Regenerar esta fase con IA",
     "regenerateSpecsTooltip": "Regenerar especificaciones del producto con IA",
-    "generateDiscovery": "Generar Descubrimiento",
     "goToRoadmap": "Ir a Hoja de Ruta",
-    "generateRoadmap": "Generar Hoja de Ruta",
     "goToSpecs": "Ir a Especificaciones",
-    "generateSpecsWithAI": "Generar Especificaciones",
     "goToFirstModule": "Ir al primer módulo",
     "useAiChatForMods": "Usa el chat IA para modificaciones",
     "nextPhase": "Siguiente:",
@@ -229,7 +225,8 @@
     "checklistStepConsolidating": "Consolidando {{count}} criterios del checklist a corregir",
     "checklistStepRefining": "Agente IA remediando criterios y refinando {{phase}}",
     "pendingProposal": "Propuesta de cambios pendiente en {{phase}}",
-    "proposalChanges": "{{count}} cambios"
+    "proposalChanges": "{{count}} cambios",
+    "codeButton": "Código"
   },
   "auth": {
     "login": "Iniciar sesión",
