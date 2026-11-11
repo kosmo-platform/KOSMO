@@ -15,7 +15,7 @@ backend/app/modules/auth/
 ├── AGENTS.md             # Esta guía técnica
 ├── dependencies.py       # Dependencia get_current_user y CurrentUser dataclass
 ├── models.py             # Modelos ORM: User (credenciales locales) y Profile (metadatos)
-├── router.py             # Endpoints FastAPI: /register, /login, /refresh, /me
+├── router.py             # Endpoints FastAPI: /register, /login, /refresh, /logout, /me
 ├── schemas.py            # Esquemas Pydantic: RegisterRequest, LoginRequest, AuthSessionResponse, etc.
 ├── service.py            # AuthService: orquesta la lógica delegando en el proveedor activo
 └── providers/            # Implementaciones del patrón Strategy
@@ -42,8 +42,9 @@ class BaseAuthProvider(ABC):
 ### Características de `LocalAuthProvider`
 - **Almacenamiento:** Tabla `users` en la base de datos PostgreSQL.
 - **Seguridad de contraseñas:** Hasheadas con `bcrypt` y sal aleatoria. Nunca se almacenan contraseñas en texto plano.
-- **Tokens de Acceso:** JWT firmados con algoritmo HS256 utilizando `settings.jwt_secret_key`, con expiración corta configurable (`access_token_expire_minutes`, default: 60 minutos).
-- **Tokens de Refresco:** JWT con payload `type="refresh"`, con expiración prolongada (`refresh_token_expire_days`, default: 7 días), renovables mediante `POST /api/v1/auth/refresh`.
+- **Tokens de Acceso:** JWT HS256 con `sub`, `role`, `type="access"`, `ver` (versión de sesión) y expiración configurable (`access_token_expire_minutes`, default: 60 minutos). Se envían en `Authorization: Bearer`.
+- **Tokens de Refresco:** JWT `type="refresh"` con la misma `ver`, expiración de `refresh_token_expire_days` (default: 7 días) y rotación en cada uso. El refresh se entrega en cookie `HttpOnly` (`kosmo_refresh`), no en el almacenamiento del navegador.
+- **Revocación:** `User.token_version` se incrementa en cada refresh; un token con `ver` anterior se rechaza. `get_user_from_token` consulta que el usuario exista, esté activo y conserve la versión.
 
 ---
 
@@ -55,6 +56,7 @@ class BaseAuthProvider(ABC):
   - `hashed_password`: Text, Nullable (permite futuras integraciones OAuth o usuarios migrados).
   - `role`: Text, Restringido por check constraint a `'user'` o `'admin'`.
   - `is_active`: Boolean, Default True.
+  - `token_version`: Integer, Default 0; invalida access/refresh tokens al rotar sesión.
   - `created_at` / `updated_at`: Timestamps con zona horaria UTC.
 - **`Profile` (`public.profiles`):**
   - Contiene los datos públicos del usuario: `id` (coincide con `User.id`), `display_name`, `avatar_url`, `role`.
@@ -71,8 +73,8 @@ def mi_endpoint(current_user: CurrentUser = Depends(get_current_user)):
     return {"user_id": current_user.id, "email": current_user.email}
 ```
 
-- Valida la cabecera `Authorization: Bearer <token>`.
-- Incorpora una **caché en memoria con TTL de 60 segundos** para evitar validar repetidamente el mismo token en peticiones concurrentes de la misma sesión.
+- Valida la cabecera `Authorization: Bearer <token>` y consulta usuario activo + `token_version`.
+- Incorpora una **caché en memoria con TTL de 60 segundos** para evitar validar repetidamente el mismo token en peticiones concurrentes de la misma sesión. La rotación de refresh invalida versiones anteriores.
 
 ---
 
@@ -80,10 +82,13 @@ def mi_endpoint(current_user: CurrentUser = Depends(get_current_user)):
 
 1. **Defensa contra Ataques de Fuerza Bruta y Credential Stuffing:**
    - *Amenaza:* Intentos automatizados de adivinación de contraseñas o creación masiva de cuentas falsas (DoS por agotamiento de almacenamiento).
-   - *Prevención:* Los endpoints `POST /register` y `POST /login` aplican rate limiting estricto de **10 peticiones por minuto**. Las operaciones de rotación de tokens `POST /refresh` y actualización de perfil `PATCH /me` están limitadas a **30 peticiones por minuto**.
+   - *Prevención:* `POST /register` y `POST /login` aplican un límite global de **60 peticiones por minuto** por IP/proxy y **10 intentos por minuto por cuenta**. `POST /refresh` está limitado a **30 peticiones por minuto**; `PATCH /me` a **30 peticiones por minuto**. `X-Forwarded-For` solo se confía desde `TRUSTED_PROXY_IPS`.
 2. **Prevención de Inyección de Parámetros en Perfiles:**
    - *Amenaza:* Inyección de claves maliciosas o corrupción de datos al actualizar el perfil del usuario.
    - *Prevención:* `_upsert_profile` persiste el perfil exclusivamente mediante el ORM de SQLAlchemy y parámetros vinculados; no concatena valores de usuario en SQL.
-3. **Validación Criptográfica de Tokens JWT:**
-   - *Amenaza:* Falsificación de tokens mediante firmas débiles o secretos conocidos.
-   - *Prevención:* En modo local se exige una clave simétrica `JWT_SECRET_KEY` de alta entropía (mínimo 32 caracteres). El algoritmo está fijado a `HS256`. Los tokens de refresco son diferenciados por el reclamo `type="refresh"` para evitar que un token de acceso sea utilizado como token de refresco o viceversa.
+3. **Validación Criptográfica y Revocación de Tokens JWT:**
+   - *Amenaza:* Falsificación de tokens, reutilización de refresh tokens robados o acceso de cuentas desactivadas.
+   - *Prevención:* `validate_production_secrets()` exige un `JWT_SECRET_KEY` de alta entropía (mínimo 32 caracteres) y `ENCRYPTION_KEY` en producción; el algoritmo está fijado a `HS256`. Access y refresh incluyen `type` y `ver`; el refresh rota e incrementa `User.token_version`. `get_current_user` comprueba usuario activo y versión.
+4. **Política de contraseñas:**
+   - Registro: mínimo 8 caracteres, máximo 128; sin exigir composición artificial.
+   - Bcrypt utiliza como máximo 72 bytes de contraseña. Para contraseñas largas se debe limitar el input a 72 bytes o prehashear con SHA-256 antes de bcrypt.

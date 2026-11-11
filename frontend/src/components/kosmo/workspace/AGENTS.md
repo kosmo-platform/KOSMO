@@ -20,7 +20,7 @@
   (retention/sync_github/level) la define el sistema (`useCodegenSettings`) — NO hay toggles de
   retención/GitHub en la UI. Si `sync_github=true` y falta cuenta de GitHub o repo → banner ámbar de advertencia
   con CTAs (Conectar GitHub / Vincular repositorio); si `sync_github=false` (modo local), el banner se omite por completo
-  y se suprimen errores obsoletos de repositorio. El banner SOLO se muestra cuando `useProjectGithub`
+  y se omiten errores de repositorio. El banner SOLO se muestra cuando `useProjectGithub`
   ya cargó (`isLoading`/`keysLoading` en false) — nunca flashes de "no vinculado" durante la
   re-hidratación tras recargar. El bloqueo real lo impone el preflight del
   backend. Errores con CTAs específicos (`llm_key_missing`→API Keys,
@@ -51,8 +51,7 @@
   anteriores están terminadas (código generado). Frontend espejo: `lock.specUnlocked(specId)` →
   editor en `readOnly`, botón "Generar" de la barra de fases deshabilitado con aviso "Termina
   primero la spec anterior" y toast en `startGenerate`; backend: `assert_phase_order` en agents/
-  projects/quality_gates (409 `spec_out_of_order`). Con la bandera en `false`, todo el orden se
-  relaja (legacy).
+  projects/quality_gates (409 `spec_out_of_order`). Con la bandera en `false`, el orden se relaja.
 - **ÚNICO punto de generación por fase**: la barra inferior de fases. `CodeGenView` NO tiene
   botones propios de generación (se quitaron "Generar Código"/"Iniciar Generación"): el botón de
   la barra inferior ("Generar {fase}", p.ej. "Generar código") pasa por TODO el gating de
@@ -88,6 +87,8 @@
 - Conserva el feedback SSE, estados de espera y cancelación/reintento; no bloquees la interfaz durante generación.
 - Una propuesta solo se marca aplicada cuando el backend/persistencia lo confirma.
 - Para contenido Mermaid/Markdown, utiliza los parsers/renderers existentes y conserva estados de error.
+- El filtro de etiquetas del listado de proyectos está oculto por producto; las etiquetas siguen editándose en Project Settings → General.
+- El stream de codegen limita reconexiones (máximo 5) y trata 4xx/auth como terminal; el chat aborta al desmontar y un EOF sin `complete`/`error` se reporta como error.
 
 ## Validación manual útil
 
@@ -106,10 +107,10 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 3. **Respeto a Cuotas de Rate Limiting en la UI:**
    - _Amenaza:_ Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
    - _Prevención:_ Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).
-4. **Purga de Código Muerto y Componentes Huérfanos (`PhaseEditor.tsx`):**
-   - _Higiene de Código:_ Se eliminó el componente obsoleto `PhaseDocument` y sus subcomponentes estáticos heredados de prototipos (`SpecsView`, `DesignView`, `TasksView`, `phaseDocName`, `rawMarkdown`) junto a sus importaciones no utilizadas (`Tree`, `DiagramBox`, `Arrow`, `Badge`, `ProjectTree`).
-5. **Sanitización Total sin Bypass en Diffs y Auditorías (`DiffViewerModal.tsx`, `ArchitecturalAuditModal.tsx`):**
-   - _Prevención XSS:_ Se eliminó la omisión que devolvía cadenas sin procesar cuando `text.startsWith("<")`. Todo bloque HTML renderizado en diffs o auditorías pasa rigurosamente por `DOMPurify.sanitize()`.
+4. **Sanitización Total sin Bypass en Diffs y Auditorías (`DiffViewerModal.tsx`, `ArchitecturalAuditModal.tsx`):**
+   - _Prevención XSS:_ El HTML de documentos se sanea con DOMPurify antes de insertarse. En `DiffViewerModal` la barra de acciones y los textos de `section/detail` se construyen con APIs DOM (`createElement`, `textContent`, `title`), no con `innerHTML` interpolando datos del LLM. Nunca devuelvas HTML crudo sin sanear.
+5. **Aplicación de propuestas y errores:**
+   - Una propuesta solo se marca aplicada después de que el PUT principal y los downstream terminen correctamente. Si falla el principal, no se aplican downstream ni se marca `generated`. El chat no debe marcar `applied` de forma optimista.
 6. **Internacionalización y Manejo Uniforme de Errores de Codegen (`CodeGenView.tsx`):**
    - _Localización:_ Todos los errores de ejecución (`lastErrorCode`) se resuelven contra el diccionario de traducción `codegen.errors.*` tanto en español como en inglés, evitando textos crudos en inglés para los usuarios hispanohablantes.
 

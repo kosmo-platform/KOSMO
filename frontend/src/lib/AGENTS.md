@@ -14,8 +14,8 @@ Aquí viven tipos, constantes, cliente API, parsers, almacenamiento local, Markd
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
 1. **Sanitización Cero-Confianza en Markdown (`markdown.ts`):**
-   - _Amenaza:_ Inyección de vectores XSS (como `<img src=x onerror=alert(1)>`, `<svg/onload=...>`, o atributos `javascript:`) procesados a través de bibliotecas de parsing.
-   - _Prevención:_ La función `sanitizeHtml()` envuelve toda salida generada por `marked` o por el parser secundario con `DOMPurify.sanitize()`. Solo se admiten etiquetas tipográficas y estructurales esenciales (`ALLOWED_TAGS`), eliminando scripts, objetos y manejadores de eventos.
+   - _Amenaza:_ XSS vía Markdown/HTML de agentes o propuestas.
+   - _Prevención:_ `sanitizeHtml()` aplica DOMPurify en cliente. En SSR devuelve el HTML tal cual; no renderices contenido de usuario por SSR sin un sanitizador de servidor. `DiffViewerModal` no interpola datos del LLM en `innerHTML`: construye la barra con APIs DOM seguras.
 2. **Cliente HTTP Seguro (`api/client.ts`):**
    - _Amenaza:_ Exposición accidental de tokens JWT en URLs o cabeceras maliciosas.
    - _Prevención:_ `apiClient` inyecta `Authorization: Bearer <token>` exclusivamente en peticiones al origen base del backend. Procesa respuestas `HTTP 429` extrayendo el encabezado `Retry-After` y lanza errores tipados para que la interfaz notifique al usuario sin entrar en bucles de reintentos infinitos.

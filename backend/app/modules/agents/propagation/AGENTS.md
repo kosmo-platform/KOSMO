@@ -32,7 +32,8 @@ app/modules/agents/propagation/
   - `NO_IMPACT`: La modificación no altera contratos ni dependencias del módulo downstream.
   - `MINOR_UPDATE`: Ajustes menores de nomenclatura o parámetros que pueden conciliarse sin alterar la arquitectura.
   - `BREAKING_CHANGE`: Ruptura de interfaces, eliminación de entidades o cambios de flujo que requieren regeneración o revisión manual.
-- **Generación de Propuestas Estructuradas**: Retorna objetos Pydantic validados que contienen la justificación técnica, fragmentos afectados y propuesta de ajuste redactada.
+- **Generación de Propuestas Estructuradas**: Retorna objetos Pydantic validados con justificación, fragmentos afectados y propuesta. El callback de uso registra `feature="propagation"` y el `ContextVar` de uso se copia a los hilos para no perder telemetría.
+- **Aislamiento**: `read_spec_info` y `read_upstream_*` filtran por `project_id`; un `spec_id` ajeno no debe leerse desde agentes.
 
 ### 3. `parallel_propagation.py` (Coordinación y Aplicación)
 - **Orquestación de la Cascada**: Recibe las decisiones del usuario o del sistema sobre las propuestas de impacto y coordina la actualización en los documentos downstream (`overview`, `requirements`, etc.).

@@ -9,7 +9,7 @@ Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}
 ## Arquitectura de Datos (`models.py` y `repository.py`)
 
 - **`models.py`**:
-  - `Project`: modelo ORM principal (`projects`), asociado a un `owner_id` (UUID), con campos de configuración de repositorio GitHub y cascadas completas a specs y documentos.
+  - `Project`: modelo ORM principal (`projects`), asociado a un `owner_id` (UUID), con `tags` normalizadas (minúsculas, sin repetidos), configuración de repositorio GitHub y cascadas a specs y documentos.
   - `Spec`: especificación de módulo (`specs`) ordenada por `position`. Modela la relación N:M `dependencies` hacia `Spec` mediante la tabla `spec_dependencies`.
   - `SpecDependency`: tabla intermedia normalizada (`spec_dependencies`) con clave compuesta `(spec_id, depends_on_spec_id)` y constraint que previene auto-dependencias (`spec_id <> depends_on_spec_id`).
   - `Document`: artefactos y documentos de fase (`documents`). Los documentos de nivel proyecto (`spec_id IS NULL`) cuentan con un índice único parcial en base de datos para garantizar integridad y prevenir duplicados.
@@ -23,7 +23,9 @@ Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}
 - Valida pertenencia del proyecto mediante la identidad autenticada (`owner_id`), no solo por `project_id` en la URL.
 - Al iterar `spec.dependencies`, la relación secundaria resuelve directamente a instancias de `Spec` (usa `d.id`, no campos de la tabla intermedia).
 - Conserva el orden y las dependencias de specs; verifica que los cambios no creen ciclos ni rompan fases posteriores.
-- Los documentos de agentes se identifican por claves de fase canónicas (`brief`, `roadmap`, `specs`, `overview`, `requirements`, `design`, `tasks`, `code`).
+- Los documentos de agentes se identifican por claves de fase canónicas (`brief`, `roadmap`, `specs`, `overview`, `requirements`, `design`, `design_files`, `tasks`, `code`).
+- `steering` es la Constitución Técnica **por proyecto**; se edita en Project Settings → Constitution. No hay constitución global en la UI. Al guardar documentos con `spec_id`, valida que la spec pertenezca al proyecto.
+- Las etiquetas se editan en Project Settings → General y se persisten en `projects.tags`. El filtro de etiquetas del listado está oculto por producto; no lo reactives sin revisar UX.
 - Cambios de métricas o consumo deben partir de datos persistidos mediante SQLAlchemy; no introduzcas valores simulados en endpoints de monitoreo.
 - **Integridad durante codegen**: `PUT /documents/{doc_key}` y `POST /specs/sync` pasan por
   `app/modules/codegen/lock.py` (guard `_assert_doc_writable`/`_assert_specs_writable`): con un
@@ -33,9 +35,9 @@ Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}
   las specs anteriores están terminadas (orden spec-por-spec). No agregues escrituras nuevas de
   documentos/specs sin pasar por ese guard.
 - **Limpieza al borrar proyecto** (`ProjectService.delete_project` → `_cleanup_after_delete`):
-  cancela el run de codegen activo del proyecto (mata el proceso opencode), borra el workspace
-  local `{GENERATED_CODE_ROOT}/{user_id}/{project_id}` y elimina best-effort los documentos y
-  specs huérfanos en BD. El repositorio de GitHub NO se borra (activo del usuario).
+  si hay un run activo lo cancela y deja que el pipeline limpie su workspace; sin run activo
+  borra el workspace validado. El soft-delete y las cascadas de BD conservan la integridad.
+  El repositorio de GitHub NO se borra (activo del usuario).
 
 ---
 

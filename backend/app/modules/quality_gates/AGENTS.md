@@ -22,7 +22,9 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
   (globales + specs implementadas/en curso/upstream). Además, `assert_phase_order`
   (CODEGEN_STRICT_SPEC_ORDER, default true) bloquea applies sobre docs de specs cuyas
   predecesoras no están terminadas (orden spec-por-spec). No agregues applies nuevos sin el guard.
-- Las sesiones/reportes/checklists (tablas propias) no congelan documentos: no necesitan guard.
+- Los applies cargan checklist/report/clarify por `id + project_id + doc_key (+ spec_id)`; un ID ajeno responde 404. No basta con validar el `project_id` de la URL.
+- Antes de reescribir un documento, el apply compara el contenido con el leído antes del LLM; si cambió, responde `409 document_changed` para evitar lost updates.
+- Los endpoints de Quality Gates son síncronos (`def`) para que FastAPI los ejecute en threadpool y no bloqueen el event loop con el LLM.
 - La normalización de doc_keys (`discovery→brief`, etc.) vive en los services; el guard recibe el
   doc_key del request tal cual (spec_id None → tratado como global).
 
@@ -33,9 +35,9 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 1. **Aislamiento Multi-Inquilino y Anti-IDOR en Control de Calidad:**
    - *Amenaza:* Un usuario podría solicitar la generación o remediación de checklists, análisis de arquitectura o sesiones de clarificación sobre un proyecto ajeno suministrando un `project_id` arbitrario.
    - *Prevención:* Todos los endpoints que reciben `project_id` en `router.py` inyectan la dependencia `_project=Depends(get_authorized_project)`. Si el proyecto no pertenece a `current_user.id`, FastAPI aborta con `404 Not Found`.
-2. **Autorización en Modificación de Checklists y Hallazgos (`findings`):**
-   - *Amenaza:* Mutación de ítems en checklists ajenos (`PATCH /checklist/{id}`) o alteración del estado de hallazgos (`PATCH /analyze/findings/{id}`).
-   - *Prevención:* `update_checklist_items` en `checklist_service.py` y `update_finding_status` en `analyze_service.py` reciben `user_id=current_user.id` y verifican la asociación relacional con `Project.owner_id`. Intentos no autorizados retornan `None` y desencadenan un error 404.
+2. **Autorización en Modificación de Checklists, Hallazgos y Applies:**
+   - *Amenaza:* Mutación de ítems en checklists ajenos o aplicación de remediaciones con IDs de otro proyecto.
+   - *Prevención:* `update_checklist_items` y `update_finding_status` filtran por propietario. `apply_checklist_remediations`, `apply_analyze_remediations` y `apply_clarify_batch_proposals` cargan la entidad por `id`, `project_id`, `doc_key` y `spec_id`; si no coincide, 404.
 3. **Control de Frecuencia y Mitigación de DoS:**
    - *Amenaza:* Consumo masivo e involuntario de créditos de API o sobrecarga computacional en análisis cruzados de artefactos.
    - *Prevención:*

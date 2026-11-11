@@ -6,7 +6,7 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
 
 - Un hook debe exponer datos, carga y error con tipos claros; la vista no debe conocer URLs ni headers.
 - Usa query keys estables y anula/invalida las queries afectadas después de mutaciones.
-- Obtén el bearer token desde `useAuth`; no copies tokens a almacenamiento propio ni argumentos de URL.
+- Obtén el access token desde `useAuth`; no copies tokens a almacenamiento propio ni URLs. El refresh vive en cookie HttpOnly y no debe persistirse en JS.
 - Al cambiar un endpoint, ajusta el hook y sus consumidores juntos, incluido el comportamiento optimista y de error.
 
 ## Fuentes de verdad backend
@@ -34,9 +34,11 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
   (`queryClient.clear()`).
   Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
   (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
-  y backoff; `run_not_found` (404 HTTP o frame error) → fallback al documento durable
-  `documents/code`; el estado `done` lleva `durationMinutes` (calculado por el backend) que el
-  widget y el modal renderizan al final.
+  y backoff limitado a 5 intentos; `run_not_found` (404 HTTP o frame error) → fallback al documento
+  durable `documents/code`; 4xx/auth son terminales. El estado `done` lleva `durationMinutes`.
+- **Prompt por ámbito**: `usePromptTemplate` usa `project_<id>.<slot>` y `GET /agents/configs?project_id=` para proyectos; no escribas siempre el prompt global.
+- **Aplicar propuesta**: no marques la propuesta como aplicada de forma optimista; espera al PUT principal y a los downstream. Si falla el principal, no se aplican downstream.
+- **Etiquetas**: el filtro “Todas las etiquetas” está oculto; no reintroduzcas el selector sin decisión de producto. Las etiquetas siguen editándose en Project Settings → General.
 
 ---
 

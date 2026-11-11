@@ -1,7 +1,8 @@
 # `backend/migrations` — esquema relacional de PostgreSQL
 
-Las migraciones SQL ordenadas cronológicamente definen la estructura relacional de la base de datos en PostgreSQL:
-- `profiles`: perfiles vinculados a `auth.users(id)`.
+Las migraciones SQL de este directorio son el **bootstrap histórico** para instalaciones Docker. El esquema vigente se versiona después con Alembic; no se editan migraciones ya aplicadas.
+
+- `profiles`: perfiles de la aplicación. El bootstrap los crea vinculados a `auth.users(id)` por compatibilidad, pero la migración `20261111_0001` hace backfill a `public.users` y elimina las FKs de tablas KOSMO hacia `auth.users`.
 - `projects`: proyectos con `owner_id`, soft-delete y campos de vinculación de repositorio GitHub.
 - `specs`: módulos del sistema ordenados por `position`.
 - `spec_dependencies`: tabla de unión normalizada (N:M) con clave compuesta `(spec_id, depends_on_spec_id)` e integridad en cascada.
@@ -9,7 +10,8 @@ Las migraciones SQL ordenadas cronológicamente definen la estructura relacional
 - `deployments`: tabla normalizada 1:1 con `projects(id)` para el ciclo de vida de despliegues.
 - `checklists`, `analysis_reports`, `clarify_sessions`: tablas de control de calidad, incluyendo índice único parcial en `clarify_sessions` para garantizar máximo 1 sesión activa por documento/módulo.
 - `api_keys`: almacén de credenciales cifradas por usuario.
-- `agent_configs`, `chat_messages`, `token_usage_logs`: persistencia de agentes, historial de chat y telemetría de tokens.
+- `agent_configs`, `chat_messages`, `token_usage_logs`: persistencia de agentes, historial de chat y telemetría de tokens. El constraint de tokens incluye `translation` y `propagation`.
+- `users`: credenciales locales; `20261111_0002` añade `token_version`.
 
 ## Reglas no negociables
 

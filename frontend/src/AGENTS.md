@@ -6,7 +6,7 @@
 
 ## Flujo principal
 
-El usuario inicia sesión, entra a sus proyectos y usa `Workspace` para navegar fases SDD, editar documentos, conversar con agentes, aceptar propuestas y configurar proveedores. El frontend envía el token de sesión al backend para las rutas protegidas y consume SSE para ejecuciones de agentes.
+El usuario inicia sesión, entra a sus proyectos y usa `Workspace` para navegar fases SDD, editar documentos, conversar con agentes, aceptar propuestas y configurar proveedores. El frontend envía el access token al backend para rutas protegidas; el refresh rota en cookie HttpOnly y las peticiones usan `credentials: "include"`. Consume SSE para agentes y codegen.
 
 ## Reglas
 
@@ -21,10 +21,10 @@ El usuario inicia sesión, entra a sus proyectos y usa `Workspace` para navegar 
 
 1. **Sanitización de Salidas y Prevención de DOM-XSS:**
    - _Amenaza:_ Inyección de scripts y vectores de ejecución mediante contenido Markdown enriquecido generado por LLMs o introducido por usuarios.
-   - _Prevención:_ Todos los componentes que rendericen HTML (`VibeChat`, `DiffViewerModal`, vistas de documentos) deben filtrar obligatoriamente las cadenas a través de `sanitizeHtml()` y `mdToHtml()` en `lib/markdown.ts`, el cual ejecuta `DOMPurify` bloqueando scripts, iframes no autorizados y atributos de ejecución en línea (`onload`, `onerror`).
+   - _Prevención:_ Markdown y chat pasan por `sanitizeHtml()`/`mdToHtml()`. `DiffViewerModal` no interpola datos del LLM en `innerHTML`: la barra de acciones se crea con APIs DOM y `textContent`. No hay bypass de HTML crudo.
 2. **Resiliencia ante Respuestas 404 por Control de Acceso (Anti-IDOR):**
    - _Amenaza:_ Exposición de información mediante manipulación de URLs en el cliente cuando el backend niega acceso a proyectos ajenos con 404.
    - _Prevención:_ Los enrutadores y hooks (`useProject`) interceptan errores 404 redirigiendo de forma segura al usuario a `/` (dashboard) notificando mediante toast que el proyecto no existe o no se encuentra accesible, sin revelar la existencia del recurso a terceros.
 3. **Manejo Amigable de Limitación de Tasa (HTTP 429 Too Many Requests):**
-   - _Amenaza:_ Bloqueo de la interfaz de usuario o bucles de reintento infinitos al exceder las cuotas de 5-10 peticiones por minuto.
-   - _Prevención:_ El cliente HTTP `apiClient` y los hooks de react-query detectan respuestas 429, capturan el encabezado `Retry-After` y muestran alertas visuales claras indicando los segundos que el usuario debe aguardar antes de reintentar la acción, deshabilitando botones de envío durante ese intervalo.
+   - _Amenaza:_ Bloqueo de la interfaz o bucles de reintento al exceder las cuotas de 10-60 peticiones por minuto.
+   - _Prevención:_ `apiClient` y React Query detectan 429, respetan `Retry-After` y deshabilitan temporalmente la acción. Los límites actuales van de 10-15 req/min en operaciones LLM/codegen a 60 req/min en lectura; login/registro añaden 10 intentos/min por cuenta.

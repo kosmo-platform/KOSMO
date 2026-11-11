@@ -25,8 +25,8 @@ app/modules/
 ## Descripción Detallada por Módulo
 
 ### 1. `agents/` — Orquestación de Fases SDD y LLMs
-- **Responsabilidad**: Implementa la ejecución directa de 1 turno (*single-turn*) para las 7 fases del pipeline Spec-Driven Development: Discovery, Roadmap, Specs, Overview, Requirements, Design y Tasks.
-- **Flujo**: Pre-carga de contexto en Python desde PostgreSQL, eliminación de tool-calling en generación, persistencia determinista en segundo plano (`_bg_save_document`, `_sync_specs_to_db`) y evaluaciones Fast-Path (0ms).
+- **Responsabilidad**: Ejecución de las fases Discovery, Roadmap, Specs, Overview, Requirements, Design y Tasks, más chat y propagación.
+- **Flujo**: Pre-carga de contexto desde PostgreSQL, sin tool-calling en generación, persistencia determinista antes de `complete` (`save_phase_document`, `sync_specs_to_db`), token tracking y evaluaciones Fast-Path.
 - **Subpaquete `propagation/`**: Análisis de impacto asistido por LLM y propagación de cambios en cascada downstream a lo largo del DAG de dependencias.
 
 ### 2. `projects/` — Núcleo de Proyectos, Especificaciones y Documentos
@@ -38,11 +38,12 @@ app/modules/
   - `Document`: Contenido Markdown de cada fase generado o editado (`brief`, `roadmap`, `overview`, `requirements`, `design_files`, `design`, `tasks`).
 
 ### 3. `codegen/` — Motor de Generación Autónoma de Código
-- **Responsabilidad**: Transforma las especificaciones de tareas y diseño aprobadas en código fuente real y ejecutable mediante el agente `opencode`.
+- **Responsabilidad**: Transforma especificaciones aprobadas en código ejecutable mediante `opencode`.
 - **Componentes**:
-  - `runner/`: Orquestador del proceso de codegen y recolección de métricas.
-  - `strategies/`: Abstracción de entornos de ejecución (ejecución directa en host o contenedor Docker aislado).
-  - `lock.py`: Mecanismo de bloqueo `CodegenLock` que impide modificaciones concurrentes en las especificaciones durante la compilación o ejecución del codegen.
+  - `runner/`: Imagen Docker con Node 22, Bun, Ruff, Playwright y OpenCode; no recibe socket Docker ni secretos del backend.
+  - `strategies/`: Local (solo desarrollo), contenedor Docker con caps/read-only y cloud placeholder.
+  - `verification.py`: Sandbox de verificación sin red/secretos; falla cerrado si Docker no está disponible.
+  - `lock.py`: `CodegenLock` para integridad durante runs y orden spec-por-spec.
 
 ### 4. `quality_gates/` — Puertas de Calidad y Validación Cruzada
 - **Responsabilidad**: Ejecuta validaciones formales de completitud, consistencia de arquitectura y clarificación antes de proceder a la fase de implementación.
@@ -50,12 +51,13 @@ app/modules/
 - **Servicios**: Generación de listas de comprobación automáticas, matrices de trazabilidad y entrevistas interactivas de clarificación.
 
 ### 5. `auth/` — Autenticación y Autorización
-- **Responsabilidad**: Proporciona el contexto de usuario autenticado (`CurrentUser`) mediante `LocalAuthProvider` (PostgreSQL + JWT nativo con Bcrypt).
-- **Entidades**: `User` (credenciales locales, rol y estado) y `Profile` (perfil público de usuario).
+- **Responsabilidad**: `CurrentUser` mediante `LocalAuthProvider` (PostgreSQL + Bcrypt + JWT).
+- **Sesión**: access JWT en cliente, refresh rotativo en cookie HttpOnly, `token_version` para revocación y comprobación de `is_active`.
+- **Entidades**: `User` y `Profile`.
 
 ### 6. `deployments/` — Despliegues Cloud 1-Click
-- **Responsabilidad**: Generación automática de especificaciones de infraestructura (*Infrastructure as Code*) y sincronización de despliegues en la nube vía Render Blueprint.
-- **Entidades**: `Deployment`.
+- **Responsabilidad**: Estado del despliegue Render Blueprint (sin API de Render).
+- **Entidades**: `Deployment`; escritura mediante `DeploymentService._save`/`update_status`.
 
 ### 7. `api_keys/` — Bóveda Cifrada de Credenciales LLM
 - **Responsabilidad**: Permite a los usuarios registrar sus propias API keys de OpenAI, Anthropic, DeepSeek, Google y Groq.
@@ -86,4 +88,4 @@ app/modules/
    - *Prevención:* `api_keys` y `crypto` utilizan derivación PBKDF2HMAC con sal individual por usuario (`user_id`).
 3. **Control de Frecuencia de Ejecución (Rate Limiting):**
    - *Amenaza:* Saturación y DoS en endpoints de inferencia, autenticación o compilación.
-   - *Prevención:* Se aplican decoradores `@rate_limit` por ventana deslizante en todos los routers de negocio (10 req/min en endpoints pesados/sensibles, 15-30 req/min en mutaciones de estado y 60 req/min en lectura).
+   - *Prevención:* `@rate_limit` usa hash completo del JWT para usuarios, cuotas por cuenta en login/registro y 10-60 req/min según riesgo. El estado es por proceso; para múltiples workers debe externalizarse.

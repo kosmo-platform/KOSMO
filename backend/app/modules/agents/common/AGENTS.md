@@ -31,7 +31,10 @@ Implementa el patrón **Creador-Revisor con Prevención Determinista de Truncami
   Extrae el contenido textual unificado de objetos `AIMessage` o listas de bloques multimodales.
 
 ### 3. Contexto de Ejecución (`execution_context.py`)
-Estructura `PhaseExecutionContext` con parámetros de control: credenciales, proveedores, modelos, rubricas, listeners de progreso SSE y listeners de evaluación.
+Estructura `PhaseExecutionContext` con credenciales, proveedores, modelos, rúbricas, listeners SSE, `cancelled` (Event) y `deadline` (timestamp monotónico). Los nodos deben comprobar ambos antes y después de cada invocación LLM.
+
+### 3.1 Persistencia y token tracking
+`save_phase_document` persiste de forma síncrona/awaitable antes de `complete`; `TokenUsageLoggerCallback` registra tokens de creador/revisor y propagación sin duplicar el uso. El `timeout` del modelo se calcula como `deadline - monotonic()`, nunca como timestamp absoluto.
 
 ### 4. Fábrica de Modelos (`model_factory.py`)
 Resuelve e instancia dinámicamente modelos de chat LangChain (`ChatOpenAI`, `ChatAnthropic`, `ChatGoogleGenAI`, `ChatDeepSeek`) mapeando configuraciones de `max_tokens` y temperaturas adecuadas para razonamiento o redacción formal.

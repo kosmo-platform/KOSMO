@@ -50,7 +50,7 @@ SDD-PIIF-24-01/
 
 1. **Consulta contextual:** Lee siempre el `AGENTS.md` del subdirectorio correspondiente antes de modificar o crear código.
 2. **Rebanada vertical:** Cualquier nueva funcionalidad de negocio suele involucrar contratos FastAPI (esquemas Pydantic), servicios de dominio, persistencia SQLAlchemy/Alembic y componentes de interfaz en frontend. Mantén la coherencia entre capas.
-3. **Única Fuente de Verdad para Datos:** No utilices scripts SQL manuales. Toda evolución de la base de datos debe originarse en los modelos SQLAlchemy y plasmarse mediante migraciones de Alembic (`alembic revision --autogenerate`).
+3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`). Las migraciones SQL de `backend/migrations/` son el bootstrap histórico que consume Docker; no se editan una vez aplicadas.
 4. **Seguridad y Secretos:** Nunca expongas claves privadas, contraseñas, secretos JWT ni variables sensibles en código, documentación o logs. Usa siempre variables de entorno.
 5. **No tocar archivos generados:** No edites archivos autogenerados o cachés: `frontend/src/routeTree.gen.ts`, `.tanstack/`, `.vite/`, `__pycache__/`, `node_modules/`, `.venv/` ni `generated_projects/`.
 
@@ -104,7 +104,7 @@ bun run dev
 KOSMO opera con una arquitectura autónoma y soberana:
 
 - **Base de datos:** PostgreSQL nativo (local, Docker o servidor dedicado).
-- **Autenticación:** Las cuentas de usuario se almacenan en la tabla `users` con contraseñas encriptadas en `bcrypt`. Los tokens de sesión son JWTs firmados por FastAPI con `JWT_SECRET_KEY`. Cero dependencias de servicios en la nube.
+- **Autenticación:** Las cuentas se almacenan en `public.users` con contraseñas bcrypt. El access token es un JWT HS256 de 60 minutos; el refresh token rota por versión (`token_version`) y viaja en cookie `HttpOnly`, mientras el access token permanece en el cliente para el flujo SPA. No hay dependencia de Supabase ni de servicios cloud de identidad.
 
 ---
 
@@ -122,19 +122,23 @@ La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para
 
 3. **Limitación de Tasa (Rate Limiting) por Ventana Deslizante:**
    - *Amenaza:* Ataques de fuerza bruta en inicio de sesión, denegación de servicio (DoS) y consumo indiscriminado de cuotas en endpoints de generación con LLMs y runners de codegen.
-   - *Prevención e Implementación:* En `app.core.limiter` se implementa un limitador de ventana deslizante en memoria de cero dependencias con encabezados estándar `Retry-After`, `X-RateLimit-Limit` y `X-RateLimit-Remaining`. Los límites están calibrados por nivel de riesgo:
-     - Endpoints pesados y sensibles (Login, Register, Stream de Codegen, Stream de Discovery, Quality Gates Analyze/Clarify, Test/Reveal de API Keys): **5 a 10 ejecuciones por minuto**.
-     - Endpoints interactivos de chat y mutaciones de estado: **15 a 30 ejecuciones por minuto**.
-     - Endpoints de consulta y navegación CRUD (Lectura de proyectos, documentos, configs): **60 ejecuciones por minuto**.
+   - *Prevención e Implementación:* `app.core.limiter` aplica ventanas deslizantes por usuario autenticado (hash completo del JWT), por cuenta y por IP de confianza. `X-Forwarded-For` solo se acepta desde proxies configurados en `TRUSTED_PROXY_IPS`. Login/Register tienen 60 req/min globales más 10 req/min por cuenta; refresh 30/min; endpoints LLM/codegen 10-15/min; lecturas 60/min. El estado es por proceso: para múltiples workers se requiere un backend compartido (Redis/PostgreSQL).
 
 4. **Saneamiento contra Cross-Site Scripting (XSS) y Sanitización en Frontend:**
    - *Amenaza:* Inyección de etiquetas maliciosas HTML/SVG/JavaScript en mensajes de chat del asistente, notas de revisión o documentos markdown procesados por `dangerouslySetInnerHTML`.
-   - *Prevención e Implementación:* En `frontend/src/lib/markdown.ts` y `VibeChat.tsx`, todo el contenido Markdown generado o recibido pasa por `DOMPurify.sanitize()` con listas blancas estrictas de etiquetas y atributos. Se elimina cualquier bypass que retorne HTML crudo no saneado. Además, el servidor web en `frontend/nginx.conf` inyecta encabezados de seguridad: `Content-Security-Policy`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff` y `Referrer-Policy: strict-origin-when-cross-origin`.
+   - *Prevención e Implementación:* Markdown y chat pasan por `mdToHtml()`/DOMPurify; el diff (`DiffViewerModal`) construye su barra de acciones con APIs DOM y no interpola contenido del LLM en HTML. `frontend/serve.mjs` y `frontend/nginx.conf` aplican CSP sin `unsafe-eval`, `X-Frame-Options`, `nosniff` y `Referrer-Policy`. La CSP mantiene `unsafe-inline` para estilos/scripts del build y debe revisarse al cambiar el empaquetado.
 
 5. **Protección en OAuth Device Flow:**
    - *Amenaza:* Exposición del Client Secret en instalaciones descargables o intercambio de códigos/tokens entre usuarios.
    - *Prevención e Implementación:* GitHub usa únicamente el Client ID público compartido. Los endpoints autenticados de `app.modules.github.device_flow` vinculan cada intento al usuario, conservan el `device_code` en el backend, respetan el intervalo/`slow_down` y descartan intentos cancelados o consumidos. El token se guarda cifrado con `ApiKeysService`, sin devolverlo al navegador. No hay callback ni `postMessage`.
 
 6. **Hardening de Infraestructura y Contenedores:**
-   - *Amenaza:* Fuga de claves por defecto en producción o escalada de privilegios en el host mediante el montaje del socket de Docker.
-   - *Prevención e Implementación:* En `docker-compose.yml` se eliminó el montaje de `/var/run/docker.sock` y se removieron fallbacks inseguros en `ENCRYPTION_KEY`. En `app.core.config`, la función `validate_production_secrets` bloquea el arranque en producción si se detectan contraseñas por defecto o claves de menor longitud.
+   - *Amenaza:* Fuga de claves por defecto, escalada desde el runner o acceso al daemon Docker del host.
+   - *Prevención e Implementación:* Desarrollo e instalación usan un `codegen-daemon` DinD dedicado con socket Unix compartido solo por backend/init; el runner no recibe socket, corre con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una única clave LLM. En DooD `CODEGEN_HOST_WORKSPACE_ROOT` es obligatorio. `app.core.config.validate_production_secrets()` se ejecuta al arrancar y bloquea secretos de desarrollo en producción.
+
+---
+
+## Producto actual: Constitución y etiquetas
+
+- La **Constitución Técnica (steering)** es un documento por proyecto en `Project Settings → Constitution`; no existe una pestaña global. Se usa en Quality Gates y en el contexto de agentes.
+- Las etiquetas de proyecto se editan en `Project Settings → General` y se guardan en `projects.tags`. El filtro “Todas las etiquetas” del listado está oculto por decisión de producto; no se debe reactivar sin una revisión de UX.

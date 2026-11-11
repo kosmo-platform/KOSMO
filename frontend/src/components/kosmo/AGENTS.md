@@ -27,3 +27,11 @@ Este árbol implementa la experiencia SDD-PIIF: vistas de aplicación, configura
 2. **Sanitización de Visualizaciones y Diagramas:**
    - _Amenaza:_ Inyección de código script malicioso a través de etiquetas de nodos en diagramas Mermaid o descripciones de componentes.
    - _Prevención:_ Los textos y etiquetas inyectados en renderizadores Mermaid o componentes comunes son saneados previamente para prevenir vectores de inyección en el árbol SVG.
+
+---
+
+## Estado actual de producto
+
+- La Constitución Técnica (`steering`) es por proyecto y se edita en Project Settings → Constitution; no hay tab global.
+- Las etiquetas se editan en Project Settings → General. El filtro “Todas las etiquetas” del listado está oculto.
+- El refresh token vive en cookie HttpOnly; el access token sigue en `localStorage` para el flujo SPA.

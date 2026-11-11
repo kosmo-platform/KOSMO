@@ -7,8 +7,8 @@ El directorio `backend/` alberga el núcleo de la API REST y el motor de Spec-Dr
 2. **Persistencia Relacional PostgreSQL**: Gestionar el modelo de datos relacional mediante SQLAlchemy 2.0 ORM, con repositorios modulares y sesiones desacopladas (asíncronas para HTTP, síncronas para workers en segundo plano).
 3. **Evolución del Esquema con Alembic**: Garantizar el versionado estricto y seguro de la base de datos sin ejecutar DDL manual.
 4. **Autenticación Local Nativa**: Proveer validación de identidad e inyección de contexto de usuario (`CurrentUser`) mediante PostgreSQL, Bcrypt y JWT (HS256).
-5. **Pipeline SDD de 1 Turno con Persistencia Determinista**: Orquestar las fases del flujo Citizen Developer (Discovery, Roadmap, Specs, Overview, Requirements) con pre-carga de contexto en memoria, prompts de alta calidad sin llamadas a herramientas y persistencia directa en base de datos.
-6. **Generación Autónoma de Código (`codegen`)**: Convertir especificaciones de requisitos validadas en proyectos ejecutables mediante el agente `opencode` en entornos nativos o contenedores aislados, con auto-planificación e inspección directa en disco de modelos relacionales.
+5. **Pipeline SDD y Persistencia Determinista**: Orquestar las fases del flujo Citizen Developer con pre-carga de contexto en memoria, prompts sin tool-calling estocástico y persistencia directa/awaitable en base de datos antes de emitir `complete`.
+6. **Generación Autónoma de Código (`codegen`)**: Convertir especificaciones validadas en proyectos ejecutables mediante `opencode` en contenedores aislados, con planificación headless, telemetría de tokens y verificación determinista en sandbox.
 
 ---
 
@@ -23,13 +23,13 @@ backend/
 │   └── versions/                 # Revisiones secuenciales (0001_baseline_schema.py, ...)
 ├── app/
 │   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS y montaje de rutas
-│   ├── core/                     # Configuración central (config.py), errores (errors.py) y catálogo de LLMs
+│   ├── core/                     # Configuración, errores, catálogo de LLMs, rate limiting y workspace seguro
 │   ├── db/                       # Base declarativa, sesiones SQLAlchemy (async/sync) y conexión de base de datos
 │   └── modules/                  # Rebanadas verticales de negocio (Package-by-Feature):
 │       ├── auth/                 # Identidad, perfiles de usuario y hashing de credenciales
 │       ├── projects/             # Proyectos, specs, dependencias (DAG) y documentos generados
 │       ├── agents/               # Pipeline SDD 1-Turn, orquestación LLM, chat y propagación de impacto
-│       ├── codegen/              # Motor de generación autónoma de código (opencode y contenedores)
+│       ├── codegen/              # Generación de código, runner Docker, verificación sandbox y publicación
 │       ├── quality_gates/        # Checklists, análisis de consistencia de arquitectura y clarificación
 │       ├── deployments/          # Automatización de despliegues a infraestructura Cloud (Render)
 │       ├── api_keys/             # Bóveda cifrada (Fernet) de claves API de LLMs por usuario
@@ -62,7 +62,7 @@ Cliente HTTP / SSE ──> Router (FastAPI + Pydantic)
 ### 2. Pipeline SDD: 1-Turno y Persistencia Determinista
 - **Pre-carga de Contexto**: Python consulta previamente en memoria todos los documentos de contexto requeridos (Roadmap, Overview, Requisitos Upstream, Steering de tecnología) y construye el prompt completo antes de invocar al LLM.
 - **Sin Tool-Calling Estocástico**: Se eliminaron las directivas que instruían al LLM a llamar funciones de lectura o guardado (`read_...()`, `save_...()`), evitando llamadas fallidas, truncamientos o bloqueos sintácticos (`<｜DSML｜>`).
-- **Persistencia en Segundo Plano**: Tras la respuesta del LLM, Python limpia cercas Markdown y persiste los documentos de forma determinista usando SQLAlchemy (`_bg_save_document`).
+- **Persistencia Determinista**: Tras la respuesta del LLM, Python limpia cercas Markdown y persiste los documentos con SQLAlchemy antes de emitir `complete`; los errores de persistencia se propagan al stream.
 - **Validación Fast-Path (0ms)**: Los evaluadores mecánicos (`_eval_*_mechanically`) verifican la estructura y reglas sintácticas del contenido, aprobando la rúbrica al instante sin invocar evaluadores LLM lentos y costosos.
 
 ### 3. Preservación del Grafo de Dependencias (DAG)
@@ -81,7 +81,10 @@ Toda consulta o escritura en base de datos debe filtrar estrictamente por el `ow
 .venv\Scripts\python.exe -m py_compile app/modules/agents/service.py app/modules/agents/router.py
 
 # Ejecutar la suite de pruebas automatizadas
-.venv\Scripts\python.exe -m pytest tests/ -v
+.venv\Scripts\python.exe -m pytest tests/ -q
+
+# Lint del backend (incluye migraciones)
+ruff check app tests alembic
 
 # Ejecutar pruebas específicas de agentes o propagación
 .venv\Scripts\python.exe -m pytest tests/ -k "agent or propagation" -v
@@ -107,7 +110,10 @@ alembic revision --autogenerate -m "descripcion_cambio"
    - *Prevención:* En `app.main.py` el manejador global de excepciones no controladas registra el error completo internamente y devuelve únicamente un UUID `error_id` opaco con mensaje genérico.
 4. **Protección contra Abuso y Agotamiento de Recursos (Rate Limiting):**
    - *Amenaza:* Peticiones automatizadas masivas a endpoints de inferencia LLM, codegen o autenticación.
-   - *Prevención:* El decorador `@rate_limit` (`app.core.limiter`) impone cuotas de 5-10 req/min en endpoints pesados/sensibles y 30-60 req/min en lectura general.
+   - *Prevención:* El decorador `@rate_limit` (`app.core.limiter`) identifica usuarios por hash completo del JWT, aplica cuotas por cuenta en login/register y solo confía en `X-Forwarded-For` desde proxies configurados. El estado es por proceso; para múltiples workers debe externalizarse.
 5. **Validación de Secretos en Arranque:**
    - *Amenaza:* Despliegue en producción con claves de desarrollo por defecto.
-   - *Prevención:* `app.core.config.validate_production_secrets()` aborta el inicio del servidor si `APP_ENV=production` y `JWT_SECRET_KEY` o `ENCRYPTION_KEY` son inseguras.
+   - *Prevención:* `app.core.config.validate_production_secrets()` se invoca al construir la app y aborta el inicio si `APP_ENV=production` y `JWT_SECRET_KEY` o `ENCRYPTION_KEY` son inseguras.
+6. **Aislamiento de Codegen y Verificación:**
+   - El runner Docker usa socket Unix dedicado, sin acceso al socket del host, con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una sola clave LLM.
+   - La verificación se ejecuta en un contenedor sin red ni secretos (`app/modules/codegen/verification.py`); si Docker no está disponible, el pipeline falla cerrado.

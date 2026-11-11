@@ -31,9 +31,9 @@
    - *Prevención:* `_derive_user_key(master_key, user_id)` genera una subclave única para cada usuario mediante `PBKDF2HMAC` (SHA-256, 100.000 iteraciones) usando el `user_id` como sal única. El descifrado intenta primero la clave del inquilino y solo recurre a la clave maestra para textos cifrados heredados (backward-compatible).
 2. **Limitador de Tasa Centralizado y No Bloqueante (`limiter.py`):**
    - *Amenaza:* Saturación por fuerza bruta en endpoints críticos o denegación de servicio (DoS) por peticiones concurrentes masivas.
-   - *Prevención:* `SlidingWindowLimiter` computa marcas de tiempo en memoria en ventanas deslizantes por IP o identificador de usuario/token. Rechaza peticiones excesivas con HTTP 429 e inyecta la cabecera `Retry-After`.
+   - *Prevención:* `SlidingWindowLimiter` usa ventanas deslizantes en memoria. Para usuarios autenticados la clave es el SHA-256 completo del bearer; para login/registro se combinan IP y cuenta; `X-Forwarded-For` solo se acepta desde `TRUSTED_PROXY_IPS`. Rechaza con HTTP 429 y `Retry-After`. Es estado por proceso: no escala a múltiples workers sin un backend compartido.
 3. **Validación Preventiva de Entorno (`config.py`):**
    - *Amenaza:* Despliegue de la aplicación en producción con secretos de desarrollo (`change-in-production`) o sin `ENCRYPTION_KEY`.
-   - *Prevención:* El método `validate_production_secrets()` se ejecuta durante el ciclo de vida de arranque (lifespan) y lanza `ValueError` bloqueando la ejecución si se detectan credenciales inseguras en `APP_ENV=production`.
+   - *Prevención:* `validate_production_secrets()` se invoca al construir la app (`main.create_app`) y lanza `ValueError` si `APP_ENV=production` y el JWT o `ENCRYPTION_KEY` son inseguros.
 4. **Dimensionamiento de Recursos de Contenedor de Ejecución (`config.py`):**
-   - *Configuración:* `codegen_container_cpus` fijado en 2.5 CPUs y `codegen_container_memory` fijado en 2.5g RAM para los contenedores autónomos de OpenCode, garantizando capacidad para compilaciones pesadas de Vite/TypeScript y Node.js sin agotar los recursos de la máquina host.
+   - *Configuración:* `codegen_container_cpus`/`codegen_container_memory` configuran los runners de OpenCode; el runner además usa `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una sola clave LLM.
