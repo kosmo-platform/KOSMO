@@ -4,7 +4,6 @@ import {
   HelpCircle,
   ClipboardCheck,
   Terminal,
-  Sparkles,
   X,
   Check,
   Circle,
@@ -189,14 +188,6 @@ export function PhaseInspector({
             {t("phaseInspector.agentsAssigned", { count: meta.assignedCount })}
           </span>
         </div>
-
-        <button
-          type="button"
-          className="grid h-7 w-7 place-items-center rounded-lg text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/50 transition-colors cursor-pointer"
-          title={t("agentFlow.autoOptimization")}
-        >
-          <Sparkles className="h-4 w-4" />
-        </button>
       </div>
 
       {/* Scrollable Stack of Agent Cards */}

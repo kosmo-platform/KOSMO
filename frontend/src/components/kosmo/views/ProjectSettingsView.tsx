@@ -120,7 +120,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -128,7 +127,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -145,7 +143,6 @@ import {
   AgentPicker,
   AgentPickerInner,
   PromptEditorModal,
-  buildUsage,
 } from "@/components/kosmo/agents";
 import { ProjectGeneralTab } from "@/components/kosmo/settings/ProjectGeneralTab";
 import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";

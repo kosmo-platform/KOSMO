@@ -36,6 +36,7 @@ export type ProjectResponse = {
   tags: string[];
   cost: number;
   tokens: number;
+  specs_count: number;
   created_at: string;
   updated_at: string;
 };

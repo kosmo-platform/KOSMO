@@ -4,7 +4,6 @@ import {
   HelpCircle,
   ClipboardCheck,
   Terminal,
-  Sparkles,
   X,
   Check,
   Circle,
@@ -208,10 +207,6 @@ export function PhaseConfigModal({
             <span className="text-xs font-medium text-muted-foreground">
               {t("agentFlow.assignedAgentsAndModels", { count: meta.assignedCount })}
             </span>
-            <div className="flex items-center gap-1.5 text-xs text-violet-600 dark:text-violet-400 font-medium">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{t("agentFlow.autoOptimization")}</span>
-            </div>
           </div>
         </div>
 

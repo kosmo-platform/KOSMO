@@ -711,31 +711,6 @@ export function Tree({
   );
 }
 
-export function DiagramBox({
-  title,
-  sub,
-  tone,
-}: {
-  title: string;
-  sub: string;
-  tone: "indigo" | "violet" | "slate" | "emerald";
-}) {
-  const tones: Record<string, string> = {
-    indigo: "from-indigo-500/10 to-indigo-500/5 border-indigo-200 text-indigo-900",
-    violet: "from-violet-500/10 to-violet-500/5 border-violet-200 text-violet-900",
-    slate: "from-slate-500/10 to-slate-500/5 border-border text-foreground",
-    emerald: "from-emerald-500/10 to-emerald-500/5 border-emerald-200 text-emerald-900",
-  };
-  return (
-    <button
-      className={`rounded-lg border bg-gradient-to-br ${tones[tone]} p-4 text-left hover:shadow-md transition`}
-    >
-      <div className="text-sm font-semibold">{title}</div>
-      <div className="text-xs opacity-70">{sub}</div>
-    </button>
-  );
-}
-
 export function Arrow() {
   return (
     <div className="flex items-center justify-center text-slate-300">
@@ -864,13 +839,13 @@ export function Badge({
   );
 }
 
-export function Stat({ label, value, trend }: { label: string; value: string; trend: string }) {
+export function Stat({ label, value, trend }: { label: string; value: string; trend?: string }) {
   return (
     <Card>
       <div className="text-xs font-medium text-muted-foreground">{label}</div>
       <div className="mt-2 flex items-end gap-2">
         <div className="text-2xl font-semibold tracking-tight">{value}</div>
-        <div className="text-xs text-emerald-600 mb-1">{trend}</div>
+        {trend ? <div className="text-xs text-emerald-600 mb-1">{trend}</div> : null}
       </div>
     </Card>
   );
@@ -884,17 +859,6 @@ export function PField({ label, children }: { label: string; children: React.Rea
       <span className="text-xs font-medium text-slate-600">{label}</span>
       <div className="mt-1">{children}</div>
     </label>
-  );
-}
-
-export function PlaceholderCard({ title }: { title: string }) {
-  return (
-    <Card>
-      <div className="text-sm text-slate-600">{title}</div>
-      <div className="mt-4 h-32 rounded-lg border border-dashed border-border grid place-items-center text-xs text-slate-400">
-        Coming soon
-      </div>
-    </Card>
   );
 }
 

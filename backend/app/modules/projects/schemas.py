@@ -29,6 +29,7 @@ class ProjectResponse(BaseModel):
     tags: list[str]
     cost: Decimal = Decimal("0")
     tokens: int = 0
+    specs_count: int = 0
     created_at: datetime
     updated_at: datetime
 

@@ -11,11 +11,11 @@ from sqlalchemy.exc import IntegrityError
 from app.core.errors import http_error
 from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser
-from app.modules.projects.models import Project
+from app.modules.projects.models import Project, Spec
 from app.modules.projects.schemas import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
 
 
-def _to_response(p: Project) -> ProjectResponse:
+def _to_response(p: Project, specs_count: int = 0) -> ProjectResponse:
     return ProjectResponse(
         id=str(p.id),
         owner_id=str(p.owner_id),
@@ -26,9 +26,14 @@ def _to_response(p: Project) -> ProjectResponse:
         tags=p.tags or [],
         cost=p.cost if p.cost is not None else Decimal("0"),
         tokens=p.tokens or 0,
+        specs_count=specs_count,
         created_at=p.created_at,
         updated_at=p.updated_at,
     )
+
+
+def _spec_count(session, project_id: uuid.UUID) -> int:
+    return int(session.query(func.count(Spec.id)).filter(Spec.project_id == project_id).scalar() or 0)
 
 
 class ProjectService:
@@ -44,7 +49,13 @@ class ProjectService:
                 .order_by(Project.updated_at.desc())
                 .all()
             )
-            return [_to_response(p) for p in projs]
+            counts = dict(
+                session.query(Spec.project_id, func.count(Spec.id))
+                .filter(Spec.project_id.in_([p.id for p in projs]))
+                .group_by(Spec.project_id)
+                .all()
+            ) if projs else {}
+            return [_to_response(p, int(counts.get(p.id, 0))) for p in projs]
 
     def get_project(self, project_id: str, current_user: CurrentUser) -> ProjectResponse:
         p_uuid = uuid.UUID(project_id)
@@ -61,7 +72,7 @@ class ProjectService:
             )
             if not p:
                 raise http_error("project_not_found", status_code=404)
-            return _to_response(p)
+            return _to_response(p, _spec_count(session, p_uuid))
 
     def create_project(
         self, payload: ProjectCreateRequest, current_user: CurrentUser
@@ -161,7 +172,7 @@ class ProjectService:
                     status_code=409,
                 ) from err
             session.refresh(p)
-            return _to_response(p)
+            return _to_response(p, _spec_count(session, p_uuid))
 
     def delete_project(self, project_id: str, current_user: CurrentUser) -> None:
         p_uuid = uuid.UUID(project_id)

@@ -108,7 +108,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -116,7 +115,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -132,7 +130,6 @@ import {
   AgentPicker,
   AgentPickerInner,
   PromptEditorModal,
-  buildUsage,
 } from "@/components/kosmo/agents";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";

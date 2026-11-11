@@ -70,6 +70,7 @@ def test_ensure_headless_tasks_generates_when_missing():
 
         service._ensure_headless_tasks(
             project_id=project_id,
+            user_id="user-456",
             spec_id=spec_id,
             spec_name="Catálogo",
             documents=documents,
@@ -103,6 +104,7 @@ def test_ensure_headless_tasks_noop_if_already_exists():
     with patch("app.modules.agents.common.model_factory.get_chat_model") as mock_get_model:
         service._ensure_headless_tasks(
             project_id="proj-1",
+            user_id="user-1",
             spec_id=spec_id,
             spec_name="Módulo",
             documents=documents,

@@ -158,6 +158,7 @@ class CodegenService:
         if should_synthesize_tasks:
             self._ensure_headless_tasks(
                 project_id=project_id,
+                user_id=user_id,
                 spec_id=payload.spec_id,
                 spec_name=spec_name,
                 documents=documents,
@@ -220,6 +221,8 @@ class CodegenService:
     @classmethod
     def _generate_tasks_plan(
         cls,
+        project_id: str,
+        user_id: str,
         spec_id: str,
         spec_name: str | None,
         overview_text: str,
@@ -236,6 +239,7 @@ class CodegenService:
             )
             from app.modules.agents.common.model_factory import get_chat_model
             from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
+            from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
 
             chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
             messages = build_tasks_prompt_messages(
@@ -244,7 +248,16 @@ class CodegenService:
                 requirements_text=requirements_text,
                 steering_text=steering_text,
             )
-            response = chat_model.invoke(messages)
+            tracker = TokenUsageLoggerCallback(
+                project_id=project_id,
+                user_id=user_id,
+                feature="code_generation",
+                stage="Tareas",
+                agent_role="Planificador",
+                provider=provider,
+                model=model,
+            )
+            response = chat_model.invoke(messages, config={"callbacks": [tracker]})
             extracted_text = extract_response_text(response)
             sanitized_content = strip_markdown_code_fences(extracted_text).strip()
 
@@ -259,6 +272,7 @@ class CodegenService:
     def _ensure_headless_tasks(
         cls,
         project_id: str,
+        user_id: str,
         spec_id: str,
         spec_name: str | None,
         documents: dict[str, Any],
@@ -284,6 +298,8 @@ class CodegenService:
         steering_text = str(documents.get("project", {}).get("steering") or "")
 
         tasks_content = cls._generate_tasks_plan(
+            project_id=project_id,
+            user_id=user_id,
             spec_id=spec_id,
             spec_name=spec_name,
             overview_text=overview_text,
@@ -346,9 +362,60 @@ class CodegenService:
                 task.subscribers.discard(queue)  # consumidor lento: se reconecta con after=seq
         return ev
 
+    @staticmethod
+    def _accumulate_usage(task: CodegenTask, payload: dict[str, Any]) -> None:
+        task.input_tokens += int(payload.get("input_tokens") or 0)
+        task.output_tokens += int(payload.get("output_tokens") or 0)
+        task.reasoning_tokens += int(payload.get("reasoning_tokens") or 0)
+        task.cached_input_tokens += int(payload.get("cached_input_tokens") or 0)
+        task.cache_creation_tokens += int(payload.get("cache_creation_tokens") or 0)
+        task.reported_cost += float(payload.get("cost") or 0.0)
+
+    @staticmethod
+    def _record_codegen_usage(task: CodegenTask) -> None:
+        if task.usage_recorded:
+            return
+        task.usage_recorded = True
+        if task.publish_only:
+            return
+        output_tokens = task.output_tokens + task.reasoning_tokens
+        if not any(
+            (task.input_tokens, output_tokens, task.cached_input_tokens, task.cache_creation_tokens)
+        ):
+            return
+        try:
+            from app.modules.agents.token_tracking_service import record_token_usage
+
+            record_token_usage(
+                project_id=task.project_id,
+                user_id=task.user_id,
+                feature="code_generation",
+                stage="Código",
+                agent_role="OpenCode",
+                provider=task.provider or "unknown",
+                model=task.model or "unknown",
+                input_tokens=task.input_tokens,
+                output_tokens=output_tokens,
+                cached_input_tokens=task.cached_input_tokens,
+                cache_creation_tokens=task.cache_creation_tokens,
+            )
+        except Exception:
+            logger.exception(
+                "No se pudo registrar el consumo de OpenCode para el run %s", task.run_id
+            )
+
     def _finish(self, task: CodegenTask, status: str, extra: dict[str, Any] | None = None) -> None:
+        self._record_codegen_usage(task)
         task.finished = True
-        task.final_info = {"status": status, **(extra or {})}
+        usage = {
+            "input_tokens": task.input_tokens,
+            "output_tokens": task.output_tokens,
+            "reasoning_tokens": task.reasoning_tokens,
+            "cached_input_tokens": task.cached_input_tokens,
+            "cache_creation_tokens": task.cache_creation_tokens,
+            "reported_cost": round(task.reported_cost, 6),
+        }
+        task.final_info = {"status": status, "usage": usage, **(extra or {})}
         for queue in list(task.subscribers):
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(None)
@@ -451,6 +518,9 @@ class CodegenService:
 
                 terminal_error: dict[str, Any] | None = None
                 async for ev in strategy.execute(handle, engine, task):
+                    if ev.kind == "usage":
+                        self._accumulate_usage(task, ev.payload)
+                        continue
                     self._publish(task, ev)
                     if task.cancel_requested:
                         break
@@ -515,6 +585,9 @@ class CodegenService:
                     )
 
                     async for ev in strategy.execute(handle, engine, task, prompt_override=remediation_prompt):
+                        if ev.kind == "usage":
+                            self._accumulate_usage(task, ev.payload)
+                            continue
                         self._publish(task, ev)
                         if task.cancel_requested:
                             break
@@ -1246,6 +1319,7 @@ class CodegenService:
             "commit_sha": fin.get("commit_sha"),
             "repo_url": fin.get("repo_url"),
             "duration_minutes": fin.get("duration_minutes"),
+            "usage": fin.get("usage"),
         }
 
     def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:

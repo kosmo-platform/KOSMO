@@ -13,7 +13,6 @@ import {
   ListChecks,
   Compass,
   Send,
-  Sparkles,
   Plus,
   CheckCircle2,
   Circle,
@@ -112,7 +111,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -120,7 +118,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -154,13 +151,6 @@ export function HomeView({
   const top = [...PROJECTS].sort((a, b) => b.cost - a.cost);
   const maxCost = Math.max(...top.map((p) => p.cost), 1);
   const recent = [...PROJECTS].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
-  const activities: {
-    kind: string;
-    project: string;
-    time: string;
-    icon: React.ComponentType<{ className?: string }>;
-    color: string;
-  }[] = [];
 
   return (
     <div className="h-full overflow-y-auto px-10 py-8">
@@ -193,22 +183,18 @@ export function HomeView({
         <Stat
           label={t("home.totalSpend", "Gasto total (MTD)")}
           value={`$${totalSpend.toFixed(2)}`}
-          trend="+9.6%"
         />
         <Stat
           label={t("home.tokensConsumed", "Tokens consumidos")}
           value={fmtTokens(totalTokens)}
-          trend="+12.4%"
         />
         <Stat
           label={t("home.activeProjects", "Proyectos activos")}
           value={`${active} / ${PROJECTS.length}`}
-          trend="+1"
         />
         <Stat
           label={t("home.specsInProgress", "Specs en curso")}
           value={String(PROJECTS.reduce((a, p) => a + p.specsCount, 0))}
-          trend="+2"
         />
       </div>
 
@@ -319,30 +305,10 @@ export function HomeView({
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader title={t("home.recentActivity", "Actividad reciente")} icon={Sparkles} />
-          <ul className="mt-4 divide-y divide-slate-100">
-            {activities.map((a, i) => (
-              <li key={i} className="flex items-center gap-3 py-2.5">
-                <div className={`grid h-8 w-8 place-items-center rounded-md ${a.color}`}>
-                  <a.icon className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm">
-                    <span className="font-medium">{a.kind}</span>{" "}
-                    <span className="text-muted-foreground">en {a.project}</span>
-                  </div>
-                </div>
-                <div className="text-[11px] text-slate-400">{a.time}</div>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
+      <div className="mt-6">
         <Card>
           <CardHeader title={t("home.shortcuts", "Atajos")} icon={Zap} />
-          <div className="mt-4 space-y-2">
+          <div className="mt-4 grid gap-2 md:grid-cols-2">
             <button
               onClick={onNew}
               className="flex w-full items-center gap-3 rounded-md border border-border px-3 py-2.5 text-sm hover:bg-slate-50"

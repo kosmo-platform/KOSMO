@@ -74,6 +74,13 @@ class CodegenTask:
     final_info: dict[str, Any] = field(default_factory=dict)
     subscribers: set[Any] = field(default_factory=set, repr=False)
     publish_only: bool = False
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
+    cached_input_tokens: int = 0
+    cache_creation_tokens: int = 0
+    reported_cost: float = 0.0
+    usage_recorded: bool = False
 
     @property
     def env_extra(self) -> dict[str, str]:

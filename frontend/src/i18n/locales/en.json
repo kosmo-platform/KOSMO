@@ -1262,7 +1262,6 @@
     "phaseConfiguration": "Phase configuration",
     "closeModal": "Close dialog",
     "assignedAgentsAndModels": "{{count}} assigned agents and models",
-    "autoOptimization": "Automatic optimization enabled",
     "autoSaveHint": "Changes are saved automatically.",
     "checklist": "Checklist",
     "analyzer": "Analyzer",

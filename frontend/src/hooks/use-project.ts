@@ -40,7 +40,7 @@ export function useProjectsRaw() {
         updatedAt: r.updated_at,
         cost: Number(r.cost) || 0,
         tokens: r.tokens || 0,
-        specsCount: 0, // TODO (iter. futura): contar specs desde backend
+        specsCount: r.specs_count || 0,
         tags: r.tags ?? [],
       }));
     },

@@ -79,7 +79,6 @@ import type {
   ApiKeys,
   DocKey,
   ProjectMeta,
-  ProjectStatus,
   ProviderKey,
   SpecRef,
   StageKey,
@@ -112,7 +111,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -120,7 +118,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -140,7 +137,6 @@ import {
   AgentPicker,
   AgentPickerInner,
   PromptEditorModal,
-  buildUsage,
 } from "@/components/kosmo/agents";
 
 export function MyWorkspaceView({
@@ -162,14 +158,12 @@ export function MyWorkspaceView({
     codegenSettings.lock_mode !== "read-only" && codegenSettings.lock_mode !== "free";
   const PROJECTS = useVisibleProjects();
   const [q, setQ] = useState("");
-  const status: ProjectStatus | "all" = "all";
   const [sort, setSort] = useState<"recent" | "name" | "cost">("recent");
   const [view, setViewMode] = useState<"grid" | "list">("grid");
   const allTags = Array.from(new Set(PROJECTS.flatMap((p) => p.tags)));
   const [tag, setTag] = useState<string | "all">("all");
 
   let items = PROJECTS.filter((p) => {
-    if (status !== "all" && p.status !== status) return false;
     if (tag !== "all" && !p.tags.includes(tag)) return false;
     if (q.trim()) {
       const s = q.toLowerCase();
