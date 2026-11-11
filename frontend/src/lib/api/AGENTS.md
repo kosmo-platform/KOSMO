@@ -19,3 +19,4 @@
   `GET/PUT /projects/{id}/deployment` (estado Blueprint: created/awaiting_blueprint/live,
   `deploy_url` 1-Click y `expected_urls` deterministas; sin API de Render).
 - `client.ts` traduce los mensajes de error retornados por FastAPI mapeándolos contra `backendErrors` o `apiErrors` y gestiona fallbacks localizados para códigos HTTP (401, 403, 404, 429, 500).
+- **Liberación de Bloqueos en Streams HTTP:** Todos los lectores de flujos (`reader = response.body.getReader()`) en `api.ts` están envueltos en bloques `try ... finally { await reader.cancel(); reader.releaseLock(); }` para evitar fugas de sockets y memoria en el navegador ante desconexiones o abortos.

@@ -181,7 +181,7 @@ def get_latest_checklist(
         else:
             stmt = stmt.where(Checklist.spec_id.is_(None))
 
-        stmt = stmt.order_by(desc(Checklist.created_at)).limit(1)
+        stmt = stmt.order_by(desc(Checklist.updated_at)).limit(1)
         chk = session.execute(stmt).scalar_one_or_none()
         if not chk:
             return None

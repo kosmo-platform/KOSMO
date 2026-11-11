@@ -170,3 +170,8 @@ app/modules/agents/
 4. **Ocultación de Trazas de Error en Canales SSE:**
    - *Amenaza:* Fuga de excepciones internas de LangChain, credenciales o nombres de archivo en eventos `event: error`.
    - *Prevención:* Los bloques try/except registran la traza completa internamente con `logger.error(..., exc_info=True)` y emiten un payload JSON con mensaje genérico sanitizado hacia el cliente web.
+5. **Prevención de Desbordamiento de Ventana de Contexto y Resiliencia en LangGraph (`common/phase_graph.py`, `runners/tasks_runner.py`, `runners/design_runner.py`):**
+   - *Deduplicación de Contexto en Ciclos Revisor-Creador:* En iteraciones > 1, `phase_graph.py` no duplica el borrador previo dentro de `HumanMessage` cuando ya existe en el historial como `AIMessage`, ahorrando miles de tokens de entrada.
+   - *Acumulación Completa de Auditorías:* `PhaseGraphState` preserva la lista histórica de todas las iteraciones en `evaluations: list[dict]`, evitando sobrescribir la auditoría de iteraciones previas.
+   - *Compactación Semántica de Diagramas para Tareas:* `tasks_runner.py` ejecuta `compact_design_classes_for_prompt()`, despojando coordenadas visuales de UI (bounds x, y, width, height, strokeColor) y pasando únicamente las clases, atributos, métodos y relaciones requeridas.
+   - *Resiliencia de Parsing con `json_repair`:* `design_runner.py` y `specs_runner.py` emplean `json_repair` para recuperar respuestas de LLM con corchetes incompletos o cortes menores antes de fallar por límite de tokens.

@@ -1416,6 +1416,7 @@ class CodegenService:
         """Elimina el registro de fases generadas en BD y purga el workspace local."""
         try:
             p_uuid = uuid.UUID(str(project_id).strip())
+            u_uuid = uuid.UUID(str(user_id).strip())
         except (ValueError, TypeError, AttributeError):
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
         docs_to_delete = ["code"]
@@ -1425,6 +1426,10 @@ class CodegenService:
             docs_to_delete = ["code", "tasks"]
 
         with get_sync_session() as session:
+            project = session.get(Project, p_uuid)
+            if not project or project.deleted_at is not None or project.owner_id != u_uuid:
+                raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
+
             stmt = delete(Document).where(
                 Document.project_id == p_uuid,
                 Document.doc_key.in_(docs_to_delete),

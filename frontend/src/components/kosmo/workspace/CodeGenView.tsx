@@ -460,7 +460,7 @@ export function CodeGenView({
                 </button>
               </div>
               <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
-                {lastError}
+                {lastErrorCode ? t(`codegen.errors.${lastErrorCode}`, lastError) : lastError}
               </p>
               <div className="flex flex-wrap gap-2">
                 {lastErrorCode === "agent_code_not_configured" && onOpenAgents && (

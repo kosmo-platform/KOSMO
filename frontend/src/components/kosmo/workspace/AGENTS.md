@@ -106,6 +106,12 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 3. **Respeto a Cuotas de Rate Limiting en la UI:**
    - _Amenaza:_ Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
    - _Prevención:_ Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).
+4. **Purga de Código Muerto y Componentes Huérfanos (`PhaseEditor.tsx`):**
+   - _Higiene de Código:_ Se eliminó el componente obsoleto `PhaseDocument` y sus subcomponentes estáticos heredados de prototipos (`SpecsView`, `DesignView`, `TasksView`, `phaseDocName`, `rawMarkdown`) junto a sus importaciones no utilizadas (`Tree`, `DiagramBox`, `Arrow`, `Badge`, `ProjectTree`).
+5. **Sanitización Total sin Bypass en Diffs y Auditorías (`DiffViewerModal.tsx`, `ArchitecturalAuditModal.tsx`):**
+   - _Prevención XSS:_ Se eliminó la omisión que devolvía cadenas sin procesar cuando `text.startsWith("<")`. Todo bloque HTML renderizado en diffs o auditorías pasa rigurosamente por `DOMPurify.sanitize()`.
+6. **Internacionalización y Manejo Uniforme de Errores de Codegen (`CodeGenView.tsx`):**
+   - _Localización:_ Todos los errores de ejecución (`lastErrorCode`) se resuelven contra el diccionario de traducción `codegen.errors.*` tanto en español como en inglés, evitando textos crudos en inglés para los usuarios hispanohablantes.
 
 ## Resultado durable y publicación
 

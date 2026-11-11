@@ -35,3 +35,5 @@
 3. **Validación Preventiva de Entorno (`config.py`):**
    - *Amenaza:* Despliegue de la aplicación en producción con secretos de desarrollo (`change-in-production`) o sin `ENCRYPTION_KEY`.
    - *Prevención:* El método `validate_production_secrets()` se ejecuta durante el ciclo de vida de arranque (lifespan) y lanza `ValueError` bloqueando la ejecución si se detectan credenciales inseguras en `APP_ENV=production`.
+4. **Dimensionamiento de Recursos de Contenedor de Ejecución (`config.py`):**
+   - *Configuración:* `codegen_container_cpus` fijado en 2.5 CPUs y `codegen_container_memory` fijado en 2.5g RAM para los contenedores autónomos de OpenCode, garantizando capacidad para compilaciones pesadas de Vite/TypeScript y Node.js sin agotar los recursos de la máquina host.

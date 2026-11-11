@@ -42,3 +42,6 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
      - Generación de checklists, clarificaciones y análisis cruzados (`generate`, `clarify`, `apply`, `analyze`): tasa restringida a **10 peticiones por minuto**.
      - Actualizaciones manuales y resets: limitados a **30 peticiones por minuto**.
      - Consultas de checklists y reportes existentes: limitadas a **60 peticiones por minuto**.
+4. **Resiliencia de Concurrencia e Indexación (`clarify_service.py` & `checklist_service.py`):**
+   - *Manejo de Condiciones de Carrera en Sesiones:* Al crear una `ClarifySession` activa bajo peticiones concurrentes, cualquier `IntegrityError` provocado por el índice único parcial `idx_active_clarify_session` realiza rollback y recupera la sesión ya persistida por la petición simultánea.
+   - *Alineación con Índices Compuestos:* Las consultas en `get_latest_checklist` ordenan por `desc(Checklist.updated_at)` para aprovechar directamente el índice compuesto `idx_checklists_lookup (project_id, doc_key, spec_id, updated_at)`.

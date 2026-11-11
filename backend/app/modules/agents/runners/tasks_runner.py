@@ -1,6 +1,7 @@
 import logging
 
 from app.modules.agents.common.content_sanitizers import (
+    compact_design_classes_for_prompt,
     strip_markdown_code_fences,
     validate_minimum_length,
 )
@@ -39,7 +40,7 @@ def run_tasks_agent(context: PhaseExecutionContext) -> dict:
         overview_text=overview_text,
         requirements_text=requirements_text,
         design_files=design_files or "",
-        design_classes=design_content or "",
+        design_classes=compact_design_classes_for_prompt(design_content or ""),
         steering_text=steering_text,
         custom_template=context.custom_template,
     )

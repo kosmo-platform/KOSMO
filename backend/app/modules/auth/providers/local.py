@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -19,6 +20,8 @@ from app.modules.auth.schemas import (
     ProfileResponse,
     RegisterRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class LocalAuthProvider(BaseAuthProvider):
@@ -108,7 +111,8 @@ class LocalAuthProvider(BaseAuthProvider):
                     "Este correo electrónico ya se encuentra registrado. Por favor, inicia sesión.",
                     status_code=400,
                 ) from exc
-            raise http_error(f"Error al registrar cuenta: {exc}", status_code=400) from exc
+            logger.error("[LocalAuthProvider.register] Error al registrar cuenta: %s", exc)
+            raise http_error("Error al registrar cuenta. Verifica los datos ingresados.", status_code=400) from exc
 
     def login(self, payload: LoginRequest) -> AuthSessionResponse:
         email = payload.email.lower().strip()

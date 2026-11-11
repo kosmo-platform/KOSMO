@@ -73,7 +73,7 @@ class ContainerStrategy(CodegenStrategy):
         prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=200)
+        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue()
         done = asyncio.Event()
 
         if prompt_override is None:
@@ -127,7 +127,14 @@ class ContainerStrategy(CodegenStrategy):
                     if isinstance(wait_res, dict)
                     else int(wait_res)
                 )
-                if status_code != 0:
+                if status_code == 137:
+                    emit(
+                        error_event(
+                            "container_oom",
+                            "El contenedor fue detenido por el sistema debido a agotamiento de memoria RAM (límite de 2.5GB superado).",
+                        )
+                    )
+                elif status_code != 0:
                     emit(error_event("container_error", f"El contenedor terminó con código {status_code}."))
             except Exception as exc:
                 emit(error_event("internal", f"Error en runtime de contenedor: {type(exc).__name__}: {exc}"))

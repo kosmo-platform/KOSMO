@@ -437,9 +437,23 @@
     "projectLog": "Project: {{name}}",
     "moduleLog": "Module / specification: {{name}}",
     "scaffold": "Scaffold",
-    "resetError": "Error resetting generation"
+    "resetError": "Error resetting generation",
+    "errors": {
+      "llm_key_missing": "Missing API key for the configured LLM provider.",
+      "agent_code_not_configured": "Code generation agent is not configured.",
+      "github_not_linked": "Your GitHub account is not connected. Connect it in Settings.",
+      "github_repo_missing": "The project does not have a linked GitHub repository.",
+      "github_push_failed": "Failed to push code changes to GitHub repository.",
+      "workspace_missing": "Local project workspace was not found.",
+      "container_oom": "The container was stopped by the system due to RAM exhaustion (2.5GB limit exceeded).",
+      "container_start_failed": "Failed to start the code execution container.",
+      "container_error": "The container exited with an execution error.",
+      "timeout": "Maximum execution time exceeded for code generation.",
+      "verification_failed": "Automated code verification failed."
+    }
   },
   "chat": {
+    "outputStream": "Output stream",
     "resetConfirmation": "Do you want to restart the conversation for this phase?",
     "signInRequired": "You must sign in to interact with the assistant.",
     "startingAnalysis": "Starting assistant analysis...",
@@ -500,6 +514,7 @@
     "saving": "Saving changes..."
   },
   "git": {
+    "commitPlaceholder": "chore: sync project specifications",
     "justNow": "just now",
     "minutesAgo": "{{count}}m ago",
     "hoursAgo": "{{count}}h ago",

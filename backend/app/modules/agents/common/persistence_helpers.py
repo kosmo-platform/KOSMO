@@ -1,4 +1,3 @@
-import json
 import logging
 import re
 import sys
@@ -189,27 +188,22 @@ def parse_specs_json(content_text: str) -> list[dict]:
         return []
 
     clean_text = str(content_text).strip()
-    clean_text = re.sub(r"^```(?:json)?\s*", "", clean_text, flags=re.IGNORECASE)
-    clean_text = re.sub(r"\s*```$", "", clean_text)
-    clean_text = clean_text.strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean_text, flags=re.IGNORECASE)
+    candidate_texts = [fence_match.group(1).strip(), clean_text] if fence_match else [clean_text]
 
-    try:
-        parsed = json_repair.loads(clean_text)
-        if isinstance(parsed, list):
-            return [item for item in parsed if isinstance(item, dict) and "name" in item]
-        if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
-            return [item for item in parsed["specs"] if isinstance(item, dict) and "name" in item]
-    except Exception:
-        pass
-
-    try:
-        parsed = json.loads(clean_text)
-        if isinstance(parsed, list):
-            return [item for item in parsed if isinstance(item, dict) and "name" in item]
-        if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
-            return [item for item in parsed["specs"] if isinstance(item, dict) and "name" in item]
-    except Exception:
-        pass
+    for text in candidate_texts:
+        try:
+            parsed = json_repair.loads(text)
+            if isinstance(parsed, list):
+                result = [item for item in parsed if isinstance(item, dict) and "name" in item]
+                if result:
+                    return result
+            if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
+                result = [item for item in parsed["specs"] if isinstance(item, dict) and "name" in item]
+                if result:
+                    return result
+        except Exception:
+            pass
 
     bracket_match = re.search(r"\[[\s\S]*\]", clean_text)
     if bracket_match:

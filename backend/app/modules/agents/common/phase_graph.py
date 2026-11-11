@@ -61,6 +61,7 @@ class PhaseGraphState(TypedDict):
     iteration: int
     max_iterations: int
     evaluation: dict | None
+    evaluations: list[dict]
     feedback: str
     status: str
     error: str | None
@@ -179,9 +180,7 @@ def execute_phase_creator_reviewer_graph(
             feedback_prompt = (
                 f"## OBSERVACIONES DEL AGENTE REVISOR EN LA ITERACIÓN ANTERIOR\n"
                 f"{state['feedback']}\n\n"
-                f"## BORRADOR PREVIO\n"
-                f"{state['current_content']}\n\n"
-                f"Por favor, corrige y genera el documento completo nuevamente, "
+                f"Por favor, corrige y genera el documento completo nuevamente en base a tu borrador anterior, "
                 f"subsanando estrictamente los puntos señalados y preservando lo que estaba correcto."
             )
             messages = [
@@ -267,9 +266,12 @@ def execute_phase_creator_reviewer_graph(
                 "criteria": [{"name": "Longitud mínima", "passed": False, "gap": "Contenido insuficiente"}],
             }
             report_evaluation(context.evaluation_listener, fallback_eval)
+            evaluations = list(state.get("evaluations") or [])
+            evaluations.append(fallback_eval)
             return {
                 "current_content": cleaned_content,
                 "evaluation": fallback_eval,
+                "evaluations": evaluations,
                 "feedback": "El documento no tiene la longitud suficiente ni cumple las secciones obligatorias.",
                 "status": "needs_revision",
                 "iteration": iteration + 1,
@@ -345,9 +347,13 @@ def execute_phase_creator_reviewer_graph(
                 f"Agente Revisor: Se detectaron observaciones en la Iteración {iteration}. Solicitando corrección al Creador...",
             )
 
+        evaluations = list(state.get("evaluations") or [])
+        evaluations.append(eval_dict)
+
         return {
             "current_content": cleaned_content,
             "evaluation": eval_dict,
+            "evaluations": evaluations,
             "feedback": review_result.feedback,
             "status": review_result.status,
             "iteration": iteration + 1,
@@ -417,6 +423,7 @@ def execute_phase_creator_reviewer_graph(
         "iteration": 1,
         "max_iterations": max_iter,
         "evaluation": None,
+        "evaluations": [],
         "feedback": "",
         "status": "in_progress",
         "error": None,
@@ -427,9 +434,9 @@ def execute_phase_creator_reviewer_graph(
 
     final_state = graph.invoke(initial_state)
 
-    evaluations_list = []
-    if final_state.get("evaluation"):
-        evaluations_list.append(final_state["evaluation"])
+    evaluations_list = final_state.get("evaluations") or []
+    if not evaluations_list and final_state.get("evaluation"):
+        evaluations_list = [final_state["evaluation"]]
 
     return {
         "content": final_state["current_content"],

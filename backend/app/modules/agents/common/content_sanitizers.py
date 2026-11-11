@@ -111,3 +111,95 @@ def is_model_output_truncated(model_response: Any) -> tuple[bool, str | None]:
         return True, finish_reason or stop_reason
 
     return False, None
+
+
+def compact_design_classes_for_prompt(raw_design: str | None) -> str:
+    """
+    Strips visual canvas coordinates (bounds, x, y, width, height, strokeColor, owner, etc.)
+    and outputs a concise, semantic representation of classes and relationships for LLM prompts.
+    """
+    if not raw_design or not raw_design.strip():
+        return ""
+
+    text = raw_design.strip()
+    json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, flags=re.IGNORECASE)
+    candidate_json = json_match.group(1).strip() if json_match else text
+
+    try:
+        import json_repair
+        data = json_repair.loads(candidate_json)
+    except Exception:
+        return text
+
+    if not isinstance(data, dict):
+        return text
+
+    lines: list[str] = []
+
+    elements = data.get("elements")
+    if isinstance(elements, dict) and elements:
+        lines.append("### Clases y Componentes de Arquitectura")
+        for _elem_id, elem in elements.items():
+            if not isinstance(elem, dict):
+                continue
+            name = elem.get("name")
+            if not name:
+                continue
+            elem_type = elem.get("type", "Class")
+            attrs = [str(a) for a in elem.get("attributes", []) if a]
+            methods = [str(m) for m in elem.get("methods", []) if m]
+
+            detail = f"- **{name}** ({elem_type})"
+            lines.append(detail)
+            if attrs:
+                lines.append(f"  - Atributos: {', '.join(attrs)}")
+            if methods:
+                lines.append(f"  - Métodos: {', '.join(methods)}")
+
+        rels = data.get("relationships")
+        if isinstance(rels, dict) and rels:
+            lines.append("\n### Relaciones")
+            for _rel_id, rel in rels.items():
+                if not isinstance(rel, dict):
+                    continue
+                source_id = rel.get("source", {}).get("element") if isinstance(rel.get("source"), dict) else rel.get("source")
+                target_id = rel.get("target", {}).get("element") if isinstance(rel.get("target"), dict) else rel.get("target")
+                source_name = elements.get(source_id, {}).get("name", source_id) if isinstance(elements.get(source_id), dict) else source_id
+                target_name = elements.get(target_id, {}).get("name", target_id) if isinstance(elements.get(target_id), dict) else target_id
+                rel_type = rel.get("type", "Relationship")
+                if source_name and target_name:
+                    lines.append(f"- {source_name} -> {target_name} ({rel_type})")
+
+        return "\n".join(lines)
+
+    classes = data.get("classes")
+    if isinstance(classes, list) and classes:
+        lines.append("### Clases y Componentes de Arquitectura")
+        for cls in classes:
+            if not isinstance(cls, dict):
+                continue
+            name = cls.get("name")
+            if not name:
+                continue
+            attrs = [str(a) for a in cls.get("attributes", []) if a]
+            methods = [str(m) for m in cls.get("methods", []) if m]
+            lines.append(f"- **{name}**")
+            if attrs:
+                lines.append(f"  - Atributos: {', '.join(attrs)}")
+            if methods:
+                lines.append(f"  - Métodos: {', '.join(methods)}")
+
+        rels = data.get("relationships")
+        if isinstance(rels, list) and rels:
+            lines.append("\n### Relaciones")
+            for rel in rels:
+                if isinstance(rel, dict):
+                    src = rel.get("source")
+                    tgt = rel.get("target")
+                    rel_type = rel.get("type", "Association")
+                    if src and tgt:
+                        lines.append(f"- {src} -> {tgt} ({rel_type})")
+
+        return "\n".join(lines)
+
+    return candidate_json

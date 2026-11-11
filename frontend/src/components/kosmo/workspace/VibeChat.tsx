@@ -810,7 +810,9 @@ export function VibeChat({
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     {t("chat.liveStreaming")}
                   </span>
-                  <span className="text-slate-500 font-normal">output stream</span>
+                  <span className="text-slate-500 font-normal">
+                    {t("chat.outputStream", "output stream")}
+                  </span>
                 </div>
                 <div
                   ref={logBoxRef}

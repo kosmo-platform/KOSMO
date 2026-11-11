@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
+from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_sync_session
 from app.modules.agents.common.document_language import project_document_model
@@ -116,7 +117,13 @@ def handle_clarify_turn(
                 current_question=None,
             )
             session.add(session_row)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError:
+                session.rollback()
+                session_row = session.execute(stmt).scalar_one_or_none()
+                if not session_row:
+                    raise
 
         session_id = str(session_row.id)
         history_data = session_row.history or []

@@ -19,3 +19,6 @@ Aquí viven tipos, constantes, cliente API, parsers, almacenamiento local, Markd
 2. **Cliente HTTP Seguro (`api/client.ts`):**
    - _Amenaza:_ Exposición accidental de tokens JWT en URLs o cabeceras maliciosas.
    - _Prevención:_ `apiClient` inyecta `Authorization: Bearer <token>` exclusivamente en peticiones al origen base del backend. Procesa respuestas `HTTP 429` extrayendo el encabezado `Retry-After` y lanza errores tipados para que la interfaz notifique al usuario sin entrar en bucles de reintentos infinitos.
+3. **Cancelación Segura de Lectores de Flujo (`api/api.ts`):**
+   - _Amenaza:_ Fuga de memoria y retención indefinida de conexiones HTTP/SSE cuando el usuario navega fuera de la vista o cancela la generación en progreso.
+   - _Prevención:_ Los lectores `response.body.getReader()` se limpian de forma determinista mediante `try ... finally { await reader.cancel(); reader.releaseLock(); }`.

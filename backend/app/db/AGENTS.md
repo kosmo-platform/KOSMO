@@ -63,3 +63,6 @@ Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS
 3. **Aislamiento en Transaction Pooler (`statement_cache_size=0`):**
    - *Amenaza:* Colisión o fuga de estado de sentencias preparadas entre conexiones compartidas en transaction poolers (ej. PgBouncer).
    - *Prevención:* En `session.py`, `get_async_engine()` detecta automáticamente conexiones al pooler (puerto 6543) y fuerza `statement_cache_size=0` para evitar referencias cruzadas entre sesiones.
+4. **Dimensionamiento y Prevención de Agotamiento de Conexiones (`session.py`):**
+   - *Amenaza:* Agotamiento de conexiones concurrentes (`QueuePool limit reached`) bajo tráfico simultáneo de múltiples usuarios o subagentes en ejecución paralela.
+   - *Prevención:* Ambos motores (`get_async_engine()` y `get_sync_engine()`) configuran `pool_size=20, max_overflow=20, pool_timeout=30, pool_pre_ping=True`, permitiendo hasta 40 conexiones simultáneas por motor con reciclado proactivo de conexiones muertas.

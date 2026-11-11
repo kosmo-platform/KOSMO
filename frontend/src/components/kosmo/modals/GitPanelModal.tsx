@@ -884,7 +884,10 @@ export function GitPanelModal({
                         type="text"
                         value={commitMessage}
                         onChange={(e) => setCommitMessage(e.target.value)}
-                        placeholder="chore: sync project specifications"
+                        placeholder={t(
+                          "git.commitPlaceholder",
+                          "chore: sync project specifications",
+                        )}
                         className={inputCls}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" && commitMessage.trim()) doPush();

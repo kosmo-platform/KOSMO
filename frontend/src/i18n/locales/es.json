@@ -422,9 +422,23 @@
     "projectLog": "Proyecto: {{name}}",
     "moduleLog": "Módulo / especificación: {{name}}",
     "scaffold": "Esqueleto",
-    "resetError": "Error al reiniciar la generación"
+    "resetError": "Error al reiniciar la generación",
+    "errors": {
+      "llm_key_missing": "Falta la clave API del proveedor de LLM configurado.",
+      "agent_code_not_configured": "El agente de generación de código no está configurado.",
+      "github_not_linked": "Tu cuenta de GitHub no está vinculada. Conéctala en Configuración.",
+      "github_repo_missing": "El proyecto no tiene un repositorio de GitHub asociado.",
+      "github_push_failed": "Falló la sincronización con el repositorio de GitHub.",
+      "workspace_missing": "No se encontró el espacio de trabajo local del proyecto.",
+      "container_oom": "El contenedor fue detenido por el sistema debido a agotamiento de memoria RAM (límite de 2.5GB superado).",
+      "container_start_failed": "No se pudo iniciar el contenedor de ejecución de código.",
+      "container_error": "El contenedor terminó con un error de ejecución.",
+      "timeout": "Se superó el tiempo límite para la generación de código.",
+      "verification_failed": "La verificación automatizada del código falló."
+    }
   },
   "chat": {
+    "outputStream": "Flujo de salida",
     "resetConfirmation": "¿Deseas reiniciar la conversación de esta fase?",
     "signInRequired": "Debes iniciar sesión para interactuar con el asistente.",
     "startingAnalysis": "Iniciando análisis del asistente...",
@@ -485,6 +499,7 @@
     "saving": "Guardando cambios..."
   },
   "git": {
+    "commitPlaceholder": "chore: sincronizar especificaciones del proyecto",
     "justNow": "justo ahora",
     "minutesAgo": "hace {{count}} min",
     "hoursAgo": "hace {{count}} h",

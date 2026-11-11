@@ -94,7 +94,11 @@ class RuntimeEnvironment:
 
         base_url = cls.detect_docker_url()
         try:
-            client = docker.DockerClient(base_url=base_url) if base_url else docker.from_env()
+            client = (
+                docker.DockerClient(base_url=base_url, timeout=5)
+                if base_url
+                else docker.from_env(timeout=5)
+            )
             client.ping()
             return client
         except Exception as exc:

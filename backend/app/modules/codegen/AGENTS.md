@@ -363,6 +363,12 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 4. **Protección de Credenciales en Invocaciones de Subprocesos:**
    - *Amenaza:* Filtración de API keys o tokens de GitHub en la tabla de procesos (`ps aux` / línea de comandos).
    - *Prevención:* Las credenciales jamás se pasan en argumentos de línea de comandos (argv). Se inyectan únicamente a través del entorno seguro del subproceso (`env_extra`) y mediante variables transitorias `GIT_CONFIG_KEY_*` para operaciones Git.
+5. **Resiliencia de Streaming SSE, Desconexiones y Gestión de Memoria (`service.py` & `strategies/container.py`):**
+   - *Prevención de Deadlock en Cola:* `container.py` utiliza colas `asyncio.Queue` no acotadas para garantizar que el centinela `None` nunca sea descartado por `QueueFull`, previniendo bloqueos de 45 minutos.
+   - *Mapeo Explícito de OOM Killer:* El código de salida 137 del contenedor Docker se traduce a `container_oom` con mensaje explicativo para el usuario ("Límite de memoria RAM de 2.5GB superado").
+   - *Limpieza Proactiva de Suscriptores Lentos:* `service.py` detecta colas de clientes saturadas (>250 eventos en espera) y las desuscribe automáticamente liberando memoria RAM de inmediato.
+   - *Desalojo de Bloqueos en Eliminación:* `evict_project(project_id)` libera cualquier cerrojo en memoria cuando el proyecto es eliminado en BD.
+   - *Anti-IDOR en Reset de Código:* `reset_project_code` verifica estrictamente la pertenencia del proyecto (`project.owner_id == user_id`) antes de purgar documentos y workspaces.
 
 ## Publicar código ya generado
 
