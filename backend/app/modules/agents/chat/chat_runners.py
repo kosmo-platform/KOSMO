@@ -52,6 +52,7 @@ from app.modules.agents.common.persistence_helpers import (
     read_specs_list as _raw_read_specs_from_db,
 )
 from app.modules.agents.llm_errors import normalize_llm_error
+from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
 from app.modules.agents.tools import DEFAULT_STEERING
 from app.modules.agents.tools import _read_document as _raw_read_document
 
@@ -210,6 +211,13 @@ def run_discovery_chat_agent(
                         source_original_content=current_brief,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Cambio en Discovery Brief"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -299,6 +307,13 @@ def run_roadmap_chat_agent(
                         source_original_content=current_roadmap,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación del Roadmap Maestro"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -418,6 +433,13 @@ def run_specs_chat_agent(
                         source_original_content=current_specs,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación en Especificaciones de Módulos"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -515,6 +537,13 @@ def run_overview_chat_agent(
                         source_original_content=current_doc,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación del Overview"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -615,6 +644,13 @@ def run_requirements_chat_agent(
                         source_original_content=current_doc,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación de Requisitos"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -856,8 +892,19 @@ async def stream_chat_agent(
 
     yield {"event": "log", "data": {"text": f"Iniciando análisis de {doc_label} con {model_name}..."}}
 
+    token_tracker = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="chat_assistant",
+        stage=raw_doc_key,
+        agent_role="Chat Assistant",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
+
     try:
-        async for chunk in resolved_model.astream(messages):
+        async for chunk in resolved_model.astream(messages, config={"callbacks": [token_tracker]}):
             chunk_text = chunk.content if hasattr(chunk, "content") else str(chunk)
             if isinstance(chunk_text, list):
                 chunk_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in chunk_text)
@@ -936,6 +983,13 @@ async def stream_chat_agent(
                             source_original_content=current_doc,
                             source_proposed_content=parsed_result["proposal"].get("proposed_content", ""),
                             change_summary=parsed_result["proposal"].get("summary", "Modificación del documento"),
+                            usage_context={
+                                "project_id": project_id,
+                                "user_id": user_id,
+                                "provider": provider,
+                                "model": model_name,
+                                "access_token": access_token,
+                            },
                             on_progress=on_progress_sync,
                         )
                     )

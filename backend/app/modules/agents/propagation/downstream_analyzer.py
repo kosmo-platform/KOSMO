@@ -6,6 +6,7 @@ Invokes LLM to evaluate downstream change impact and generate updated proposed_c
 import json
 import logging
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,35 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.modules.agents.common.document_language import DOCUMENT_PHASES, DocumentLanguageModel
 from app.modules.agents.propagation.schemas import DownstreamImpact
+from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
+
+_USAGE_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar(
+    "kosmo_propagation_usage", default=None
+)
+
+
+def set_usage_context(value: dict[str, Any] | None):
+    return _USAGE_CONTEXT.set(value)
+
+
+def reset_usage_context(token) -> None:
+    _USAGE_CONTEXT.reset(token)
+
+
+def _usage_tracker(source_doc_key: str) -> TokenUsageLoggerCallback | None:
+    context = _USAGE_CONTEXT.get()
+    if not context:
+        return None
+    return TokenUsageLoggerCallback(
+        project_id=context["project_id"],
+        user_id=context["user_id"],
+        feature="propagation",
+        stage=f"Propagation:{source_doc_key}",
+        agent_role="Analizador de Impacto",
+        provider=context["provider"],
+        model=context["model"],
+        access_token=context.get("access_token"),
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -258,12 +288,19 @@ def analyze_downstream_impact(
     try:
         # Keep instructions separate from immutable source documents. A project-bound
         # chat model carries the same language snapshot through the whole cascade.
+        tracker = _usage_tracker(source_doc_key)
+        callbacks = [tracker] if tracker is not None else []
         if art_doc_key in DOCUMENT_PHASES:
-            res = model.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+            res = model.invoke(
+                [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)],
+                config={"callbacks": callbacks},
+            )
         else:
             # Legacy Design/Tasks and code retain their existing behavior.
             original_model = model.raw_model if isinstance(model, DocumentLanguageModel) else model
-            res = original_model.invoke([HumanMessage(content=full_prompt)])
+            res = original_model.invoke(
+                [HumanMessage(content=full_prompt)], config={"callbacks": callbacks}
+            )
         content_text = getattr(res, "content", "")
         if isinstance(content_text, list):
             content_text = "".join(

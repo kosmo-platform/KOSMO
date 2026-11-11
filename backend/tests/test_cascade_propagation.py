@@ -328,7 +328,7 @@ class TestCascadePropagation(unittest.TestCase):
 
         mock_model = MagicMock()
 
-        async def _mock_astream(_messages):
+        async def _mock_astream(_messages, **kwargs):
             yield MagicMock(content='{"reply_text": "Propuesta lista.", "has_proposal": true, ')
             yield MagicMock(content='"proposal": {"summary": "Ajuste en brief", "proposed_content": "# Nuevo Brief", "changes": []}}')
 

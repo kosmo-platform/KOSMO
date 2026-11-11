@@ -5,6 +5,7 @@ Orchestrates multi-phase downstream change analysis with full parallelism and sm
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import uuid
 from collections.abc import Callable
@@ -15,7 +16,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import get_sync_session
-from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
+from app.modules.agents.propagation.downstream_analyzer import (
+    analyze_downstream_impact,
+    reset_usage_context,
+    set_usage_context,
+)
 from app.modules.agents.propagation.downstream_fetcher import (
     fetch_downstream_generated_artifacts,
 )
@@ -28,10 +33,42 @@ logger = logging.getLogger(__name__)
 async def _run_in_thread(func: Callable, *args: Any, **kwargs: Any) -> Any:
     """Helper to run a blocking synchronous function in a thread pool without blocking the event loop."""
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+    context = contextvars.copy_context()
+    return await loop.run_in_executor(
+        None, lambda: context.run(func, *args, **kwargs)
+    )
 
 
 async def propagate_cascade(
+    model: Any,
+    access_token: str,
+    project_id: str,
+    source_doc_key: str,
+    source_spec_id: str | None,
+    source_original_content: str,
+    source_proposed_content: str,
+    change_summary: str,
+    on_progress: Callable[[str], None] | None = None,
+    usage_context: dict[str, Any] | None = None,
+) -> list[DownstreamImpact]:
+    token = set_usage_context(usage_context)
+    try:
+        return await _propagate_cascade_impl(
+            model=model,
+            access_token=access_token,
+            project_id=project_id,
+            source_doc_key=source_doc_key,
+            source_spec_id=source_spec_id,
+            source_original_content=source_original_content,
+            source_proposed_content=source_proposed_content,
+            change_summary=change_summary,
+            on_progress=on_progress,
+        )
+    finally:
+        reset_usage_context(token)
+
+
+async def _propagate_cascade_impl(
     model: Any,
     access_token: str,
     project_id: str,
@@ -500,6 +537,7 @@ def propagate_cascade_sync(
     source_proposed_content: str,
     change_summary: str,
     on_progress: Callable[[str], None] | None = None,
+    usage_context: dict[str, Any] | None = None,
 ) -> list[DownstreamImpact]:
     """Synchronous wrapper for propagate_cascade to be used in synchronous chat agent functions."""
     try:
@@ -523,6 +561,7 @@ def propagate_cascade_sync(
                             source_proposed_content=source_proposed_content,
                             change_summary=change_summary,
                             on_progress=on_progress,
+                            usage_context=usage_context,
                         )
                     )
                 )
@@ -539,6 +578,7 @@ def propagate_cascade_sync(
                     source_proposed_content=source_proposed_content,
                     change_summary=change_summary,
                     on_progress=on_progress,
+                    usage_context=usage_context,
                 )
             )
     except Exception as e:
