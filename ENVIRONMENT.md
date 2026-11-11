@@ -36,8 +36,6 @@ Ideal para desarrollo ágil en tu máquina sin dependencias externas:
 
 * **`backend/.env`**:
   ```ini
-  AUTH_PROVIDER=local
-  DB_PROVIDER=postgres
   DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/kosmo_db
   DATABASE_URL_SYNC=postgresql://postgres:postgres@localhost:5432/kosmo_db
   JWT_SECRET_KEY=tu-clave-secreta-jwt-de-al-menos-32-caracteres
@@ -77,8 +75,6 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `API_V1_PREFIX` | String | No | `/api/v1` | Prefijo global para las rutas REST de la API. |
 | `BACKEND_CORS_ORIGINS` | String | Sí | `http://localhost:3000,...` | URLs permitidas separadas por coma para peticiones de navegadores. |
 | `UVICORN_RELOAD` | Bool | No | `true` | Habilita recarga automática al modificar código Python. |
-| `AUTH_PROVIDER` | String | Sí | `local` | Proveedor de identidad: `'local'` (PostgreSQL + JWT nativo + Bcrypt). |
-| `DB_PROVIDER` | String | Sí | `postgres` | Motor de BD: `'postgres'` (PostgreSQL estándar / Docker / Cloud RDS). |
 | `DATABASE_URL` | String | Sí | `postgresql+asyncpg://...` | Cadena **asíncrona** utilizada por FastAPI y SQLAlchemy AsyncEngine. |
 | `DATABASE_URL_SYNC` | String | Sí | `postgresql://...` | Cadena **síncrona** requerida por Alembic, migraciones y subprocesos. |
 | `JWT_SECRET_KEY` | Secret | Sí | `""` | Llave secreta HMAC para firmar y validar tokens (mínimo 32 caracteres). |
@@ -86,14 +82,22 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Int | No | `60` | Duración del token de acceso (en minutos). |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | Int | No | `7` | Duración del token de refresco (en días). |
 | `ENCRYPTION_KEY` | Secret | Sí | `""` | Llave Fernet de 32 bytes en base64 para cifrar las API Keys de LLM (BYOK). |
-| `GITHUB_CLIENT_ID` | String | Opcional | `""` | Client ID público de la OAuth App de KOSMO para Device Flow. |
-| `CODEGEN_STRATEGY` | String | No | `container` | Estrategia de aislamiento: `'container'` (Docker), `'local'`, o `'cloud'`. |
+| `GITHUB_CLIENT_ID` | String | Opcional | ID público compartido | Client ID público de la OAuth App de KOSMO para Device Flow. |
+| `CODEGEN_STRATEGY` | String | No | `docker` | Estrategia de aislamiento: `'docker'`/`'container'` (Docker), `'local'` o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
-| `CODEGEN_CONTAINER_CPUS` | Float | No | `2.0` | Cuota máxima de núcleos asignados por contenedor de generación. |
-| `CODEGEN_CONTAINER_MEMORY` | String | No | `4g` | Límite máximo de memoria física asignado por contenedor. |
+| `CODEGEN_CONTAINER_CPUS` | Float | No | `2.5` | Cuota máxima de núcleos asignados por contenedor de generación. |
+| `CODEGEN_CONTAINER_MEMORY` | String | No | `2.5g` | Límite máximo de memoria física asignado por contenedor. |
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |
 | `CODEGEN_MAX_CONCURRENT` | Int | No | `5` | Límite de tareas de generación de código simultáneas en el servidor. |
 | `CODEGEN_TIMEOUT_MINUTES` | Int | No | `45` | Tiempo límite antes de abortar una generación por timeout. |
+| `OPENCODE_BINARY` | String | No | `opencode` | Binario o ruta de OpenCode CLI. |
+| `CODEGEN_SKILLS_PATH` | Path | No | `""` | Ruta opcional de skills compartidas para OpenCode. |
+| `CODEGEN_RETENTION` | String | No | `keep` | Retención del workspace generado: `keep` o `delete`. |
+| `CODEGEN_SYNC_GITHUB` | Bool | No | `true` | Exige commit y push a GitHub al terminar la generación. |
+| `CODEGEN_LEVEL` | String | No | `full` | Nivel de verificación: `static-pure`, `static-lint` o `full`. |
+| `CODEGEN_STACK` | String | No | `fastapi-react` | Stack canónico del código generado. |
+| `CODEGEN_COMMIT_MESSAGE_TEMPLATE` | String | No | Plantilla por defecto | Plantilla del mensaje de commit automático. |
+| `CODEGEN_STRICT_SPEC_ORDER` | Bool | No | `true` | Exige completar las specs anteriores antes de avanzar. |
 | `CODEGEN_LOCK_MODE` | String | No | `blocking` | Bloqueo de proyecto durante generación: `'blocking'`, `'read-only'`, `'free'`. |
 
 ---

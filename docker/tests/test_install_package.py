@@ -21,16 +21,23 @@ class InstallerTests(unittest.TestCase):
     def test_distributed_github_connection_only_contains_the_public_client_id(self):
         config = configure.config_values(configure.generate_config(ROOT / "install"))
         self.assertEqual(config["GITHUB_CLIENT_ID"], "Ov23liVKBmHHgKKF9vld")
-        self.assertNotIn("GITHUB_CLIENT_SECRET", config)
-        self.assertNotIn("GITHUB_REDIRECT_URI", config)
+        for legacy in ("GITHUB_CLIENT_SECRET", "GITHUB_REDIRECT_URI", "AUTH_PROVIDER", "DB_PROVIDER"):
+            self.assertNotIn(legacy, config)
         self.assertEqual(config["CODEGEN_SYNC_GITHUB"], "true")
         with tempfile.TemporaryDirectory() as tmp:
             with zipfile.ZipFile(package_install("device-test", Path(tmp))) as bundle:
                 for filename in ["kosmo/.env.example", "kosmo/compose.yaml"]:
                     data = bundle.read(filename)
                     self.assertIn(b"Ov23liVKBmHHgKKF9vld", data)
-                    self.assertNotIn(b"GITHUB_CLIENT_SECRET", data)
-                    self.assertNotIn(b"GITHUB_REDIRECT_URI", data)
+                    for legacy in (
+                        b"GITHUB_CLIENT_SECRET",
+                        b"GITHUB_REDIRECT_URI",
+                        b"AUTH_PROVIDER",
+                        b"DB_PROVIDER",
+                        b"VITE_AUTH_PROVIDER",
+                        b"VITE_SUPABASE",
+                    ):
+                        self.assertNotIn(legacy, data)
 
     def test_generated_secrets_are_unique_and_valid(self):
         a = dict(line.split("=", 1) for line in configure.generate_config(ROOT / "install").splitlines() if line and not line.startswith("#"))

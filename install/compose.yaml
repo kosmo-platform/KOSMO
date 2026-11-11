@@ -60,8 +60,6 @@ services:
     environment:
       APP_ENV: production
       UVICORN_RELOAD: "false"
-      AUTH_PROVIDER: local
-      DB_PROVIDER: postgres
       DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/kosmo_db
       DATABASE_URL_SYNC: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/kosmo_db
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Falta JWT_SECRET_KEY}

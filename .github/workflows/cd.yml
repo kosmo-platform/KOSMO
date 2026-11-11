@@ -38,7 +38,7 @@ jobs:
         run: |
           bun run lint
           bun test
-          VITE_BACKEND_URL='' VITE_AUTH_PROVIDER=local bun test
+          VITE_BACKEND_URL='' bun test
 
   verify_macos:
     name: Verify installer with macOS Bash

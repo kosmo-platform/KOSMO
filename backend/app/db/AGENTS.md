@@ -46,7 +46,7 @@ Alembic es la **única fuente de verdad** para el esquema de la base de datos:
 
 ---
 
-## Motor de Base de Datos (`DB_PROVIDER=postgres`)
+## Motor de Base de Datos (PostgreSQL)
 
 Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS) o bases de datos autohospedadas. Utiliza la caché de sentencias preparada de PostgreSQL para máximo rendimiento.
 

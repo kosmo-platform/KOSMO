@@ -141,8 +141,9 @@ La autorización Device Flow funciona igual en Docker y en instalaciones por con
 
 Para actualizar desde un instalador antiguo, descarga el ZIP nuevo, conserva tu
 `.env.docker` y datos, cambia únicamente `GITHUB_CLIENT_ID` a `Ov23liVKBmHHgKKF9vld`
-y elimina `GITHUB_CLIENT_SECRET` y `GITHUB_REDIRECT_URI`. Usa los scripts y Compose
-nuevos, ejecuta `start` y vuelve a conectar GitHub. No cambies las claves JWT,
+y elimina `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI`, `AUTH_PROVIDER`,
+`DB_PROVIDER`, `VITE_AUTH_PROVIDER`, `SUPABASE_*` y `VITE_SUPABASE_*` si existen.
+Usa los scripts y Compose nuevos, ejecuta `start` y vuelve a conectar GitHub. No cambies las claves JWT,
 ENCRYPTION_KEY ni la contraseña de PostgreSQL de una instalación existente.
 
 ## Operaciones habituales

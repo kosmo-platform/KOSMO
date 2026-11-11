@@ -99,13 +99,12 @@ bun run dev
 
 ---
 
-## Estrategia de Autenticación y Base de Datos (Agnóstica)
+## Estrategia de Autenticación y Base de Datos
 
-KOSMO soporta dos modos de operación mediante variables de entorno en `.env.docker` o `.env`:
+KOSMO opera con una arquitectura autónoma y soberana:
 
-1. **Arquitectura Autónoma y Soberana (`AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`):**
-   - **Base de datos:** PostgreSQL nativo (local, Docker o servidor dedicado).
-   - **Autenticación:** Las cuentas de usuario se almacenan en la tabla `users` con contraseñas encriptadas en `bcrypt`. Los tokens de sesión son JWTs firmados por FastAPI con `JWT_SECRET_KEY`. Cero dependencias de servicios en la nube.
+- **Base de datos:** PostgreSQL nativo (local, Docker o servidor dedicado).
+- **Autenticación:** Las cuentas de usuario se almacenan en la tabla `users` con contraseñas encriptadas en `bcrypt`. Los tokens de sesión son JWTs firmados por FastAPI con `JWT_SECRET_KEY`. Cero dependencias de servicios en la nube.
 
 ---
 
