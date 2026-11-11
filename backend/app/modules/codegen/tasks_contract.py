@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from app.modules.codegen.contracts import ArchitectureContract
 
@@ -18,6 +19,7 @@ class ParsedTask:
     title: str
     requirement_ids: list[str]
     paths: list[str]
+    target_paths: list[str]
     acceptance: str
     description: str
     depends_on: str
@@ -39,12 +41,15 @@ def parse_task_plan(text: str) -> list[ParsedTask]:
         )
         req_ids = sorted({f"REQ-{int(n):02d}" for n in REQ.findall(raw_reqs)})
         paths = sorted({p.rstrip(".,;:)") for p in PATH.findall(block)})
+        archivo = fields.get("Archivo", "") or fields.get("Archivos", "")
+        target_paths = sorted({p.rstrip(".,;:)") for p in PATH.findall(archivo)}) or paths
         tasks.append(
             ParsedTask(
                 task_id=task_id,
                 title=task_id.split(":", 1)[1].strip() if ":" in task_id else "",
                 requirement_ids=req_ids,
                 paths=paths,
+                target_paths=target_paths,
                 acceptance=fields.get("Criterio de Aceptación", ""),
                 description=fields.get("Descripción", ""),
                 depends_on=fields.get("Dependencias", ""),
@@ -55,6 +60,29 @@ def parse_task_plan(text: str) -> list[ParsedTask]:
 
 def requirement_ids_from_text(requirements_text: str) -> set[str]:
     return {f"REQ-{int(n):02d}" for n in re.findall(r"###\s+Requisito\s+(\d+)", requirements_text or "", re.IGNORECASE)}
+
+
+LEGACY_PATH_PATTERNS = (
+    (re.compile(r"src/backend/models/[^\s`,\)]+\.py"), "{backend}/models.py"),
+    (re.compile(r"src/backend/schemas/[^\s`,\)]+\.py"), "{backend}/schemas.py"),
+    (re.compile(r"src/backend/services/[^\s`,\)]+\.py"), "{backend}/services.py"),
+    (re.compile(r"src/backend/routers/[^\s`,\)]+\.py"), "{backend}/routes.py"),
+)
+
+
+def normalize_task_plan(tasks_text: str, contract: ArchitectureContract) -> str:
+    """Normaliza rutas heredadas en el plan sin alterar sus requisitos ni criterios."""
+    normalized = tasks_text or ""
+    normalized = normalized.replace("src/backend/database.py", "src/backend/backend/database.py")
+    normalized = normalized.replace("src/backend/main.py", "src/backend/backend/main.py")
+    for pattern, replacement in LEGACY_PATH_PATTERNS:
+        normalized = pattern.sub(replacement.format(backend=contract.backend_dir), normalized)
+    normalized = normalized.replace(
+        "src/frontend/src/pages/", f"{contract.frontend_dir}/"
+    ).replace(
+        "src/frontend/src/components/", f"{contract.frontend_dir}/components/"
+    )
+    return normalized
 
 
 def validate_task_plan(
@@ -78,9 +106,9 @@ def validate_task_plan(
         covered.update(task.requirement_ids)
         if not task.acceptance:
             issues.append(f"{task.task_id}: falta 'Criterio de Aceptación'.")
-        if not task.paths:
+        if not task.target_paths:
             issues.append(f"{task.task_id}: falta 'Archivo' o una ruta src/ verificable.")
-        for path in task.paths:
+        for path in task.target_paths:
             if contract.is_legacy_path(path):
                 issues.append(f"{task.task_id}: ruta de compatibilidad prohibida '{path}'.")
             elif not contract.is_allowed_path(path):
@@ -109,12 +137,10 @@ def verify_task_files(
     contract: ArchitectureContract,
 ) -> list[str]:
     """Comprueba que las rutas declaradas por tareas existan tras generar código."""
-    from pathlib import Path
-
     ws = Path(workspace)
     issues: list[str] = []
     for task in parse_task_plan(tasks_text):
-        for path in task.paths:
+        for path in task.target_paths:
             candidate = ws / path.rstrip("/")
             if path.endswith("/"):
                 if not candidate.is_dir():

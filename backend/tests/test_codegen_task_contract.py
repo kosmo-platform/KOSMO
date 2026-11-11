@@ -141,3 +141,25 @@ def test_generation_prompt_includes_canonical_contract():
     assert "src/backend/backend/cat_logo_de_libros" in prompt
     assert "src/frontend/src/views/cat_logo_de_libros" in prompt
     assert "PROHIBIDO crear rutas de compatibilidad" in prompt
+
+
+def test_descriptions_do_not_invalidate_canonical_target_paths():
+    contract = ArchitectureContract.for_spec("Catalogo", "spec-1")
+    tasks = VALID_TASKS.replace(
+        "- **Descripción:** Crear el modelo.",
+        "- **Descripción:** Crear el modelo dentro de src/backend/ y src/frontend/src/; "
+        "no usar src/backend/database.py ni src/frontend/src/pages/.",
+    )
+    assert validate_task_plan(tasks, REQUIREMENTS, contract) == []
+
+
+def test_task_plan_normalizes_legacy_target_paths():
+    from app.modules.codegen.tasks_contract import normalize_task_plan
+
+    contract = ArchitectureContract.for_spec("Catalogo", "spec-1")
+    legacy = VALID_TASKS.replace(
+        "src/backend/backend/catalogo/models.py", "src/backend/database.py"
+    )
+    normalized = normalize_task_plan(legacy, contract)
+    assert "src/backend/backend/database.py" in normalized
+    assert validate_task_plan(normalized, REQUIREMENTS, contract) == []

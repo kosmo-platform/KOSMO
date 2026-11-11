@@ -87,6 +87,10 @@ class ArchitectureContract:
             return False
         if ".." in normalized.split("/"):
             return False
+        if self.is_legacy_path(normalized):
+            return False
+        if normalized in {"src/backend/", "src/frontend/", "src/frontend/src/"}:
+            return True
         return any(
             normalized == allowed.rstrip("/") or normalized.startswith(allowed)
             for allowed in self.allowed_paths()

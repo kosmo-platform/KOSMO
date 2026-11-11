@@ -190,7 +190,7 @@ def test_invalid_existing_tasks_are_regenerated_with_canonical_contract():
                     "# Plan anterior\n"
                     "### TASK-01: Viejo\n"
                     "- **Requisito Satisfecho:** REQ-01\n"
-                    "- **Archivo:** src/backend/models/libro.py\n"
+                    "- **Archivo:** src/backend/custom/libro.py\n"
                     "- **Criterio de Aceptación:** existe\n"
                 ),
             }
@@ -230,4 +230,4 @@ def test_invalid_existing_tasks_are_regenerated_with_canonical_contract():
     chat.invoke.assert_called_once()
     save_document.assert_called_once()
     assert "src/backend/backend/modulo/models.py" in documents["specs"][spec_id]["tasks"]
-    assert "src/backend/models/libro.py" not in documents["specs"][spec_id]["tasks"]
+    assert "src/backend/custom/libro.py" not in documents["specs"][spec_id]["tasks"]

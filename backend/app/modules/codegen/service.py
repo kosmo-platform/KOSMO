@@ -62,6 +62,7 @@ from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, Codege
 from app.modules.codegen.strategies import strategy_for
 from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
 from app.modules.codegen.tasks_contract import (
+    normalize_task_plan,
     tasks_as_json,
     validate_task_plan,
     verify_task_files,
@@ -362,10 +363,14 @@ class CodegenService:
 
         contract = ArchitectureContract.for_spec(spec_name, spec_id)
         existing_tasks = str(spec_documents.get("tasks") or "")
+        issues: list[str] = []
         if existing_tasks:
-            issues = validate_task_plan(existing_tasks, requirements_text, contract)
+            normalized_existing = normalize_task_plan(existing_tasks, contract)
+            issues = validate_task_plan(normalized_existing, requirements_text, contract)
             if not issues:
-                spec_documents["tasks_json"] = tasks_as_json(existing_tasks)
+                spec_documents["tasks"] = normalized_existing
+                spec_documents["tasks_json"] = tasks_as_json(normalized_existing)
+                spec_documents["tasks_valid"] = True
                 return
             logger.warning(
                 "[CodegenService] Plan de tareas existente inválido para spec %s: %s",
@@ -375,12 +380,8 @@ class CodegenService:
 
         api_key = api_keys.get(provider, "")
         if not api_key:
-            if existing_tasks:
-                raise CodegenError(
-                    "tasks_invalid",
-                    "El plan de tareas existente no cumple el contrato de arquitectura y no hay proveedor para regenerarlo: "
-                    + "; ".join(issues),
-                )
+            spec_documents["tasks_valid"] = False
+            logger.warning("[CodegenService] Sin proveedor para regenerar tareas de spec %s", spec_id)
             return
 
         from app.modules.agents.tools import _save_document
@@ -395,37 +396,10 @@ class CodegenService:
         )
         if workspace is not None:
             incremental_context += workspace_file_summary(workspace, contract)
-        validation_errors = issues if existing_tasks else None
+        validation_errors: list[str] | None = issues or None
+        tasks_content = existing_tasks
 
-        tasks_content = cls._generate_tasks_plan(
-            project_id=project_id,
-            user_id=user_id,
-            spec_id=spec_id,
-            spec_name=spec_name,
-            spec_description=spec_description,
-            spec_dependencies=spec_dependencies,
-            overview_text=overview_text,
-            requirements_text=requirements_text,
-            steering_text=steering_text,
-            provider=provider,
-            model=model,
-            api_key=api_key,
-            design_files=design_files,
-            design_classes=design_classes,
-            architecture_contract=architecture_contract,
-            incremental_context=incremental_context,
-            validation_errors=validation_errors,
-        )
-
-        if not tasks_content:
-            raise CodegenError(
-                "tasks_invalid",
-                "No se pudo generar el plan de tareas alineado con la arquitectura y los requisitos de esta spec.",
-            )
-
-        issues = validate_task_plan(tasks_content, requirements_text, contract)
-        if issues:
-            # Una segunda oportunidad con el diagnóstico exacto antes de bloquear.
+        for _attempt in range(3):
             tasks_content = cls._generate_tasks_plan(
                 project_id=project_id,
                 user_id=user_id,
@@ -443,21 +417,33 @@ class CodegenService:
                 design_classes=design_classes,
                 architecture_contract=architecture_contract,
                 incremental_context=incremental_context,
-                validation_errors=issues,
+                validation_errors=validation_errors,
             )
-            issues = validate_task_plan(tasks_content or "", requirements_text, contract)
+            if not tasks_content:
+                continue
+            tasks_content = normalize_task_plan(tasks_content, contract)
+            issues = validate_task_plan(tasks_content, requirements_text, contract)
+            if not issues:
+                break
+            validation_errors = issues
 
-        if not tasks_content or issues:
-            raise CodegenError(
-                "tasks_invalid",
-                "El plan de tareas no cumple el contrato de arquitectura ni la cobertura de requisitos: "
-                + "; ".join(issues),
-            )
+        if not tasks_content:
+            spec_documents["tasks_valid"] = False
+            logger.warning("[CodegenService] No se pudo regenerar el plan de tareas de spec %s", spec_id)
+            return
 
         _save_document(project_id, "tasks", tasks_content, spec_id)
         spec_documents["tasks"] = tasks_content
         spec_documents["tasks_json"] = tasks_as_json(tasks_content)
-        logger.info("[CodegenService] Plan de tareas validado y guardado para spec %s", spec_id)
+        spec_documents["tasks_valid"] = not issues
+        if issues:
+            logger.warning(
+                "[CodegenService] Plan de tareas guardado con observaciones para spec %s: %s",
+                spec_id,
+                "; ".join(issues[:8]),
+            )
+        else:
+            logger.info("[CodegenService] Plan de tareas validado y guardado para spec %s", spec_id)
 
     # ── Preflight ────────────────────────────────────────────────────────
 
@@ -714,7 +700,7 @@ class CodegenService:
                 # Ciclo de auto-reparación determinista: si cualquier verificación fatal
                 # (contrato estructural, paridad API-Frontend, build frontend, Playwright, import app, etc.)
                 # falla, alimentar el diagnóstico exacto a OpenCode para que lo corrija antes de desplegar.
-                max_remediation_attempts = 3
+                max_remediation_attempts = settings.codegen_max_remediation_attempts
                 fatal_problems: list[str] = []
                 for attempt in range(max_remediation_attempts):
                     if task.cancel_requested:
@@ -1426,7 +1412,7 @@ class CodegenService:
         if task.spec_id:
             spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
             tasks_text = str(spec_docs.get("tasks") or "")
-            if tasks_text:
+            if tasks_text and spec_docs.get("tasks_valid") is not False:
                 contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
                 task_issues = verify_task_files(ws, tasks_text, contract)
                 fatal_problems.extend(f"Tarea incumplida: {issue}" for issue in task_issues)

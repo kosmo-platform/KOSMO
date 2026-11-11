@@ -304,8 +304,9 @@ def _extract_module_hints(
 
 
 def _format_tasks_execution_rule(task: CodegenTask) -> str:
-    spec_tasks = task.documents.get("specs", {}).get(task.spec_id, {}).get("tasks")
-    if not spec_tasks:
+    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+    spec_tasks = spec_docs.get("tasks")
+    if not spec_tasks or spec_docs.get("tasks_valid") is False:
         return ""
     return (
         f"0. PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL (specs/{task.spec_id}/tasks.md):\n"
