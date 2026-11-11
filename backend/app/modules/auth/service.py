@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import contextlib
-import json
 import uuid
 from datetime import UTC, datetime
-
-from sqlalchemy import text
 
 from app.core.errors import http_error
 from app.db.session import get_sync_session
@@ -80,23 +76,6 @@ class AuthService:
     ) -> ProfileResponse:
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
-            # Sync shadow user in auth.users if auth schema exists (compat with PostgreSQL auth schema)
-            with contextlib.suppress(Exception):
-                session.execute(
-                    text(
-                        """
-                        INSERT INTO auth.users (id, email, raw_user_meta_data)
-                        VALUES (:id, :email, CAST(:meta AS jsonb))
-                        ON CONFLICT (id) DO NOTHING
-                        """
-                    ),
-                    {
-                        "id": user_uuid,
-                        "email": email or f"{user_id}@kosmo.local",
-                        "meta": json.dumps({"name": display_name or ""}),
-                    },
-                )
-
             prof = session.get(Profile, user_uuid)
             if prof:
                 prof.email = email or prof.email

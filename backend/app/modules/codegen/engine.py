@@ -30,6 +30,39 @@ from app.modules.codegen.templates import build_prompt, write_workspace
 
 MAX_FILE_BYTES = 500_000
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
+LOCAL_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+    }
+)
 
 EmitFn = Callable[[CodegenEvent], None]
 
@@ -189,14 +222,12 @@ class OpenCodeEngine:
         else:
             cmd = [self.binary, *args]
 
-        env = {**os.environ, **task.env_extra}
-        # Prevenir contaminación de entornos virtuales en workspaces de proyectos generados
-        env.pop("PYTHONHOME", None)
-        env.pop("PYTHONPATH", None)
-        env.pop("VIRTUAL_ENV", None)
-        # Prevenir contaminación de bases de datos externas en proyectos generados
-        env.pop("DATABASE_URL", None)
-        env.pop("DATABASE_URL_SYNC", None)
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key in LOCAL_ENV_ALLOWLIST or key.startswith("LC_")
+        }
+        env.update(task.env_extra)
         skills_path = getattr(settings, "codegen_skills_path", "")
         if skills_path:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})

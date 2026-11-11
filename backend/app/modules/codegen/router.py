@@ -13,7 +13,6 @@ del cliente nunca cancela la generación.
 """
 import shutil
 import traceback
-from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -21,6 +20,7 @@ from fastapi.responses import StreamingResponse
 from app.core.config import settings
 from app.core.errors import http_error
 from app.core.limiter import rate_limit
+from app.core.workspace import project_workspace
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.events import error_event, event, to_sse
 from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest, CodegenResetRequest
@@ -134,14 +134,16 @@ def cancel_codegen(
     project_id: str,
     payload: CodegenCancelRequest = Body(...),
     current_user: CurrentUser = Depends(get_current_user),
+    project=Depends(get_authorized_project),
 ) -> dict:
     service = CodegenService()
     task = service._runs.get(payload.run_id)
     if task is not None and task.user_id == current_user.id:
         service.cancel(payload.run_id)
     else:
-        # Si la tarea ya expiró de memoria o terminó previamente, purgar el workspace residual del proyecto
-        ws = Path(settings.generated_code_root) / current_user.id / project_id
+        # Si la tarea ya expiró de memoria o terminó previamente, purgar únicamente
+        # el workspace validado del proyecto y propietario autenticado.
+        ws = project_workspace(current_user.id, project.id)
         if ws.exists():
             shutil.rmtree(ws, ignore_errors=True)
     return {"status": "cancelled"}

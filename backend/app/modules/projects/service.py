@@ -203,9 +203,8 @@ class ProjectService:
         """
         import contextlib
         import shutil
-        from pathlib import Path
 
-        from app.core.config import settings
+        from app.core.workspace import project_workspace
         from app.modules.codegen.service import CodegenService
 
         # 1. Run de codegen activo → cancelar y desalojar lock
@@ -216,7 +215,7 @@ class ProjectService:
         CodegenService.evict_project(project_id)
 
         # 2. Workspace local del proyecto.
-        workspace = Path(settings.generated_code_root) / current_user.id / project_id
+        workspace = project_workspace(current_user.id, project_id)
         if workspace.exists():
             shutil.rmtree(workspace, ignore_errors=True)
 

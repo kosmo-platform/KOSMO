@@ -38,7 +38,9 @@ RUN mkdir -p /etc/apt/keyrings \
     && rm -rf /var/lib/apt/lists/*
 
 # 3. Instalar Bun (runtime ultrarrápido de JS/TS)
-RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2" \
+    && cp /root/.bun/bin/bun /usr/local/bin/bun \
+    && ln -sf /usr/local/bin/bun /usr/local/bin/bunx
 
 # 4. Instalar uv (gestor ultrarrápido de paquetes Python)
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -50,7 +52,9 @@ RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VE
 
 # 6. Directorio de trabajo y dependencias de linter y testing E2E
 RUN uv pip install --system --no-cache 'ruff>=0.9.0' \
-    && bunx playwright install --with-deps chromium
+    && mkdir -p /opt/playwright \
+    && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright bunx playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/playwright
 
 WORKDIR /workspace
 

@@ -14,10 +14,23 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.config import settings
+from app.core.provider_catalog import LLM_PROVIDERS
 from app.modules.codegen.engine import build_prompt, normalize_opencode_model
 from app.modules.codegen.schemas import CodegenTask
 
 logger = logging.getLogger("kosmo.codegen.container")
+
+CONTAINER_API_KEY_ENV_NAMES = frozenset(
+    {
+        *LLM_PROVIDERS,
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "GEMINI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GROQ_API_KEY",
+    }
+)
 
 FORBIDDEN_ENV_KEYS = frozenset({
     "DATABASE_URL",
@@ -230,7 +243,7 @@ def build_container_config(
 
     if task.api_keys:
         for k, v in task.api_keys.items():
-            if k not in FORBIDDEN_ENV_KEYS:
+            if k in CONTAINER_API_KEY_ENV_NAMES and k not in FORBIDDEN_ENV_KEYS:
                 env[k] = str(v)
 
     env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")

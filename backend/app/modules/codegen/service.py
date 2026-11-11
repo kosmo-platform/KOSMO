@@ -43,6 +43,7 @@ from sqlalchemy import delete, select
 
 from app.core.config import settings
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
+from app.core.workspace import project_workspace
 from app.db.session import get_sync_session
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
@@ -58,6 +59,7 @@ from app.modules.codegen.events import (
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import strategy_for
 from app.modules.codegen.templates import write_deploy_files
+from app.modules.codegen.verification import SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
 
@@ -184,7 +186,7 @@ class CodegenService:
             api_keys=api_keys,
             repo_name=github_repo_name,
             branch=github_branch,
-            workspace_dir=Path(settings.generated_code_root) / user_id / project_id,
+            workspace_dir=project_workspace(user_id, project_id),
             documents=documents,
             specs=specs,
             timeout_minutes=settings.codegen_timeout_minutes,
@@ -1226,9 +1228,13 @@ class CodegenService:
 
         # 4. Toolchain determinista (import app, smoke backend, build frontend, smoke playwright, linters)
         loop = asyncio.get_running_loop()
-        for name, cwd_rel, cmd in self._verification_checks(ws, task.level):
+        checks = self._verification_checks(ws, task.level)
+        verifier = SandboxVerifier(task, checks)
+        for name, cwd_rel, cmd in checks:
             self._publish(task, status_event("verifying", name))
-            ok, msg = await loop.run_in_executor(None, self._run_check, ws, cwd_rel, cmd, name)
+            ok, msg = await loop.run_in_executor(
+                None, verifier.run_check, name, cwd_rel, cmd
+            )
             if not ok:
                 tail = msg[-800:].strip() if msg else "Error desconocido"
                 if name in ("import app", "smoke backend", "build frontend", "smoke frontend (playwright)"):
@@ -1513,7 +1519,7 @@ class CodegenService:
             session.execute(stmt)
             session.commit()
 
-        ws = Path(settings.generated_code_root) / user_id / project_id
+        ws = project_workspace(user_id, project_id)
         if ws.exists():
             shutil.rmtree(ws, ignore_errors=True)
 
