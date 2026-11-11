@@ -89,6 +89,7 @@ class SandboxVerifier:
             "npm_config_cache": "/tmp/npm-cache",
             "RUFF_CACHE_DIR": "/tmp/ruff-cache",
             "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright",
+            "NODE_PATH": "/root/.bun/install/cache",
             "NODE_ENV": "test",
             "CI": "1",
         }
@@ -173,6 +174,7 @@ def sandbox_environment_names() -> set[str]:
         "npm_config_cache",
         "RUFF_CACHE_DIR",
         "PLAYWRIGHT_BROWSERS_PATH",
+        "NODE_PATH",
         "NODE_ENV",
         "CI",
     }

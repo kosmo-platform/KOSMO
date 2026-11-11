@@ -51,9 +51,17 @@ RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VE
     || npm install -g opencode-ai@${OPENCODE_VERSION})
 
 # 6. Directorio de trabajo y dependencias de linter y testing E2E
-RUN uv pip install --system --no-cache 'ruff>=0.9.0' \
+RUN uv pip install --system --no-cache \
+    'ruff>=0.9.0' \
+    'pytest>=8.0' \
+    'httpx>=0.27' \
+    'fastapi>=0.110.0' \
+    'uvicorn>=0.28.0' \
+    'sqlalchemy>=2.0.0' \
+    'pydantic>=2.6.0' \
     && mkdir -p /opt/playwright \
-    && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright bunx playwright install --with-deps chromium \
+    && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright bunx playwright@1.65.0 install --with-deps chromium \
+    && npm install -g playwright@1.65.0 \
     && chmod -R a+rX /opt/playwright
 
 WORKDIR /workspace

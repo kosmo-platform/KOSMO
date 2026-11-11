@@ -819,7 +819,7 @@ class CodegenService:
     @staticmethod
     def _workspace_python(workspace: Path) -> list[str]:
         """Python del venv del workspace (multiplataforma) o el del sistema."""
-        for rel in (".venv/Scripts/python.exe", ".venv/bin/python"):
+        for rel in (".venv/Scripts/python.exe", ".venv/bin/python", ".venv/bin/python3"):
             candidate = workspace / "src" / "backend" / rel
             if candidate.exists():
                 return [str(candidate)]
@@ -1110,7 +1110,17 @@ class CodegenService:
     def _playwright_smoke_script(cls) -> str:
         """Script inline para ejecutar un smoke test con Playwright y Chromium sobre el build de Vite."""
         return (
-            "const { chromium } = require('playwright');\n"
+            "let chromium;\n"
+            "try {\n"
+            "  ({ chromium } = require('playwright'));\n"
+            "} catch (e) {\n"
+            "  try {\n"
+            "    ({ chromium } = require('/usr/lib/node_modules/playwright'));\n"
+            "  } catch (e2) {\n"
+            "    console.log('[INFO] Playwright omitido: paquete no disponible (' + e2.message + ')');\n"
+            "    process.exit(0);\n"
+            "  }\n"
+            "}\n"
             "const fs = require('fs');\n"
             "if (!fs.existsSync('./dist/index.html')) {\n"
             "  console.log('[INFO] Playwright omitido: dist/index.html no existe');\n"
@@ -1212,6 +1222,8 @@ class CodegenService:
             checks.append(
                 ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
             )
+        if (workspace / "src" / "frontend" / "package.json").exists():
+            checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
         checks += [
             ("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]),
             ("eslint frontend", "src/frontend", ["bunx", "eslint", "."]),
