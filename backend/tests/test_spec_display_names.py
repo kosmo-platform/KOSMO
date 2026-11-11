@@ -169,27 +169,41 @@ def test_name_failure_keeps_original_names_documents_and_language(stored_project
 
 def test_localized_name_migration_roundtrip_preserves_existing_spec_identity(stored_project):
     from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
     from sqlalchemy import inspect
 
-    from alembic import command
     from app.db.session import get_sync_engine
 
     pid, sid, _ = stored_project
-    config = Config("alembic.ini")
-    command.stamp(config, "head")
-    try:
-        command.downgrade(config, "-1")
+    # Exercise this migration explicitly, even after newer migrations become head.
+    config = Config()
+    config.set_main_option("script_location", "alembic")
+    revision = ScriptDirectory.from_config(config).get_revision("ad91eed00af6").module
+    with (
+        get_sync_engine().begin() as connection,
+        Operations.context(MigrationContext.configure(connection)),
+    ):
+        revision.downgrade()
         assert "localized_names" not in {
-            c["name"] for c in inspect(get_sync_engine()).get_columns("specs")
+            c["name"] for c in inspect(connection).get_columns("specs")
         }
-        with get_sync_session() as session:
-            assert (
-                session.scalar(select(Spec.name).where(Spec.id == uuid.UUID(sid)))
-                == "Catálogo de Productos"
-            )
-    finally:
-        command.upgrade(config, "head")
+        assert (
+            connection.scalar(select(Spec.name).where(Spec.id == uuid.UUID(sid)))
+            == "Catálogo de Productos"
+        )
+        revision.upgrade()
     with get_sync_session() as session:
         spec = session.get(Spec, uuid.UUID(sid))
         assert spec.project_id == uuid.UUID(pid)
         assert spec.name == "Catálogo de Productos" and spec.localized_names == {}
+
+
+def test_incorrect_source_name_cached_as_english_is_retranslated():
+    name = "Registro de Movimientos de Inventario"
+    item = service.Item("spec-name:1", "Name", name, "spec_name", {"en": name})
+    pending = service.pending_items([item], "en", (name,), "en")
+    assert pending == [item]
+    item.localized_names = {"en": "Inventory Movement Log"}
+    assert service.pending_items([item], "en", (name,), "en") == []

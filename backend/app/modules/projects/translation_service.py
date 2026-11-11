@@ -165,7 +165,13 @@ def pending_items(items: list[Item], language: str, names: tuple[str, ...], targ
     titles = [
         item
         for item in items
-        if item.doc_key == "spec_name" and not item.localized_names.get(target)
+        if item.doc_key == "spec_name" and (
+            not item.localized_names.get(target)
+            or (
+                item.localized_names.get(target) == item.content
+                and guess_language(item.content) not in (None, target)
+            )
+        )
     ]
     return (documents if translate_prose else []) + titles
 

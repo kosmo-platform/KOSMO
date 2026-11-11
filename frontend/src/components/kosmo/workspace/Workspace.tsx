@@ -1257,13 +1257,15 @@ export function Workspace({
             <div>
               <div className="text-xs font-bold flex items-center gap-2">
                 <span className={`${stageTheme.text} dark:text-slate-100`}>
-                  ⚡ Propuesta de Cambios Pendiente en{" "}
-                  {t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || "Descubrimiento")}
+                  ⚡{" "}
+                  {t("workspace.pendingProposal", {
+                    phase: t(`workspace.${slot.doc === "brief" ? "discovery" : slot.doc}`),
+                  })}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold tracking-wider ${stageTheme.iconBg}`}
                 >
-                  {activeProposal.changes.length} cambios
+                  {t("workspace.proposalChanges", { count: activeProposal.changes.length })}
                 </span>
               </div>
               <div className="text-[11px] text-slate-600 dark:text-slate-400 font-normal truncate max-w-2xl mt-0.5">
@@ -1625,7 +1627,12 @@ export function Workspace({
               slot.doc !== "code" &&
               slot.doc !== "design" &&
               slot.doc !== "specs" && (
-                <DocOutline key={`${currentKey}-${editorKey}`} editorScope={currentKey} />
+                <DocOutline
+                  key={`${currentKey}-${editorKey}`}
+                  editorScope={currentKey}
+                  projectId={projectId}
+                  projectName={project.name}
+                />
               )}
             <div className="flex-1 min-w-0 min-h-0">
               {slot.doc === "specs" ? (
@@ -1867,6 +1874,7 @@ export function Workspace({
           onApply={handleApplyProposal}
           onDiscard={handleDiscardProposal}
           specs={specs}
+          projectName={project.name}
         />
       )}
 

@@ -28,6 +28,7 @@ import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import type { SpecRef } from "@/lib/types";
+import { specDisplayName, displaySpecHtml, displaySpecReferences } from "@/lib/spec-labels";
 import { DirectoryTreeTab, parseDirectoryTree, type FileTreeNode } from "./DesignPhaseView";
 import {
   parseApollonDesign,
@@ -1322,6 +1323,7 @@ export function DiffViewerModal({
   onApply,
   onDiscard,
   specs = [],
+  projectName = "",
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -1330,6 +1332,7 @@ export function DiffViewerModal({
   onApply: (proposal: ProposalData) => void;
   onDiscard?: (proposal: ProposalData) => void;
   specs?: SpecRef[];
+  projectName?: string;
 }) {
   const { t } = useTranslation();
   const [viewMode, setViewMode] = useState<"split" | "proposed">("split");
@@ -1441,7 +1444,8 @@ export function DiffViewerModal({
         label: getDocLabel(primaryDocKey),
         doc_key: primaryDocKey,
         spec_id: primarySpecId,
-        spec_name: proposal?.spec_name,
+        spec_name:
+          specDisplayName(specs?.find((s) => s.id === primarySpecId)) || proposal?.spec_name,
         category: primaryCategory,
         impact_level: "source",
         proposed_summary: proposal?.summary || t("diff.changeProposal"),
@@ -1456,10 +1460,10 @@ export function DiffViewerModal({
         const impCategory: "global" | "spec" = isImpSub || imp.spec_id ? "spec" : "global";
         return {
           key: `${imp.doc_key}_${imp.spec_id || "global"}`,
-          label: imp.name || getDocLabel(imp.doc_key),
+          label: getDocLabel(imp.doc_key),
           doc_key: imp.doc_key,
           spec_id: imp.spec_id,
-          spec_name: imp.spec_name,
+          spec_name: specDisplayName(specs?.find((s) => s.id === imp.spec_id)) || imp.spec_name,
           category: impCategory,
           impact_level: imp.impact_level,
           reasoning: imp.reasoning,
@@ -1473,6 +1477,7 @@ export function DiffViewerModal({
       }),
     ],
     [
+      specs,
       primaryDocKey,
       primarySpecId,
       primaryCategory,
@@ -1484,7 +1489,7 @@ export function DiffViewerModal({
     ],
   );
 
-  const specSubphaseKeys = ["overview", "requirements", "design"];
+  const specSubphaseKeys = ["overview", "requirements"];
   const globalTabs = phaseTabs.filter((t) => t.category === "global");
 
   // Track expanded state for spec modules in the left sidebar tree (auto-expand specs with changes)
@@ -2169,8 +2174,11 @@ export function DiffViewerModal({
                                 ) : (
                                   <ChevronRight className="h-3 w-3 text-slate-400 shrink-0" />
                                 )}
-                                <span className="truncate font-medium" title={spec.name}>
-                                  {spec.name}
+                                <span
+                                  className="truncate font-medium"
+                                  title={specDisplayName(spec)}
+                                >
+                                  {specDisplayName(spec)}
                                 </span>
                               </div>
 
@@ -2349,7 +2357,7 @@ export function DiffViewerModal({
                               isRej ? "line-through text-rose-800" : "text-slate-900"
                             }`}
                           >
-                            {c.section}
+                            {displaySpecReferences(c.section, specs || [])}
                           </div>
                           {c.detail && (
                             <div className="text-[10px] text-slate-500 truncate font-normal">
@@ -2507,7 +2515,9 @@ export function DiffViewerModal({
                   <div className="flex-1 overflow-y-auto p-8 kosmo-scroll">
                     <div
                       className="markdown-body prose max-w-none text-slate-800 text-sm leading-relaxed"
-                      dangerouslySetInnerHTML={{ __html: leftHtml }}
+                      dangerouslySetInnerHTML={{
+                        __html: displaySpecHtml(leftHtml, specs || [], projectName),
+                      }}
                     />
                   </div>
                 </div>
@@ -2534,7 +2544,9 @@ export function DiffViewerModal({
                     >
                       <div
                         className="markdown-body prose max-w-none text-slate-800 text-sm leading-relaxed"
-                        dangerouslySetInnerHTML={{ __html: leftHtml }}
+                        dangerouslySetInnerHTML={{
+                          __html: displaySpecHtml(leftHtml, specs || [], projectName),
+                        }}
                       />
                     </div>
                   </div>
@@ -2565,7 +2577,9 @@ export function DiffViewerModal({
                     >
                       <div
                         className="markdown-body prose max-w-none text-slate-800 text-sm leading-relaxed"
-                        dangerouslySetInnerHTML={{ __html: rightHtml }}
+                        dangerouslySetInnerHTML={{
+                          __html: displaySpecHtml(rightHtml, specs || [], projectName),
+                        }}
                       />
                     </div>
                   </div>

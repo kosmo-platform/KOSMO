@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import get_sync_session
+from app.modules.agents.chat.progress import progress_message
 from app.modules.agents.propagation.downstream_analyzer import (
     analyze_downstream_impact,
     reset_usage_context,
@@ -48,7 +49,7 @@ async def propagate_cascade(
     source_original_content: str,
     source_proposed_content: str,
     change_summary: str,
-    on_progress: Callable[[str], None] | None = None,
+    on_progress: Callable[[dict], None] | None = None,
     usage_context: dict[str, Any] | None = None,
 ) -> list[DownstreamImpact]:
     token = set_usage_context(usage_context)
@@ -77,13 +78,13 @@ async def _propagate_cascade_impl(
     source_original_content: str,
     source_proposed_content: str,
     change_summary: str,
-    on_progress: Callable[[str], None] | None = None,
+    on_progress: Callable[[dict], None] | None = None,
 ) -> list[DownstreamImpact]:
     """Execute complete downstream cascade propagation with parallel wave execution and smart cutoff."""
     dk = source_doc_key.lower()
     all_impacts: list[DownstreamImpact] = []
 
-    def notify(msg: str):
+    def notify(msg: dict):
         if on_progress:
             with contextlib.suppress(Exception):
                 on_progress(msg)
@@ -108,7 +109,7 @@ async def _propagate_cascade_impl(
 
         # Wave 1: Roadmap Maestro
         for r_art in roadmap_arts:
-            notify("Analizando impacto aguas abajo en Roadmap Maestro...")
+            notify(progress_message("downstream", phase="roadmap"))
             imp = await _run_in_thread(
                 analyze_downstream_impact,
                 model=model,
@@ -124,7 +125,7 @@ async def _propagate_cascade_impl(
 
         # Wave 2: Specs Globales
         for s_art in specs_arts:
-            notify("Analizando impacto aguas abajo en Especificaciones de Módulos...")
+            notify(progress_message("downstream", phase="specs"))
             imp = await _run_in_thread(
                 analyze_downstream_impact,
                 model=model,
@@ -188,7 +189,7 @@ async def _propagate_cascade_impl(
 
         # Wave 1: Specs Globales
         for s_art in specs_arts:
-            notify("Analizando impacto aguas abajo en Especificaciones de Módulos...")
+            notify(progress_message("downstream", phase="specs"))
             imp = await _run_in_thread(
                 analyze_downstream_impact,
                 model=model,
@@ -279,7 +280,7 @@ async def _cascade_from_specs(
     specs_original: str,
     specs_proposed: str,
     change_summary: str,
-    notify: Callable[[str], None],
+    notify: Callable[[dict], None],
 ) -> list[DownstreamImpact]:
     """Cascades changes from Specs Globales to Overview -> Requirements -> Design."""
     results: list[DownstreamImpact] = []
@@ -296,7 +297,7 @@ async def _cascade_from_specs(
         return results
 
     # Wave: Overviews in PARALLEL
-    notify(f"Analizando impacto aguas abajo en Overview de {len(overview_artifacts)} módulos en paralelo...")
+    notify(progress_message("downstream", phase="overview", count=len(overview_artifacts)))
 
     async def _eval_overview(art: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
@@ -323,7 +324,7 @@ async def _cascade_from_specs(
         return results
 
     # Wave: Requirements in PARALLEL for affected modules
-    notify(f"Analizando impacto aguas abajo en Requerimientos de {len(changed_overviews)} módulos en paralelo...")
+    notify(progress_message("downstream", phase="requirements", count=len(changed_overviews)))
 
     async def _eval_reqs_for_changed_overview(ov_imp: DownstreamImpact) -> list[DownstreamImpact]:
         # Fetch requirements for this spec
@@ -365,7 +366,7 @@ async def _cascade_from_specs(
         return results
 
     # Wave: Design (Class Diagram) in PARALLEL for modules where Requirements CHANGED
-    notify(f"Analizando impacto aguas abajo en Diseño de {len(changed_requirements)} módulos en paralelo...")
+    notify(progress_message("downstream", phase="design", count=len(changed_requirements)))
 
     async def _eval_design_for_changed_reqs(req_imp: DownstreamImpact) -> list[DownstreamImpact]:
         design_artifacts = await _run_in_thread(
@@ -409,7 +410,7 @@ async def _cascade_from_overview(
     overview_original: str,
     overview_proposed: str,
     change_summary: str,
-    notify: Callable[[str], None],
+    notify: Callable[[dict], None],
 ) -> list[DownstreamImpact]:
     """Cascades changes from Overview -> Requirements -> Design for a single spec or all specs."""
     results: list[DownstreamImpact] = []
@@ -425,7 +426,7 @@ async def _cascade_from_overview(
     if not req_artifacts:
         return results
 
-    notify(f"Analizando impacto aguas abajo en Requerimientos ({len(req_artifacts)})...")
+    notify(progress_message("downstream", phase="requirements", count=len(req_artifacts)))
 
     async def _eval_req(art: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
@@ -449,7 +450,7 @@ async def _cascade_from_overview(
     if not changed_reqs:
         return results
 
-    notify(f"Analizando impacto aguas abajo en Diseño ({len(changed_reqs)})...")
+    notify(progress_message("downstream", phase="design", count=len(changed_reqs)))
 
     async def _eval_design_for_req(req_imp: DownstreamImpact) -> list[DownstreamImpact]:
         design_artifacts = await _run_in_thread(
@@ -490,7 +491,7 @@ async def _cascade_from_requirements(
     reqs_original: str,
     reqs_proposed: str,
     change_summary: str,
-    notify: Callable[[str], None],
+    notify: Callable[[dict], None],
 ) -> list[DownstreamImpact]:
     """Cascades changes from Requirements -> Design."""
     results: list[DownstreamImpact] = []
@@ -506,7 +507,7 @@ async def _cascade_from_requirements(
     if not design_artifacts:
         return results
 
-    notify(f"Analizando impacto aguas abajo en Diseño de Clases ({len(design_artifacts)})...")
+    notify(progress_message("downstream", phase="design", count=len(design_artifacts)))
 
     async def _eval_design(art: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
@@ -536,7 +537,7 @@ def propagate_cascade_sync(
     source_original_content: str,
     source_proposed_content: str,
     change_summary: str,
-    on_progress: Callable[[str], None] | None = None,
+    on_progress: Callable[[dict], None] | None = None,
     usage_context: dict[str, Any] | None = None,
 ) -> list[DownstreamImpact]:
     """Synchronous wrapper for propagate_cascade to be used in synchronous chat agent functions."""

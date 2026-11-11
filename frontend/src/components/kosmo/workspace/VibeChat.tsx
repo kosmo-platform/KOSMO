@@ -608,10 +608,14 @@ export function VibeChat({
                 >
                   <Bot className="h-3 w-3" />
                   <span>
-                    {m.agent ||
-                      t("chat.assistantForPhase", {
-                        phase: t(`workspace.${docKey}`, docMeta.label),
-                      })}
+                    {m.agent && !/^(?:Asistente|Assistant)\b/i.test(m.agent)
+                      ? m.agent
+                      : t("chat.assistantForPhase", {
+                          phase: t(
+                            `workspace.${docKey === "brief" ? "discovery" : docKey}`,
+                            docMeta.label,
+                          ),
+                        })}
                   </span>
                 </div>
               )}

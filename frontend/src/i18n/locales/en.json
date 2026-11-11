@@ -227,7 +227,9 @@
     "analyzeStepRefining": "AI Agent integrating remediations and fixing {{phase}}",
     "analyzeStepPersisting": "Persisting corrected specification to database",
     "checklistStepConsolidating": "Consolidating {{count}} checklist criteria to remediate",
-    "checklistStepRefining": "AI Agent remediating criteria and refining {{phase}}"
+    "checklistStepRefining": "AI Agent remediating criteria and refining {{phase}}",
+    "pendingProposal": "Pending change proposal in {{phase}}",
+    "proposalChanges": "{{count}} changes"
   },
   "status": {
     "pending": "Pending",
@@ -481,7 +483,18 @@
     "readOnlyDuringCodeGen": "Read-only during code generation",
     "greetingMessage": "Hello! 👋 I am your AI Co-pilot for **{{phase}}**. What changes or adjustments would you like to explore in this document?",
     "processedSuccessfully": "Processed successfully.",
-    "proposalChangesForPhase": "Changes Proposal for {{phase}}"
+    "proposalChangesForPhase": "Changes Proposal for {{phase}}",
+    "progress": {
+      "analysis": "Starting analysis of {{phase}} with {{model}}...",
+      "draft": "Drafting the proposed changes...",
+      "sections": "Organizing changes by section...",
+      "validate": "Checking the response structure...",
+      "downstream": "Analyzing the impact on {{phase}}...",
+      "downstream_one": "Analyzing the impact on {{count}} {{phase}} document...",
+      "downstream_other": "Analyzing the impact on {{count}} {{phase}} documents...",
+      "propagationWarning": "Some related documents could not be analyzed. Review the proposal before applying it.",
+      "save": "Saving the proposal..."
+    }
   },
   "agentWorking": {
     "liveThought": "Live agent reasoning",

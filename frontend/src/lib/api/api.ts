@@ -7,6 +7,7 @@
 import { apiClient, authenticatedFetch } from "./client";
 import { BACKEND_URL } from "./transport";
 import { consumeGenerationStream } from "./generation-stream";
+import { assistantProgressMessage } from "../assistant-progress";
 
 // ─── Types (mirror backend Pydantic schemas) ──────────────────────────────
 
@@ -355,8 +356,7 @@ export function streamChatMessage(
                 if (onLog) {
                   try {
                     const parsed = JSON.parse(data);
-                    const logText =
-                      parsed.text || parsed.message || (typeof parsed === "string" ? parsed : "");
+                    const logText = assistantProgressMessage(parsed);
                     if (logText) onLog(logText);
                   } catch {
                     if (data) onLog(data);

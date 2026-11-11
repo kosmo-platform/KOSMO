@@ -227,7 +227,9 @@
     "analyzeStepRefining": "Agente IA integrando remediaciones y corrigiendo {{phase}}",
     "analyzeStepPersisting": "Persistiendo especificación corregida en la base de datos",
     "checklistStepConsolidating": "Consolidando {{count}} criterios del checklist a corregir",
-    "checklistStepRefining": "Agente IA remediando criterios y refinando {{phase}}"
+    "checklistStepRefining": "Agente IA remediando criterios y refinando {{phase}}",
+    "pendingProposal": "Propuesta de cambios pendiente en {{phase}}",
+    "proposalChanges": "{{count}} cambios"
   },
   "auth": {
     "login": "Iniciar sesión",
@@ -466,7 +468,18 @@
     "readOnlyDuringCodeGen": "Solo lectura durante la generación de código",
     "greetingMessage": "¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **{{phase}}**. ¿Qué cambios o ajustes deseas explorar en este documento?",
     "processedSuccessfully": "Procesado correctamente.",
-    "proposalChangesForPhase": "Propuesta de Cambios en {{phase}}"
+    "proposalChangesForPhase": "Propuesta de Cambios en {{phase}}",
+    "progress": {
+      "analysis": "Iniciando análisis de {{phase}} con {{model}}...",
+      "draft": "Redactando los cambios propuestos...",
+      "sections": "Organizando los cambios por sección...",
+      "validate": "Comprobando la estructura de la respuesta...",
+      "downstream": "Analizando el impacto en {{phase}}...",
+      "downstream_one": "Analizando el impacto en {{count}} documento de {{phase}}...",
+      "downstream_other": "Analizando el impacto en {{count}} documentos de {{phase}}...",
+      "propagationWarning": "No se pudieron analizar algunos documentos relacionados. Revisa la propuesta antes de aplicarla.",
+      "save": "Guardando la propuesta..."
+    }
   },
   "agentWorking": {
     "liveThought": "Pensamiento del agente en vivo",
