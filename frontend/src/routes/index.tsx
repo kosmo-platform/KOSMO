@@ -25,6 +25,7 @@ import { useCodeGen, resumeFromServer } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useVisibleProjects } from "@/hooks/use-project";
 import { useAuth } from "@/hooks/use-auth";
+import { useLocal } from "@/hooks/use-local";
 import { useProfile } from "@/hooks/use-profile";
 import { useAgentPrefs } from "@/hooks/use-agents";
 import { SidebarItem, SidebarProjectRow, MenuItem, ProjectTree } from "@/components/kosmo/common";
@@ -88,7 +89,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useLocal<"light" | "dark">("kosmo_theme", "light");
   const [chatOpen, setChatOpen] = useState(true);
   const [gitOpen, setGitOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -504,9 +505,6 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 <div className="text-left min-w-0">
                   <div className="truncate text-sm font-medium">
                     {profile.name || t("sidebar.defaultUser", "Usuario")}
-                  </div>
-                  <div className="truncate text-[11px] text-muted-foreground">
-                    {t("settings.proPlan", "Plan Pro")}
                   </div>
                 </div>
                 <MoreHorizontal className="ml-auto h-4 w-4 text-slate-400" />

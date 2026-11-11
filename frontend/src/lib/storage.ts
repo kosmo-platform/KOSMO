@@ -10,12 +10,12 @@ export function docKey(specId: string | null, doc: DocKey) {
 
 /**
  * Limpia de localStorage todos los datos de sesión, proyectos y ejecuciones del usuario
- * al cerrar sesión, preservando únicamente las preferencias globales del navegador (idioma, sidebar).
+ * al cerrar sesión, preservando únicamente las preferencias globales del navegador (idioma, tema, sidebar).
  */
 export function clearUserSessionStorage(): void {
   if (typeof window === "undefined" || typeof localStorage === "undefined") return;
 
-  const preservedKeys = new Set(["kosmo_lang", "kosmo_sidebar_collapsed"]);
+  const preservedKeys = new Set(["kosmo_lang", "kosmo_theme", "kosmo_sidebar_collapsed"]);
 
   const keysToRemove: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {

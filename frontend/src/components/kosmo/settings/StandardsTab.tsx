@@ -68,20 +68,19 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 ### Backend
 - **Framework:** FastAPI (Python 3.11+)
 - **Validación y DTOs:** Pydantic v2 (\`BaseModel\`, \`Field\`)
-- **ORM / Persistencia:** SQLAlchemy 2.0 async
-- **Driver de Datos:** \`aiosqlite\`
-- **Motor de Base de Datos:** SQLite (archivo local \`app.db\`)
+- **ORM / Persistencia:** SQLAlchemy 2.0
+- **Motor de Base de Datos:** SQLite por defecto (archivo local \`app.db\`) con soporte de PostgreSQL vía \`DATABASE_URL\`
 - **Estructura de Capas:** Routers -> Services -> Repositories -> Models
 
 ### API & Seguridad
 - **Estilo de API:** RESTful con respuestas JSON estructuradas y tipadas.
 - **Autenticación & Autorización:** JWT con control de acceso basado en roles (RBAC) multi-tenant básico.
 - **Documentación de API:** Swagger / OpenAPI interactivo en \`/docs\`.
-- **CORS:** Configurado para desarrollo local (\`allow_origins=['*']\`).
+- **CORS:** Middleware \`CORSMiddleware\` leyendo \`BACKEND_CORS_ORIGINS\` y compatible con dominios \`*.onrender.com\`.
 
 ### Entorno y Dependencias
-- **Tipo:** Prototipo local (MVP).
-- **Regla Estricta:** Sin dependencias externas de bases de datos de terceros en el código generado; todo opera con SQLite local.
+- **Tipo:** Aplicación ejecutable localmente y desplegable en Render.
+- **Regla:** SQLite es el valor por defecto; PostgreSQL es opcional vía \`DATABASE_URL\`. Sin dependencias externas obligatorias.
 
 ## 3. Principios y Reglas de Desarrollo
 1. **Completitud y Cero Mocks Incompletos:** Todo endpoint y servicio debe implementar lógica real de persistencia y validación.
@@ -349,7 +348,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 {t("constitution.database", "Database")}
               </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                SQLite · aiosqlite
+                SQLite · PostgreSQL
               </span>
             </div>
           </div>
