@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Body, Depends, Request, Response
 
 from app.core.config import settings
 from app.core.limiter import enforce_account_rate_limit, rate_limit
@@ -52,8 +52,12 @@ def login(request: Request, response: Response, payload: LoginRequest) -> AuthSe
 
 @router.post("/refresh", response_model=AuthSessionResponse)
 @rate_limit("30/minute", authenticated=False)
-def refresh_token(request: Request, response: Response, payload: RefreshTokenRequest) -> AuthSessionResponse:
-    token = payload.refresh_token or request.cookies.get(REFRESH_COOKIE)
+def refresh_token(
+    request: Request,
+    response: Response,
+    payload: RefreshTokenRequest | None = Body(default=None),
+) -> AuthSessionResponse:
+    token = (payload.refresh_token if payload else None) or request.cookies.get(REFRESH_COOKIE)
     if not token:
         from app.core.errors import http_error
 

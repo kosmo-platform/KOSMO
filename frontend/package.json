@@ -14,7 +14,7 @@
   "dependencies": {
     "@tailwindcss/vite": "^4.2.1",
     "@tanstack/react-query": "^5.83.0",
-    "@tanstack/react-router": "^1.170.16",
+    "@tanstack/react-router": "1.170.41",
     "@tanstack/react-start": "1.168.60",
     "@tanstack/router-plugin": "^1.168.18",
     "@tiptap/extension-link": "^2.10.4",
@@ -69,6 +69,7 @@
     "prosemirror-view": "^1.42.9",
     "seroval": "1.8.0",
     "seroval-plugins": "1.8.0",
-    "markdown-it": "14.3.3"
+    "markdown-it": "14.3.3",
+    "@tanstack/router-core": "1.171.34"
   }
 }
