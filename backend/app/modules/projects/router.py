@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import http_error
@@ -13,7 +13,7 @@ from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.service import GitHubService
 from app.modules.projects.guards import get_authorized_project
-from app.modules.projects.models import Document, Project, Spec, SpecDependency
+from app.modules.projects.models import Document, Project, Spec
 from app.modules.projects.schemas import (
     DocumentUpdateRequest,
     ProjectCreateRequest,
@@ -213,6 +213,9 @@ def update_document(
     _assert_project_accessible(project_id)
     _assert_doc_writable(current_user.access_token, project_id, doc_key, payload.spec_id)
 
+    if doc_key == "specs" and payload.spec_id is None:
+        _assert_specs_writable(current_user.access_token, project_id)
+
     content_to_save = payload.content
     if doc_key == "brief":
         from app.modules.agents.service import sanitize_brief_content
@@ -226,6 +229,10 @@ def update_document(
         raise http_error("spec_not_found", status_code=404) from None
 
     with get_sync_session() as session:
+        if doc_key == "specs" and s_uuid is None:
+            from app.modules.projects.spec_sync import parse_specs_document, reconcile_specs
+
+            reconcile_specs(session, project, parse_specs_document(content_to_save))
         if s_uuid is not None:
             spec = session.scalar(select(Spec).where(Spec.id == s_uuid, Spec.project_id == p_uuid))
             if spec is None:
@@ -417,90 +424,24 @@ def sync_project_specs(
 ):
     """Sync/Upsert specs for a project with Transitive Dependency Reduction & Topological Module Sorting."""
     _assert_specs_writable(current_user.access_token, project_id)
-    p_uuid = project.id
+    from app.modules.projects.spec_sync import reconcile_specs
 
     with get_sync_session() as session:
-        # 1. Fetch existing specs
-        stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
-        existing_specs = list(session.scalars(stmt).all())
-        existing_by_name = {s.name.strip().lower(): s for s in existing_specs if s.name}
-        existing_by_pos = {s.position: s for s in existing_specs}
-
-        created_list: list[dict[str, Any]] = []
-        spec_objects: list[Spec] = list(existing_specs)
-        processed_ids: set[uuid.UUID] = set()
-
-        for i, spec in enumerate(payload.specs):
-            if not isinstance(spec, dict) or "name" not in spec:
-                continue
-
-            spec_name = str(spec["name"]).strip()
-            spec_desc = str(spec.get("description", ""))
-
-            match = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(i)
-            if match:
-                match.name = spec_name
-                match.description = spec_desc
-                match.position = i
-                match.updated_at = datetime.now(UTC)
-                spec_obj = match
-            else:
-                spec_obj = Spec(
-                    project_id=p_uuid,
-                    name=spec_name,
-                    description=spec_desc,
-                    position=i,
-                )
-                session.add(spec_obj)
-                session.flush()
-                spec_objects.append(spec_obj)
-
-            processed_ids.add(spec_obj.id)
-            spec_obj.remember_name(project.content_language)
-            created_list.append(
+        records = reconcile_specs(session, project, payload.specs)
+        return {
+            "status": "success",
+            "specs": [
                 {
-                    "id": str(spec_obj.id),
-                    "project_id": str(p_uuid),
-                    "name": spec_name,
-                    "display_name": spec_obj.display_name(project.content_language),
-                    "description": spec_desc,
-                    "position": i,
-                    "dependencies": [],
-                    "_deps_raw": spec.get("dependencies", "Ninguna"),
+                    "id": str(spec.id),
+                    "name": spec.name,
+                    "display_name": spec.display_name(project.content_language),
+                    "description": spec.description,
+                    "position": spec.position,
+                    "dependencies": [d.name for d in spec.dependencies],
                 }
-            )
-
-        for item in created_list:
-            item["dependencies"] = _format_deps(item.pop("_deps_raw", "Ninguna"), spec_objects)
-
-        # 2. Cleanup unreferenced specs
-        for old_spec in existing_specs:
-            if old_spec.id not in processed_ids:
-                session.delete(old_spec)
-        session.flush()
-
-        # 3. Transitive reduction & topological sort
-        reduced_list = reduce_transitive_dependencies(created_list)
-        sorted_list = topological_sort_specs(reduced_list)
-
-        for s in sorted_list:
-            s_id = uuid.UUID(s["id"])
-            pos = s.get("position", 0)
-            spec_item = session.get(Spec, s_id)
-            if spec_item:
-                spec_item.position = pos
-
-            # Sync spec_dependencies table
-            dep_raw_ids = [uuid.UUID(d) for d in s.get("dependencies", []) if d]
-            session.execute(delete(SpecDependency).where(SpecDependency.spec_id == s_id))
-            for did in dep_raw_ids:
-                if did != s_id:
-                    session.add(SpecDependency(spec_id=s_id, depends_on_spec_id=did))
-
-        session.flush()
-        created_list = sorted_list
-
-        return {"status": "success", "specs": created_list}
+                for spec in records
+            ],
+        }
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)

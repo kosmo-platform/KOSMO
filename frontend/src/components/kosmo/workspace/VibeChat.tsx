@@ -62,7 +62,7 @@ export function VibeChat({
   currentContent: string;
   onClose: () => void;
   activeProposal: ProposalData | null;
-  setActiveProposal: (prop: ProposalData | null) => void;
+  setActiveProposal: import("react").Dispatch<import("react").SetStateAction<ProposalData | null>>;
   onOpenDiffModal: (prop: ProposalData) => void;
   onApplyProposal: (prop: ProposalData | string) => void;
   onOpenAuditModal?: (alert: ArchitectureAlertData) => void;
@@ -311,6 +311,11 @@ export function VibeChat({
   useEffect(() => {
     if (!proposalStatusUpdate) return;
     const { id, status } = proposalStatusUpdate;
+    if (status === "applied" || status === "discarded") {
+      setActiveProposal((current) =>
+        current && (current.id === id || current.messageId === id) ? null : current,
+      );
+    }
     setMessages((prev) => {
       let changed = false;
       const updated = prev.map((m) => {
@@ -328,7 +333,7 @@ export function VibeChat({
       });
       return changed ? updated : prev;
     });
-  }, [proposalStatusUpdate]);
+  }, [proposalStatusUpdate, setActiveProposal]);
 
   // Auto-scroll ONLY when new messages are added, preserving scroll position when reading history or updating proposal status
   useEffect(() => {
@@ -346,11 +351,8 @@ export function VibeChat({
   }, [messages.length]);
 
   const handleApplyMessageProposal = async (_msgIndex: number, prop: ProposalData) => {
+    // Workspace clears the draft only after persistence confirms the proposal.
     onApplyProposal(prop);
-    setActiveProposal(null);
-    try {
-      localStorage.removeItem(proposalStorageKey);
-    } catch {}
   };
 
   const handleDiscardMessageProposal = async (msgIndex: number, prop: ProposalData) => {

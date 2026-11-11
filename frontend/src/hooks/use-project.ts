@@ -141,38 +141,40 @@ export function useDeletedProjects() {
   return [[] as string[], setDeleted] as const;
 }
 
-// ─── Specs (mock data persistido localmente) ──
+// ─── Specs (server data, with a shared local cache) ──
 
 export function useProjectSpecs(_projectId: string) {
   const [specs, setSpecs] = useLocal<SpecRef[]>(`kosmo.mock.specs.${_projectId}`, []);
   const { session } = useAuth();
+  const qc = useQueryClient();
 
   useEffect(() => {
     if (!session?.access_token || !_projectId) return;
     fetchSpecs(session.access_token, _projectId)
       .then((data) => {
-        if (data && data.length > 0) {
-          setSpecs(data);
-        }
+        setSpecs(data);
       })
       .catch((err) => console.error("Failed to fetch specs:", err));
   }, [_projectId, session?.access_token, setSpecs]);
 
   useEffect(() => {
     const handleUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<{ projectId: string; specs: SpecRef[] }>).detail;
-      if (detail && detail.projectId === _projectId && detail.specs) {
+      const detail = (e as CustomEvent<{ projectId: string; specs?: SpecRef[] }>).detail;
+      if (!detail || detail.projectId !== _projectId) return;
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      if (detail.specs) {
         setSpecs(detail.specs);
+        return;
       }
-      if (session?.access_token && _projectId) {
-        fetchSpecs(session.access_token, _projectId).then((data) => {
-          if (data && data.length > 0) setSpecs(data);
-        });
+      if (session?.access_token) {
+        fetchSpecs(session.access_token, _projectId)
+          .then(setSpecs)
+          .catch((err) => console.error("Failed to refresh specs:", err));
       }
     };
     window.addEventListener("kosmo:specs_updated", handleUpdate);
     return () => window.removeEventListener("kosmo:specs_updated", handleUpdate);
-  }, [_projectId, session?.access_token, setSpecs]);
+  }, [_projectId, session?.access_token, setSpecs, qc]);
 
   const updateSpecs = useCallback(
     async (next: SpecRef[]) => {

@@ -3,11 +3,10 @@ import re
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 import json_repair
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.db.session import get_sync_session
 from app.modules.agents.common.content_sanitizers import sanitize_brief_text
@@ -224,73 +223,13 @@ def parse_specs_json(content_text: str) -> list[dict]:
 def sync_specs_to_db(project_id: str, specs_data: list[dict], *, prune: bool = False) -> None:
     if not specs_data:
         return
-    project_uuid = uuid.UUID(str(project_id))
+    from app.modules.projects.spec_sync import reconcile_specs
+
     with get_sync_session() as session:
-        query = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
-        project = session.get(Project, project_uuid)
-        existing_specs = list(session.scalars(query).all())
-        existing_by_name = {s.name.strip().lower(): s for s in existing_specs if s.name}
-        existing_by_pos = {s.position: s for s in existing_specs}
-
-        created_map: dict[str, uuid.UUID] = {}
-        processed_ids: set[uuid.UUID] = set()
-
-        for position_index, spec in enumerate(specs_data):
-            if not isinstance(spec, dict) or "name" not in spec:
-                continue
-            spec_name = str(spec["name"]).strip()
-            spec_description = str(spec.get("description", "")).strip()
-
-            matched_spec = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(position_index)
-            if matched_spec:
-                matched_spec.name = spec_name
-                matched_spec.description = spec_description
-                matched_spec.position = position_index
-                matched_spec.updated_at = datetime.now(UTC)
-                spec_record = matched_spec
-            else:
-                spec_record = Spec(
-                    project_id=project_uuid,
-                    name=spec_name,
-                    description=spec_description,
-                    position=position_index,
-                )
-                session.add(spec_record)
-                session.flush()
-
-            processed_ids.add(spec_record.id)
-            if project:
-                spec_record.remember_name(project.content_language)
-            created_map[spec_name] = spec_record.id
-
-        if prune:
-            for old_spec in existing_specs:
-                if old_spec.id not in processed_ids:
-                    session.delete(old_spec)
-        session.flush()
-
-        for spec in specs_data:
-            if not isinstance(spec, dict) or "name" not in spec:
-                continue
-            dependencies = spec.get("dependencies", [])
-            if not isinstance(dependencies, list):
-                dependencies = []
-
-            current_spec_id = created_map.get(str(spec["name"]).strip())
-            if not current_spec_id:
-                continue
-
-            session.execute(
-                delete(SpecDependency).where(SpecDependency.spec_id == current_spec_id)
-            )
-
-            for dependency_name in dependencies:
-                dependency_spec_id = created_map.get(str(dependency_name).strip())
-                if dependency_spec_id and dependency_spec_id != current_spec_id:
-                    session.add(
-                        SpecDependency(spec_id=current_spec_id, depends_on_spec_id=dependency_spec_id)
-                    )
-        session.commit()
+        project = session.get(Project, uuid.UUID(str(project_id)))
+        if project is None:
+            raise ValueError("Project not found")
+        reconcile_specs(session, project, specs_data, prune=prune)
 
 
 def save_phase_document(access_token: str, project_id: str, doc_key: str, content: str, spec_id: str | None = None) -> None:

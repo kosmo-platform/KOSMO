@@ -492,7 +492,9 @@
     "applyingDescription": "Actualizando el documento con la propuesta del agente...",
     "progress": "Progreso",
     "continueToDocument": "Continuar al documento",
-    "saving": "Guardando cambios..."
+    "saving": "Guardando cambios...",
+    "errorTitle": "La propuesta no se aplicó por completo",
+    "errorDescription": "Revisa los documentos señalados con un error y vuelve a intentarlo."
   },
   "git": {
     "commitPlaceholder": "chore: sincronizar especificaciones del proyecto",
@@ -1513,7 +1515,10 @@
     "session_expired": "Tu sesión ha expirado. Por favor, vuelve a iniciar sesión.",
     "unauthorized_token": "Token inválido o expirado.",
     "unsupported_provider": "Proveedor no soportado.",
-    "profile_not_found": "Perfil no encontrado."
+    "profile_not_found": "Perfil no encontrado.",
+    "specs_document_invalid": "No se pudieron reconocer las especificaciones. Revisa sus títulos, descripciones y dependencias antes de aplicar los cambios.",
+    "specs_dependencies_invalid": "Las dependencias incluyen una referencia no reconocida o un ciclo. Revisa la propuesta de especificaciones.",
+    "specs_removal_has_documents": "No se puede quitar una especificación que ya tiene documentos o código. Revisa las especificaciones que faltan en la propuesta."
   },
   "translation": {
     "agentTitle": "Agente traductor",

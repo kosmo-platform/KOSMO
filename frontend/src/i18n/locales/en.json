@@ -507,7 +507,9 @@
     "applyingDescription": "Updating the document with the agent proposal...",
     "progress": "Progress",
     "continueToDocument": "Continue to document",
-    "saving": "Saving changes..."
+    "saving": "Saving changes...",
+    "errorTitle": "The proposal was not fully applied",
+    "errorDescription": "Review the documents marked with an error and try again."
   },
   "git": {
     "commitPlaceholder": "chore: sync project specifications",
@@ -1513,7 +1515,10 @@
     "session_expired": "Your session has expired. Please log in again.",
     "unauthorized_token": "Invalid or expired token.",
     "unsupported_provider": "Unsupported provider.",
-    "profile_not_found": "Profile not found."
+    "profile_not_found": "Profile not found.",
+    "specs_document_invalid": "The specifications could not be recognized. Review their headings, descriptions and dependencies before applying the changes.",
+    "specs_dependencies_invalid": "The dependencies include an unknown reference or a cycle. Review the specifications proposal.",
+    "specs_removal_has_documents": "A specification with existing documents or code cannot be removed. Review the specifications missing from the proposal."
   },
   "translation": {
     "agentTitle": "Translation agent",

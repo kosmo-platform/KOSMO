@@ -1,4 +1,4 @@
-import { parseSpecsMarkdown } from "@/lib/specs-markdown";
+import { persistProjectDocument } from "@/lib/project-documents";
 import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
@@ -348,16 +348,16 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "primary",
-        label: `Guardando ${DOCS[slot.doc]?.sub || slot.doc}${slot.specName ? ` · ${slot.specName}` : ""}`,
+        label: "",
         doc_key: slot.doc,
-        spec_name: slot.specName,
+        spec_name: specDisplayName(specs.find((s) => s.id === slot.specId)) || slot.specName,
         status: "running",
       },
       ...downstreamValid.map((imp, idx) => ({
         id: `downstream_${idx}_${imp.doc_key}_${imp.spec_id || "global"}`,
-        label: imp.name || `Actualizando ${imp.doc_key}`,
+        label: "",
         doc_key: imp.doc_key,
-        spec_name: imp.spec_name,
+        spec_name: specDisplayName(specs.find((s) => s.id === imp.spec_id)) || imp.spec_name,
         status: "pending" as const,
       })),
     ];
@@ -378,42 +378,6 @@ export function Workspace({
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
 
-      if (slot.doc === "specs") {
-        const parsedSpecs = parseSpecsMarkdown(primaryContent);
-        if (parsedSpecs.length > 0 && token) {
-          const backendUrl =
-            (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-            "http://localhost:8000";
-          try {
-            const res = await authenticatedFetch(
-              `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ specs: parsedSpecs }),
-              },
-            );
-            if (res.ok) {
-              const data = await res.json();
-              const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-              try {
-                localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
-              } catch {}
-              window.dispatchEvent(
-                new CustomEvent("kosmo:specs_updated", {
-                  detail: { projectId, specs: updatedSpecs },
-                }),
-              );
-            }
-          } catch (err) {
-            console.error("Failed to sync specs with backend:", err);
-          }
-        }
-      }
-
       if (slot.doc === "design") {
         try {
           const apollonKey = `kosmo.apollon.${projectId}.${slot.specId ? `${slot.specId}_design` : "design"}`;
@@ -433,14 +397,10 @@ export function Workspace({
       }
 
       if (!token) {
-        throw new Error("No hay sesión activa para guardar el documento.");
+        throw new Error(t("chat.signInRequired"));
       }
       const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
-      await apiClient.put(
-        `/projects/${projectId}/documents/${realDocKey}`,
-        { content: primaryContent, spec_id: slot.specId || null },
-        token,
-      );
+      await persistProjectDocument(token, projectId, realDocKey, primaryContent, slot.specId);
 
       localStorage.setItem(storageKey, htmlContent);
       setCurrentDocContent(htmlContent);
@@ -456,8 +416,10 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("[handleApplyProposal] Error applying primary doc:", err);
+      toast.error(err instanceof Error ? err.message : t("proposalApply.errorDescription"));
       setApplyingModalState((prev) => ({
         ...prev,
+        isFinished: true,
         steps: prev.steps.map((s, i) => (i === 0 ? { ...s, status: "error" } : s)),
       }));
       return;
@@ -481,56 +443,15 @@ export function Workspace({
 
         const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
         const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
+        if (!token) throw new Error(t("chat.signInRequired"));
+        await persistProjectDocument(
+          token,
+          projectId,
+          impact.doc_key,
+          impact.proposed_content,
+          impact.spec_id,
+        );
         localStorage.setItem(storageKey, htmlContent);
-
-        if (token && impact.doc_key !== "specs") {
-          const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
-          await apiClient.put(
-            `/projects/${projectId}/documents/${realImpactDocKey}`,
-            { content: impact.proposed_content, spec_id: impact.spec_id },
-            token,
-          );
-        }
-
-        if (impact.doc_key === "specs") {
-          const parsedSpecs = parseSpecsMarkdown(impact.proposed_content);
-          if (parsedSpecs.length > 0 && token) {
-            const backendUrl =
-              (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-              "http://localhost:8000";
-            try {
-              const res = await authenticatedFetch(
-                `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
-                {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
-                  },
-                  body: JSON.stringify({ specs: parsedSpecs }),
-                },
-              );
-              if (res.ok) {
-                const data = await res.json();
-                const updatedSpecs =
-                  data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-                try {
-                  localStorage.setItem(
-                    `kosmo.mock.specs.${projectId}`,
-                    JSON.stringify(updatedSpecs),
-                  );
-                } catch {}
-                window.dispatchEvent(
-                  new CustomEvent("kosmo:specs_updated", {
-                    detail: { projectId, specs: updatedSpecs },
-                  }),
-                );
-              }
-            } catch (err) {
-              console.error("Failed to sync specs with backend:", err);
-            }
-          }
-        }
 
         if (impact.doc_key === "design") {
           try {
@@ -566,6 +487,7 @@ export function Workspace({
         }));
       } catch (impErr) {
         downstreamFailed = true;
+        toast.error(impErr instanceof Error ? impErr.message : t("proposalApply.errorDescription"));
         console.error(
           `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
           impErr,
@@ -1092,50 +1014,9 @@ export function Workspace({
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
 
-      if (slot.doc === "specs") {
-        const parsedSpecs = parseSpecsMarkdown(proposedContent);
-
-        if (parsedSpecs.length > 0 && token) {
-          const backendUrl =
-            (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-            "http://localhost:8000";
-          try {
-            const res = await authenticatedFetch(
-              `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ specs: parsedSpecs }),
-              },
-            );
-            if (res.ok) {
-              const data = await res.json();
-              const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-              try {
-                localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
-              } catch {}
-              window.dispatchEvent(
-                new CustomEvent("kosmo:specs_updated", {
-                  detail: { projectId, specs: updatedSpecs },
-                }),
-              );
-            }
-          } catch (err) {
-            console.error("Failed to sync specs with backend:", err);
-          }
-        }
-      }
-
       const realDocKey = slot.doc;
       if (token) {
-        await apiClient.put(
-          `/projects/${projectId}/documents/${realDocKey}`,
-          { content: proposedContent, spec_id: slot.specId || null },
-          token,
-        );
+        await persistProjectDocument(token, projectId, realDocKey, proposedContent, slot.specId);
       }
       setEditorKey((k) => k + 1);
     } catch (e) {
