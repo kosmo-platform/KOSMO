@@ -127,6 +127,11 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
+- **Hashes incrementales**: el contrato técnico oculto guarda `requirements_hash` y `tasks_hash`.
+  Si los requisitos cambian aunque conserven los mismos IDs, se invalida el contrato y el plan de tareas.
+- **E2E genérico**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,
+  `.kosmo/e2e/manifest.json`. El runner Playwright interpreta rutas, mocks y flujos sin código
+  específico de proyecto.
 - **Contrato técnico oculto**: `technical_requirements.py` genera un JSON interno por spec con
   contratos API, invariantes, seguridad, errores y tests obligatorios. Se persiste en el doc
   `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se

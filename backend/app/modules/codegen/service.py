@@ -75,10 +75,16 @@ from app.modules.codegen.technical_requirements import (
     build_messages as build_technical_requirements_messages,
 )
 from app.modules.codegen.technical_requirements import (
+    content_hash as technical_content_hash,
+)
+from app.modules.codegen.technical_requirements import (
     fallback as technical_requirements_fallback,
 )
 from app.modules.codegen.technical_requirements import (
     validate as validate_technical_requirements,
+)
+from app.modules.codegen.technical_requirements import (
+    with_generation_state,
 )
 from app.modules.codegen.templates import write_deploy_files, write_manifest
 from app.modules.codegen.verification import SandboxVerifier
@@ -211,6 +217,24 @@ class CodegenService:
                 documents["specs"].setdefault(spec_id_str, {})[doc_key] = content
 
         workspace_dir = project_workspace(user_id, project_id)
+        # Los hashes viven dentro del contrato oculto. Si cambian los requisitos,
+        # se invalida el contrato y el plan de tareas aunque los IDs REQ sigan iguales.
+        if spec_id:
+            spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
+            requirements_text = str(spec_documents.get("requirements") or "")
+            technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+            if technical_raw and requirements_text:
+                with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                    prior_state = json.loads(technical_raw)
+                    prior_hash = str(prior_state.get("requirements_hash") or "")
+                    if prior_hash and prior_hash != technical_content_hash(requirements_text):
+                        spec_documents.pop(TECHNICAL_REQUIREMENTS_DOC_KEY, None)
+                        spec_documents.pop("tasks", None)
+                        spec_documents.pop("tasks_json", None)
+                        logger.info(
+                            "[CodegenService] Requisitos cambiados para spec %s; se regenerarán contrato y tareas",
+                            spec_id,
+                        )
         api_keys = ApiKeysService().get_keys(token, user_id)
         if payload.publish_only and not publishable:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
@@ -459,7 +483,17 @@ class CodegenService:
         existing = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
         if existing:
             _value, issues = validate_technical_requirements(existing, requirements_text, contract)
-            if not issues:
+            if not issues and _value is not None:
+                state = with_generation_state(
+                    _value,
+                    requirements_text=requirements_text,
+                    tasks_text=str(spec_documents.get("tasks") or "") or None,
+                )
+                raw_state = json.dumps(state, ensure_ascii=False, indent=2)
+                if raw_state != existing:
+                    from app.modules.agents.tools import _save_document
+                    _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw_state, spec_id)
+                    spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw_state
                 spec_documents["technical_requirements_valid"] = True
                 return
             logger.warning(
@@ -518,6 +552,7 @@ class CodegenService:
                 "; ".join(issues[:6]) or "respuesta vacía",
             )
 
+        value = with_generation_state(value, requirements_text=requirements_text)
         raw = json.dumps(value, ensure_ascii=False, indent=2)
         _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw, spec_id)
         spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw
@@ -553,9 +588,23 @@ class CodegenService:
             normalized_existing = normalize_task_plan(existing_tasks, contract)
             issues = validate_task_plan(normalized_existing, requirements_text, contract)
             if not issues:
+                from app.modules.agents.tools import _save_document
+
                 spec_documents["tasks"] = normalized_existing
                 spec_documents["tasks_json"] = tasks_as_json(normalized_existing)
                 spec_documents["tasks_valid"] = True
+                technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+                if technical_raw:
+                    with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                        technical_value = json.loads(technical_raw)
+                        technical_value = with_generation_state(
+                            technical_value,
+                            requirements_text=requirements_text,
+                            tasks_text=normalized_existing,
+                        )
+                        updated_raw = json.dumps(technical_value, ensure_ascii=False, indent=2)
+                        _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_raw, spec_id)
+                        spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_raw
                 return
             logger.warning(
                 "[CodegenService] Plan de tareas existente inválido para spec %s: %s",
@@ -623,6 +672,18 @@ class CodegenService:
         spec_documents["tasks"] = tasks_content
         spec_documents["tasks_json"] = tasks_as_json(tasks_content)
         spec_documents["tasks_valid"] = not issues
+        technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+        if technical_raw:
+            with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                technical_value = json.loads(technical_raw)
+                technical_value = with_generation_state(
+                    technical_value,
+                    requirements_text=requirements_text,
+                    tasks_text=tasks_content,
+                )
+                updated_raw = json.dumps(technical_value, ensure_ascii=False, indent=2)
+                _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_raw, spec_id)
+                spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_raw
         if issues:
             logger.warning(
                 "[CodegenService] Plan de tareas guardado con observaciones para spec %s: %s",
@@ -1548,6 +1609,13 @@ class CodegenService:
             if has_build:
                 checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
                 checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
+        if (
+            (workspace / ".kosmo" / "e2e" / "runner.mjs").exists()
+            and (workspace / "src" / "frontend" / "dist" / "index.html").exists()
+        ):
+            checks.append(
+                ("e2e frontend", "src/frontend", ["bun", "../../.kosmo/e2e/runner.mjs"])
+            )
         return checks
 
     @classmethod
@@ -1622,7 +1690,13 @@ class CodegenService:
             )
             if not ok:
                 tail = msg[-800:].strip() if msg else "Error desconocido"
-                if name in ("import app", "smoke backend", "build frontend", "smoke frontend (playwright)"):
+                if name in (
+                    "import app",
+                    "smoke backend",
+                    "build frontend",
+                    "smoke frontend (playwright)",
+                    "e2e frontend",
+                ):
                     fatal_problems.append(f"{name} falló:\n{tail}")
                 else:
                     warnings.append(f"{name}: {tail}")

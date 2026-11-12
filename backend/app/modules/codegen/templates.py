@@ -976,6 +976,23 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                 render_technical_requirements(json.loads(str(technical_raw))),
                 encoding="utf-8",
             )
+        try:
+            technical_value = json.loads(str(technical_raw))
+            ui = technical_value.get("ui") if isinstance(technical_value, dict) else None
+            if isinstance(ui, dict):
+                e2e_dir = workspace / ".kosmo" / "e2e"
+                e2e_dir.mkdir(parents=True, exist_ok=True)
+                (e2e_dir / "manifest.json").write_text(
+                    json.dumps(ui, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+
+    runner_src = Path(__file__).parent / "e2e_runner.mjs"
+    if runner_src.exists():
+        runner_dir = workspace / ".kosmo" / "e2e"
+        runner_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(runner_src, runner_dir / "runner.mjs")
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(

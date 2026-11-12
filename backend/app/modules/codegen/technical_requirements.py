@@ -5,6 +5,7 @@ invariantes, casos límite y pruebas obligatorias. Nunca se expone en la UI.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -34,7 +35,12 @@ Formato obligatorio:
       "required_tests": ["nombre de test o comportamiento que debe probarse"]
     }
   ],
-  "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"]
+  "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"],
+  "ui": {
+    "routes": ["/"],
+    "api_mocks": [{"method": "GET", "path": "/api/recurso", "status": 200, "body": {"items": [], "total": 0}}],
+    "flows": [{"id": "flujo-principal", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}, {"action": "expect_visible", "selector": "#root"}]}]
+  }
 }
 
 Reglas:
@@ -45,6 +51,25 @@ Reglas:
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
 """
+
+
+def content_hash(value: str | None) -> str:
+    """Hash estable del contenido que invalida el contrato y las tareas."""
+    normalized = (value or "").replace("\r\n", "\n").strip()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def with_generation_state(
+    value: dict[str, Any],
+    *,
+    requirements_text: str,
+    tasks_text: str | None = None,
+) -> dict[str, Any]:
+    updated = dict(value)
+    updated["requirements_hash"] = content_hash(requirements_text)
+    if tasks_text is not None:
+        updated["tasks_hash"] = content_hash(tasks_text)
+    return updated
 
 
 def build_messages(

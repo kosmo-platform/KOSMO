@@ -6,9 +6,11 @@ from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenService
 from app.modules.codegen.technical_requirements import (
+    content_hash,
     fallback,
     render_markdown,
     validate,
+    with_generation_state,
 )
 from app.modules.codegen.templates import build_prompt
 
@@ -161,4 +163,18 @@ def test_write_workspace_keeps_technical_contract_out_of_visible_specs(tmp_path)
     write_workspace(tmp_path, task, task.documents)
     assert (tmp_path / ".kosmo" / "specs" / "spec-1" / "technical_requirements.json").exists()
     assert not (tmp_path / "specs" / "spec-1" / "technical_requirements.json").exists()
+    assert (tmp_path / ".kosmo" / "e2e" / "runner.mjs").exists()
     assert ".kosmo/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_hash_state_changes_when_requirements_change():
+    first = content_hash("### Requisito 1: Alta")
+    second = content_hash("### Requisito 1: Alta\n\nNuevo detalle")
+    assert first != second
+    state = with_generation_state(
+        {"module": "catalogo", "requirements": []},
+        requirements_text="### Requisito 1: Alta",
+        tasks_text="### TASK-01",
+    )
+    assert state["requirements_hash"] == first
+    assert state["tasks_hash"] == content_hash("### TASK-01")
