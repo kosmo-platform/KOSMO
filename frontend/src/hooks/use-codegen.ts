@@ -8,6 +8,7 @@ import {
 } from "@/lib/api/api";
 import { apiClient } from "@/lib/api/client";
 import i18n from "@/i18n";
+import { toast } from "sonner";
 
 export interface CodeGenStep {
   id: string;
@@ -18,9 +19,9 @@ export interface CodeGenStep {
 
 export interface CodeGenState {
   isGenerating: boolean;
-  progress: number; // legado del mock: ya no se usa (barra indeterminada)
-  elapsedSeconds: number; // legado: sin uso
-  totalDurationSeconds: number; // legado: sin uso
+  progress: number;
+  elapsedSeconds: number;
+  totalDurationSeconds: number;
   currentStepIndex: number;
   activeStepTitle: string;
   steps: CodeGenStep[];
@@ -43,6 +44,36 @@ export interface CodeGenState {
   lastError: string | null;
   lastErrorCode: string | null;
   runId: string | null;
+}
+
+export interface CodeGenRunSummary {
+  key: string;
+  runId: string | null;
+  projectId: string;
+  projectName: string;
+  specId: string | null;
+  specName: string | null;
+  status: CodeGenState["status"];
+  isGenerating: boolean;
+  activeStepTitle: string;
+  startedAt: number | null;
+  lastError: string | null;
+}
+
+interface CodeGenSnapshot {
+  state: CodeGenState;
+  runs: CodeGenRunSummary[];
+  selectedKey: string | null;
+  activeCount: number;
+}
+
+interface CodeGenRun extends CodeGenState {
+  key: string;
+  startedAt: number | null;
+  lastSeq: number;
+  reconnectAttempts: number;
+  backoffMs: number;
+  initialStreamOpen: boolean;
 }
 
 const DEFAULT_STEPS: Omit<CodeGenStep, "status">[] = [
@@ -107,123 +138,24 @@ const INITIAL_STATE: CodeGenState = {
   runId: null,
 };
 
-// ---------------------------------------------------------------------------
-// Singleton global + persistencia en localStorage (reconexión tras reload)
-// ---------------------------------------------------------------------------
-type Listener = (state: CodeGenState) => void;
-let globalState: CodeGenState = INITIAL_STATE;
-const listeners = new Set<Listener>();
-
-const SNAPSHOT_KEY = "kosmo.codegen.run";
+const RUNS_SNAPSHOT_KEY = "kosmo.codegen.runs";
+const LEGACY_SNAPSHOT_KEY = "kosmo.codegen.run";
 const MAX_LOGS = 300;
-
-let lastSeq = 0;
-let startedAtRef: number | null = null;
-
-function persist() {
-  try {
-    const snapshot = {
-      userId: globalState.userId,
-      runId: globalState.runId,
-      projectId: globalState.projectId,
-      projectName: globalState.projectName,
-      specId: globalState.specId,
-      specName: globalState.specName,
-      status: globalState.status,
-      logs: globalState.logs.slice(-80),
-      steps: globalState.steps,
-      repoUrl: globalState.repoUrl,
-      commitSha: globalState.commitSha,
-      filesCount: globalState.filesCount,
-      durationMinutes: globalState.durationMinutes,
-      widgetOpen: globalState.widgetOpen,
-      isMinimized: globalState.isMinimized,
-      lastSeq,
-      lastError: globalState.lastError,
-      lastErrorCode: globalState.lastErrorCode,
-      startedAt: startedAtRef,
-    };
-    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
-  } catch {
-    /* storage lleno o bloqueado: la reconexión se degrada sin persistir */
-  }
-}
-
-export function clearPersisted() {
-  try {
-    localStorage.removeItem(SNAPSHOT_KEY);
-  } catch {
-    /* noop */
-  }
-}
-
-export function hydrate(currentUserId?: string | null) {
-  try {
-    const raw = localStorage.getItem(SNAPSHOT_KEY);
-    if (!raw) return;
-    const snap = JSON.parse(raw) as Partial<CodeGenState> & {
-      lastSeq?: number;
-      startedAt?: number | null;
-      userId?: string | null;
-    };
-    if (!snap.runId || !snap.projectId) return;
-
-    // Si se pasa currentUserId y el snapshot pertenece a otro usuario, limpiar y arrancar limpios
-    if (currentUserId && snap.userId && snap.userId !== currentUserId) {
-      clearPersisted();
-      globalState = INITIAL_STATE;
-      emitChange();
-      return;
-    }
-
-    const status = snap.status ?? "idle";
-    if (status !== "idle" && snap.widgetOpen !== false) {
-      globalState = {
-        ...INITIAL_STATE,
-        ...snap,
-        status: status,
-        isGenerating: status === "generating",
-        widgetOpen: true,
-        steps: snap.steps?.length ? snap.steps : INITIAL_STATE.steps,
-      };
-      lastSeq = snap.lastSeq ?? 0;
-      startedAtRef = snap.startedAt ?? null;
-      emitChange();
-    }
-  } catch {
-    /* snapshot corrupto: arranque limpio */
-  }
-}
-hydrate();
-
-function emitChange() {
-  listeners.forEach((l) => l(globalState));
-}
-
-function updateGlobalState(
-  updater: Partial<CodeGenState> | ((prev: CodeGenState) => CodeGenState),
-) {
-  if (typeof updater === "function") {
-    globalState = updater(globalState);
-  } else {
-    globalState = { ...globalState, ...updater };
-  }
-  persist();
-  emitChange();
-}
-
-// ---------------------------------------------------------------------------
-// Streaming: run inicial + re-attach estándar con dedupe por seq
-// ---------------------------------------------------------------------------
-let activeAbort: AbortController | null = null;
-let lastToken: string | null = null;
-let onDoneCallback: (() => void) | null = null;
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let backoffMs = 2000;
-let reconnectAttempts = 0;
 const MAX_RECONNECT_ATTEMPTS = 5;
-// El stream POST inicial está sano y abierto: NO re-conectarse (se auto-mataría).
-let initialStreamOpen = false;
+
+type Listener = (snapshot: CodeGenSnapshot) => void;
+
+const runs = new Map<string, CodeGenRun>();
+const listeners = new Set<Listener>();
+const controllers = new Map<string, AbortController>();
+const connecting = new Set<string>();
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const onDoneCallbacks = new Map<string, (() => void) | null>();
+
+let selectedKey: string | null = null;
+let lastToken: string | null = null;
+let localRunCounter = 0;
+let resumeInFlight: Promise<boolean> | null = null;
 
 const STEP_MAP: Record<string, number> = {
   queued: 0,
@@ -235,12 +167,209 @@ const STEP_MAP: Record<string, number> = {
   cleaning: 5,
 };
 
-function markStep(idx: number) {
-  updateGlobalState((prev) => {
-    const steps = prev.steps.map((s, i) => ({
-      ...s,
+function newKey(): string {
+  localRunCounter += 1;
+  return `local-${Date.now()}-${localRunCounter}`;
+}
+
+function createRun(key: string, state: CodeGenState, startedAt: number | null = null): CodeGenRun {
+  return {
+    ...state,
+    key,
+    startedAt,
+    lastSeq: 0,
+    reconnectAttempts: 0,
+    backoffMs: 2000,
+    initialStreamOpen: false,
+  };
+}
+
+function toSummary(run: CodeGenRun): CodeGenRunSummary {
+  return {
+    key: run.key,
+    runId: run.runId,
+    projectId: run.projectId ?? "",
+    projectName: run.projectName,
+    specId: run.specId,
+    specName: run.specName,
+    status: run.status,
+    isGenerating: run.status === "generating" && run.isGenerating,
+    activeStepTitle: run.activeStepTitle,
+    startedAt: run.startedAt,
+    lastError: run.lastError,
+  };
+}
+
+function selectedRun(): CodeGenRun | null {
+  return selectedKey ? (runs.get(selectedKey) ?? null) : null;
+}
+
+function activeRunCount(): number {
+  return [...runs.values()].filter((run) => run.isGenerating && run.status === "generating").length;
+}
+
+function getSnapshot(): CodeGenSnapshot {
+  const summaries = [...runs.values()].map(toSummary);
+  return {
+    state: selectedRun() ?? INITIAL_STATE,
+    runs: summaries,
+    selectedKey,
+    activeCount: summaries.filter((run) => run.isGenerating).length,
+  };
+}
+
+function emit() {
+  const snapshot = getSnapshot();
+  listeners.forEach((listener) => listener(snapshot));
+}
+
+function persist() {
+  try {
+    const payload = {
+      selectedKey,
+      runs: [...runs.values()].map((run) => ({
+        key: run.key,
+        startedAt: run.startedAt,
+        lastSeq: run.lastSeq,
+        state: {
+          userId: run.userId,
+          runId: run.runId,
+          projectId: run.projectId,
+          projectName: run.projectName,
+          specId: run.specId,
+          specName: run.specName,
+          status: run.status,
+          logs: run.logs.slice(-80),
+          steps: run.steps,
+          repoUrl: run.repoUrl,
+          commitSha: run.commitSha,
+          filesCount: run.filesCount,
+          durationMinutes: run.durationMinutes,
+          widgetOpen: run.widgetOpen,
+          isMinimized: run.isMinimized,
+          currentStepIndex: run.currentStepIndex,
+          activeStepTitle: run.activeStepTitle,
+          lastError: run.lastError,
+          lastErrorCode: run.lastErrorCode,
+        },
+      })),
+    };
+    localStorage.setItem(RUNS_SNAPSHOT_KEY, JSON.stringify(payload));
+  } catch {
+    /* storage lleno o bloqueado */
+  }
+}
+
+export function clearPersisted() {
+  try {
+    localStorage.removeItem(RUNS_SNAPSHOT_KEY);
+    localStorage.removeItem(LEGACY_SNAPSHOT_KEY);
+  } catch {
+    /* noop */
+  }
+}
+
+export function hydrate(currentUserId?: string | null) {
+  try {
+    const raw = localStorage.getItem(RUNS_SNAPSHOT_KEY);
+    if (raw) {
+      const payload = JSON.parse(raw) as {
+        selectedKey?: string | null;
+        runs?: Array<{
+          key?: string;
+          startedAt?: number | null;
+          lastSeq?: number;
+          state?: Partial<CodeGenState>;
+        }>;
+      };
+      const restored = (payload.runs ?? [])
+        .filter((entry) => entry?.state?.projectId)
+        .filter((entry) => {
+          const userId = entry.state?.userId;
+          return !(currentUserId && userId && userId !== currentUserId);
+        });
+      if (restored.length === 0) {
+        runs.clear();
+        selectedKey = null;
+        clearPersisted();
+        emit();
+        return;
+      }
+      runs.clear();
+      for (const entry of restored) {
+        const state = {
+          ...INITIAL_STATE,
+          ...entry.state,
+          status: entry.state?.status ?? "idle",
+          isGenerating: entry.state?.status === "generating",
+          steps: entry.state?.steps?.length ? entry.state.steps : INITIAL_STATE.steps,
+        } as CodeGenState;
+        const key = entry.key ?? newKey();
+        const run = createRun(key, state, entry.startedAt ?? null);
+        run.lastSeq = entry.lastSeq ?? 0;
+        runs.set(key, run);
+      }
+      selectedKey =
+        payload.selectedKey && runs.has(payload.selectedKey)
+          ? payload.selectedKey
+          : ([...runs.keys()][0] ?? null);
+      emit();
+      return;
+    }
+
+    const legacy = localStorage.getItem(LEGACY_SNAPSHOT_KEY);
+    if (!legacy) return;
+    const snap = JSON.parse(legacy) as Partial<CodeGenState> & {
+      lastSeq?: number;
+      startedAt?: number | null;
+      userId?: string | null;
+    };
+    if (!snap.runId || !snap.projectId) return;
+    if (currentUserId && snap.userId && snap.userId !== currentUserId) {
+      clearPersisted();
+      return;
+    }
+    const key = newKey();
+    const state = {
+      ...INITIAL_STATE,
+      ...snap,
+      status: snap.status ?? "idle",
+      isGenerating: snap.status === "generating",
+      steps: snap.steps?.length ? snap.steps : INITIAL_STATE.steps,
+    } as CodeGenState;
+    const run = createRun(key, state, snap.startedAt ?? null);
+    run.lastSeq = snap.lastSeq ?? 0;
+    runs.clear();
+    runs.set(key, run);
+    selectedKey = key;
+    emit();
+  } catch {
+    /* snapshot corrupto: arranque limpio */
+  }
+}
+
+function updateRun(
+  key: string,
+  updater: Partial<CodeGenState> | ((prev: CodeGenState) => CodeGenState),
+) {
+  const run = runs.get(key);
+  if (!run) return;
+  const next = typeof updater === "function" ? updater(run) : { ...run, ...updater };
+  runs.set(key, { ...run, ...next });
+  persist();
+  emit();
+}
+
+function markStep(key: string, idx: number) {
+  updateRun(key, (prev) => {
+    const steps = prev.steps.map((step, index) => ({
+      ...step,
       status:
-        i < idx ? ("completed" as const) : i === idx ? ("running" as const) : ("pending" as const),
+        index < idx
+          ? ("completed" as const)
+          : index === idx
+            ? ("running" as const)
+            : ("pending" as const),
     }));
     return {
       ...prev,
@@ -251,42 +380,49 @@ function markStep(idx: number) {
   });
 }
 
-function pushLog(line: string) {
-  updateGlobalState((prev) => ({ ...prev, logs: [...prev.logs, line].slice(-MAX_LOGS) }));
+function pushLog(key: string, line: string) {
+  updateRun(key, (prev) => ({
+    ...prev,
+    logs: [...prev.logs, line].slice(-MAX_LOGS),
+  }));
 }
 
-function applyEvent(kind: string, data: Record<string, unknown>) {
+function applyEvent(key: string, kind: string, data: Record<string, unknown>) {
+  const run = runs.get(key);
+  if (!run) return;
   const seq = typeof data.seq === "number" ? data.seq : null;
   if (seq !== null) {
-    if (seq <= lastSeq) return;
-    lastSeq = seq;
+    if (seq <= run.lastSeq) return;
+    run.lastSeq = seq;
   }
 
   switch (kind) {
     case "status": {
       const phase = String(data.phase ?? "running");
       const detail = typeof data.detail === "string" && data.detail ? data.detail : null;
-      markStep(STEP_MAP[phase] ?? 2);
-      pushLog(`• ${phase}${detail ? ` — ${detail}` : ""}`);
+      markStep(key, STEP_MAP[phase] ?? 2);
+      pushLog(key, `• ${phase}${detail ? ` — ${detail}` : ""}`);
       return;
     }
     case "text": {
       const text = String(data.text ?? "").trim();
-      if (text) pushLog(`▸ ${text.slice(0, 500)}`);
+      if (text) pushLog(key, `▸ ${text.slice(0, 500)}`);
       return;
     }
     case "tool_call": {
       const tool = String(data.tool ?? "");
       const output = typeof data.output === "string" ? data.output.slice(0, 400) : "";
-      pushLog(`>_ ${tool}${output ? `\n   └─ ${output}` : ""}`);
+      pushLog(key, `>_ ${tool}${output ? `\n   └─ ${output}` : ""}`);
       return;
     }
     case "file_written":
-      pushLog(`✓ ${String(data.path ?? "")}`);
+      pushLog(key, `✓ ${String(data.path ?? "")}`);
       return;
     case "done": {
-      initialStreamOpen = false;
-      updateGlobalState((prev) => ({
+      run.initialStreamOpen = false;
+      controllers.delete(key);
+      stopReconnect(key);
+      updateRun(key, (prev) => ({
         ...prev,
         isGenerating: false,
         status: "completed",
@@ -295,14 +431,16 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
         commitSha: typeof data.commit_sha === "string" ? data.commit_sha : null,
         filesCount: typeof data.files_count === "number" ? data.files_count : null,
         durationMinutes: typeof data.duration_minutes === "number" ? data.duration_minutes : null,
-        steps: prev.steps.map((s) => ({ ...s, status: "completed" as const })),
+        steps: prev.steps.map((step) => ({ ...step, status: "completed" as const })),
         activeStepTitle: i18n.t("codegen.successTitle"),
         logs: [
           ...prev.logs,
           `✓ ${i18n.t("codegen.generationCompletedLog")}`,
           ...(typeof data.duration_minutes === "number"
             ? [
-                `   └─ ${i18n.t("codegen.durationLog", { duration: formatMinutes(data.duration_minutes) })}`,
+                `   └─ ${i18n.t("codegen.durationLog", {
+                  duration: formatMinutes(data.duration_minutes),
+                })}`,
               ]
             : []),
           ...(typeof data.files_count === "number"
@@ -313,9 +451,9 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
             : []),
         ],
       }));
-      const cb = onDoneCallback;
-      onDoneCallback = null;
-      cb?.();
+      const callback = onDoneCallbacks.get(key);
+      onDoneCallbacks.delete(key);
+      callback?.();
       return;
     }
     case "error": {
@@ -326,27 +464,29 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
         message = rawMsg;
       } else if (Array.isArray(rawMsg)) {
         message = rawMsg
-          .map((m) => {
-            if (typeof m === "object" && m !== null) {
-              const e = m as Record<string, unknown>;
-              return typeof e.msg === "string" ? e.msg : JSON.stringify(e);
+          .map((item) => {
+            if (typeof item === "object" && item !== null) {
+              const entry = item as Record<string, unknown>;
+              return typeof entry.msg === "string" ? entry.msg : JSON.stringify(entry);
             }
-            return String(m);
+            return String(item);
           })
           .join("; ");
       } else if (typeof rawMsg === "object" && rawMsg !== null) {
-        const d = rawMsg as Record<string, unknown>;
+        const detail = rawMsg as Record<string, unknown>;
         message =
-          (typeof d.message === "string" && d.message) ||
-          (typeof d.detail === "string" && d.detail) ||
-          (typeof d.error === "string" && d.error) ||
-          JSON.stringify(d);
+          (typeof detail.message === "string" && detail.message) ||
+          (typeof detail.detail === "string" && detail.detail) ||
+          (typeof detail.error === "string" && detail.error) ||
+          JSON.stringify(detail);
       } else if (rawMsg !== undefined && rawMsg !== null) {
         message = String(rawMsg);
       }
+      run.initialStreamOpen = false;
+      controllers.delete(key);
+      stopReconnect(key);
       if (code === "cancelled") {
-        initialStreamOpen = false;
-        updateGlobalState((prev) => ({
+        updateRun(key, (prev) => ({
           ...prev,
           isGenerating: false,
           status: "cancelled",
@@ -355,13 +495,10 @@ function applyEvent(kind: string, data: Record<string, unknown>) {
         return;
       }
       if (code === "run_not_found") {
-        // El run ya no existe en memoria: recuperar del documento durable.
-        initialStreamOpen = false;
-        void fallbackToDocument();
+        void fallbackToDocument(key);
         return;
       }
-      initialStreamOpen = false;
-      updateGlobalState((prev) => ({
+      updateRun(key, (prev) => ({
         ...prev,
         isGenerating: false,
         status: "error",
@@ -378,147 +515,173 @@ export function formatMinutes(minutes: number): string {
   if (minutes < 1) {
     return `${Math.max(1, Math.round(minutes * 60))} s`;
   }
-  const m = Math.floor(minutes);
-  const s = Math.round((minutes - m) * 60);
-  return s > 0 ? `${m} min ${s} s` : `${m} min`;
+  const wholeMinutes = Math.floor(minutes);
+  const seconds = Math.round((minutes - wholeMinutes) * 60);
+  return seconds > 0 ? `${wholeMinutes} min ${seconds} s` : `${wholeMinutes} min`;
 }
 
-/**
- * Reanudación robusta desde el SERVIDOR (protección ante Ctrl+Shift+R / storage limpio):
- * si el estado global está idle, busca runs activos del proyecto y rehidrata + conecta.
- * El snapshot de localStorage queda como vía rápida; la verdad es el backend.
- */
-export async function resumeFromServer(projectId?: string): Promise<boolean> {
-  if (globalState.status !== "idle") return false;
-  const token = await ensureToken();
-  if (!token) return false;
-  try {
-    const runs = await listCodegenRuns(token, projectId);
-    const active = runs.find((r) => r.active);
-    if (!active) return false;
-    const targetProjectId = projectId || active.project_id;
-    if (!targetProjectId) return false;
+export function resumeFromServer(projectId?: string): Promise<boolean> {
+  if (resumeInFlight) return resumeInFlight;
+  resumeInFlight = (async () => {
+    const token = await ensureToken();
+    if (!token) return false;
+    try {
+      const remote = await listCodegenRuns(token);
+      const active = remote.filter((run) => run.active);
+      if (active.length === 0) return false;
+      lastToken = token;
+      for (const remoteRun of active) {
+        const existing = [...runs.values()].find((run) => run.runId === remoteRun.run_id);
+        const key = existing?.key ?? `run-${remoteRun.run_id}`;
+        const state: CodeGenState = {
+          ...(existing ?? INITIAL_STATE),
+          isGenerating: true,
+          status: "generating",
+          widgetOpen: true,
+          projectId: remoteRun.project_id,
+          projectName: remoteRun.project_name || existing?.projectName || remoteRun.project_id,
+          specId: remoteRun.spec_id ?? null,
+          specName: remoteRun.spec_name ?? null,
+          runId: remoteRun.run_id,
+          currentStepIndex: 2,
+          activeStepTitle: i18n.t("codegen.stepGenerate"),
+          steps: INITIAL_STATE.steps.map((step, index) => ({
+            ...step,
+            status:
+              index < 2
+                ? ("completed" as const)
+                : index === 2
+                  ? ("running" as const)
+                  : ("pending" as const),
+          })),
+          logs: existing?.logs?.length ? existing.logs : [i18n.t("codegen.resumingFromServer")],
+        };
+        const run = createRun(
+          key,
+          state,
+          remoteRun.started_at ? Date.parse(remoteRun.started_at) : Date.now(),
+        );
+        run.lastSeq = existing?.lastSeq ?? 0;
+        runs.set(key, run);
+        const selectedRunStillActive =
+          selectedKey && runs.get(selectedKey)?.status === "generating";
+        if (!selectedRunStillActive || (projectId && remoteRun.project_id === projectId)) {
+          selectedKey = key;
+        }
+      }
+      persist();
+      emit();
+      for (const run of runs.values()) {
+        if (run.isGenerating && run.runId) connect(run.key);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    resumeInFlight = null;
+  });
+  return resumeInFlight;
+}
 
-    lastSeq = 0;
-    lastToken = token;
-    startedAtRef = active.started_at ? Date.parse(active.started_at) : Date.now();
-    updateGlobalState({
-      isGenerating: true,
-      status: "generating",
-      widgetOpen: true,
-      isMinimized: false,
-      showDetailModal: false,
-      projectId: targetProjectId,
-      projectName: active.project_name || globalState.projectName || targetProjectId,
-      specId: active.spec_id ?? null,
-      specName: active.spec_name ?? null,
-      runId: active.run_id,
-      currentStepIndex: 2,
-      activeStepTitle: i18n.t("codegen.stepGenerate"),
-      steps: INITIAL_STATE.steps.map((s, i) => ({
-        ...s,
-        status:
-          i < 2 ? ("completed" as const) : i === 2 ? ("running" as const) : ("pending" as const),
-      })),
-      logs: [i18n.t("codegen.resumingFromServer")],
-    });
-    connect();
-    return true;
-  } catch {
-    return false;
+function stopReconnect(key: string) {
+  const timer = reconnectTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    reconnectTimers.delete(key);
   }
 }
 
-function stopReconnect() {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
-}
-
-function scheduleReconnect() {
-  if (globalState.status !== "generating" || !globalState.runId) return;
-  stopReconnect();
-  reconnectAttempts += 1;
-  if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
-    applyEvent("error", {
+function scheduleReconnect(key: string) {
+  const run = runs.get(key);
+  if (!run || run.status !== "generating" || !run.runId) return;
+  stopReconnect(key);
+  run.reconnectAttempts += 1;
+  if (run.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+    applyEvent(key, "error", {
       code: "connection_lost",
       message: i18n.t("codegen.serverRestarted"),
     });
     return;
   }
-  const delay = backoffMs;
-  backoffMs = Math.min(backoffMs * 2, 30000);
-  reconnectTimer = setTimeout(() => {
-    if (globalState.status === "generating" && document.visibilityState === "visible") {
-      connect();
-    }
-  }, delay);
+  const delay = run.backoffMs;
+  run.backoffMs = Math.min(run.backoffMs * 2, 30000);
+  reconnectTimers.set(
+    key,
+    setTimeout(() => {
+      const current = runs.get(key);
+      if (current?.status === "generating" && document.visibilityState === "visible") {
+        current.backoffMs = 2000;
+        connect(key);
+      }
+    }, delay),
+  );
 }
 
-/** Último recurso: el run expiró en el backend → leer el documento durable doc_key=code. */
-async function fallbackToDocument() {
-  const { projectId, specId, status } = globalState;
-  if (!projectId || status !== "generating") return;
+async function fallbackToDocument(key: string) {
+  const run = runs.get(key);
+  if (!run?.projectId || run.status !== "generating") return;
   const token = await ensureToken();
   if (!token) {
-    applyEvent("error", {
+    applyEvent(key, "error", {
       code: "auth",
       message: i18n.t("codegen.noSessionToRestore"),
     });
     return;
   }
   try {
-    const doc = await apiClient.get<{ content?: string }>(
-      `/projects/${projectId}/documents/code${specId ? `?spec_id=${specId}` : ""}`,
+    const stored = await apiClient.get<{ content?: string }>(
+      `/projects/${run.projectId}/documents/code${run.specId ? `?spec_id=${run.specId}` : ""}`,
       token,
     );
-    if (doc?.content) {
-      const parsed = JSON.parse(doc.content) as {
-        status?: string;
-        files_count?: number;
-        commit_sha?: string;
-        repo_url?: string;
-        duration_minutes?: number;
-        error?: string;
-      };
-      if (parsed.status === "completed") {
-        applyEvent("done", {
-          repo_url: parsed.repo_url,
-          commit_sha: parsed.commit_sha,
-          files_count: parsed.files_count,
-          duration_minutes: parsed.duration_minutes,
-        });
-      } else if (parsed.status === "cancelled") {
-        applyEvent("error", { code: "cancelled", message: i18n.t("codegen.cancelledDescription") });
-      } else if (parsed.status === "running") {
-        applyEvent("error", {
-          code: "run_interrupted",
-          message: i18n.t("codegen.serverRestarted"),
-        });
-      } else {
-        applyEvent("error", {
-          code: parsed.status || "error",
-          message: parsed.error || i18n.t("codegen.endedWithoutResult"),
-        });
-      }
+    if (!stored?.content) {
+      applyEvent(key, "error", { code: "error", message: i18n.t("codegen.noStoredResult") });
       return;
     }
-    applyEvent("error", { code: "error", message: i18n.t("codegen.noStoredResult") });
+    const parsed = JSON.parse(stored.content) as {
+      status?: string;
+      files_count?: number;
+      commit_sha?: string;
+      repo_url?: string;
+      duration_minutes?: number;
+      error?: string;
+    };
+    if (parsed.status === "completed") {
+      applyEvent(key, "done", {
+        repo_url: parsed.repo_url,
+        commit_sha: parsed.commit_sha,
+        files_count: parsed.files_count,
+        duration_minutes: parsed.duration_minutes,
+      });
+    } else if (parsed.status === "cancelled") {
+      applyEvent(key, "error", {
+        code: "cancelled",
+        message: i18n.t("codegen.cancelledDescription"),
+      });
+    } else if (parsed.status === "running") {
+      applyEvent(key, "error", {
+        code: "run_interrupted",
+        message: i18n.t("codegen.serverRestarted"),
+      });
+    } else {
+      applyEvent(key, "error", {
+        code: parsed.status || "error",
+        message: parsed.error || i18n.t("codegen.endedWithoutResult"),
+      });
+    }
   } catch {
-    applyEvent("error", {
+    applyEvent(key, "error", {
       code: "error",
       message: i18n.t("codegen.restoreResultError"),
     });
   }
 }
 
-/** Cierre de stream sin frame terminal: consultar el estado del run en el backend. */
-async function handleStreamClosed() {
-  if (globalState.status !== "generating") return;
-  const { runId } = globalState;
-  if (!runId) {
-    applyEvent("error", {
+async function handleStreamClosed(key: string) {
+  const run = runs.get(key);
+  if (!run || run.status !== "generating") return;
+  if (!run.runId) {
+    applyEvent(key, "error", {
       code: "error",
       message: i18n.t("codegen.connectionLostBeforeStart"),
     });
@@ -526,58 +689,63 @@ async function handleStreamClosed() {
   }
   const token = await ensureToken();
   if (!token) {
-    applyEvent("error", { code: "auth", message: i18n.t("codegen.sessionExpired") });
+    applyEvent(key, "error", { code: "auth", message: i18n.t("codegen.sessionExpired") });
     return;
   }
   try {
-    const st = await getCodegenRun(token, runId);
-    if (st.active) {
-      scheduleReconnect();
+    const status = await getCodegenRun(token, run.runId);
+    if (status.active) {
+      scheduleReconnect(key);
       return;
     }
-    if (st.status === "completed") {
-      applyEvent("done", {
-        repo_url: st.repo_url,
-        commit_sha: st.commit_sha,
-        files_count: st.files_count,
-        duration_minutes: st.duration_minutes,
+    if (status.status === "completed") {
+      applyEvent(key, "done", {
+        repo_url: status.repo_url,
+        commit_sha: status.commit_sha,
+        files_count: status.files_count,
+        duration_minutes: status.duration_minutes,
       });
       return;
     }
-    if (st.status === "cancelled") {
-      applyEvent("error", { code: "cancelled", message: i18n.t("codegen.cancelledDescription") });
+    if (status.status === "cancelled") {
+      applyEvent(key, "error", {
+        code: "cancelled",
+        message: i18n.t("codegen.cancelledDescription"),
+      });
       return;
     }
-    applyEvent("error", {
-      code: st.status || "error",
+    applyEvent(key, "error", {
+      code: status.status || "error",
       message: i18n.t("codegen.endedWithoutResult"),
     });
   } catch {
-    // 404 (gracia expirada) u otra falla → documento durable.
-    void fallbackToDocument();
+    void fallbackToDocument(key);
   }
 }
 
-function handleStreamError(code: string, message: string) {
-  initialStreamOpen = false;
+function handleStreamError(key: string, code: string, message: string) {
+  const run = runs.get(key);
+  if (!run) return;
+  run.initialStreamOpen = false;
+  controllers.delete(key);
   if (code === "auth") {
-    applyEvent("error", { code: "auth", message });
+    applyEvent(key, "error", { code: "auth", message });
     return;
   }
   if (code === "run_not_found") {
-    void fallbackToDocument();
+    void fallbackToDocument(key);
     return;
   }
   if (code === "stream_closed") {
-    void handleStreamClosed();
+    void handleStreamClosed(key);
     return;
   }
-  if (globalState.status === "generating") {
-    if (!globalState.runId) {
-      applyEvent("error", { code, message });
+  if (run.status === "generating") {
+    if (!run.runId) {
+      applyEvent(key, "error", { code, message });
       return;
     }
-    scheduleReconnect();
+    scheduleReconnect(key);
   }
 }
 
@@ -598,71 +766,111 @@ async function ensureToken(): Promise<string | null> {
   }
 }
 
-function connect() {
-  if (globalState.status !== "generating" || !globalState.runId) return;
-  if (initialStreamOpen) return; // el stream POST inicial sigue sano
+function connect(key: string) {
+  const run = runs.get(key);
+  if (
+    !run ||
+    run.status !== "generating" ||
+    !run.runId ||
+    run.initialStreamOpen ||
+    controllers.has(key) ||
+    connecting.has(key)
+  ) {
+    return;
+  }
+  connecting.add(key);
   void ensureToken().then((token) => {
-    if (!token || globalState.status !== "generating" || initialStreamOpen) return;
-    activeAbort?.abort();
-    stopReconnect();
-    activeAbort = attachCodegenStream(token, globalState.runId as string, lastSeq, {
+    connecting.delete(key);
+    const current = runs.get(key);
+    if (!token || !current || current.status !== "generating" || current.initialStreamOpen) {
+      return;
+    }
+    controllers.get(key)?.abort();
+    stopReconnect(key);
+    const controller = attachCodegenStream(token, current.runId as string, current.lastSeq, {
       onEvent: (kind, data) => {
-        reconnectAttempts = 0;
-        backoffMs = 2000;
-        applyEvent(kind, data);
+        const active = runs.get(key);
+        if (active) {
+          active.reconnectAttempts = 0;
+          active.backoffMs = 2000;
+        }
+        applyEvent(key, kind, data);
       },
-      onError: ({ code, message }) => handleStreamError(code, message),
+      onError: ({ code, message }) => handleStreamError(key, code, message),
     });
+    controllers.set(key, controller);
   });
 }
 
 export function resetCodeGenState() {
-  activeAbort?.abort();
-  stopReconnect();
-  lastSeq = 0;
-  startedAtRef = null;
-  onDoneCallback = null;
-  initialStreamOpen = false;
+  for (const key of runs.keys()) {
+    controllers.get(key)?.abort();
+    stopReconnect(key);
+  }
+  runs.clear();
+  controllers.clear();
+  connecting.clear();
+  onDoneCallbacks.clear();
+  selectedKey = null;
   lastToken = null;
-  reconnectAttempts = 0;
-  backoffMs = 2000;
   clearPersisted();
-  updateGlobalState(INITIAL_STATE);
+  emit();
+}
+
+function resetRunState(key: string | null) {
+  if (!key) return;
+  controllers.get(key)?.abort();
+  controllers.delete(key);
+  stopReconnect(key);
+  onDoneCallbacks.delete(key);
+  runs.delete(key);
+  if (selectedKey === key) {
+    selectedKey = [...runs.keys()][0] ?? null;
+  }
+  persist();
+  emit();
+}
+
+export function clearProjectCodeGenState(projectId: string) {
+  for (const run of [...runs.values()]) {
+    if (run.projectId === projectId && run.status !== "generating" && !run.widgetOpen) {
+      resetRunState(run.key);
+    }
+  }
+}
+
+function selectRun(key: string) {
+  if (!runs.has(key)) return;
+  selectedKey = key;
+  persist();
+  emit();
 }
 
 export function useCodeGen() {
-  const [state, setState] = useState<CodeGenState>(globalState);
+  const [snapshot, setSnapshot] = useState<CodeGenSnapshot>(() => getSnapshot());
 
   useEffect(() => {
-    const listener: Listener = (newState) => {
-      setState(newState);
-    };
+    const listener: Listener = (next) => setSnapshot(next);
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
     };
   }, []);
 
-  // Re-attach automático: al hidratar un run "generating" (reload) o al cambiar de
-  // estado. NUNCA mientras el stream POST inicial siga abierto (se auto-mataría).
   useEffect(() => {
-    if (state.status === "generating" && state.runId && !initialStreamOpen) {
-      backoffMs = 2000;
-      connect();
-    } else {
-      stopReconnect();
+    for (const run of runs.values()) {
+      if (run.status === "generating" && run.runId) connect(run.key);
     }
-  }, [state.status, state.runId]);
+  }, []);
 
   useEffect(() => {
     const onVisibility = () => {
-      if (
-        document.visibilityState === "visible" &&
-        globalState.status === "generating" &&
-        !initialStreamOpen
-      ) {
-        backoffMs = 2000;
-        connect();
+      if (document.visibilityState !== "visible") return;
+      for (const run of runs.values()) {
+        if (run.status === "generating") {
+          run.backoffMs = 2000;
+          connect(run.key);
+        }
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -681,38 +889,21 @@ export function useCodeGen() {
       retention?: string;
       syncGithub?: boolean;
       publishOnly?: boolean;
-      durationSeconds?: number; // ignorado (compat con el mock)
+      durationSeconds?: number;
       onDone?: () => void;
     }) => {
-      activeAbort?.abort();
-      stopReconnect();
-      if (!opts.token) {
-        updateGlobalState({
-          isGenerating: false,
-          status: "error",
-          lastError: i18n.t("codegen.noSessionToGenerate"),
-          lastErrorCode: "auth",
-        });
+      if (activeRunCount() >= 2) {
+        toast.error(i18n.t("codegen.maxConcurrentRuns"));
         return;
       }
-      lastToken = opts.token;
-      lastSeq = 0;
-      reconnectAttempts = 0;
-      backoffMs = 2000;
-      initialStreamOpen = true;
-      onDoneCallback = opts.onDone || null;
-      startedAtRef = Date.now();
-
-      const initialSteps: CodeGenStep[] = DEFAULT_STEPS.map((s, idx) => ({
-        ...s,
-        status: idx === 0 ? "running" : "pending",
+      const key = newKey();
+      const initialSteps: CodeGenStep[] = DEFAULT_STEPS.map((step, index) => ({
+        ...step,
+        status: index === 0 ? "running" : "pending",
       }));
-
-      updateGlobalState({
-        isGenerating: true,
-        progress: 0,
-        elapsedSeconds: 0,
-        totalDurationSeconds: 0,
+      const baseState: CodeGenState = {
+        ...INITIAL_STATE,
+        isGenerating: Boolean(opts.token),
         currentStepIndex: 0,
         activeStepTitle: initialSteps[0].label,
         steps: initialSteps,
@@ -726,22 +917,26 @@ export function useCodeGen() {
         userId: opts.userId ?? null,
         specId: opts.specId ?? null,
         specName: opts.specName ?? null,
-        status: "generating",
+        status: opts.token ? "generating" : "error",
         widgetOpen: true,
-        isMinimized: false,
-        showDetailModal: false,
-        previewUrl: null,
-        backendUrl: null,
-        repoUrl: null,
-        commitSha: null,
-        filesCount: null,
-        durationMinutes: null,
-        lastError: null,
-        lastErrorCode: null,
-        runId: null, // el servidor lo entrega en el primer frame `run`
-      });
+        lastError: opts.token ? null : i18n.t("codegen.noSessionToGenerate"),
+        lastErrorCode: opts.token ? null : "auth",
+      };
+      const run = createRun(key, baseState, Date.now());
+      runs.set(key, run);
+      selectedKey = key;
+      if (!opts.token) {
+        persist();
+        emit();
+        return;
+      }
+      lastToken = opts.token;
+      run.initialStreamOpen = true;
+      onDoneCallbacks.set(key, opts.onDone ?? null);
+      persist();
+      emit();
 
-      activeAbort = streamCodegenEvents(
+      const controller = streamCodegenEvents(
         opts.token,
         opts.projectId,
         {
@@ -753,39 +948,48 @@ export function useCodeGen() {
         },
         {
           onRun: (runId) => {
-            updateGlobalState((prev) => ({ ...prev, runId }));
+            const current = runs.get(key);
+            if (!current) return;
+            current.runId = runId;
+            persist();
+            emit();
           },
           onEvent: (kind, data) => {
-            reconnectAttempts = 0;
-            backoffMs = 2000;
-            applyEvent(kind, data);
+            const current = runs.get(key);
+            if (current) {
+              current.reconnectAttempts = 0;
+              current.backoffMs = 2000;
+            }
+            applyEvent(key, kind, data);
           },
-          onError: ({ code, message }) => handleStreamError(code, message),
+          onError: ({ code, message }) => handleStreamError(key, code, message),
         },
       );
+      controllers.set(key, controller);
     },
     [],
   );
 
-  const cancelGeneration = useCallback(async () => {
-    if (!window.confirm(i18n.t("codegen.cancelDeletesAll"))) {
-      return;
-    }
-    activeAbort?.abort();
-    stopReconnect();
-    initialStreamOpen = false;
-    const current = globalState;
-    if (current.runId && current.projectId) {
+  const cancelGeneration = useCallback(async (key?: string) => {
+    if (!window.confirm(i18n.t("codegen.cancelDeletesAll"))) return;
+    const targetKey = key ?? selectedKey;
+    const run = targetKey ? runs.get(targetKey) : null;
+    if (!targetKey || !run) return;
+    controllers.get(targetKey)?.abort();
+    controllers.delete(targetKey);
+    stopReconnect(targetKey);
+    run.initialStreamOpen = false;
+    if (run.runId && run.projectId) {
       const token = await ensureToken();
       if (token) {
         try {
-          await cancelCodeGen(token, current.projectId, current.runId);
+          await cancelCodeGen(token, run.projectId, run.runId);
         } catch {
-          /* el backend ya habrá terminado o el abort cerró el stream */
+          /* el backend ya habrá terminado */
         }
       }
     }
-    updateGlobalState((prev) => ({
+    updateRun(targetKey, (prev) => ({
       ...prev,
       isGenerating: false,
       status: "cancelled",
@@ -795,35 +999,45 @@ export function useCodeGen() {
   }, []);
 
   const toggleWidget = useCallback(() => {
-    updateGlobalState((prev) => ({ ...prev, widgetOpen: !prev.widgetOpen }));
+    if (!selectedKey) return;
+    updateRun(selectedKey, (prev) => ({ ...prev, widgetOpen: !prev.widgetOpen }));
   }, []);
 
   const openWidget = useCallback(() => {
-    updateGlobalState({ widgetOpen: true });
+    if (!selectedKey) return;
+    updateRun(selectedKey, { widgetOpen: true });
   }, []);
 
   const closeWidget = useCallback(() => {
-    updateGlobalState({ widgetOpen: false });
+    if (!selectedKey) return;
+    updateRun(selectedKey, { widgetOpen: false });
   }, []);
 
   const toggleMinimize = useCallback(() => {
-    updateGlobalState((prev) => ({ ...prev, isMinimized: !prev.isMinimized }));
+    if (!selectedKey) return;
+    updateRun(selectedKey, (prev) => ({ ...prev, isMinimized: !prev.isMinimized }));
   }, []);
 
   const openDetailModal = useCallback(() => {
-    updateGlobalState({ showDetailModal: true });
+    if (!selectedKey) return;
+    updateRun(selectedKey, { showDetailModal: true });
   }, []);
 
   const closeDetailModal = useCallback(() => {
-    updateGlobalState({ showDetailModal: false });
+    if (!selectedKey) return;
+    updateRun(selectedKey, { showDetailModal: false });
   }, []);
 
   const resetState = useCallback(() => {
-    resetCodeGenState();
+    resetRunState(selectedKey);
   }, []);
 
   return {
-    ...state,
+    ...snapshot.state,
+    runs: snapshot.runs,
+    selectedKey: snapshot.selectedKey,
+    activeCount: snapshot.activeCount,
+    selectRun,
     startGeneration,
     cancelGeneration,
     toggleWidget,
@@ -835,3 +1049,5 @@ export function useCodeGen() {
     resetState,
   };
 }
+
+hydrate();

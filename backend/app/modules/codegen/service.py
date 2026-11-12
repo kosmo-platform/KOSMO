@@ -86,9 +86,9 @@ from app.modules.codegen.technical_requirements import (
 from app.modules.codegen.technical_requirements import (
     with_generation_state,
 )
-from app.modules.codegen.templates import write_deploy_files, write_manifest
+from app.modules.codegen.templates import write_base_scaffold, write_deploy_files, write_manifest
 from app.modules.codegen.traceability import build_traceability
-from app.modules.codegen.verification import SandboxVerifier
+from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
 
@@ -870,6 +870,20 @@ class CodegenService:
         El streaming (inicial y reconexiones) lee de `attach()`, que hace replay del
         `event_log` y luego transmite en vivo — el pipeline no conoce al consumidor.
         """
+        limit = settings.codegen_max_concurrent_per_user
+        if limit > 0:
+            active_for_user = sum(
+                1
+                for run in self._runs.values()
+                if run.user_id == task.user_id and not run.finished
+            )
+            if active_for_user >= limit:
+                raise CodegenError(
+                    "user_busy",
+                    f"Ya tienes {limit} generaciones de código activas. "
+                    "Espera a que termine una antes de iniciar otra.",
+                    429,
+                )
         self.register(task)
         bg = asyncio.create_task(self._pipeline(task))
         self._bg_tasks.add(bg)
@@ -959,8 +973,9 @@ class CodegenService:
                     )
                     return
 
-                # Deploy config canónico (se re-escribe por si el agente lo tocó)
+                # Deploy config canónico y scaffold (se reescribe si el agente lo tocó)
                 write_deploy_files(task.workspace_dir, task)
+                write_base_scaffold(task.workspace_dir, task)
 
                 # Ciclo de auto-reparación determinista: si cualquier verificación fatal
                 # (contrato estructural, paridad API-Frontend, build frontend, Playwright, import app, etc.)
@@ -1146,6 +1161,7 @@ class CodegenService:
             async with lock, self._semaphore:
                 self._preflight(task)
                 write_deploy_files(task.workspace_dir, task)
+                write_base_scaffold(task.workspace_dir, task)
                 artifacts = OpenCodeEngine().collect(task.workspace_dir)
                 if not artifacts.files:
                     raise CodegenError("workspace_missing", "No hay archivos de código local para publicar", 409)
@@ -1575,6 +1591,44 @@ class CodegenService:
             "})();\n"
         )
 
+    @staticmethod
+    def _migration_guard(workspace: Path) -> list[str]:
+        """Bloquea migraciones destructivas que requieren revisión o migración de datos."""
+        versions = workspace / "src" / "backend" / "alembic" / "versions"
+        if not versions.exists():
+            return []
+        problems: list[str] = []
+        for path in sorted(versions.glob("*.py")):
+            text = _read_generated_text(path)
+            for operation in ("op.drop_table(", "op.drop_column("):
+                if operation in text:
+                    problems.append(
+                        f"{path.name}: operación destructiva {operation} requiere revisión"
+                    )
+        return problems
+
+    @staticmethod
+    def _migration_check_command(workspace: Path) -> list[str]:
+        """Genera y valida migraciones dentro de un PostgreSQL efímero."""
+        venv_python = workspace / "src" / "backend" / ".venv" / "bin" / "python"
+        python = ".venv/bin/python" if venv_python.exists() else "python3"
+        script = (
+            "set -eu\n"
+            f"PY={python}\n"
+            '"$PY" -m alembic -c alembic.ini upgrade head\n'
+            'if [ ! -d alembic/versions ] || [ -z "$(find alembic/versions -maxdepth 1 -name \'*.py\' -print -quit)" ]; then\n'
+            '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_initial\n'
+            '  "$PY" -m alembic -c alembic.ini upgrade head\n'
+            "fi\n"
+            'if ! "$PY" -m alembic -c alembic.ini check; then\n'
+            '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_spec\n'
+            '  "$PY" -m alembic -c alembic.ini upgrade head\n'
+            "fi\n"
+            '"$PY" -m alembic -c alembic.ini check\n'
+            'test "$("$PY" -m alembic -c alembic.ini heads | wc -l)" -eq 1\n'
+        )
+        return ["sh", "-c", script]
+
     @classmethod
     def _verification_checks(cls, workspace: Path, level: str) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
@@ -1604,6 +1658,14 @@ class CodegenService:
             "print('Backend smoke & CORS probe passed!')\n"
         )
         checks.append(("smoke backend", "src/backend", [*py, "-c", smoke_script]))
+        if (workspace / "src" / "backend" / "alembic.ini").exists():
+            checks.append(
+                (
+                    "migrations postgres",
+                    "src/backend",
+                    cls._migration_check_command(workspace),
+                )
+            )
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
                 ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
@@ -1678,7 +1740,12 @@ class CodegenService:
             "   - Corrige los errores de TypeScript/JSX o imports inexistentes indicados en el mensaje de error.\n\n"
             "4. Si el fallo es de backend (import app o smoke backend):\n"
             "   - Corrige las rutas o importaciones en `src/backend/backend/` asegurando que `from backend.main import app` funcione limpiamente.\n\n"
-            "5. Reglas de ejecución:\n"
+            "5. Si el fallo es de migraciones PostgreSQL/Alembic:\n"
+            "   - Asegúrate de que todos los modelos sean importables desde `backend.*.models`.\n"
+            "   - No borres ni reescribas migraciones anteriores. Corrige los modelos; KOSMO volverá a autogenerar.\n"
+            "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n"
+            "   - Usa PostgreSQL en la verificación, no SQLite, salvo que el mensaje indique lo contrario.\n\n"
+            "6. Reglas de ejecución:\n"
             "   - Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
             "   - DEBES invocar herramientas write/edit para modificar o crear físicamente los archivos necesarios.\n"
             "   - PROHIBIDO responder únicamente con texto explicativo: debes aplicar las correcciones directamente en el código."
@@ -1773,35 +1840,59 @@ class CodegenService:
         # 4. Toolchain determinista (import app, smoke backend, build frontend, smoke playwright, linters)
         loop = asyncio.get_running_loop()
         checks = self._verification_checks(ws, task.level)
-        verifier = SandboxVerifier(task, checks)
-        for name, cwd_rel, cmd in checks:
-            self._publish(task, status_event("verifying", name))
-            ok, msg = await loop.run_in_executor(
-                None, verifier.run_check, name, cwd_rel, cmd
-            )
-            if not ok:
-                tail = msg[-800:].strip() if msg else "Error desconocido"
-                if name in (
-                    "import app",
-                    "smoke backend",
-                    "build frontend",
-                    "smoke frontend (playwright)",
-                    "e2e frontend",
-                    "ruff backend",
-                    "tsc frontend",
-                    "eslint frontend",
-                    "pytest backend",
-                    "test frontend",
-                ):
-                    fatal_problems.append(f"{name} falló:\n{tail}")
-                else:
-                    warnings.append(f"{name}: {tail}")
-                    self._publish(
-                        task,
-                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
+        postgres = None
+        try:
+            if (ws / "src" / "backend" / "alembic.ini").exists():
+                postgres = PostgresSandbox(task)
+                try:
+                    postgres.start()
+                except Exception as exc:
+                    fatal_problems.append(
+                        f"PostgreSQL de verificación no disponible: {exc}"
                     )
-            elif msg and "omitido" in msg:
-                self._publish(task, event("text", text=f"[INFO] {msg}"))
+                    postgres.close()
+                    postgres = None
+            verifier = SandboxVerifier(
+                task,
+                checks,
+                network_name=postgres.network_name if postgres else None,
+                extra_environment=(
+                    {"DATABASE_URL": postgres.database_url} if postgres else None
+                ),
+            )
+            for name, cwd_rel, cmd in checks:
+                self._publish(task, status_event("verifying", name))
+                ok, msg = await loop.run_in_executor(
+                    None, verifier.run_check, name, cwd_rel, cmd
+                )
+                if not ok:
+                    tail = msg[-800:].strip() if msg else "Error desconocido"
+                    if name in (
+                        "import app",
+                        "smoke backend",
+                        "build frontend",
+                        "smoke frontend (playwright)",
+                        "e2e frontend",
+                        "ruff backend",
+                        "tsc frontend",
+                        "eslint frontend",
+                        "migrations postgres",
+                        "pytest backend",
+                        "test frontend",
+                    ):
+                        fatal_problems.append(f"{name} falló:\n{tail}")
+                    else:
+                        warnings.append(f"{name}: {tail}")
+                        self._publish(
+                            task,
+                            event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
+                        )
+                elif msg and "omitido" in msg:
+                    self._publish(task, event("text", text=f"[INFO] {msg}"))
+            fatal_problems.extend(self._migration_guard(ws))
+        finally:
+            if postgres is not None:
+                postgres.close()
 
         return fatal_problems, warnings
 

@@ -160,8 +160,11 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 - CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
 
 ### Base de Datos
-- Motor: SQLite por defecto (archivo local app.db) con soporte de PostgreSQL vía DATABASE_URL
-- Inicialización: Creación autónoma de esquemas y tablas al arranque de la aplicación
+- Desarrollo local: SQLite como respaldo opcional.
+- Producción: PostgreSQL en Render vía DATABASE_URL.
+- Migraciones: Alembic versionado; `alembic upgrade head` al arrancar.
+- Prohibido usar `Base.metadata.create_all` como estrategia de producción.
+- No modificar migraciones publicadas; los cambios de esquema requieren una nueva revisión.
 
 ### API
 - Estilo: REST

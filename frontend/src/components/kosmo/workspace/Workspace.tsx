@@ -287,15 +287,20 @@ export function Workspace({
     });
   };
 
-  // Reanudación robusta: si el estado global está idle, recuperar el run activo del servidor
+  // Reanudación robusta: recuperar todos los runs activos del servidor.
   // (protege contra Ctrl+Shift+R / storage limpio; el snapshot de localStorage es vía rápida).
   useEffect(() => {
     if (!projectId) return;
     void resumeFromServer(projectId);
-    // El estado global de codegen pertenece a OTRO proyecto (p.ej. proyecto recién borrado y
-    // uno nuevo creado): limpiar el snapshot para no mostrar commit/repo viejos en este proyecto.
-    // Si hay una generación ACTIVA se conserva (el widget global debe seguir streameando ese run).
-    if (codeGen.status !== "generating" && codeGen.projectId && codeGen.projectId !== projectId) {
+    // El run seleccionado puede pertenecer a OTRO proyecto. Si no hay una generación
+    // activa para este proyecto, limpiar el seleccionado para no mostrar datos ajenos.
+    // Las generaciones activas de otros proyectos se conservan en el registro.
+    if (
+      !codeGen.runs.some((run) => run.projectId === projectId && run.isGenerating) &&
+      codeGen.status !== "generating" &&
+      codeGen.projectId &&
+      codeGen.projectId !== projectId
+    ) {
       codeGen.resetState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -304,11 +309,14 @@ export function Workspace({
   // Guard de modo bloqueante: si este proyecto está generando código, no permitir estar en el workspace
   useEffect(() => {
     const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
-    if (codeGen.isGenerating && codeGen.projectId === projectId && isBlocking) {
+    const projectIsGenerating = codeGen.runs.some(
+      (run) => run.projectId === projectId && run.isGenerating,
+    );
+    if (projectIsGenerating && isBlocking) {
       toast.info(t("codegen.projectAccessBlocked"));
       onHome();
     }
-  }, [codeGen.isGenerating, codeGen.projectId, projectId, settings.lock_mode, onHome, t]);
+  }, [codeGen.runs, projectId, settings.lock_mode, onHome, t]);
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
@@ -1015,7 +1023,8 @@ export function Workspace({
     ) {
       codeGen.resetState();
     }
-  }, [slot.doc, generatedLoaded, isGenerated, codeGen.status]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slot.doc, generatedLoaded, isGenerated, codeGen.status, codeGen.resetState]);
 
   const handleApplyProposalContent = async (proposedContent: string) => {
     try {
@@ -1423,14 +1432,22 @@ export function Workspace({
               return (
                 <div className="flex items-center gap-2">
                   {/* ── Background Code Generation Pill (active during generation) ── */}
-                  {codeGen.isGenerating && (
+                  {codeGen.activeCount > 0 && (
                     <button
-                      onClick={codeGen.openWidget}
+                      onClick={() => {
+                        const active = codeGen.runs.find((run) => run.isGenerating);
+                        if (active) codeGen.selectRun(active.key);
+                        codeGen.openWidget();
+                      }}
                       title={t("codegen.viewGenerationProgress")}
                       className="inline-flex items-center gap-1.5 rounded-full border border-violet-300 dark:border-violet-700 bg-violet-50/95 dark:bg-violet-950/90 px-3 py-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300 shadow-2xs hover:bg-violet-100 dark:hover:bg-violet-900 transition-all cursor-pointer animate-pulse"
                     >
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-600 dark:text-violet-400" />
-                      <span>{t("codegen.generatingProgress", { progress: codeGen.progress })}</span>
+                      <span>
+                        {codeGen.activeCount > 1
+                          ? t("codegen.activeGenerations", { count: codeGen.activeCount })
+                          : t("codegen.generatingTitle")}
+                      </span>
                     </button>
                   )}
 

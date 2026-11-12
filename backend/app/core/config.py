@@ -37,12 +37,14 @@ class Settings(BaseSettings):
     # Code generation (opencode)
     generated_code_root: str = "generated_projects"
     codegen_max_concurrent: int = 5
+    codegen_max_concurrent_per_user: int = 2
     codegen_max_remediation_attempts: int = 5
     codegen_timeout_minutes: int = 45
     opencode_binary: str = "opencode"
     codegen_skills_path: str = ""
     codegen_strategy: str = "docker"  # docker | container | local | cloud
     codegen_container_image: str = "kosmo-codegen-runner:latest"
+    codegen_postgres_image: str = "postgres:16-alpine"
     codegen_container_cpus: float = 2.5
     codegen_container_memory: str = "2.5g"
     codegen_retention: str = "keep"  # keep | delete (delete exige repo y borra tras push exitoso)

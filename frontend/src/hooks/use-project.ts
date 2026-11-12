@@ -186,7 +186,7 @@ export function useProjectSpecs(_projectId: string) {
   return [specs, updateSpecs] as const;
 }
 
-import { resetCodeGenState } from "./use-codegen";
+import { clearProjectCodeGenState } from "./use-codegen";
 
 // ─── Generated phases (mock data persistido localmente) ──
 
@@ -220,22 +220,9 @@ export function useGenerated(_projectId: string) {
         setGenerated(next);
         setIsLoaded(true);
 
-        // Solo reiniciar si el usuario ya cerró el widget explícitamente (widgetOpen === false)
+        // Limpia runs terminados de este proyecto sin tocar generaciones activas.
         if (!hasCode) {
-          try {
-            const rawRun = localStorage.getItem("kosmo.codegen.run");
-            if (rawRun) {
-              const snap = JSON.parse(rawRun);
-              if (
-                snap.projectId === _projectId &&
-                snap.status !== "generating" &&
-                snap.widgetOpen === false
-              ) {
-                localStorage.removeItem("kosmo.codegen.run");
-                resetCodeGenState();
-              }
-            }
-          } catch {}
+          clearProjectCodeGenState(_projectId);
         }
       })
       .catch((err) => {

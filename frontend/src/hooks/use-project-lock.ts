@@ -20,19 +20,20 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
   const codeGen = useCodeGen();
+  const projectRun = codeGen.runs.find((run) => run.projectId === projectId && run.isGenerating);
   const { data } = useQuery({
     queryKey: ["project_documents_lock", projectId],
     enabled: !!token && !!projectId,
     staleTime: 0,
     refetchOnWindowFocus: true,
-    refetchInterval: codeGen.isGenerating && codeGen.projectId === projectId ? 10_000 : false,
+    refetchInterval: projectRun ? 10_000 : false,
     queryFn: async () => apiClient.get<DocRow[]>(`/projects/${projectId}/documents`, token),
   });
 
   return useMemo(() => {
     const rows = data ?? [];
-    const projectGenerating = codeGen.isGenerating && codeGen.projectId === projectId;
-    const runningSpecId = projectGenerating ? codeGen.specId : null;
+    const projectGenerating = Boolean(projectRun);
+    const runningSpecId = projectRun?.specId ?? null;
 
     const implemented = new Set<string>(
       rows
@@ -72,5 +73,5 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
         return true;
       },
     };
-  }, [data, specs, codeGen.isGenerating, codeGen.projectId, codeGen.specId, projectId]);
+  }, [data, specs, projectRun]);
 }

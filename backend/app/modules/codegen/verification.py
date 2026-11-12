@@ -1,8 +1,10 @@
 """Sandboxed verification for generated code.
 
 Generated projects are untrusted. This module runs the deterministic verification
-toolchain inside a disposable container without backend secrets, Docker access or
-network access. The host only orchestrates the container and reads its logs.
+toolchain inside disposable containers without backend secrets or Docker access.
+When migrations are present, the containers join an internal-only network with a
+disposable PostgreSQL sidecar; otherwise they run without network access. The host
+only orchestrates the containers and reads their logs.
 """
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ import contextlib
 import logging
 import posixpath
 import shlex
+import time
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -40,11 +44,96 @@ def _is_ruff_command(cmd: Sequence[str]) -> bool:
     return len(cmd) >= 3 and cmd[1:3] == ["-m", "ruff"]
 
 
+class PostgresSandbox:
+    """PostgreSQL efímero para validar migraciones y tests generados."""
+
+    def __init__(self, task: CodegenTask) -> None:
+        self.task = task
+        self.client = None
+        self.network = None
+        self.container = None
+        self.network_name = ""
+        self.database_url = ""
+
+    def start(self) -> PostgresSandbox:
+        self.client = RuntimeEnvironment.get_docker_client()
+        suffix = uuid.uuid4().hex[:10]
+        self.network_name = f"kosmo-verify-{suffix}"
+        self.network = self.client.networks.create(
+            self.network_name,
+            driver="bridge",
+            internal=True,
+            labels={
+                "kosmo_managed": "true",
+                "kosmo_role": "postgres-verifier",
+                "run_id": self.task.run_id,
+                "project_id": self.task.project_id,
+            },
+        )
+        image = settings.codegen_postgres_image
+        try:
+            self.client.images.get(image)
+        except Exception:
+            self.client.images.pull(image)
+        container_name = f"kosmo-pg-{suffix}"
+        self.container = self.client.containers.run(
+            image=image,
+            name=container_name,
+            detach=True,
+            remove=False,
+            network=self.network_name,
+            environment={
+                "POSTGRES_USER": "postgres",
+                "POSTGRES_PASSWORD": "postgres",
+                "POSTGRES_DB": "kosmo_verify",
+            },
+            tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=512m"},
+            mem_limit="512m",
+            pids_limit=128,
+            labels={
+                "kosmo_managed": "true",
+                "kosmo_role": "postgres-verifier",
+                "run_id": self.task.run_id,
+                "project_id": self.task.project_id,
+            },
+        )
+        for _ in range(60):
+            result = self.container.exec_run(
+                ["pg_isready", "-U", "postgres", "-d", "kosmo_verify"]
+            )
+            if result.exit_code == 0:
+                self.database_url = (
+                    f"postgresql://postgres:postgres@{container_name}:5432/kosmo_verify"
+                )
+                return self
+            time.sleep(0.5)
+        raise RuntimeError("PostgreSQL de verificación no estuvo disponible")
+
+    def close(self) -> None:
+        if self.container is not None:
+            with contextlib.suppress(Exception):
+                self.container.remove(force=True)
+            self.container = None
+        if self.network is not None:
+            with contextlib.suppress(Exception):
+                self.network.remove()
+            self.network = None
+
+
 class SandboxVerifier:
-    def __init__(self, task: CodegenTask, checks: Sequence[tuple[str, str, list[str]]]) -> None:
+    def __init__(
+        self,
+        task: CodegenTask,
+        checks: Sequence[tuple[str, str, list[str]]],
+        *,
+        network_name: str | None = None,
+        extra_environment: dict[str, str] | None = None,
+    ) -> None:
         self.task = task
         self.checks = checks
         self.workspace = task.workspace_dir
+        self.network_name = network_name
+        self.extra_environment = extra_environment or {}
         self.config = build_container_config(
             task=task,
             image=settings.codegen_container_image,
@@ -122,7 +211,7 @@ class SandboxVerifier:
                 nano_cpus=int(settings.codegen_container_cpus * 1_000_000_000)
                 if settings.codegen_container_cpus > 0
                 else None,
-                network_mode="none",
+                network_mode=self.network_name or "none",
                 read_only=True,
                 tmpfs={"/tmp": "rw,exec,nosuid,nodev"},
                 cap_drop=["ALL"],

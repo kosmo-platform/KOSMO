@@ -109,14 +109,13 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   useEffect(() => {
     if (
       view.kind === "workspace" &&
-      codeGen.isGenerating &&
-      codeGen.projectId === view.projectId &&
+      codeGen.runs.some((run) => run.projectId === view.projectId && run.isGenerating) &&
       isBlockingMode
     ) {
       triggerToast(t("codegen.projectAccessBlocked"));
       setView({ kind: "my-workspace" });
     }
-  }, [view, codeGen.isGenerating, codeGen.projectId, isBlockingMode, t]);
+  }, [view, codeGen.runs, isBlockingMode, t]);
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -301,7 +300,8 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 const isHovered = hoveredProjectInfo?.id === p.id;
                 const isCurrentProject = view.kind === "workspace" && view.projectId === p.id;
                 const isProjectGenerating =
-                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                  isBlockingMode &&
+                  codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
                 const pInitials = p.name ? p.name.substring(0, 2).toUpperCase() : "PR";
 
                 return (
@@ -410,7 +410,8 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 const isOpen = !!expanded[p.id];
                 const isCurrent = activeProjectId === p.id;
                 const isGenerating =
-                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                  isBlockingMode &&
+                  codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
                 return (
                   <div key={p.id} id={`sidebar-project-${p.id}`} className="mb-0.5 scroll-mt-2">
                     <SidebarProjectRow

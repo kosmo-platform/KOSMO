@@ -51,6 +51,8 @@ Reglas:
 - Cada entrada de `required_tests` debe usar un nombre ejecutable `test_...`; no uses descripciones vagas.
 - Cada test obligatorio debe contener al menos una assertion real; los tests vacíos o con solo `pass` son inválidos.
 - Incluye al menos un test negativo por requisito cuando existan casos de error, duplicados, permisos o transiciones inválidas.
+- La persistencia de producción es PostgreSQL. SQLite solo se usa localmente. El esquema se gestiona con migraciones Alembic; no uses `Base.metadata.create_all` como estrategia de producción.
+- No diseñes migraciones manuales: KOSMO ejecuta `alembic revision --autogenerate` después del agente y valida con `alembic check`.
 - Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
@@ -305,6 +307,9 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
     return {
         "module": contract.module_slug,
         "requirements": requirements,
-        "cross_cutting": ["Contrato generado en modo de recuperación; validar contra requisitos EARS."],
+        "cross_cutting": [
+            "Contrato generado en modo de recuperación; validar contra requisitos EARS.",
+            "PostgreSQL en producción; SQLite solo local; esquema gestionado por Alembic.",
+        ],
         "fallback": True,
     }

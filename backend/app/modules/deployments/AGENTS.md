@@ -40,11 +40,10 @@ pushes siguientes: Render re-despliega solo (autoDeployTrigger: commit). KOSMO n
 - **Validación de URLs**: `DeploymentUpdateRequest` solo acepta claves `web`/`api` y valores `http://`/`https://`.
 - **Sin secretos**: este flujo no guarda ninguna credencial de Render. El único requisito
   previo es GitHub (PAT, ya usado por codegen) + repo vinculado.
-- **Free tier (render.yaml de `codegen/templates.py`)**: SIN disco persistente (los free
-  web services no lo soportan); SQLite efímero (`DATABASE_URL=sqlite:///./app.db`, se
-  pierde al redeployar/spin-down). Camino futuro a datos persistentes: sección
-  `databases:` (Postgres) en el render.yaml + env `DATABASE_URL` — la regla del prompt ya
-  prepara el código generado para leer `postgresql://`.
+- **Render Blueprint**: crea PostgreSQL Free (`databases:`) y conecta `DATABASE_URL`
+  mediante `fromDatabase`. La base persiste, pero Render Free la elimina a los 30 días.
+  El contenedor ejecuta `alembic upgrade head` al arrancar; no hay `preDeployCommand`
+  en Free. Para producción real se requiere plan pago o PostgreSQL externo.
 - **Errores tipados**: `project_not_found` (404), `github_repo_missing` (400),
   `deployment_storage_error` (500). El resto del manejo de errores de Render es del
   usuario dentro del wizard (KOSMO no puede verlos sin API: por eso existe el estado

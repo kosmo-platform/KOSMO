@@ -223,7 +223,7 @@ TASKS_CREATOR_SYSTEM = """You are an expert Principal Software Architect and Tec
 1. Analyze the Module Overview, EARS Requirements, Technological Conventions (Steering), and any upstream module implementations existing in `src/`.
 2. Decompose the module implementation into granular, sequential tasks organized into 4 logical phases:
    - ## Phase 1: Base Infrastructure, Configuration, and Data Models
-     (Define SQLAlchemy models inheriting strictly from `backend.database.Base`. Define column types, unique constraints, foreign keys, and indexes matching the business requirements).
+     (Define SQLAlchemy models inheriting strictly from `backend.database.Base`. Define column types, unique constraints, foreign keys, and indexes matching the business requirements. The target is PostgreSQL on Render. Do not use `Base.metadata.create_all` as the production schema strategy. KOSMO generates Alembic migrations after the code agent finishes; do not create migrations manually.)
    - ## Phase 2: Business Logic, Schemas, and API Endpoints (Backend)
      (Define Pydantic v2 request/response schemas and FastAPI routers registered in `main.py` under the prefix `/api/{module}`. Ensure GET /health remains functional and CORSMiddleware is preserved. Specify exact HTTP status codes: 200/201 for success, 400 for bad input, 404 for not found, 409 for unique conflicts, 422 for validation errors).
    - ## Phase 3: User Interface and Frontend Components (React)

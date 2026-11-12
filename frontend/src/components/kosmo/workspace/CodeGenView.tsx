@@ -59,10 +59,20 @@ export function CodeGenView({
     projectId: runProjectId,
     specId: runSpecId,
     startGeneration,
+    runs,
+    selectedKey,
+    selectRun,
   } = useCodeGen();
 
-  // El estado global es un singleton: solo mostrar datos del run cuando pertenece a ESTE
-  // proyecto (evita que un proyecto nuevo muestre commit/repo/estado de uno borrado o ajeno).
+  // El registro es multi-run. Al ENTRAR a otro proyecto/spec seleccionamos su run;
+  // no reaccionamos a cambios de `runs` para no anular el selector global del widget.
+  useEffect(() => {
+    const match = runs.find(
+      (run) => run.projectId === projectId && (specId ? run.specId === specId : !run.specId),
+    );
+    if (match && match.key !== selectedKey) selectRun(match.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, specId]);
   const isThisProject = !runProjectId || runProjectId === projectId;
   const isThisSpec = runProjectId === projectId && runSpecId === specId;
   const { user, session } = useAuth();

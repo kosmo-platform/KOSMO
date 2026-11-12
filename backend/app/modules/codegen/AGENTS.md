@@ -181,23 +181,25 @@ sequenceDiagram
   deploy-readiness del prompt (DATABASE_URL, CORS por env, VITE_API_URL, /health, dist/). Añadir
   un stack = añadir una entrada al registro; el módulo `deployments` es agnóstico al stack.
 - **Deploy-ready por diseño**: `write_workspace` escribe `render.yaml` (servicios deterministas
-  `{slug}-api`/`{slug}-web`, plan Free SIN disco persistente — los free web services no lo
-  soportan — y `DATABASE_URL=sqlite:///./app.db` efímero; `VITE_API_URL` con el prefijo `/api`,
-  rewrite SPA `/* → /index.html` y `SECRET_KEY` con `generateValue: true`) y `Dockerfile` (raíz,
-  python slim + `pip install ./backend` + uvicorn en `$PORT`, import `backend.main`). El agente
-  tiene regla explícita de NO modificarlos. La regla de `DATABASE_URL` (sqlite local por defecto,
-  postgres si la env existe) deja preparada la migración futura a Postgres.
+  `{slug}-api`/`{slug}-web`, PostgreSQL Free con `fromDatabase` para `DATABASE_URL`,
+  `VITE_API_URL` con el prefijo `/api`, rewrite SPA `/* → /index.html` y `SECRET_KEY` con
+  `generateValue: true`) y `Dockerfile` (python slim + `pip install ./backend`, migraciones
+  Alembic al arrancar y uvicorn en `$PORT`, import `backend.main`). El agente tiene regla
+  explícita de NO modificarlos. SQLite queda solo para desarrollo local.
 - **Verificación determinista post-agente (hard gates)**: tras `collect()` y ANTES del push, el
   pipeline reescribe `render.yaml`/`Dockerfile` y ejecuta `_verify_artifact_contract`:
   - **Fatales** (bloquean, sin push): contrato de despliegue, import `backend.main`, smoke backend,
-    build frontend y Playwright; la verificación se ejecuta en un contenedor sandbox sin red ni
-    secretos (`verification.py`) con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only`
-    y `network_mode=none`.
-  - **Advertencias** (no bloquean): CORS/env, DATABASE_URL/env, lint/tsc/eslint.
+    migraciones PostgreSQL (`alembic upgrade head`, `revision --autogenerate`, `alembic check`) y
+    migraciones destructivas (`drop_table`/`drop_column`) sin revisión,
+    `pytest`, Ruff, TypeScript, ESLint, build frontend y Playwright; la verificación se ejecuta
+    en contenedores sandbox (`verification.py`) con `cap_drop=ALL`, `no-new-privileges`,
+    `pids_limit` y `read_only`. Cuando hay migraciones, se levanta un PostgreSQL efímero en una
+    red privada temporal; el resto de checks usa `network_mode=none`.
+  - **Advertencias** (no bloquean): CORS/env, DATABASE_URL/env.
   - Si Docker no está disponible, la verificación **falla cerrada**; no se publica código sin sandbox.
-  - Toolchain: `ruff`, import/smoke backend, `pytest`, `bunx tsc`, `eslint`, build y smoke Playwright
-    cuando level=full. Timeout por check de 10 min. Los checks se traducen dentro del contenedor y
-    leen solo archivos regulares (symlinks/FIFOs rechazados).
+  - Toolchain: `ruff`, import/smoke backend, migraciones PostgreSQL, `pytest`, `bunx tsc`,
+    `eslint`, build y smoke Playwright cuando level=full. Timeout por check de 10 min. Los checks
+    se traducen dentro del contenedor y leen solo archivos regulares (symlinks/FIFOs rechazados).
   - **Reutilización**: el prompt instruye reutilizar `src/` si ya contiene una implementación previa
     de la misma spec; corrige lo que falte/falle, no reescribe desde cero.
 - **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el
@@ -224,8 +226,13 @@ sequenceDiagram
 - **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el siguiente run
   restaura el workspace completo con `prepare_workspace_repo` (`git clone --depth 1`, o `init`+`remote` si hay
   archivos sin repo). El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
-- **Concurrencia**: `CODEGEN_MAX_CONCURRENT` limita runs simultáneos en el proceso; hay lock por
-  proyecto en memoria. El instalador usa `CODEGEN_MAX_CONCURRENT=1` y un worker. Para réplicas o
+- **Verificación PostgreSQL**: `CODEGEN_POSTGRES_IMAGE` (default `postgres:16-alpine`) levanta un
+  sidecar efímero para `alembic upgrade`, autogenerate, `alembic check` y tests; se destruye al
+  terminar. No usa la base de KOSMO ni datos persistentes.
+- **Concurrencia**: `CODEGEN_MAX_CONCURRENT` limita runs simultáneos en el proceso y
+  `CODEGEN_MAX_CONCURRENT_PER_USER` (default 2) limita runs por usuario; cada proyecto sigue
+  limitado a uno. Hay lock por proyecto en memoria. El instalador usa `CODEGEN_MAX_CONCURRENT=2`
+  y un worker. Para réplicas o
   múltiples workers, mover runs/locks a almacenamiento compartido y usar advisory locks de PostgreSQL.
 - **Spawn multiplataforma (sin dependencia del loop)**: `OpenCodeEngine.run` es **síncrono**
   (`subprocess.Popen` + `readline`, con drenado de stderr en hilo aparte); `LocalStrategy.execute`
@@ -271,7 +278,7 @@ sequenceDiagram
   (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo
   inválido para opencode → se omite `--model` (default del proveedor).
 - **Verificación del código generado sin servidores** (`templates.py::verification_rules`): el prompt
-  instruye al agente a validar con `compileall` + `python -c "from app.main import app"` + `ruff` + `pytest`
+  instruye al agente a validar con `compileall` + `python -c "from backend.main import app"` + `ruff` + `pytest`
   (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend). PROHIBIDO TERMINANTEMENTE levantar
   servidores de CUALQUIER tipo, incluso como smoke test (validar endpoints con el TestClient de
   FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
@@ -347,7 +354,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
   orden se relaja. Exclusión mutua siempre: `project_busy` (rechazo
   inmediato, no cola silenciosa). NO importa CodegenService (el estado del run activo lo
   pasa el caller vía `CodegenService.active_run(project_id)`).
-- `verification.py` — `SandboxVerifier` para checks deterministas sin red/secretos; falla cerrado si Docker no está disponible.
+- `verification.py` — `SandboxVerifier` para checks deterministas; usa red aislada solo hacia el PostgreSQL efímero cuando hay migraciones, sin secretos, y falla cerrado si Docker no está disponible.
 - `strategies/` — Subsistema de estrategias de ejecución (patrón Strategy: `provision` → `execute` → `collect` → `cleanup`). Ver [strategies/AGENTS.md](strategies/AGENTS.md).
   - `__init__.py` — Re-exporta `CodegenStrategy`, `LocalStrategy`, `ContainerStrategy`, alias `DockerStrategy` y la factoría `strategy_for(kind)`.
   - `base.py` — `CodegenStrategy` (ABC).
@@ -386,7 +393,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
    - *Prevención:* `service.py` (`build_task`) valida explícitamente `project.owner_id == uuid.UUID(user_id)`. Los endpoints `attach` y `get_run_status` exigen `user_id` y aíslan los runs registrados en memoria. Intentos ajenos lanzan `HTTP 404 Not Found`.
 2. **Mitigación de DoS y Agotamiento de Cómputo (Rate Limiting):**
    - *Amenaza:* Disparo concurrente o repetitivo de pipelines pesados de OpenCode que sature los núcleos de CPU y memoria del host.
-   - *Prevención:* el endpoint SSE aplica **10 peticiones por minuto**. `CODEGEN_MAX_CONCURRENT` limita runs simultáneos (instalación: 1); el límite es por proceso y debe externalizarse para escalar.
+   - *Prevención:* el endpoint SSE aplica **10 peticiones por minuto**. `CODEGEN_MAX_CONCURRENT` limita runs simultáneos (instalación: 2); el límite es por proceso y debe externalizarse para escalar.
 3. **Aislamiento del Entorno de Ejecución (Anti-Breakout):**
    - *Amenaza:* Ejecución de comandos arbitrarios en el host o escalada de privilegios a través de Docker.
    - *Prevención:* dev/instalación usan un daemon DinD dedicado con socket Unix compartido solo por backend/init; el runner no recibe socket y corre con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una única clave LLM. En DooD `CODEGEN_HOST_WORKSPACE_ROOT` es obligatorio y se monta solo el workspace del proyecto. El sandbox de verificación no tiene red.

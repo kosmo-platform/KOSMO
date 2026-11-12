@@ -325,6 +325,8 @@
     "cancelledTitle": "Code generation cancelled",
     "failedTitle": "Code generation failed",
     "generatingTitle": "Generating code",
+    "activeGenerations": "Generating {{count}}",
+    "maxConcurrentRuns": "You can have at most 2 active code generations at once.",
     "expandDetails": "Expand details",
     "minimize": "Minimize",
     "hideWidget": "Hide widget",
@@ -445,7 +447,8 @@
       "container_start_failed": "Failed to start the code execution container.",
       "container_error": "The container exited with an execution error.",
       "timeout": "Maximum execution time exceeded for code generation.",
-      "verification_failed": "Automated code verification failed."
+      "verification_failed": "Automated code verification failed.",
+      "user_busy": "You already have the maximum number of active code generations. Wait for one to finish."
     },
     "cancelDeletesAll": "All generated code and the local workspace for this project will be deleted. Specifications, requirements and tasks are preserved; code already pushed to GitHub is not deleted. Cancel anyway?"
   },

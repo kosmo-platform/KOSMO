@@ -12,7 +12,7 @@
   flujos de generación.
 - `AgentWorkingModal` es la interfaz estándar y unificada para las fases asistidas por agentes (`brief`, `roadmap`, `specs`, `overview` y `requirements` vía `streamDiscovery`). Presenta el flujo iterativo de Creador y Revisor en tarjetas de diálogo limpias, con el estado de avance en vivo (`liveStatus`) integrado de forma fluida. Se prohíben terminales o consolas negras incrustadas en este modal para evitar saltos de interfaz (_layout shifts_) y preservar la coherencia visual con el resto de la aplicación.
 - En el paradigma *Citizen Developer*, el stepper de la especificación expone 3 fases (`SPEC_DOCS = ["overview", "requirements", "code"]`). Las tareas técnicas se sintetizan de forma *headless* (JIT) en el backend previo a la invocación de OpenCode, garantizando trazabilidad EARS sin sobrecargar cognitivamente al usuario.
-- La terminal negra/consola técnica (`CodeGenDetailModal`) es de uso exclusivo y reservado para la fase de Código (`doc_key="code"` / Codegen Runner con contenedor Docker), donde se ejecutan procesos reales del sistema operativo, compilaciones y suites de pruebas CLI. La fase `code` se enruta en `Workspace.startGenerate` al singleton `useCodeGen` (SSE `/codegen/...`); el backend rechaza `doc_key="code"` en el endpoint de fases (400).
+- La terminal negra/consola técnica (`CodeGenDetailModal`) es de uso exclusivo y reservado para la fase de Código (`doc_key="code"` / Codegen Runner con contenedor Docker), donde se ejecutan procesos reales del sistema operativo, compilaciones y suites de pruebas CLI. La fase `code` se enruta en `Workspace.startGenerate` al registro `useCodeGen` (SSE `/codegen/...`); el backend rechaza `doc_key="code"` en el endpoint de fases (400).
 - Conserva la navegación por `projectId`, `specId` y fase; no asumas que la primera spec o documento existe.
 - `PhaseEditor`, `VibeChat`, `DesignPhaseView` y `CodeGenView` tienen contratos de datos distintos: actualiza su hook/API y tipos de forma coordinada.
 - `CodeGenView` genera código real vía `useCodeGen` → `streamCodegenEvents`/`attachCodegenStream`
@@ -59,14 +59,13 @@
   de CodeGenView (se saltarían los guards del front). Los textos de fase son cortos (i18n
   `workspace.*_sub`: "código", "requisitos", "diseño", "tareas", "visión general").
 - **Reanudación robusta**: al montar Workspace se llama `resumeFromServer(projectId)` (consulta
-  `GET /codegen/runs?project_id=`): si hay un run activo y el estado global está idle, rehidrata y
-  reconecta — el widget reaparece incluso tras Ctrl+Shift+R o localStorage limpio.
-- **Estado global por proyecto**: el singleton `useCodeGen` puede traer el snapshot de OTRO
-  proyecto (p.ej. tras borrar uno y crear otro). Al montar Workspace, si el estado global no está
-  en `generating` y su `projectId` difiere del actual → `resetState()` (limpia el snapshot).
-  Además, `CodeGenView` muestra datos del run SOLO si `runProjectId === projectId`
-  (`isThisProject`): un proyecto nuevo nunca muestra commit/repo/estado de un proyecto borrado.
-  Un run ACTIVO de otro proyecto se conserva (el widget global debe seguir streameando).
+  `GET /codegen/runs`): rehidrata TODOS los runs activos, selecciona el del proyecto actual si
+  existe y reconecta cada stream — el widget reaparece incluso tras Ctrl+Shift+R o localStorage
+  limpio, incluyendo dos generaciones concurrentes.
+- **Registro multi-run**: `useCodeGen` mantiene hasta dos runs activos por usuario, uno por
+  proyecto. `CodeGenView` selecciona el run que coincide con `projectId`/`specId`; el widget
+  muestra un contador `Generando (N)` y permite alternar entre runs sin abortar los demás.
+  Un run de otro proyecto nunca contamina el commit/repo/estado mostrado en la vista actual.
 - `CodeGenerationWidget`/`CodeGenDetailModal` se montan GLOBALES en `src/routes/__root.tsx`
   (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). Muestran
   SOLO datos reales del run (fases, logs del terminal, tools, `files_count`/commit/duración,
@@ -116,8 +115,8 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 
 ## Resultado durable y publicación
 
-`CodeGenView` consulta `useCodegenResult` por usuario/proyecto/spec; el singleton
-solo aporta datos cuando coinciden proyecto y spec. Código local sin commit muestra
+`CodeGenView` consulta `useCodegenResult` por usuario/proyecto/spec; el registro
+multi-run solo aporta datos cuando coinciden proyecto y spec. Código local sin commit muestra
 "Publicar código en GitHub", que usa `publishOnly` en `useCodeGen`, sin generar de
 nuevo ni consumir IA. Un commit confirmado habilita Render y sobrevive recargas.
 La publicación exige conexión GitHub y repositorio; el backend revalida permisos,

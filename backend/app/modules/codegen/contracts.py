@@ -48,6 +48,8 @@ class ArchitectureContract:
             "src/backend/backend/main.py",
             "src/backend/backend/database.py",
             "src/backend/backend/__init__.py",
+            "src/backend/alembic.ini",
+            "src/backend/alembic/",
             f"{self.tests_dir}/",
             "src/backend/pyproject.toml",
             "src/backend/uv.lock",
@@ -75,6 +77,7 @@ class ArchitectureContract:
             f"{self.backend_dir}/__init__.py",
             "src/backend/backend/main.py",
             "src/backend/backend/database.py",
+            "src/backend/alembic/versions/",
             f"{self.frontend_dir}/",
             "src/frontend/src/api/",
             "src/frontend/src/App.tsx",
@@ -127,6 +130,9 @@ class ArchitectureContract:
             "`src/backend/schemas/`, `src/backend/services/`, `src/frontend/src/pages/` "
             "o `src/frontend/src/components/`.\n"
             "No dupliques routers ni montes el mismo router con dos prefijos.\n"
+            "La persistencia de producción usa PostgreSQL y migraciones Alembic; "
+            "SQLite solo se permite como respaldo local. No uses create_all como "
+            "estrategia de producción.\n"
         )
 
     def render_existing_context(self, specs: list[dict], implemented_spec_ids: set[str]) -> str:

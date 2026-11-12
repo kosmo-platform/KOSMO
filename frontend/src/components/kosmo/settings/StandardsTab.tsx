@@ -69,7 +69,9 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 - **Framework:** FastAPI (Python 3.11+)
 - **Validación y DTOs:** Pydantic v2 (\`BaseModel\`, \`Field\`)
 - **ORM / Persistencia:** SQLAlchemy 2.0
-- **Motor de Base de Datos:** SQLite por defecto (archivo local \`app.db\`) con soporte de PostgreSQL vía \`DATABASE_URL\`
+- **Base de Datos:** PostgreSQL en Render mediante \`DATABASE_URL\`; SQLite solo como respaldo local
+- **Migraciones:** Alembic versionado; ejecutar \`alembic upgrade head\` antes de arrancar
+- **Prohibido:** \`Base.metadata.create_all\` como estrategia de producción o modificar migraciones publicadas
 - **Estructura de Capas:** Routers -> Services -> Repositories -> Models
 
 ### API & Seguridad
@@ -80,7 +82,7 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 
 ### Entorno y Dependencias
 - **Tipo:** Aplicación ejecutable localmente y desplegable en Render.
-- **Regla:** SQLite es el valor por defecto; PostgreSQL es opcional vía \`DATABASE_URL\`. Sin dependencias externas obligatorias.
+- **Regla:** PostgreSQL es el motor de producción; SQLite es solo para desarrollo local y pruebas rápidas. Las migraciones viven en \`src/backend/alembic/versions/\`.
 
 ## 3. Principios y Reglas de Desarrollo
 1. **Completitud y Cero Mocks Incompletos:** Todo endpoint y servicio debe implementar lógica real de persistencia y validación.

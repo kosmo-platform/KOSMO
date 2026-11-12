@@ -310,6 +310,8 @@
     "cancelledTitle": "Generación de código cancelada",
     "failedTitle": "La generación de código falló",
     "generatingTitle": "Generando código",
+    "activeGenerations": "Generando {{count}}",
+    "maxConcurrentRuns": "Solo puedes tener 2 generaciones de código activas a la vez.",
     "expandDetails": "Expandir detalles",
     "minimize": "Minimizar",
     "hideWidget": "Ocultar widget",
@@ -430,7 +432,8 @@
       "container_start_failed": "No se pudo iniciar el contenedor de ejecución de código.",
       "container_error": "El contenedor terminó con un error de ejecución.",
       "timeout": "Se superó el tiempo límite para la generación de código.",
-      "verification_failed": "La verificación automatizada del código falló."
+      "verification_failed": "La verificación automatizada del código falló.",
+      "user_busy": "Ya tienes el máximo de generaciones de código activas. Espera a que termine una."
     },
     "cancelDeletesAll": "Se eliminará todo el código generado y el workspace local de este proyecto. Las especificaciones, requisitos y tareas se conservan; el código ya subido a GitHub no se elimina. ¿Cancelar de todos modos?"
   },

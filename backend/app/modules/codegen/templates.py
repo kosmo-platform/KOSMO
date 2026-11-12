@@ -20,6 +20,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app.modules.codegen.alembic_templates import (
+    ALEMBIC_ENV,
+    ALEMBIC_INI,
+    DATABASE_PY,
+    SCRIPT_PY_MAKO,
+)
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
@@ -71,8 +77,8 @@ def _slugify(name: str, salt: str | None = None) -> str:
 
 DEPLOY_RULES_FASTAPI_REACT = (
     "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
-    "1. backend/database.py: usa DATABASE_URL del entorno si existe (postgresql:// o sqlite:///./app.db). "
-    "Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
+    "1. backend/database.py: usa DATABASE_URL del entorno. En producción Render usa PostgreSQL; "
+    "SQLite solo es un respaldo local. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
     "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins, allow_origin_regex y allow_credentials=True. "
     "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
     "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
@@ -82,12 +88,17 @@ DEPLOY_RULES_FASTAPI_REACT = (
     "(o `@/api/client`). apiRequest ya normaliza URLs, maneja VITE_API_URL y absorbe arranques en frío de Render.\n"
     "6. backend: Todos los routers de módulos funcionales se registran en main.py con prefijo `/api/{modulo}`.\n"
     "7. El paquete Python del backend DEBE importarse como `backend.main` (carpeta src/backend/backend/ con __init__.py y main.py) — "
-    "el Dockerfile canónico ejecuta `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
+    "el Dockerfile canónico ejecuta migraciones y `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
     "8. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
     "9. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href> o window.location.\n"
     "10. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil hardcodeado en producción.\n"
     "11. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
     "12. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
+    "13. PROHIBIDO usar Base.metadata.create_all como mecanismo de producción. El esquema se crea y evoluciona "
+    "con migraciones Alembic versionadas.\n"
+    "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/alembic/`. No los elimines ni "
+    "modifiques migraciones anteriores; KOSMO ejecuta `alembic revision --autogenerate` después del agente.\n"
+    "15. SQLite solo se usa para desarrollo local o pruebas rápidas. La verificación y Render usan PostgreSQL.\n"
 )
 
 
@@ -100,7 +111,7 @@ def _dockerfile_fastapi_react() -> str:
         "COPY src/backend ./backend\n\n"
         "RUN pip install --no-cache-dir ./backend\n\n"
         "EXPOSE 8000\n"
-        'CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
+        'CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
     )
 
 
@@ -109,8 +120,12 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "# Blueprint de Render generado por KOSMO (NO modificar manualmente).\n"
         "# Los nombres de servicio son deterministas: {slug}-api / {slug}-web\n"
         "# -> URLs https://{slug}-api.onrender.com y https://{slug}-web.onrender.com\n"
-        "# Nota free tier: sin disco persistente; SQLite es efímero (se pierde al\n"
-        "# redeployar/spin-down). Para datos persistentes: Postgres o plan pago.\n"
+        "# PostgreSQL Free persiste los datos, pero Render lo elimina 30 días después\n"
+        "# de su creación. Para producción real: plan pago o PostgreSQL externo.\n"
+        "databases:\n"
+        f"  - name: {slug}-db\n"
+        "    plan: free\n"
+        f"    databaseName: {slug.replace('-', '_')}\n"
         "services:\n"
         "  - type: web\n"
         f"    name: {slug}-api\n"
@@ -120,7 +135,9 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "    healthCheckPath: /health\n"
         "    envVars:\n"
         "      - key: DATABASE_URL\n"
-        "        value: sqlite:///./app.db\n"
+        "        fromDatabase:\n"
+        f"          name: {slug}-db\n"
+        "          property: connectionString\n"
         "      - key: BACKEND_CORS_ORIGINS\n"
         f"        value: https://{slug}-web.onrender.com,http://localhost:5173,http://localhost:3000\n"
         "      - key: PYTHON_VERSION\n"
@@ -250,7 +267,7 @@ def verification_rules(level: str) -> str:
         "VERIFICACIÓN DE TU TRABAJO (sin levantar servidores):",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
         "2. Verificación estática:",
-        '   - backend: python -m compileall app && python -c "from backend.main import app"',
+        '   - backend: python -m compileall backend && python -c "from backend.main import app"',
         "   - backend: ruff check .",
         "   - frontend: bunx tsc --noEmit && bunx eslint .",
     ]
@@ -275,6 +292,11 @@ def verification_rules(level: str) -> str:
         ]
     else:
         rules.append("3. PROHIBIDO levantar servidores o ejecutar la aplicación.")
+    rules.append(
+        "7. MIGRACIONES: no escribas migraciones manualmente ni modifiques "
+        "migraciones existentes. KOSMO ejecutará Alembic autogenerate después "
+        "de tu turno; asegúrate de que todos los modelos sean importables."
+    )
     rules.append("Corrige TODOS los errores reportados antes de terminar.")
     return "\n".join(rules)
 
@@ -473,8 +495,8 @@ def project_readme(task: CodegenTask) -> str:
         "**Backend:**\n"
         "```bash\n"
         "uv sync\n"
-        "python -m compileall app\n"
-        'python -c "from app.main import app"   # importa la app (valida cableado, sin HTTP)\n'
+        "python -m compileall backend\n"
+        'python -c "from backend.main import app"   # importa la app (valida cableado, sin HTTP)\n'
         "ruff check .\n"
         "pytest                                  # tests con TestClient/httpx (sin servidores)\n"
         "```\n\n"
@@ -486,9 +508,13 @@ def project_readme(task: CodegenTask) -> str:
         "bun test                                # tests de componentes (Vitest + Testing Library)\n"
         "bun run build                           # build de producción (sin dev server)\n"
         "```\n\n"
+        "## Aplicar migraciones\n\n"
+        "```bash\n"
+        "alembic -c backend/alembic.ini upgrade head\n"
+        "```\n\n"
         "## Ejecutar (manual, cuando quieras)\n\n"
         "```bash\n"
-        "uv run uvicorn app.main:app --reload --port 8000\n"
+        "uv run uvicorn backend.main:app --reload --port 8000\n"
         "bun run dev\n"
         "```\n\n"
         "## Despliegue (Render)\n\n"
@@ -499,9 +525,10 @@ def project_readme(task: CodegenTask) -> str:
         "`VITE_API_URL` apunta a `https://{slug}-api.onrender.com/api`.\n"
         "El nombre del Blueprint en Render es libre (solo es una etiqueta); los nombres de\n"
         "los servicios y sus URLs los define este `render.yaml`.\n"
-        "ATENCIÓN free tier: SQLite es efímero — los datos se pierden al dormir/redeployar.\n"
-        "Para persistencia usa Postgres (el backend ya soporta `DATABASE_URL` postgresql://)\n"
-        "o un plan pago.\n"
+        "El Blueprint crea PostgreSQL Free y conecta `DATABASE_URL` automáticamente.\n"
+        "ATENCIÓN: PostgreSQL Free de Render expira a los 30 días. Para producción real,\n"
+        "usa un plan pago o un PostgreSQL externo. El contenedor ejecuta\n"
+        "`alembic upgrade head` al arrancar.\n"
     )
 
 
@@ -518,6 +545,23 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
 
 
+def _write_alembic_scaffold(workspace: Path) -> None:
+    """Crea la infraestructura Alembic sin borrar migraciones existentes."""
+    backend_root = workspace / "src" / "backend"
+    alembic_dir = backend_root / "alembic"
+    versions_dir = alembic_dir / "versions"
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    files = {
+        backend_root / "alembic.ini": ALEMBIC_INI,
+        alembic_dir / "env.py": ALEMBIC_ENV,
+        alembic_dir / "script.py.mako": SCRIPT_PY_MAKO,
+        versions_dir / ".gitkeep": "",
+    }
+    for path, content in files.items():
+        if not path.exists():
+            path.write_text(content, encoding="utf-8")
+
+
 def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     """Pre-crea la estructura base canónica si aún no existe en el workspace.
 
@@ -527,56 +571,22 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     """
     _remove_symlinks(workspace)
     backend_pkg = workspace / "src" / "backend" / "backend"
+    backend_pkg.mkdir(parents=True, exist_ok=True)
+    init_file = backend_pkg / "__init__.py"
+    if not init_file.exists():
+        init_file.write_text('"""Paquete backend principal."""\n', encoding="utf-8")
+
+    db_file = backend_pkg / "database.py"
+    if not db_file.exists():
+        db_file.write_text(DATABASE_PY, encoding="utf-8")
+
     main_py = backend_pkg / "main.py"
     if not main_py.exists():
-        backend_pkg.mkdir(parents=True, exist_ok=True)
-        init_file = backend_pkg / "__init__.py"
-        if not init_file.exists():
-            init_file.write_text('"""Paquete backend principal."""\n', encoding="utf-8")
-
-        db_file = backend_pkg / "database.py"
-        if not db_file.exists():
-            db_file.write_text(
-                "import importlib\n"
-                "import os\n"
-                "import pkgutil\n"
-                "from sqlalchemy import create_engine\n"
-                "from sqlalchemy.orm import declarative_base, sessionmaker\n\n"
-                'DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")\n'
-                "connect_args = {'check_same_thread': False} if 'sqlite' in DATABASE_URL else {}\n"
-                "engine = create_engine(DATABASE_URL, connect_args=connect_args)\n"
-                "SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)\n"
-                "Base = declarative_base()\n\n"
-                "def get_db():\n"
-                "    db = SessionLocal()\n"
-                "    try:\n"
-                "        yield db\n"
-                "    finally:\n"
-                "        db.close()\n\n"
-                "def init_db():\n"
-                '    """Importa dinámicamente modelos de submódulos y crea sus tablas."""\n'
-                "    import backend\n"
-                "    for _, modname, ispkg in pkgutil.walk_packages(backend.__path__, backend.__name__ + '.'):\n"
-                '        if modname.endswith(".models"):\n'
-                "            try:\n"
-                "                importlib.import_module(modname)\n"
-                "            except Exception:\n"
-                "                pass\n"
-                "    Base.metadata.create_all(bind=engine)\n",
-                encoding="utf-8",
-            )
-
         main_py.write_text(
             "import os\n"
-            "from contextlib import asynccontextmanager\n"
             "from fastapi import FastAPI\n"
-            "from fastapi.middleware.cors import CORSMiddleware\n"
-            "from backend.database import Base, engine, init_db\n\n"
-            "@asynccontextmanager\n"
-            "async def lifespan(app: FastAPI):\n"
-            "    init_db()\n"
-            "    yield\n\n"
-            f'app = FastAPI(title={json.dumps(task.project_name)}, lifespan=lifespan)\n\n'
+            "from fastapi.middleware.cors import CORSMiddleware\n\n"
+            f'app = FastAPI(title={json.dumps(task.project_name)})\n\n'
             'origins = [o.strip() for o in os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",") if o.strip()]\n'
             "app.add_middleware(\n"
             "    CORSMiddleware,\n"
@@ -592,25 +602,29 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             encoding="utf-8",
         )
 
-        pyproject = workspace / "src" / "backend" / "pyproject.toml"
-        if not pyproject.exists():
-            pyproject.write_text(
-                '[project]\n'
-                'name = "backend"\n'
-                'version = "0.1.0"\n'
-                'dependencies = [\n'
-                '    "fastapi>=0.110.0",\n'
-                '    "uvicorn>=0.28.0",\n'
-                '    "sqlalchemy>=2.0.0",\n'
-                '    "pydantic>=2.6.0",\n'
-                ']\n\n'
-                '[dependency-groups]\n'
-                'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
-                '[build-system]\n'
-                'requires = ["setuptools>=61.0"]\n'
-                'build-backend = "setuptools.build_meta"\n',
-                encoding="utf-8",
-            )
+    pyproject = workspace / "src" / "backend" / "pyproject.toml"
+    if not pyproject.exists():
+        pyproject.write_text(
+            '[project]\n'
+            'name = "backend"\n'
+            'version = "0.1.0"\n'
+            'dependencies = [\n'
+            '    "fastapi>=0.110.0",\n'
+            '    "uvicorn>=0.28.0",\n'
+            '    "sqlalchemy>=2.0.0",\n'
+            '    "pydantic>=2.6.0",\n'
+            '    "alembic>=1.13.0",\n'
+            '    "psycopg2-binary>=2.9.9",\n'
+            ']\n\n'
+            '[dependency-groups]\n'
+            'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
+            '[build-system]\n'
+            'requires = ["setuptools>=61.0"]\n'
+            'build-backend = "setuptools.build_meta"\n',
+            encoding="utf-8",
+        )
+
+    _write_alembic_scaffold(workspace)
 
     frontend_root = workspace / "src" / "frontend"
     api_dir = frontend_root / "src" / "api"
@@ -1017,10 +1031,12 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "consumiendo directamente los modelos de sus áreas upstream en 'src/backend/backend/<upstream_slug>/models.py'. No modificar módulos ajenos.\n"
         "- Arquitectura Canónica: Backend en src/backend/backend/<nombre_modulo>/ (se importa como `backend.<nombre_modulo>`).\n"
         "- Frontend en src/frontend/src/views/<nombre_modulo>/ y registro en App.tsx.\n"
-        "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n\n"
+        "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n"
+        "- Persistencia: PostgreSQL en Render y SQLite solo local. No uses `Base.metadata.create_all` en producción.\n"
+        "- Migraciones: no escribas migraciones manualmente; KOSMO usa `alembic revision --autogenerate` después del agente. No borres ni modifiques migraciones existentes.\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
-        "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"
+        "- Backend: python -m compileall backend + python -c \"from backend.main import app\" + ruff check . + pytest\n"
         "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"

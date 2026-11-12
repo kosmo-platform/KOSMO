@@ -212,7 +212,8 @@ export function HomeView({
           <div className="mt-4 grid gap-3 md:grid-cols-2">
             {recent.slice(0, 4).map((p) => {
               const isGeneratingThis =
-                codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                isBlockingMode &&
+                codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
               return (
                 <button
                   key={p.id}

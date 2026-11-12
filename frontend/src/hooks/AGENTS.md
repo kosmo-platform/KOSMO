@@ -24,13 +24,15 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
   y soporta prop `enabled` para no consultar cuando el widget o vista consumidora esté inactiva.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
-- **Generación de código y ciclo de sesión**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)
-  y se re-conecta tras reload con `attachCodegenStream` (replay por `seq` desde un snapshot en localStorage);
-  sin porcentaje de progreso (barra indeterminada). El snapshot incluye `userId` para aislar runs entre usuarios.
-  El token de sesión se pasa por `startGeneration`.
+- **Generación de código y ciclo de sesión**: `useCodeGen` mantiene un registro global de runs por
+  `key`/`runId` (máximo 2 activos por usuario; uno por proyecto). Cada run conserva su propio
+  `AbortController`, `lastSeq`, logs y estado de reconexión; el run seleccionado es el que consumen
+  los componentes clásicos. Consume `streamCodegenEvents` (SSE) y se reconecta tras reload con
+  `attachCodegenStream` (replay por `seq`), sin porcentaje de progreso. El snapshot incluye `userId`
+  para aislar runs entre usuarios y se persiste como array en localStorage.
   Al cerrar sesión (`signOut`) o cambiar de cuenta en `useAuth`, se ejecuta `cleanupSession`: purga selectiva de
   `localStorage` (`clearUserSessionStorage` preservando solo `kosmo_lang` y `kosmo_sidebar_collapsed`),
-  reseteo del singleton en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query
+  reseteo del registro de runs en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query
   (`queryClient.clear()`).
   Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
   (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
@@ -46,7 +48,7 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
 
 1. **Aislamiento de Sesión y Purga de Caché (`use-auth.tsx`):**
    - _Amenaza:_ Persistencia de tokens o datos sensibles de un usuario anterior en la caché de React Query o en `localStorage` al iniciar sesión con otra cuenta en una máquina compartida.
-   - _Prevención:_ La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el estado singleton de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
+   - _Prevención:_ La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el registro de runs de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
 2. **Autorización GitHub Device Flow (`use-github-oauth.ts`):**
    - El backend vincula el intento al usuario y conserva el `device_code` y token. El hook solo mantiene el identificador opaco/código visible en memoria, hace polling secuencial y respeta el intervalo y rate limiting. Cancela al desmontar o cambiar de usuario; renovar el JWT del mismo usuario no cancela el intento.
 3. **Consumo Seguro de API Keys (`use-api-keys.ts`):**

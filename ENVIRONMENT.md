@@ -85,10 +85,12 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `GITHUB_CLIENT_ID` | String | Opcional | ID público compartido | Client ID público de la OAuth App de KOSMO para Device Flow. |
 | `CODEGEN_STRATEGY` | String | No | `docker` | Estrategia de aislamiento: `'docker'`/`'container'` (Docker), `'local'` o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
+| `CODEGEN_POSTGRES_IMAGE` | String | No | `postgres:16-alpine` | PostgreSQL efímero para validar migraciones y tests generados. |
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.5` | Cuota máxima de núcleos asignados por contenedor de generación. |
 | `CODEGEN_CONTAINER_MEMORY` | String | No | `2.5g` | Límite máximo de memoria física asignado por contenedor. |
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |
 | `CODEGEN_MAX_CONCURRENT` | Int | No | `5` | Límite de tareas de generación de código simultáneas en el servidor. |
+| `CODEGEN_MAX_CONCURRENT_PER_USER` | Int | No | `2` | Límite de generaciones simultáneas por usuario; cada proyecto sigue limitado a una. |
 | `CODEGEN_TIMEOUT_MINUTES` | Int | No | `45` | Tiempo límite antes de abortar una generación por timeout. |
 | `OPENCODE_BINARY` | String | No | `opencode` | Binario o ruta de OpenCode CLI. |
 | `CODEGEN_SKILLS_PATH` | Path | No | `""` | Ruta opcional de skills compartidas para OpenCode. |

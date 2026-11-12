@@ -256,7 +256,8 @@ export function MyWorkspaceView({
         <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {items.map((p) => {
             const isGeneratingThis =
-              codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+              isBlockingMode &&
+              codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
             return (
               <div
                 key={p.id}
@@ -406,7 +407,8 @@ export function MyWorkspaceView({
             <tbody>
               {items.map((p) => {
                 const isGeneratingThis =
-                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                  isBlockingMode &&
+                  codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
                 return (
                   <tr
                     key={p.id}
