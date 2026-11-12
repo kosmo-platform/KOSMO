@@ -168,4 +168,61 @@ class CodegenVerificationTests(unittest.TestCase):
         self.assertIn("Paridad API-Frontend violada", prompt)
         self.assertIn("DEBES invocar herramientas write/edit", prompt)
 
+    def test_quality_contract_gate_requires_frontend_component_test(self):
+        import json
 
+        quality_dir = self.workspace / ".kosmo" / "specs" / "spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({
+                "strict_typescript": False,
+                "frontend_component_tests": True,
+                "e2e": {"required": False, "flows": []},
+            }),
+            encoding="utf-8",
+        )
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("tests de componentes" in issue for issue in issues))
+        (self.workspace / "src/frontend/src").mkdir(parents=True)
+        (self.workspace / "src/frontend/src/example.test.tsx").write_text(
+            "import { render } from '@testing-library/react';\n"
+            "test('render', () => { render(<div />); });\n",
+            encoding="utf-8",
+        )
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertFalse(any("tests de componentes" in issue for issue in issues))
+
+    def test_quality_contract_gate_requires_real_e2e_artifacts(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo" / "specs" / "spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({
+                "strict_typescript": False,
+                "frontend_component_tests": False,
+                "e2e": {"required": True, "flows": ["login"]},
+            }),
+            encoding="utf-8",
+        )
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("run-real.sh" in issue for issue in issues))
+        (self.workspace / ".kosmo/e2e").mkdir(parents=True)
+        (self.workspace / ".kosmo/e2e/runner.mjs").write_text("// runner", encoding="utf-8")
+        (self.workspace / ".kosmo/e2e/run-real.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.workspace / ".kosmo/e2e/manifest.json").write_text('{"flows": []}', encoding="utf-8")
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertEqual(issues, [])
+
+    def test_verification_checks_uses_real_e2e_when_orchestrator_exists(self):
+        frontend = self.workspace / "src/frontend"
+        (frontend / "dist").mkdir(parents=True)
+        (frontend / "dist/index.html").write_text("<html></html>", encoding="utf-8")
+        (frontend / "package.json").write_text('{"scripts": {"build": "vite build"}}', encoding="utf-8")
+        e2e = self.workspace / ".kosmo/e2e"
+        e2e.mkdir(parents=True)
+        (e2e / "runner.mjs").write_text("// runner", encoding="utf-8")
+        (e2e / "run-real.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        checks = CodegenService._verification_checks(self.workspace, "full")
+        self.assertIn("e2e frontend (real)", [c[0] for c in checks])
+        self.assertNotIn("e2e frontend", [c[0] for c in checks])

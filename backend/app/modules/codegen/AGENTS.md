@@ -141,14 +141,21 @@ sequenceDiagram
 - **Hashes incrementales**: el contrato técnico oculto guarda `requirements_hash`, `tasks_hash` y
   `technical_hash` (este último excluye el estado mutable). Si los requisitos cambian aunque conserven
   los mismos IDs, se invalida el contrato y el plan de tareas.
-- **E2E genérico**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,
-  `.kosmo/e2e/manifest.json`. El runner Playwright interpreta rutas, mocks y flujos sin código
-  específico de proyecto.
+- **E2E adaptativo**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,
+  `.kosmo/e2e/manifest.json`. Si el contrato de calidad exige E2E real, `write_workspace` genera
+  `.kosmo/e2e/run-real.sh` (migraciones + backend + Playwright) y el runner consume la API real;
+  no se usan mocks de la API propia. Sin esa marca, se conserva el smoke E2E con mocks para
+  proyectos existentes.
+- **Contrato de calidad**: el contrato técnico incluye `quality` (UI, API, BD, auth, auditoría,
+  TypeScript estricto, tests de componentes, integración y E2E). Los gates de verificación lo leen
+  para exigir únicamente las capacidades aplicables a cada spec.
 - **Contrato técnico oculto**: `technical_requirements.py` genera un JSON interno por spec con
   contratos API, invariantes, seguridad, errores y tests obligatorios. Se persiste en el doc
   `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se
-  inyecta en el planificador de tareas y en el prompt de codegen. Si el modelo falla, el pipeline
-  usa un contrato de recuperación determinista y continúa.
+  inyecta en el planificador de tareas y en el prompt de codegen. Además, cada workspace genera
+  una copia legible en `specs/<spec_id>/technical_requirements.md` para revisión y respaldo en
+  GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Si el modelo falla, el
+  pipeline usa un contrato de recuperación determinista y continúa.
 - **Contrato de arquitectura y tareas validadas**: `contracts.py` define una única ruta canónica
   (`src/backend/backend/{slug}/`, `src/frontend/src/views/{slug}/`, prefijo `/api/{slug}`).
   `tasks_contract.py` parsea el plan, exige cobertura de todos los `REQ-XX`, rechaza rutas de

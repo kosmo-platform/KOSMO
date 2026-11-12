@@ -77,10 +77,10 @@ def build_tasks_prompt_messages(
         f"   - Fase 1: Persistencia y Modelos (SQLAlchemy heredando de Base, llaves foráneas y restricciones)\n"
         f"   - Fase 2: Lógica de Negocio y Endpoints API (Esquemas Pydantic v2, routers FastAPI en main.py)\n"
         f"   - Fase 3: Vistas y Componentes Frontend (React + Vite, apiRequest con VITE_API_URL)\n"
-        f"   - Fase 4: Pruebas Automatizadas y Verificación (Pytest con TestClient, verificación de build)\n"
+        f"   - Fase 4: Pruebas Automatizadas y Verificación (Pytest con TestClient para backend; Vitest + Testing Library para componentes frontend; build y, si el contrato de calidad lo exige, flujos E2E reales)\n"
         f"2. Cada tarea DEBE declarar explícitamente qué requisito satisface: `[Satisface REQ-XX]`.\n"
         f"3. FLEXIBILIDAD CONTROLADA: Puedes proponer archivos auxiliares solo dentro de las carpetas canónicas indicadas en el CONTRATO DE ARQUITECTURA. No crees wrappers, rutas de compatibilidad ni dupliques routers.\n"
-        f"4. Usa EXACTAMENTE los nombres `test_...` de `required_tests` del contrato técnico. Cada requisito debe tener al menos una tarea de prueba en la Fase 4 y cada test debe incluir una assertion real.\n"
+        f"4. Usa EXACTAMENTE los nombres `test_...` de `required_tests` del contrato técnico. Cada requisito debe tener al menos una tarea de prueba en la Fase 4 y cada test debe incluir una assertion real. Si el contrato tiene `quality.has_ui`, incluye tareas para tests de componentes Vitest + Testing Library y para los flujos E2E definidos; no uses mocks de la API propia en E2E.\n"
         f"5. Persistencia: PostgreSQL es el motor de producción y verificación; Alembic gestiona el esquema. No crees migraciones manualmente ni verifiques migraciones contra SQLite; KOSMO ejecutará autogenerate y validará con PostgreSQL.\n"
         f"6. Comienza DIRECTAMENTE con '# Plan de Tareas: {spec_name}' sin preámbulos conversacionales."
     )

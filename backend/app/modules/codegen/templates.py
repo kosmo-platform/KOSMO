@@ -274,7 +274,7 @@ def verification_rules(level: str) -> str:
     ]
     if level == "full":
         rules += [
-            "3. Tests dinámicos (sin servidor): pytest (backend) y bun test (frontend).",
+            "3. Tests dinámicos (sin servidor): pytest (backend) y bun run test / bun test (frontend).",
             "4. Build de producción: bun run build (valida el empaquetado sin dev server).",
             "5. PROHIBIDO TERMINANTEMENTE levantar servidores de CUALQUIER tipo (uvicorn, vite dev,"
             "   fastapi dev, python -m http.server, etc.), incluso como 'smoke test' o en segundo"
@@ -285,7 +285,7 @@ def verification_rules(level: str) -> str:
             "   - Antes de construir la UI, invoca 'minimalist-ui' o 'high-end-visual-design'"
             "     (elige UNA estética por proyecto y sé consistente).",
             "   - Al implementar funcionalidad, invoca 'test-driven-development' (RED-GREEN-REFACTOR:"
-            "     pytest en backend, bun test con Vitest + Testing Library en frontend).",
+            "     pytest en backend, Vitest + Testing Library en frontend).",
             "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
             "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build,"
             "     mostrando la evidencia real (N passed, 0 errores).",
@@ -473,6 +473,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"     * IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`.\n"
         f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
         f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
+        f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library. Cubre formularios, guards por rol, estados loading/empty/error y las acciones principales. Añade `data-testid` o nombres accesibles estables para los flujos E2E. No uses mocks de la API propia en E2E.\n"
         f"{files_section}\n"
         f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
         f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
@@ -508,9 +509,9 @@ def project_readme(task: CodegenTask) -> str:
         "**Frontend:**\n"
         "```bash\n"
         "bun install\n"
-        "bunx tsc --noEmit                        # typecheck\n"
+        "bunx tsc --noEmit                        # typecheck estricto\n"
         "bunx eslint .\n"
-        "bun test                                # tests de componentes (Vitest + Testing Library)\n"
+        "bun run test                            # tests de componentes (Vitest + Testing Library)\n"
         "bun run build                           # build de producción (sin dev server)\n"
         "```\n\n"
         "## Aplicar migraciones\n\n"
@@ -565,6 +566,61 @@ def _write_alembic_scaffold(workspace: Path) -> None:
     for path, content in files.items():
         if not path.exists():
             path.write_text(content, encoding="utf-8")
+
+
+def _ensure_frontend_quality_tooling(frontend_root: Path) -> None:
+    """Añade tooling de tests sin borrar configuración existente del proyecto."""
+    package_path = frontend_root / "package.json"
+    if not package_path.exists():
+        return
+    try:
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return
+    if not isinstance(package, dict):
+        return
+    scripts = package.setdefault("scripts", {})
+    changed = False
+    if isinstance(scripts, dict) and "test" not in scripts:
+        scripts["test"] = "vitest run --passWithNoTests"
+        scripts.setdefault("test:watch", "vitest")
+        changed = True
+    dev = package.setdefault("devDependencies", {})
+    required = {
+        "vitest": "^2.1.9",
+        "jsdom": "^25.0.0",
+        "@testing-library/react": "^16.0.0",
+        "@testing-library/jest-dom": "^6.4.0",
+        "@testing-library/user-event": "^14.5.2",
+    }
+    if isinstance(dev, dict):
+        for name, version in required.items():
+            if name not in dev:
+                dev[name] = version
+                changed = True
+    if changed:
+        package_path.write_text(json.dumps(package, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    tsconfig_path = frontend_root / "tsconfig.json"
+    if tsconfig_path.exists():
+        try:
+            tsconfig = json.loads(tsconfig_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            tsconfig = None
+        if isinstance(tsconfig, dict):
+            options = tsconfig.setdefault("compilerOptions", {})
+            if isinstance(options, dict):
+                options["strict"] = True
+                types = options.get("types")
+                if not isinstance(types, list):
+                    types = []
+                for item in ("vite/client", "vitest/globals"):
+                    if item not in types:
+                        types.append(item)
+                options["types"] = types
+                tsconfig_path.write_text(
+                    json.dumps(tsconfig, indent=2) + "\n", encoding="utf-8"
+                )
 
 
 def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
@@ -630,6 +686,58 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
         )
 
     _write_alembic_scaffold(workspace)
+
+    ci_file = workspace / ".github" / "workflows" / "ci.yml"
+    if not ci_file.exists():
+        ci_file.parent.mkdir(parents=True, exist_ok=True)
+        ci_file.write_text(
+            "name: ci\n"
+            "on:\n"
+            "  push:\n"
+            "  pull_request:\n"
+            "jobs:\n"
+            "  backend:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    services:\n"
+            "      postgres:\n"
+            "        image: postgres:16-alpine\n"
+            "        env:\n"
+            "          POSTGRES_USER: postgres\n"
+            "          POSTGRES_PASSWORD: postgres\n"
+            "          POSTGRES_DB: app_test\n"
+            "        ports: ['5432:5432']\n"
+            "        options: >-\n"
+            "          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10\n"
+            "    env:\n"
+            "      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/app_test\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - uses: actions/setup-python@v5\n"
+            "        with: {python-version: '3.12'}\n"
+            "      - run: python -m pip install -e ./src/backend ruff pytest httpx\n"
+            "      - run: ruff check .\n"
+            "        working-directory: src/backend\n"
+            "      - run: alembic -c alembic.ini upgrade head\n"
+            "        working-directory: src/backend\n"
+            "      - run: pytest -q\n"
+            "        working-directory: src/backend\n"
+            "  frontend:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - uses: oven-sh/setup-bun@v2\n"
+            "      - run: bun install\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bunx tsc --noEmit\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bunx eslint .\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bun run test\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bun run build\n"
+            "        working-directory: src/frontend\n",
+            encoding="utf-8",
+        )
 
     frontend_root = workspace / "src" / "frontend"
     api_dir = frontend_root / "src" / "api"
@@ -709,6 +817,8 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "dev": "vite",
                         "build": "vite build",
                         "preview": "vite preview",
+                        "test": "vitest run --passWithNoTests",
+                        "test:watch": "vitest",
                     },
                     "dependencies": {
                         "react": "^18.3.1",
@@ -724,6 +834,11 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "@vitejs/plugin-react": "^4.2.1",
                         "typescript": "^5.2.2",
                         "vite": "^5.1.4",
+                        "vitest": "^2.1.9",
+                        "jsdom": "^25.0.0",
+                        "@testing-library/react": "^16.0.0",
+                        "@testing-library/jest-dom": "^6.4.0",
+                        "@testing-library/user-event": "^14.5.2",
                         "tailwindcss": "^3.4.1",
                         "postcss": "^8.4.35",
                         "autoprefixer": "^10.4.18",
@@ -735,6 +850,8 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             + "\n",
             encoding="utf-8",
         )
+
+    _ensure_frontend_quality_tooling(frontend_root)
 
     tailwind_config = frontend_root / "tailwind.config.js"
     if not tailwind_config.exists():
@@ -792,13 +909,36 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "isolatedModules": True,
                         "noEmit": True,
                         "jsx": "react-jsx",
-                        "strict": False,
+                        "strict": True,
+                        "types": ["vite/client", "vitest/globals"],
                     },
                     "include": ["src"],
                 },
                 indent=2,
             )
             + "\n",
+            encoding="utf-8",
+        )
+
+    vitest_config = frontend_root / "vitest.config.ts"
+    if not vitest_config.exists():
+        vitest_config.write_text(
+            "import { defineConfig } from 'vitest/config';\n"
+            "import react from '@vitejs/plugin-react';\n"
+            "import { fileURLToPath, URL } from 'node:url';\n\n"
+            "export default defineConfig({\n"
+            "  plugins: [react()],\n"
+            "  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },\n"
+            "  test: { environment: 'jsdom', setupFiles: ['./src/test/setup.ts'], globals: true },\n"
+            "});\n",
+            encoding="utf-8",
+        )
+
+    test_setup = frontend_root / "src" / "test" / "setup.ts"
+    test_setup.parent.mkdir(parents=True, exist_ok=True)
+    if not test_setup.exists():
+        test_setup.write_text(
+            "import '@testing-library/jest-dom/vitest';\n",
             encoding="utf-8",
         )
 
@@ -871,9 +1011,46 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
         )
 
 
+def _write_real_e2e_script(workspace: Path) -> None:
+    """Genera el orquestador E2E real: backend + migraciones + runner sin mocks de API."""
+    e2e_dir = workspace / ".kosmo" / "e2e"
+    e2e_dir.mkdir(parents=True, exist_ok=True)
+    script = e2e_dir / "run-real.sh"
+    if script.exists():
+        return
+    script.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        'ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"\n'
+        'BACKEND="$ROOT/src/backend"\n'
+        'FRONTEND="$ROOT/src/frontend"\n'
+        'PY="python3"\n'
+        'if [ -x "$BACKEND/.venv/bin/python" ]; then PY="$BACKEND/.venv/bin/python"; fi\n'
+        'cd "$BACKEND"\n'
+        'if [ -f alembic.ini ]; then "$PY" -m alembic -c alembic.ini upgrade head; fi\n'
+        '"$PY" -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 >/tmp/kosmo-e2e-api.log 2>&1 &\n'
+        'API_PID=$!\n'
+        'cleanup() { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; }\n'
+        'trap cleanup EXIT\n'
+        'i=0\n'
+        'while [ "$i" -lt 40 ]; do\n'
+        '  if "$PY" -c "import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:8000/health\', timeout=1)" >/dev/null 2>&1; then break; fi\n'
+        '  i=$((i + 1)); sleep 0.5\n'
+        'done\n'
+        'if [ "$i" -ge 40 ]; then echo "Backend no respondió para E2E"; cat /tmp/kosmo-e2e-api.log; exit 1; fi\n'
+        'cd "$FRONTEND"\n'
+        'KOSMO_E2E_API_URL="http://127.0.0.1:8000" bun "$ROOT/.kosmo/e2e/runner.mjs"\n',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
     _remove_symlinks(workspace)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
+    stale_real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
+    if stale_real_runner.exists():
+        stale_real_runner.unlink(missing_ok=True)
 
     # Limpieza preventiva de subentornos y cachés efímeros residuales:
     # NUNCA se tocan archivos de código fuente (src/backend/backend, src/frontend/src, etc.),
@@ -977,7 +1154,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                     content = json.dumps(content, indent=2, ensure_ascii=False)
                 (spec_dir / filename).write_text(str(content), encoding="utf-8")
 
-    # Contrato técnico interno: no se escribe dentro de specs/ ni se publica en GitHub.
+    # Contrato técnico: copia legible en specs/ para GitHub y copia interna en .kosmo para runtime.
     for spec in task.specs:
         spec_id = str(spec.get("id"))
         technical_raw = docs.get("specs", {}).get(spec_id, {}).get("technical_requirements")
@@ -992,8 +1169,15 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         )
         with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
             technical_value = json.loads(str(technical_raw))
+            rendered_technical = render_technical_requirements(technical_value)
             (hidden_dir / "technical_requirements.md").write_text(
-                render_technical_requirements(technical_value),
+                rendered_technical,
+                encoding="utf-8",
+            )
+            visible_spec_dir = workspace / "specs" / spec_id
+            visible_spec_dir.mkdir(parents=True, exist_ok=True)
+            (visible_spec_dir / "technical_requirements.md").write_text(
+                rendered_technical,
                 encoding="utf-8",
             )
             traceability = technical_value.get("traceability")
@@ -1002,6 +1186,15 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                     json.dumps(traceability, indent=2, ensure_ascii=False),
                     encoding="utf-8",
                 )
+            quality = technical_value.get("quality")
+            if isinstance(quality, dict):
+                (hidden_dir / "quality.json").write_text(
+                    json.dumps(quality, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+                if e2e.get("required") and (workspace / "src" / "frontend" / "package.json").exists():
+                    _write_real_e2e_script(workspace)
         try:
             technical_value = json.loads(str(technical_raw))
             ui = technical_value.get("ui") if isinstance(technical_value, dict) else None
@@ -1043,7 +1236,8 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
         "- Backend: python -m compileall backend + python -c \"from backend.main import app\" + ruff check . + pytest\n"
-        "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
+        "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run test + bun run build\n"
+        "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto.\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"
         "- frontend-design: directiva de diseño profesional adaptada al dominio con Tailwind CSS y Lucide Icons (evita monocromos y AI-slop).\n"

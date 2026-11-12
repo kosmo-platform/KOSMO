@@ -37,6 +37,17 @@ Formato obligatorio:
     }
   ],
   "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"],
+  "quality": {
+    "has_ui": true,
+    "has_api": true,
+    "has_database": true,
+    "has_auth": true,
+    "has_audit": true,
+    "strict_typescript": true,
+    "frontend_component_tests": true,
+    "backend_integration_tests": true,
+    "e2e": {"required": true, "flows": ["flujo-principal"]}
+  },
   "ui": {
     "routes": ["/"],
     "api_mocks": [{"method": "GET", "path": "/api/recurso", "status": 200, "body": {"items": [], "total": 0}}],
@@ -57,6 +68,8 @@ Reglas:
 - Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
+- `quality` debe ser coherente con las capacidades reales: no marques UI/E2E si el módulo no tiene interfaz; si hay UI, define flujos E2E completos que cubran setup/login/CRUD/errores relevantes. Incluye nombres de tests de componentes en `quality.frontend_component_tests` cuando aplique.
+- Los flujos E2E deben tener datos completos y selectores estables (role/testId/label o IDs existentes). No dependas de mocks de la API propia.
 """
 
 
@@ -81,6 +94,72 @@ def technical_hash(value: dict[str, Any]) -> str:
         key: item for key, item in value.items() if key not in GENERATION_STATE_KEYS
     }
     return content_hash(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+_QUALITY_TEXT_KEYS = ("api_contracts", "data_rules", "security_rules", "business_goal")
+
+
+def _quality_strings(value: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for item in value.get("requirements", []):
+        if not isinstance(item, dict):
+            continue
+        for key in _QUALITY_TEXT_KEYS:
+            raw = item.get(key)
+            if isinstance(raw, list):
+                parts.extend(str(entry) for entry in raw)
+            elif raw:
+                parts.append(str(raw))
+    cross = value.get("cross_cutting")
+    if isinstance(cross, list):
+        parts.extend(str(entry) for entry in cross)
+    return " ".join(parts).lower()
+
+
+def normalize_quality(value: dict[str, Any]) -> dict[str, Any]:
+    """Deriva un contrato de calidad aunque el modelo omita el bloque `quality`.
+
+    Es deliberadamente tolerante: la ausencia de datos no bloquea la generación,
+    pero deja explícitas las capacidades que deben verificarse.
+    """
+    raw = value.get("quality") if isinstance(value.get("quality"), dict) else {}
+    ui = value.get("ui") if isinstance(value.get("ui"), dict) else {}
+    flows = [
+        str(flow.get("id"))
+        for flow in (ui.get("flows") or [])
+        if isinstance(flow, dict) and flow.get("id")
+    ]
+    text = _quality_strings(value)
+    has_api = bool(raw.get("has_api", any(
+        isinstance(item, dict) and item.get("api_contracts")
+        for item in value.get("requirements", [])
+    )))
+    has_database = bool(raw.get("has_database", any(
+        isinstance(item, dict) and item.get("data_rules")
+        for item in value.get("requirements", [])
+    )))
+    has_ui = bool(raw.get("has_ui", bool(ui.get("routes") or ui.get("flows"))))
+    e2e_raw = raw.get("e2e") if isinstance(raw.get("e2e"), dict) else {}
+    raw_flows = e2e_raw.get("flows") or flows
+    e2e_flows = [
+        str(flow.get("id")) if isinstance(flow, dict) and flow.get("id") else str(flow)
+        for flow in raw_flows
+        if flow
+    ]
+    e2e_required = bool(e2e_raw.get("required", has_ui and bool(e2e_flows)))
+    quality = {
+        "profile": str(raw.get("profile") or ("high" if has_ui else "standard")),
+        "has_ui": has_ui,
+        "has_api": has_api,
+        "has_database": has_database,
+        "has_auth": bool(raw.get("has_auth", any(word in text for word in ("auth", "login", "sesión", "sesion", "permiso", "rol", "role")))),
+        "has_audit": bool(raw.get("has_audit", "audit" in text or "auditor" in text)),
+        "strict_typescript": bool(raw.get("strict_typescript", True)),
+        "frontend_component_tests": bool(raw.get("frontend_component_tests", has_ui)),
+        "backend_integration_tests": bool(raw.get("backend_integration_tests", has_database)),
+        "e2e": {"required": e2e_required, "flows": e2e_flows},
+    }
+    return quality
+
 
 
 def with_generation_state(
@@ -238,11 +317,12 @@ def validate(text: str, requirements_text: str, contract: ArchitectureContract) 
     missing = sorted(expected - seen)
     if missing:
         issues.append("Requisitos sin contrato técnico: " + ", ".join(missing))
+    value["quality"] = normalize_quality(value)
     return value, issues
 
 
 def render_markdown(value: dict[str, Any]) -> str:
-    lines = [f"# Contrato técnico oculto: {value.get('module', 'módulo')}", ""]
+    lines = [f"# Contrato técnico: {value.get('module', 'módulo')}", ""]
     for item in value.get("requirements", []):
         if not isinstance(item, dict):
             continue
@@ -264,6 +344,26 @@ def render_markdown(value: dict[str, Any]) -> str:
             for entry in errors:
                 if isinstance(entry, dict):
                     lines.append(f"- {entry.get('case')}: {entry.get('expected')}")
+        lines.append("")
+    quality = value.get("quality")
+    if isinstance(quality, dict):
+        lines.append("## Contrato de calidad")
+        lines.append(f"- Perfil: {quality.get('profile', 'standard')}")
+        for key, label in (
+            ("has_ui", "UI"),
+            ("has_api", "API"),
+            ("has_database", "Base de datos"),
+            ("has_auth", "Autenticación/autorización"),
+            ("has_audit", "Auditoría"),
+            ("strict_typescript", "TypeScript estricto"),
+            ("frontend_component_tests", "Tests de componentes"),
+            ("backend_integration_tests", "Tests de integración backend"),
+        ):
+            lines.append(f"- {label}: {'sí' if quality.get(key) else 'no'}")
+        e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+        if e2e:
+            flows = ", ".join(str(flow) for flow in (e2e.get("flows") or [])) or "sin flujos"
+            lines.append(f"- E2E: {'sí' if e2e.get('required') else 'no'} ({flows})")
         lines.append("")
     cross = value.get("cross_cutting") or []
     if cross:
@@ -312,5 +412,6 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
             "Contrato generado en modo de recuperación; validar contra requisitos EARS.",
             "PostgreSQL en producción y verificación; SQLite solo en pruebas locales aisladas; esquema gestionado por Alembic.",
         ],
+        "quality": normalize_quality({"requirements": requirements}),
         "fallback": True,
     }

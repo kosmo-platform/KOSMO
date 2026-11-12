@@ -6,6 +6,7 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const manifestPath = process.env.KOSMO_E2E_MANIFEST || path.join(here, 'manifest.json');
 const dist = path.resolve(process.cwd(), 'dist');
+const realApi = (process.env.KOSMO_E2E_API_URL || '').replace(/\/+$/, '');
 const require = createRequire(import.meta.url);
 
 function loadManifest() {
@@ -60,6 +61,10 @@ async function main() {
     try {
       ({ chromium } = require('playwright'));
     } catch (err) {
+      if (realApi) {
+        console.error('[ERROR] E2E real requiere Playwright y Chromium instalados');
+        process.exit(1);
+      }
       console.log('[INFO] Playwright omitido: paquete no disponible');
       return;
     }
@@ -85,28 +90,45 @@ async function main() {
   const page = await browser.newPage();
   page.on('pageerror', (err) => console.error('[E2E pageerror]', err.message));
 
-  await page.route('**/api/**', async (route) => {
-    const req = route.request();
-    const pathname = new URL(req.url()).pathname;
-    const mock = (ui.api_mocks || []).find(
-      (item) => (item.method || 'GET').toUpperCase() === req.method() && (item.path === pathname || item.path === '*'),
-    );
-    if (mock) {
-      return route.fulfill({
-        status: mock.status || 200,
-        contentType: 'application/json',
-        body: JSON.stringify(mock.body ?? {}),
+  if (realApi) {
+    // E2E real: proxya la API del frontend al backend levantado por run-real.sh.
+    // No hay respuestas simuladas: si el backend falla, el flujo debe fallar.
+    await page.route('**/api/**', async (route) => {
+      const req = route.request();
+      const source = new URL(req.url());
+      const target = `${realApi}${source.pathname}${source.search}`;
+      const response = await route.fetch({
+        url: target,
+        method: req.method(),
+        headers: req.headers(),
+        postData: req.postData() ?? undefined,
       });
-    }
-    if (req.method() === 'GET') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ items: [], total: 0, page: 1, page_size: 20, mensaje: null }),
-      });
-    }
-    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-  });
+      await route.fulfill({ response });
+    });
+  } else {
+    await page.route('**/api/**', async (route) => {
+      const req = route.request();
+      const pathname = new URL(req.url()).pathname;
+      const mock = (ui.api_mocks || []).find(
+        (item) => (item.method || 'GET').toUpperCase() === req.method() && (item.path === pathname || item.path === '*'),
+      );
+      if (mock) {
+        return route.fulfill({
+          status: mock.status || 200,
+          contentType: 'application/json',
+          body: JSON.stringify(mock.body ?? {}),
+        });
+      }
+      if (req.method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ items: [], total: 0, page: 1, page_size: 20, mensaje: null }),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+  }
 
   try {
     const routes = ui.routes?.length ? ui.routes : ['/'];
@@ -118,7 +140,7 @@ async function main() {
     for (const flow of ui.flows || []) {
       await runFlow(page, flow, baseUrl);
     }
-    console.log(`E2E OK: ${routes.length} rutas, ${(ui.flows || []).length} flujos`);
+    console.log(`E2E OK (${realApi ? 'real' : 'mock'}): ${routes.length} rutas, ${(ui.flows || []).length} flujos`);
   } finally {
     await browser.close();
     server.stop();

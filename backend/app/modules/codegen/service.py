@@ -1637,7 +1637,9 @@ class CodegenService:
         return ["sh", "-c", script]
 
     @classmethod
-    def _verification_checks(cls, workspace: Path, level: str) -> list[tuple[str, str, list[str]]]:
+    def _verification_checks(
+        cls, workspace: Path, level: str, spec_id: str | None = None
+    ) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
         py = cls._workspace_python(workspace)
         ruff_cmd = cls._ruff_command()
@@ -1714,10 +1716,19 @@ class CodegenService:
             if has_build:
                 checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
                 checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
-        if (
+        runner_ready = (
             (workspace / ".kosmo" / "e2e" / "runner.mjs").exists()
             and (workspace / "src" / "frontend" / "dist" / "index.html").exists()
-        ):
+        )
+        if runner_ready and (workspace / ".kosmo" / "e2e" / "run-real.sh").exists():
+            checks.append(
+                (
+                    "e2e frontend (real)",
+                    "src/frontend",
+                    ["sh", "../../.kosmo/e2e/run-real.sh"],
+                )
+            )
+        elif runner_ready:
             checks.append(
                 ("e2e frontend", "src/frontend", ["bun", "../../.kosmo/e2e/runner.mjs"])
             )
@@ -1797,6 +1808,65 @@ class CodegenService:
                 exc_info=True,
             )
 
+    @staticmethod
+    def _quality_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
+        """Gates flexibles derivados del contrato de calidad de la spec."""
+        if not spec_id:
+            return []
+        quality_path = workspace / ".kosmo" / "specs" / spec_id / "quality.json"
+        if not quality_path.exists():
+            return []
+        try:
+            quality = json.loads(quality_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return ["El contrato de calidad no es JSON válido."]
+        if not isinstance(quality, dict):
+            return ["El contrato de calidad debe ser un objeto JSON."]
+        issues: list[str] = []
+        if quality.get("strict_typescript"):
+            tsconfig = workspace / "src" / "frontend" / "tsconfig.json"
+            if tsconfig.exists():
+                try:
+                    options = json.loads(tsconfig.read_text(encoding="utf-8")).get("compilerOptions", {})
+                except (OSError, ValueError, TypeError, AttributeError):
+                    options = {}
+                if options.get("strict") is not True:
+                    issues.append("El contrato exige TypeScript estricto, pero tsconfig.json no tiene strict=true.")
+        if quality.get("frontend_component_tests"):
+            frontend = workspace / "src" / "frontend" / "src"
+            test_files = [
+                path for path in frontend.rglob("*")
+                if path.is_file()
+                and path.suffix in {".ts", ".tsx"}
+                and (".test." in path.name or ".spec." in path.name)
+                and "node_modules" not in path.parts
+            ]
+            has_component_test = False
+            for path in test_files:
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if "render(" in text or "render (" in text:
+                    has_component_test = True
+                    break
+            if not has_component_test:
+                issues.append(
+                    "El contrato exige tests de componentes frontend, pero no se encontró ningún test con render()."
+                )
+        e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+        if e2e.get("required"):
+            runner = workspace / ".kosmo" / "e2e" / "runner.mjs"
+            real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
+            manifest = workspace / ".kosmo" / "e2e" / "manifest.json"
+            if not runner.exists() or not real_runner.exists():
+                issues.append(
+                    "El contrato exige E2E real, pero falta el runner o el orquestador run-real.sh."
+                )
+            if not manifest.exists():
+                issues.append("El contrato exige E2E real, pero falta el manifiesto de flujos UI.")
+        return issues
+
     async def _evaluate_verification_problems(
         self, task: CodegenTask
     ) -> tuple[list[str], list[str]]:
@@ -1837,6 +1907,12 @@ class CodegenService:
                 except (TypeError, ValueError, json.JSONDecodeError):
                     fatal_problems.append("El contrato técnico oculto no es un JSON válido.")
 
+        # 3.b Contrato de calidad flexible (TS estricto, componentes, E2E)
+        quality_issues = self._quality_contract_issues(ws, task.spec_id)
+        for issue in quality_issues:
+            self._publish(task, event("text", text=f"▲ Calidad: {issue}"))
+        fatal_problems.extend(quality_issues)
+
         # 4. Implementación de especificación y paridad API-Frontend
         module_problems = self._check_spec_implementation(task)
         fatal_problems.extend(module_problems)
@@ -1846,7 +1922,7 @@ class CodegenService:
 
         # 4. Toolchain determinista (import app, smoke backend, build frontend, smoke playwright, linters)
         loop = asyncio.get_running_loop()
-        checks = self._verification_checks(ws, task.level)
+        checks = self._verification_checks(ws, task.level, task.spec_id)
         postgres = None
         try:
             if (ws / "src" / "backend" / "alembic.ini").exists():
@@ -1880,6 +1956,7 @@ class CodegenService:
                         "build frontend",
                         "smoke frontend (playwright)",
                         "e2e frontend",
+                        "e2e frontend (real)",
                         "ruff backend",
                         "tsc frontend",
                         "eslint frontend",
