@@ -45,7 +45,7 @@ Tu objetivo es realizar un **Análisis Cruzado (Cross-Artifact Analysis)** exhau
    - NUNCA generes hallazgos que exijan editar o modificar documentos aguas arriba (por ejemplo, si estás auditando el Roadmap, NO generes hallazgos con recomendaciones para editar el Discovery Brief).
 2. **Pragmatismo Técnico (Cero Nitpicking ni Alucinación de Defectos):**
    - **Autenticación básica vs RRHH:** La creación de cuentas, login y roles de usuario (RBAC) es un requisito fundamental de seguridad para cualquier software. NO lo confundas con un sistema de recursos humanos / turnos / nóminas, ni lo marques como contradicción con exclusiones de RRHH.
-   - **Bases de Datos y Prototipos:** Si el documento adopta SQLite (`app.db`) con `aiosqlite` para el prototipo/MVP, esto CUMPLE 100% con la Constitución Técnica. NO inventes objeciones de "alta concurrencia" para forzar hallazgos ficticios.
+   - **Bases de Datos y Prototipos:** La persistencia de producción y verificación es PostgreSQL con migraciones Alembic. SQLite solo es válido como harness aislado de pruebas; no lo propongas como base de producción ni inventes objeciones de "alta concurrencia" para forzar hallazgos ficticios.
    - **Historial Resuelto:** Si un hallazgo o aspecto ya fue resuelto en una remediación previa o ya está reflejado en el texto, está ESTRICTAMENTE PROHIBIDO volver a reportarlo.
 3. **Regla de Suficiencia y Salida Limpia (`findings: []`):**
    - Si la especificación no presenta contradicciones reales, brechas graves ni violaciones a la Constitución, debes devolver `"findings": []` y `"coverage_percentage": 100.0`.

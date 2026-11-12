@@ -78,7 +78,7 @@ def _slugify(name: str, salt: str | None = None) -> str:
 DEPLOY_RULES_FASTAPI_REACT = (
     "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
     "1. backend/database.py: usa DATABASE_URL del entorno. En producción Render usa PostgreSQL; "
-    "SQLite solo es un respaldo local. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
+    "SQLite solo se usa en pruebas locales aisladas; PostgreSQL es el motor de producción y verificación. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
     "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins, allow_origin_regex y allow_credentials=True. "
     "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
     "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
@@ -98,7 +98,8 @@ DEPLOY_RULES_FASTAPI_REACT = (
     "con migraciones Alembic versionadas.\n"
     "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/migrations/`. No los elimines ni "
     "modifiques migraciones anteriores; KOSMO ejecuta `alembic revision --autogenerate` después del agente.\n"
-    "15. SQLite solo se usa para desarrollo local o pruebas rápidas. La verificación y Render usan PostgreSQL.\n"
+    "15. SQLite solo se usa para pruebas locales aisladas. La verificación y Render usan PostgreSQL.\n"
+    "16. No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación. KOSMO usa un PostgreSQL efímero.\n"
 )
 
 
@@ -296,6 +297,10 @@ def verification_rules(level: str) -> str:
         "7. MIGRACIONES: no escribas migraciones manualmente ni modifiques "
         "migraciones existentes. KOSMO ejecutará Alembic autogenerate después "
         "de tu turno; asegúrate de que todos los modelos sean importables."
+    )
+    rules.append(
+        "8. BASE DE DATOS: no ejecutes migraciones contra SQLite ni crees "
+        "`app.db` como base de verificación. KOSMO valida con PostgreSQL efímero."
     )
     rules.append("Corrige TODOS los errores reportados antes de terminar.")
     return "\n".join(rules)
@@ -1032,8 +1037,9 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Arquitectura Canónica: Backend en src/backend/backend/<nombre_modulo>/ (se importa como `backend.<nombre_modulo>`).\n"
         "- Frontend en src/frontend/src/views/<nombre_modulo>/ y registro en App.tsx.\n"
         "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n"
-        "- Persistencia: PostgreSQL en Render y SQLite solo local. No uses `Base.metadata.create_all` en producción.\n"
-        "- Migraciones: no escribas migraciones manualmente; KOSMO usa `alembic revision --autogenerate` después del agente. No borres ni modifiques migraciones existentes.\n\n"
+        "- Persistencia: PostgreSQL en Render; SQLite solo para pruebas locales aisladas. No uses `Base.metadata.create_all` en producción.\n"
+        "- Migraciones: no escribas migraciones manualmente; KOSMO usa `alembic revision --autogenerate` después del agente. No borres ni modifiques migraciones existentes.\n"
+        "- No ejecutes migraciones contra SQLite ni crees `app.db` para verificar; KOSMO usa PostgreSQL efímero.\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
         "- Backend: python -m compileall backend + python -c \"from backend.main import app\" + ruff check . + pytest\n"

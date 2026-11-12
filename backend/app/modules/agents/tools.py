@@ -154,16 +154,17 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 
 ### Backend
 - Framework: FastAPI
-- ORM: SQLAlchemy 2.0 (compatible con SQLite y PostgreSQL vía DATABASE_URL)
+- ORM: SQLAlchemy 2.0; PostgreSQL vía DATABASE_URL (SQLite solo en pruebas locales aisladas)
 - Validación: Pydantic v2
 - Health Check: Endpoint GET `/health` obligatorio devolviendo {"status": "ok"}
 - CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
 
 ### Base de Datos
-- Desarrollo local: SQLite como respaldo opcional.
-- Producción: PostgreSQL en Render vía DATABASE_URL.
+- Desarrollo local: SQLite solo como respaldo aislado de pruebas.
+- Producción y verificación: PostgreSQL vía DATABASE_URL.
 - Migraciones: Alembic versionado; `alembic upgrade head` al arrancar.
 - Prohibido usar `Base.metadata.create_all` como estrategia de producción.
+- Prohibido verificar migraciones contra SQLite o crear `app.db` como base de verificación.
 - No modificar migraciones publicadas; los cambios de esquema requieren una nueva revisión.
 
 ### API

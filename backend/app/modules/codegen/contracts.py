@@ -131,7 +131,7 @@ class ArchitectureContract:
             "o `src/frontend/src/components/`.\n"
             "No dupliques routers ni montes el mismo router con dos prefijos.\n"
             "La persistencia de producción usa PostgreSQL y migraciones Alembic; "
-            "SQLite solo se permite como respaldo local. No uses create_all como "
+            "SQLite solo se permite en pruebas locales aisladas; PostgreSQL es producción y verificación. No uses create_all como "
             "estrategia de producción.\n"
         )
 

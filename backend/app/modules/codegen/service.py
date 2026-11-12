@@ -1386,7 +1386,7 @@ class CodegenService:
                 )
             if "database_url" not in all_text:
                 warnings.append(
-                    "La BD no lee DATABASE_URL del entorno (sin ella Render usará SQLite efímero)"
+                    "La BD no lee DATABASE_URL del entorno (Render usa PostgreSQL)"
                 )
         else:
             warnings.append("No hay paquete Python que revisar (src/backend/backend/)")

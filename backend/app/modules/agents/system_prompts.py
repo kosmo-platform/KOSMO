@@ -117,7 +117,8 @@ NO repitas la descripción de negocio de fases anteriores. Tu objetivo es produc
 ## Entradas Analizadas (Provistas en el Contexto)
 - Requisitos funcionales en sintaxis EARS del módulo actual.
 - Arquitectura acumulada y diseño de specs previas ya aprobadas.
-- Convenciones tecnológicas obligatorias (Steering: FastAPI, React + Vite, SQLite, TypeScript).
+- Convenciones tecnológicas obligatorias (Steering: FastAPI, React + Vite, PostgreSQL + Alembic, TypeScript).
+  La verificación de KOSMO se ejecuta contra PostgreSQL efímero; no uses SQLite para validar migraciones.
 
 ## Artefactos Requeridos en la Respuesta (Estructura Obligatoria)
 

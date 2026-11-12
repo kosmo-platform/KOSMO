@@ -185,7 +185,7 @@ sequenceDiagram
   `VITE_API_URL` con el prefijo `/api`, rewrite SPA `/* → /index.html` y `SECRET_KEY` con
   `generateValue: true`) y `Dockerfile` (python slim + `pip install ./backend`, migraciones
   Alembic al arrancar y uvicorn en `$PORT`, import `backend.main`). El agente tiene regla
-  explícita de NO modificarlos. SQLite queda solo para desarrollo local.
+  explícita de NO modificarlos. SQLite queda solo para pruebas locales aisladas; la verificación usa PostgreSQL efímero.
 - **Verificación determinista post-agente (hard gates)**: tras `collect()` y ANTES del push, el
   pipeline reescribe `render.yaml`/`Dockerfile` y ejecuta `_verify_artifact_contract`:
   - **Fatales** (bloquean, sin push): contrato de despliegue, import `backend.main`, smoke backend,

@@ -1,7 +1,7 @@
 # ==============================================================================
 # Kosmo Codegen Runner
 # Imagen oficial para ejecución aislada de generación de código con OpenCode
-# Base: Debian Bookworm Slim + Python 3.12 + Node 20 LTS + Bun + uv + OpenCode CLI
+# Base: Debian Bookworm Slim + Python 3.12 + Node 22 LTS + Bun + uv + OpenCode CLI
 # ==============================================================================
 
 FROM python:3.12-slim-bookworm

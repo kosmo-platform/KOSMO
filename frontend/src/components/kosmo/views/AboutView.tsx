@@ -220,7 +220,10 @@ restriction…`}
             {[
               { k: "Frontend", v: "React 19 · TanStack · Tailwind CSS v4" },
               { k: "Backend", v: "FastAPI (Python) · Pydantic" },
-              { k: t("about.database", "Base de datos"), v: "PostgreSQL · SQLAlchemy 2.0" },
+              {
+                k: t("about.database", "Base de datos"),
+                v: "PostgreSQL · SQLAlchemy 2.0 · Alembic",
+              },
               { k: "Auth", v: "PostgreSQL Local Auth (JWT + Bcrypt)" },
               { k: t("about.ai", "IA"), v: "Multi-proveedor: OpenAI, Anthropic, Google, DeepSeek" },
               { k: t("about.sandbox", "Sandboxing"), v: "Docker aislado · OpenCode Runner" },

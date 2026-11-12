@@ -66,10 +66,10 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 - **Estilo Visual:** \`rounded-2xl\`, sombras sutiles (\`shadow-sm\`), paleta pizarra (\`bg-slate-50\`), tipografía clara y transiciones fluidas.
 
 ### Backend
-- **Framework:** FastAPI (Python 3.11+)
+- **Framework:** FastAPI (Python 3.12+)
 - **Validación y DTOs:** Pydantic v2 (\`BaseModel\`, \`Field\`)
 - **ORM / Persistencia:** SQLAlchemy 2.0
-- **Base de Datos:** PostgreSQL en Render mediante \`DATABASE_URL\`; SQLite solo como respaldo local
+- **Base de Datos:** PostgreSQL en Render y verificación mediante \`DATABASE_URL\`; SQLite solo en pruebas locales aisladas
 - **Migraciones:** Alembic versionado; ejecutar \`alembic upgrade head\` antes de arrancar
 - **Prohibido:** \`Base.metadata.create_all\` como estrategia de producción o modificar migraciones publicadas
 - **Estructura de Capas:** Routers -> Services -> Repositories -> Models
@@ -82,7 +82,7 @@ export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (St
 
 ### Entorno y Dependencias
 - **Tipo:** Aplicación ejecutable localmente y desplegable en Render.
-- **Regla:** PostgreSQL es el motor de producción; SQLite es solo para desarrollo local y pruebas rápidas. Las migraciones viven en \`src/backend/alembic/versions/\`.
+- **Regla:** PostgreSQL es el motor de producción y verificación; SQLite solo se usa en pruebas locales aisladas. Las migraciones viven en \`src/backend/migrations/versions/\`.
 
 ## 3. Principios y Reglas de Desarrollo
 1. **Completitud y Cero Mocks Incompletos:** Todo endpoint y servicio debe implementar lógica real de persistencia y validación.
@@ -328,7 +328,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
             <div className="truncate">
               <span className="text-[10px] text-slate-400 block font-medium">Frontend</span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                React 18 · Vite · Tailwind
+                React 18 · Vite 5 · Tailwind 3
               </span>
             </div>
           </div>
@@ -350,7 +350,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 {t("constitution.database", "Database")}
               </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                SQLite · PostgreSQL
+                PostgreSQL (producción/verificación) · SQLite (pruebas)
               </span>
             </div>
           </div>

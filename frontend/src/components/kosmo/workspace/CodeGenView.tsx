@@ -607,7 +607,7 @@ export function CodeGenView({
                     {t("codegen.frontend")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
-                    React · Vite · TypeScript · Tailwind v4
+                    React 18 · Vite 5 · TypeScript · Tailwind 3
                   </div>
                 </div>
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
@@ -615,7 +615,7 @@ export function CodeGenView({
                     {t("codegen.backend")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
-                    FastAPI · Python · SQLAlchemy
+                    FastAPI · Python 3.12 · SQLAlchemy 2.x
                   </div>
                 </div>
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
@@ -623,7 +623,7 @@ export function CodeGenView({
                     {t("codegen.database")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
-                    SQLite Sandbox (aiosqlite)
+                    PostgreSQL · Alembic
                   </div>
                 </div>
               </div>
