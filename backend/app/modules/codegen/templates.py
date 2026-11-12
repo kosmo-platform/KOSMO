@@ -96,7 +96,7 @@ DEPLOY_RULES_FASTAPI_REACT = (
     "12. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
     "13. PROHIBIDO usar Base.metadata.create_all como mecanismo de producción. El esquema se crea y evoluciona "
     "con migraciones Alembic versionadas.\n"
-    "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/alembic/`. No los elimines ni "
+    "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/migrations/`. No los elimines ni "
     "modifiques migraciones anteriores; KOSMO ejecuta `alembic revision --autogenerate` después del agente.\n"
     "15. SQLite solo se usa para desarrollo local o pruebas rápidas. La verificación y Render usan PostgreSQL.\n"
 )
@@ -548,13 +548,13 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
 def _write_alembic_scaffold(workspace: Path) -> None:
     """Crea la infraestructura Alembic sin borrar migraciones existentes."""
     backend_root = workspace / "src" / "backend"
-    alembic_dir = backend_root / "alembic"
-    versions_dir = alembic_dir / "versions"
+    migrations_dir = backend_root / "migrations"
+    versions_dir = migrations_dir / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
     files = {
         backend_root / "alembic.ini": ALEMBIC_INI,
-        alembic_dir / "env.py": ALEMBIC_ENV,
-        alembic_dir / "script.py.mako": SCRIPT_PY_MAKO,
+        migrations_dir / "env.py": ALEMBIC_ENV,
+        migrations_dir / "script.py.mako": SCRIPT_PY_MAKO,
         versions_dir / ".gitkeep": "",
     }
     for path, content in files.items():
@@ -614,7 +614,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             '    "sqlalchemy>=2.0.0",\n'
             '    "pydantic>=2.6.0",\n'
             '    "alembic>=1.13.0",\n'
-            '    "psycopg2-binary>=2.9.9",\n'
+            '    "psycopg[binary]>=3.2.0",\n'
             ']\n\n'
             '[dependency-groups]\n'
             'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'

@@ -134,6 +134,7 @@ class TestContainerRuntime(unittest.TestCase):
         self.assertNotIn("DATABASE_URL", env)
         self.assertNotIn("POSTGRES_PASSWORD", env)
         self.assertNotIn("JWT_SECRET_KEY", env)
+        self.assertEqual(env.get("PLAYWRIGHT_BROWSERS_PATH"), "/opt/playwright")
 
         self.assertEqual(config["image"], "kosmo-codegen-runner:latest")
         self.assertEqual(config["nano_cpus"], 2_500_000_000)

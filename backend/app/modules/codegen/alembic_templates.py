@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 ALEMBIC_INI = """[alembic]
-script_location = %(here)s/alembic
+script_location = %(here)s/migrations
 prepend_sys_path = .
 path_separator = os
 sqlalchemy.url =

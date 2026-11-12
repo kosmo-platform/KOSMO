@@ -89,6 +89,18 @@ def test_verifier_container_environment_has_no_backend_secrets(tmp_path):
     assert "github" not in environment
 
 
+def test_verifier_merges_ephemeral_database_environment(tmp_path):
+    task = _task(tmp_path, {"openai": "sk-test"})
+    verifier = SandboxVerifier(
+        task,
+        [],
+        extra_environment={"DATABASE_URL": "postgresql://postgres:test@db:5432/test"},
+    )
+    environment = verifier.container_environment()
+    assert environment["DATABASE_URL"] == "postgresql://postgres:test@db:5432/test"
+    assert set(verifier._environment()) == sandbox_environment_names()
+
+
 def test_symlink_is_not_followed_by_deploy_writer(tmp_path):
     target = tmp_path / "outside.py"
     target.write_text("ORIGINAL")

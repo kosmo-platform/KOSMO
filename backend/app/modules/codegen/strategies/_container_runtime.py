@@ -217,6 +217,7 @@ def build_container_config(
     env.setdefault("XDG_DATA_HOME", "/tmp/.local/share")
     env.setdefault("XDG_CONFIG_HOME", "/tmp/.config")
     env.setdefault("XDG_STATE_HOME", "/tmp/.local/state")
+    env.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/opt/playwright")
     env.setdefault("PATH", "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
 
     skills_path = getattr(settings, "codegen_skills_path", "")

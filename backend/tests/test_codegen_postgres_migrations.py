@@ -58,19 +58,19 @@ def test_base_scaffold_creates_postgres_alembic_infrastructure(tmp_path):
     write_base_scaffold(tmp_path, _task(tmp_path))
     backend = tmp_path / "src" / "backend"
     assert (backend / "alembic.ini").exists()
-    assert (backend / "alembic" / "env.py").exists()
-    assert (backend / "alembic" / "script.py.mako").exists()
-    assert (backend / "alembic" / "versions").is_dir()
+    assert (backend / "migrations" / "env.py").exists()
+    assert (backend / "migrations" / "script.py.mako").exists()
+    assert (backend / "migrations" / "versions").is_dir()
     assert "create_all" not in (backend / "backend" / "database.py").read_text()
     pyproject = (backend / "pyproject.toml").read_text()
     assert "alembic" in pyproject
-    assert "psycopg2-binary" in pyproject
-    assert "DATABASE_URL" in (backend / "alembic" / "env.py").read_text()
+    assert "psycopg[binary]" in pyproject
+    assert "DATABASE_URL" in (backend / "migrations" / "env.py").read_text()
 
 
 def test_base_scaffold_never_deletes_existing_migrations(tmp_path):
     write_base_scaffold(tmp_path, _task(tmp_path))
-    version = tmp_path / "src" / "backend" / "alembic" / "versions" / "0001_existing.py"
+    version = tmp_path / "src" / "backend" / "migrations" / "versions" / "0001_existing.py"
     version.write_text("# existing migration\n", encoding="utf-8")
     write_base_scaffold(tmp_path, _task(tmp_path))
     assert version.read_text(encoding="utf-8") == "# existing migration\n"
@@ -79,8 +79,8 @@ def test_base_scaffold_never_deletes_existing_migrations(tmp_path):
 def test_architecture_contract_allows_alembic_paths():
     contract = ArchitectureContract.for_spec("Demo", "spec-1")
     assert contract.is_allowed_path("src/backend/alembic.ini")
-    assert contract.is_allowed_path("src/backend/alembic/versions/0001_initial.py")
-    assert "src/backend/alembic/" in contract.render_for_prompt()
+    assert contract.is_allowed_path("src/backend/migrations/versions/0001_initial.py")
+    assert "src/backend/migrations/" in contract.render_for_prompt()
 
 
 def test_verification_includes_postgres_migration_gate(tmp_path):
@@ -130,14 +130,14 @@ def test_generated_alembic_scaffold_roundtrips_a_schema(tmp_path):
             text=True,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-    versions = list((backend / "alembic" / "versions").glob("*.py"))
+    versions = list((backend / "migrations" / "versions").glob("*.py"))
     assert len(versions) == 1
     assert "items" in versions[0].read_text(encoding="utf-8")
 
 
 def test_migration_guard_blocks_destructive_operations(tmp_path):
     write_base_scaffold(tmp_path, _task(tmp_path))
-    version = tmp_path / "src" / "backend" / "alembic" / "versions" / "0002_drop.py"
+    version = tmp_path / "src" / "backend" / "migrations" / "versions" / "0002_drop.py"
     version.write_text(
         "from alembic import op\n\n"
         "def upgrade():\n"

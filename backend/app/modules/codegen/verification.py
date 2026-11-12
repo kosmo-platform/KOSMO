@@ -183,6 +183,9 @@ class SandboxVerifier:
             "CI": "1",
         }
 
+    def container_environment(self) -> dict[str, str]:
+        return {**self._environment(), **self.extra_environment}
+
     def run_check(self, name: str, cwd_rel: str, cmd: Sequence[str]) -> tuple[bool, str]:
         if not (self.workspace / cwd_rel).exists():
             return True, f"{name}: omitido (directorio {cwd_rel} no existe)"
@@ -205,7 +208,7 @@ class SandboxVerifier:
                 remove=False,
                 working_dir=self.work_dir,
                 volumes=self.config.get("volumes") or {},
-                environment=self._environment(),
+                environment=self.container_environment(),
                 mem_limit=settings.codegen_container_memory,
                 shm_size="256m",
                 nano_cpus=int(settings.codegen_container_cpus * 1_000_000_000)

@@ -1601,7 +1601,7 @@ class CodegenService:
     @staticmethod
     def _migration_guard(workspace: Path) -> list[str]:
         """Bloquea migraciones destructivas que requieren revisión o migración de datos."""
-        versions = workspace / "src" / "backend" / "alembic" / "versions"
+        versions = workspace / "src" / "backend" / "migrations" / "versions"
         if not versions.exists():
             return []
         problems: list[str] = []
@@ -1617,13 +1617,13 @@ class CodegenService:
     @staticmethod
     def _migration_check_command(workspace: Path) -> list[str]:
         """Genera y valida migraciones dentro de un PostgreSQL efímero."""
-        venv_python = workspace / "src" / "backend" / ".venv" / "bin" / "python"
-        python = ".venv/bin/python" if venv_python.exists() else "python3"
         script = (
             "set -eu\n"
-            f"PY={python}\n"
+            'if [ -z "${DATABASE_URL:-}" ]; then echo "DATABASE_URL no configurada"; exit 1; fi\n'
+            'PY=.venv/bin/python\n'
+            'if [ ! -x "$PY" ]; then PY=python3; fi\n'
             '"$PY" -m alembic -c alembic.ini upgrade head\n'
-            'if [ ! -d alembic/versions ] || [ -z "$(find alembic/versions -maxdepth 1 -name \'*.py\' -print -quit)" ]; then\n'
+            'if [ ! -d migrations/versions ] || [ -z "$(find migrations/versions -maxdepth 1 -name \'*.py\' -print -quit)" ]; then\n'
             '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_initial\n'
             '  "$PY" -m alembic -c alembic.ini upgrade head\n'
             "fi\n"

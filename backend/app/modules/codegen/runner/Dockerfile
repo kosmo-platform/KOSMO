@@ -60,7 +60,7 @@ RUN uv pip install --system --no-cache \
     'sqlalchemy>=2.0.0' \
     'pydantic>=2.6.0' \
     'alembic>=1.13.0' \
-    'psycopg2-binary>=2.9.9' \
+    'psycopg[binary]>=3.2.0' \
     && mkdir -p /opt/playwright \
     && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright bunx playwright@1.65.0 install --with-deps chromium \
     && npm install -g playwright@1.65.0 \

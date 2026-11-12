@@ -12,7 +12,7 @@ La imagen se basa en `python:3.12-slim-bookworm` e incorpora todos los ecosistem
 4. **Git & Build Essentials**: Control de versiones y herramientas de compilación para paquetes nativos C/C++.
 5. **OpenCode AI CLI**: Agente generador instalado globalmente; el entrypoint por defecto es `opencode`.
 6. **Ruff y Playwright/Chromium**: Linter Python y navegador para checks deterministas; navegadores en `/opt/playwright`.
-7. **Alembic y psycopg2**: Herramientas para generar/validar migraciones y conectar PostgreSQL en los checks.
+7. **Alembic y psycopg**: Herramientas para generar/validar migraciones y conectar PostgreSQL en los checks.
 
 ## Construcción de la Imagen
 
