@@ -242,3 +242,23 @@ class GitPublicationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodegenCancelTests(unittest.TestCase):
+    def test_cancel_persists_cancelled_state_with_required_arguments(self):
+        task = MagicMock()
+        task.run_id = "run-cancel"
+        task.process = None
+        task.finished = False
+        service = CodegenService()
+        with (
+            patch.object(CodegenService, "_runs", {"run-cancel": task}),
+            patch.object(CodegenService, "_safe_persist") as persist,
+        ):
+            service.cancel("run-cancel")
+        persist.assert_called_once()
+        args, kwargs = persist.call_args
+        self.assertIs(args[0], task)
+        self.assertEqual(kwargs["status"], "cancelled")
+        self.assertFalse(kwargs["generated"])
+        self.assertTrue(task.finished)

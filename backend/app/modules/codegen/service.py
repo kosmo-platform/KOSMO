@@ -1206,7 +1206,14 @@ class CodegenService:
 
         task.finished = True
         task.final_info = {"status": "cancelled", "error": "Cancelado por el usuario"}
-        self._safe_persist(task, status="cancelled", error="Cancelado por el usuario")
+        self._safe_persist(
+            task,
+            CodegenArtifacts(),
+            {},
+            status="cancelled",
+            generated=False,
+            error="Cancelado por el usuario",
+        )
 
     # ── Verificación determinista post-agente ─────────────────────────────
 
