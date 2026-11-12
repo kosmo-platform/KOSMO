@@ -127,6 +127,9 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
+- **Tests técnicos ejecutables**: los `required_tests` del contrato técnico deben existir como funciones
+  `test_...` en el workspace generado; el verificador falla si falta alguno. Si el contrato no produce
+  nombres de test válidos, no se inventan resultados.
 - **Hashes incrementales**: el contrato técnico oculto guarda `requirements_hash` y `tasks_hash`.
   Si los requisitos cambian aunque conserven los mismos IDs, se invalida el contrato y el plan de tareas.
 - **E2E genérico**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,

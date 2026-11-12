@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -47,6 +48,7 @@ Reglas:
 - Incluye TODOS los REQ-XX del documento de requisitos, sin inventar ni omitir IDs.
 - Cada requisito debe tener al menos un contrato técnico y al menos un test obligatorio.
 - Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
+- Cada entrada de `required_tests` debe usar un nombre ejecutable `test_...`; no uses descripciones vagas.
 - Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
@@ -70,6 +72,48 @@ def with_generation_state(
     if tasks_text is not None:
         updated["tasks_hash"] = content_hash(tasks_text)
     return updated
+
+
+TEST_NAME_RE = re.compile(r"\btest_[A-Za-z0-9_]+\b")
+
+
+def required_test_names(value: dict[str, Any] | None) -> set[str]:
+    names: set[str] = set()
+    for item in (value or {}).get("requirements", []):
+        if not isinstance(item, dict):
+            continue
+        for test in item.get("required_tests") or []:
+            names.update(TEST_NAME_RE.findall(str(test)))
+    return names
+
+
+def verify_required_tests(workspace: Path, value: dict[str, Any] | None) -> list[str]:
+    """Comprueba que los nombres de tests exigidos existan en el código generado."""
+    names = required_test_names(value)
+    if not names:
+        return []
+    roots = [workspace / "src" / "backend" / "tests", workspace / "src" / "frontend" / "src"]
+    bodies: list[str] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            if not path.is_file() or path.suffix not in {".py", ".ts", ".tsx"}:
+                continue
+            if any(part in {"node_modules", ".venv", "dist"} for part in path.parts):
+                continue
+            try:
+                bodies.append(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+    text = "\n".join(bodies)
+    missing = []
+    for name in sorted(names):
+        back = re.search(rf"\bdef\s+{re.escape(name)}\s*\(", text)
+        front = re.search(rf"\b{re.escape(name)}\b", text)
+        if not (back or front):
+            missing.append(name)
+    return missing
 
 
 def build_messages(
@@ -202,7 +246,7 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
                     "security_rules": [],
                     "state_transitions": [],
                     "error_cases": [],
-                    "required_tests": [f"Verificar REQ-{number:02d} con un test de integración."],
+                    "required_tests": [f"test_req_{number:02d}_contract"],
                 }
             )
     if not requirements:
@@ -215,7 +259,7 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
                 "security_rules": [],
                 "state_transitions": [],
                 "error_cases": [],
-                "required_tests": ["Verificar el flujo principal del módulo."],
+                "required_tests": ["test_req_01_contract"],
             }
         )
     return {

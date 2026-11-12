@@ -10,6 +10,7 @@ from app.modules.codegen.technical_requirements import (
     fallback,
     render_markdown,
     validate,
+    verify_required_tests,
     with_generation_state,
 )
 from app.modules.codegen.templates import build_prompt
@@ -178,3 +179,17 @@ def test_hash_state_changes_when_requirements_change():
     )
     assert state["requirements_hash"] == first
     assert state["tasks_hash"] == content_hash("### TASK-01")
+
+
+def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
+    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
+    value, issues = validate(_contract(), REQUIREMENTS, contract)
+    assert value is not None and not issues
+    assert verify_required_tests(tmp_path, value) == ["test_alta", "test_baja"]
+    tests = tmp_path / "src" / "backend" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_contract.py").write_text(
+        "def test_alta():\n    pass\n\ndef test_baja():\n    pass\n",
+        encoding="utf-8",
+    )
+    assert verify_required_tests(tmp_path, value) == []

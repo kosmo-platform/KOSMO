@@ -84,6 +84,7 @@ from app.modules.codegen.technical_requirements import (
     validate as validate_technical_requirements,
 )
 from app.modules.codegen.technical_requirements import (
+    verify_required_tests,
     with_generation_state,
 )
 from app.modules.codegen.templates import write_deploy_files, write_manifest
@@ -1672,7 +1673,22 @@ class CodegenService:
                 task_issues = verify_task_files(ws, tasks_text, contract)
                 fatal_problems.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
 
-        # 3. Implementación de especificación y paridad API-Frontend
+        # 3. Cumplimiento de los tests exigidos por el contrato técnico
+        if task.spec_id:
+            spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+            technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+            if technical_raw:
+                try:
+                    technical_value = json.loads(technical_raw)
+                    missing_tests = verify_required_tests(ws, technical_value)
+                    if missing_tests:
+                        fatal_problems.append(
+                            "Tests técnicos faltantes: " + ", ".join(missing_tests)
+                        )
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    fatal_problems.append("El contrato técnico oculto no es un JSON válido.")
+
+        # 4. Implementación de especificación y paridad API-Frontend
         module_problems = self._check_spec_implementation(task)
         fatal_problems.extend(module_problems)
 
