@@ -84,10 +84,10 @@ from app.modules.codegen.technical_requirements import (
     validate as validate_technical_requirements,
 )
 from app.modules.codegen.technical_requirements import (
-    verify_required_tests,
     with_generation_state,
 )
 from app.modules.codegen.templates import write_deploy_files, write_manifest
+from app.modules.codegen.traceability import build_traceability
 from app.modules.codegen.verification import SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
@@ -603,6 +603,14 @@ class CodegenService:
                             requirements_text=requirements_text,
                             tasks_text=normalized_existing,
                         )
+                        trace = build_traceability(
+                            workspace,
+                            technical_value,
+                            normalized_existing,
+                            check_artifacts=False,
+                        )
+                        technical_value["traceability"] = trace.as_dict()
+                        technical_value["traceability_valid"] = not trace.issues
                         updated_raw = json.dumps(technical_value, ensure_ascii=False, indent=2)
                         _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_raw, spec_id)
                         spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_raw
@@ -682,6 +690,14 @@ class CodegenService:
                     requirements_text=requirements_text,
                     tasks_text=tasks_content,
                 )
+                trace = build_traceability(
+                    workspace,
+                    technical_value,
+                    tasks_content,
+                    check_artifacts=False,
+                )
+                technical_value["traceability"] = trace.as_dict()
+                technical_value["traceability_valid"] = not trace.issues
                 updated_raw = json.dumps(technical_value, ensure_ascii=False, indent=2)
                 _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_raw, spec_id)
                 spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_raw
@@ -1594,6 +1610,25 @@ class CodegenService:
             )
         if (workspace / "src" / "frontend" / "package.json").exists():
             checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
+        frontend_dir = workspace / "src" / "frontend"
+        frontend_tests = [
+            path
+            for path in frontend_dir.rglob("*")
+            if path.is_file()
+            and path.suffix in {".ts", ".tsx"}
+            and (".test." in path.name or ".spec." in path.name)
+            and "node_modules" not in path.parts
+        ]
+        if frontend_tests:
+            package_json = frontend_dir / "package.json"
+            has_test_script = False
+            if package_json.exists():
+                with contextlib.suppress(Exception):
+                    has_test_script = bool(
+                        json.loads(_read_generated_text(package_json)).get("scripts", {}).get("test")
+                    )
+            test_command = ["bun", "run", "test"] if has_test_script else ["bun", "test"]
+            checks.append(("test frontend", "src/frontend", test_command))
         checks += [
             ("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]),
             ("eslint frontend", "src/frontend", ["bunx", "eslint", "."]),
@@ -1649,6 +1684,45 @@ class CodegenService:
             "   - PROHIBIDO responder únicamente con texto explicativo: debes aplicar las correcciones directamente en el código."
         )
 
+    def _persist_traceability(
+        self,
+        task: CodegenTask,
+        technical_value: dict[str, Any],
+        trace: Any,
+    ) -> None:
+        if not task.spec_id:
+            return
+        try:
+            from app.modules.agents.tools import _save_document
+
+            value = dict(technical_value)
+            value["traceability"] = trace.as_dict()
+            value["traceability_valid"] = not trace.issues
+            raw = json.dumps(value, ensure_ascii=False, indent=2)
+            spec_docs = task.documents.setdefault("specs", {}).setdefault(task.spec_id, {})
+            spec_docs[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw
+            _save_document(
+                task.project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw, task.spec_id
+            )
+            hidden = (
+                task.workspace_dir
+                / ".kosmo"
+                / "specs"
+                / task.spec_id
+                / "traceability.json"
+            )
+            hidden.parent.mkdir(parents=True, exist_ok=True)
+            hidden.write_text(
+                json.dumps(trace.as_dict(), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            logger.warning(
+                "[CodegenService] No se pudo persistir la trazabilidad de spec %s",
+                task.spec_id,
+                exc_info=True,
+            )
+
     async def _evaluate_verification_problems(
         self, task: CodegenTask
     ) -> tuple[list[str], list[str]]:
@@ -1673,18 +1747,19 @@ class CodegenService:
                 task_issues = verify_task_files(ws, tasks_text, contract)
                 fatal_problems.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
 
-        # 3. Cumplimiento de los tests exigidos por el contrato técnico
+        # 3. Trazabilidad requisito → tarea → test → archivos
         if task.spec_id:
             spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
             technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+            tasks_text = str(spec_docs.get("tasks") or "")
             if technical_raw:
                 try:
                     technical_value = json.loads(technical_raw)
-                    missing_tests = verify_required_tests(ws, technical_value)
-                    if missing_tests:
-                        fatal_problems.append(
-                            "Tests técnicos faltantes: " + ", ".join(missing_tests)
-                        )
+                    trace = build_traceability(ws, technical_value, tasks_text)
+                    self._persist_traceability(task, technical_value, trace)
+                    fatal_problems.extend(
+                        f"Trazabilidad: {issue}" for issue in trace.issues
+                    )
                 except (TypeError, ValueError, json.JSONDecodeError):
                     fatal_problems.append("El contrato técnico oculto no es un JSON válido.")
 
@@ -1712,6 +1787,11 @@ class CodegenService:
                     "build frontend",
                     "smoke frontend (playwright)",
                     "e2e frontend",
+                    "ruff backend",
+                    "tsc frontend",
+                    "eslint frontend",
+                    "pytest backend",
+                    "test frontend",
                 ):
                     fatal_problems.append(f"{name} falló:\n{tail}")
                 else:

@@ -49,6 +49,8 @@ Reglas:
 - Cada requisito debe tener al menos un contrato técnico y al menos un test obligatorio.
 - Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
 - Cada entrada de `required_tests` debe usar un nombre ejecutable `test_...`; no uses descripciones vagas.
+- Cada test obligatorio debe contener al menos una assertion real; los tests vacíos o con solo `pass` son inválidos.
+- Incluye al menos un test negativo por requisito cuando existan casos de error, duplicados, permisos o transiciones inválidas.
 - Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
@@ -61,6 +63,23 @@ def content_hash(value: str | None) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+GENERATION_STATE_KEYS = {
+    "requirements_hash",
+    "tasks_hash",
+    "technical_hash",
+    "traceability",
+    "traceability_valid",
+}
+
+
+def technical_hash(value: dict[str, Any]) -> str:
+    """Hash del contrato sin el estado mutable de generación."""
+    payload = {
+        key: item for key, item in value.items() if key not in GENERATION_STATE_KEYS
+    }
+    return content_hash(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+
 def with_generation_state(
     value: dict[str, Any],
     *,
@@ -71,6 +90,7 @@ def with_generation_state(
     updated["requirements_hash"] = content_hash(requirements_text)
     if tasks_text is not None:
         updated["tasks_hash"] = content_hash(tasks_text)
+    updated["technical_hash"] = technical_hash(updated)
     return updated
 
 
@@ -92,7 +112,12 @@ def verify_required_tests(workspace: Path, value: dict[str, Any] | None) -> list
     names = required_test_names(value)
     if not names:
         return []
-    roots = [workspace / "src" / "backend" / "tests", workspace / "src" / "frontend" / "src"]
+    roots = [
+        workspace / "src" / "backend" / "tests",
+        workspace / "src" / "backend" / "backend" / "tests",
+        workspace / "src" / "frontend" / "src",
+        workspace / "src" / "frontend" / "tests",
+    ]
     bodies: list[str] = []
     for root in roots:
         if not root.exists():
@@ -190,8 +215,23 @@ def validate(text: str, requirements_text: str, contract: ArchitectureContract) 
         if not any(isinstance(field, list) and field for field in technical_fields):
             issues.append(f"{req_id}: falta al menos una regla técnica.")
         tests = item.get("required_tests")
+        test_names = (
+            {
+                name
+                for raw in tests
+                for name in TEST_NAME_RE.findall(str(raw))
+            }
+            if isinstance(tests, list)
+            else set()
+        )
         if not isinstance(tests, list) or not tests:
             issues.append(f"{req_id}: falta 'required_tests'.")
+        elif not test_names:
+            issues.append(f"{req_id}: 'required_tests' no declara nombres test_...")
+        elif item.get("error_cases") and len(test_names) < 2:
+            issues.append(
+                f"{req_id}: con casos de error debe declarar al menos un test positivo y uno negativo."
+            )
     missing = sorted(expected - seen)
     if missing:
         issues.append("Requisitos sin contrato técnico: " + ", ".join(missing))

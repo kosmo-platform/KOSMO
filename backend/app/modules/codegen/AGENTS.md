@@ -128,10 +128,19 @@ sequenceDiagram
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
 - **Tests técnicos ejecutables**: los `required_tests` del contrato técnico deben existir como funciones
-  `test_...` en el workspace generado; el verificador falla si falta alguno. Si el contrato no produce
-  nombres de test válidos, no se inventan resultados.
-- **Hashes incrementales**: el contrato técnico oculto guarda `requirements_hash` y `tasks_hash`.
-  Si los requisitos cambian aunque conserven los mismos IDs, se invalida el contrato y el plan de tareas.
+  `test_...` en el workspace generado y contener assertions reales; el verificador falla si falta alguno
+  o si el test es vacío/tautológico. Si el contrato no produce nombres de test válidos, se regenera o se
+  usa el fallback; no se inventan resultados.
+- **Trazabilidad cerrada**: `traceability.py` construye la matriz requisito → tarea → test → archivos y
+  se persiste en el contrato oculto (`.kosmo/specs/<id>/traceability.json`). En verificación es fatal
+  que un requisito no tenga tarea/test, que una tarea apunte a archivos inexistentes o que un test
+  requerido no exista. La matriz se recalcula tras generar código.
+- **Tests frontend**: si hay archivos `.test.*`/`.spec.*`, el pipeline ejecuta `bun run test` (o
+  `bun test`) y un fallo es fatal. Los tests backend de pytest y los linters/typecheck también son
+  gates fatales.
+- **Hashes incrementales**: el contrato técnico oculto guarda `requirements_hash`, `tasks_hash` y
+  `technical_hash` (este último excluye el estado mutable). Si los requisitos cambian aunque conserven
+  los mismos IDs, se invalida el contrato y el plan de tareas.
 - **E2E genérico**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,
   `.kosmo/e2e/manifest.json`. El runner Playwright interpreta rutas, mocks y flujos sin código
   específico de proyecto.

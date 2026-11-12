@@ -37,7 +37,11 @@ def parse_task_plan(text: str) -> list[ParsedTask]:
         block = text[match.end():end]
         fields = {key.strip(): value.strip() for key, value in FIELD.findall(block)}
         raw_reqs = " ".join(
-            [fields.get("Requisito Satisfecho", ""), fields.get("Requisitos", "")]
+            [
+                fields.get("Requisito Satisfecho", ""),
+                fields.get("Requisitos", ""),
+                block,
+            ]
         )
         req_ids = sorted({f"REQ-{int(n):02d}" for n in REQ.findall(raw_reqs)})
         paths = sorted({p.rstrip(".,;:)") for p in PATH.findall(block)})

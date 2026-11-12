@@ -193,3 +193,70 @@ def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
         encoding="utf-8",
     )
     assert verify_required_tests(tmp_path, value) == []
+
+
+def test_technical_contract_requires_executable_test_names():
+    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
+    no_names = (
+        '{"module":"catalogo","requirements":['
+        '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
+        '"required_tests":["probar el alta"]},'
+        '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
+        '"required_tests":["test_baja"]}]}'
+    )
+    _value, issues = validate(no_names, REQUIREMENTS, contract)
+    assert any("no declara nombres test_" in issue for issue in issues)
+
+
+def test_technical_contract_requires_negative_test_for_error_cases():
+    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
+    one_test = (
+        '{"module":"catalogo","requirements":['
+        '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
+        '"error_cases":[{"case":"duplicado","expected":"409"}],'
+        '"required_tests":["test_alta"]},'
+        '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
+        '"required_tests":["test_baja"]}]}'
+    )
+    _value, issues = validate(one_test, REQUIREMENTS, contract)
+    assert any("test positivo y uno negativo" in issue for issue in issues)
+
+
+def test_write_workspace_persists_hidden_traceability_matrix(tmp_path):
+    import json
+
+    from app.modules.codegen.templates import write_workspace
+
+    technical = json.loads(_contract())
+    technical["traceability"] = {
+        "spec_id": "spec-1",
+        "requirements": {"REQ-01": {"tasks": ["TASK-01"], "tests": ["test_alta"], "files": ["src/backend/backend/cat_logo/routes.py"]}},
+        "tasks": {"TASK-01": {"requirements": ["REQ-01"], "files": ["src/backend/backend/cat_logo/routes.py"]}},
+        "tests": {"test_alta": {"requirements": ["REQ-01"], "found": True, "assertive": True}},
+        "issues": [],
+    }
+    task = CodegenTask(
+        user_id="user",
+        access_token="",
+        project_id="project",
+        project_name="Demo",
+        spec_id="spec-1",
+        spec_name="Catálogo",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="",
+        model="",
+        api_keys={},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {"spec-1": {"technical_requirements": json.dumps(technical)}}},
+        specs=[{"id": "spec-1", "name": "Catálogo", "dependencies": []}],
+    )
+    write_workspace(tmp_path, task, task.documents)
+    path = tmp_path / ".kosmo" / "specs" / "spec-1" / "traceability.json"
+    assert path.exists()
+    assert json.loads(path.read_text(encoding="utf-8"))["issues"] == []

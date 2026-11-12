@@ -972,10 +972,17 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             str(technical_raw), encoding="utf-8"
         )
         with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
+            technical_value = json.loads(str(technical_raw))
             (hidden_dir / "technical_requirements.md").write_text(
-                render_technical_requirements(json.loads(str(technical_raw))),
+                render_technical_requirements(technical_value),
                 encoding="utf-8",
             )
+            traceability = technical_value.get("traceability")
+            if isinstance(traceability, dict):
+                (hidden_dir / "traceability.json").write_text(
+                    json.dumps(traceability, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
         try:
             technical_value = json.loads(str(technical_raw))
             ui = technical_value.get("ui") if isinstance(technical_value, dict) else None

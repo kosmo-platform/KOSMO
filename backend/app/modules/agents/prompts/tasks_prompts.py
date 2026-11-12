@@ -80,7 +80,8 @@ def build_tasks_prompt_messages(
         f"   - Fase 4: Pruebas Automatizadas y Verificación (Pytest con TestClient, verificación de build)\n"
         f"2. Cada tarea DEBE declarar explícitamente qué requisito satisface: `[Satisface REQ-XX]`.\n"
         f"3. FLEXIBILIDAD CONTROLADA: Puedes proponer archivos auxiliares solo dentro de las carpetas canónicas indicadas en el CONTRATO DE ARQUITECTURA. No crees wrappers, rutas de compatibilidad ni dupliques routers.\n"
-        f"4. Comienza DIRECTAMENTE con '# Plan de Tareas: {spec_name}' sin preámbulos conversacionales."
+        f"4. Usa EXACTAMENTE los nombres `test_...` de `required_tests` del contrato técnico. Cada requisito debe tener al menos una tarea de prueba en la Fase 4 y cada test debe incluir una assertion real.\n"
+        f"5. Comienza DIRECTAMENTE con '# Plan de Tareas: {spec_name}' sin preámbulos conversacionales."
     )
 
     return [
