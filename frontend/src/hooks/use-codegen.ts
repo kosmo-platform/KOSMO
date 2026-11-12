@@ -743,6 +743,14 @@ function handleStreamError(key: string, code: string, message: string) {
   if (run.status === "generating") {
     if (!run.runId) {
       applyEvent(key, "error", { code, message });
+      if (code === "network" && run.projectId) {
+        const projectId = run.projectId;
+        window.setTimeout(() => {
+          if (runs.get(key)?.status === "error") {
+            void resumeFromServer(projectId);
+          }
+        }, 2000);
+      }
       return;
     }
     scheduleReconnect(key);
