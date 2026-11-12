@@ -86,6 +86,12 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `CODEGEN_STRATEGY` | String | No | `docker` | Estrategia de aislamiento: `'docker'`/`'container'` (Docker), `'local'` o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
 | `CODEGEN_POSTGRES_IMAGE` | String | No | `postgres:16-alpine` | PostgreSQL efímero para validar migraciones y tests generados. |
+
+> **Windows / macOS / Linux:** codegen and verification run inside Linux Docker
+> containers. On Windows and macOS, use Docker Desktop with Linux containers
+> enabled. The host only launches Docker; generated apps, Alembic, PostgreSQL
+> verification and the runner image are Linux-based, so the same flow applies on
+> all three host operating systems.
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.5` | Cuota máxima de núcleos asignados por contenedor de generación. |
 | `CODEGEN_CONTAINER_MEMORY` | String | No | `2.5g` | Límite máximo de memoria física asignado por contenedor. |
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |

@@ -114,7 +114,7 @@ def test_generated_alembic_scaffold_roundtrips_a_schema(tmp_path):
     env = {
         **os.environ,
         "PYTHONPATH": str(backend),
-        "DATABASE_URL": f"sqlite:///{tmp_path / 'migration.db'}",
+        "DATABASE_URL": f"sqlite:///{(tmp_path / 'migration.db').as_posix()}",
     }
     commands = (
         ["-c", "alembic.ini", "revision", "--autogenerate", "-m", "initial"],
