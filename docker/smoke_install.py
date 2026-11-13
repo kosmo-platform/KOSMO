@@ -114,7 +114,10 @@ def smoke(version: str, registry: str) -> None:
             assert "Persistencia verificada" in document["content"]
             assert api(f"/projects/{project_id}/specs", token=token) == []
             renewed = api("/auth/refresh", {"refresh_token": user["refresh_token"]})
-            assert api("/auth/me", token=renewed["access_token"])["id"] == user["user"]["id"]
+            # Refresh rotates token_version. Keep using the renewed session,
+            # including after a restart clears the backend's token cache.
+            token = renewed["access_token"]
+            assert api("/auth/me", token=token)["id"] == user["user"]["id"]
             other = api("/auth/register", {"email": "other@example.com", "password": "Test-install-2026!", "display_name": "Other"})
             try:
                 api(f"/projects/{project_id}/documents/brief", token=other["access_token"])
