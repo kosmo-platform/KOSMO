@@ -3,6 +3,7 @@ import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
 from app.core.crypto import decrypt_keys, encrypt_keys
@@ -11,7 +12,19 @@ from app.db.models import Project
 from app.modules.projects.guards import assert_project_owner
 
 
-def test_crypto_tenant_isolation():
+@pytest.fixture
+def crypto_key(monkeypatch):
+    # Use a fresh test-only master key, independent of any developer's .env.
+    monkeypatch.setattr("app.core.crypto.settings.encryption_key", Fernet.generate_key().decode())
+
+
+def test_crypto_requires_configured_key(monkeypatch):
+    monkeypatch.setattr("app.core.crypto.settings.encryption_key", "")
+    with pytest.raises(RuntimeError, match="ENCRYPTION_KEY is not configured"):
+        encrypt_keys({"openai": "test-value"}, user_id=str(uuid.uuid4()))
+
+
+def test_crypto_tenant_isolation(crypto_key):
     """Verify that ciphertexts encrypted for User A cannot be decrypted by User B."""
     user_a = str(uuid.uuid4())
     user_b = str(uuid.uuid4())
@@ -30,7 +43,7 @@ def test_crypto_tenant_isolation():
     assert "openai" not in decrypted_b
 
 
-def test_crypto_backward_compatibility():
+def test_crypto_backward_compatibility(crypto_key):
     """Verify that legacy ciphertexts without user_id can still be decrypted by master key."""
     legacy_data = {"anthropic": "sk-ant-legacy-key-999"}
     # Encrypt without user_id (master key only)
@@ -103,7 +116,7 @@ def test_auth_profile_json_injection_safety():
     assert "role" not in parsed
 
 
-def test_reveal_key_authorization_and_safety():
+def test_reveal_key_authorization_and_safety(crypto_key):
     """Verify that reveal_key strictly reveals only the authenticated user's own keys and raises 404 if missing."""
     from app.modules.api_keys.models import ApiKey
     from app.modules.api_keys.service import ApiKeysService
