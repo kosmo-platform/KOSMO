@@ -162,7 +162,7 @@ class SandboxVerifier:
 
     def _environment(self) -> dict[str, str]:
         return {
-            "PATH": "/usr/local/bin:/usr/bin:/bin:/root/.bun/bin",
+            "PATH": "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin",
             "HOME": "/tmp",
             "TMPDIR": "/tmp",
             "TEMP": "/tmp",

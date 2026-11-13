@@ -159,3 +159,25 @@ def test_codegen_limits_concurrent_runs_per_user(tmp_path, monkeypatch):
         service.start(_task(tmp_path))
     assert exc.value.code == "user_busy"
     assert exc.value.status_code == 429
+
+def test_migration_guard_ignores_destructive_downgrade(tmp_path):
+    write_base_scaffold(tmp_path, _task(tmp_path))
+    version = tmp_path / "src" / "backend" / "migrations" / "versions" / "0003_drop.py"
+    version.write_text(
+        "from alembic import op\n\n"
+        "def upgrade():\n"
+        "    pass\n\n"
+        "def downgrade():\n"
+        '    op.drop_table("items")\n',
+        encoding="utf-8",
+    )
+    assert CodegenService._migration_guard(tmp_path) == []
+
+
+def test_base_scaffold_pins_compatible_fastapi_and_setuptools_layout(tmp_path):
+    write_base_scaffold(tmp_path, _task(tmp_path))
+    pyproject = (tmp_path / "src" / "backend" / "pyproject.toml").read_text()
+    assert "fastapi>=0.115.0,<0.116.0" in pyproject
+    assert "starlette>=0.40.0,<0.47.0" in pyproject
+    assert "[tool.setuptools.packages.find]" in pyproject
+    assert 'include = ["backend*"]' in pyproject

@@ -128,3 +128,52 @@ def test_codegen_usage_is_recorded_once_with_reasoning_as_output():
         cached_input_tokens=50,
         cache_creation_tokens=10,
     )
+
+def test_parser_captures_opencode_session_id_for_resume():
+    events = _parse(
+        {
+            "type": "step_start",
+            "sessionID": "ses_abc123",
+            "part": {"type": "step-start"},
+        }
+    )
+    assert events[0].kind == "session"
+    assert events[0].payload["session_id"] == "ses_abc123"
+
+def test_opencode_diagnostic_reads_workspace_session_for_provider_balance(tmp_path):
+    import sqlite3
+
+    from app.modules.codegen.engine import OpenCodeEngine
+
+    workspace = tmp_path / "workspace"
+    db_dir = workspace / ".kosmo" / "opencode-home" / ".local" / "share" / "opencode"
+    db_dir.mkdir(parents=True)
+    db = db_dir / "opencode.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER)")
+        conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+        conn.execute(
+            "INSERT INTO session VALUES (?, ?, ?)",
+            ("ses_test", "/workspace", 1),
+        )
+        conn.execute(
+            "INSERT INTO message VALUES (?, ?, ?)",
+            (
+                "ses_test",
+                1,
+                json.dumps(
+                    {
+                        "error": {
+                            "name": "APIError",
+                            "data": {
+                                "message": "Insufficient Balance",
+                                "statusCode": 402,
+                            },
+                        }
+                    }
+                ),
+            ),
+        )
+    code, message = OpenCodeEngine._inspect_opencode_diagnostic(workspace, 1, [])
+    assert code == "insufficient_balance"
+    assert "créditos" in message

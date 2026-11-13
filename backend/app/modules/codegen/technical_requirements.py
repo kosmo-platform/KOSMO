@@ -33,7 +33,7 @@ Formato obligatorio:
       "security_rules": ["autenticación/autorización/validación requerida"],
       "state_transitions": ["estado anterior -> evento -> estado nuevo"],
       "error_cases": [{"case": "condición", "expected": "respuesta esperada"}],
-      "required_tests": ["nombre de test o comportamiento que debe probarse"]
+      "required_tests": ["test_req_01_positivo", "test_req_01_negativo"]
     }
   ],
   "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"],
@@ -46,6 +46,11 @@ Formato obligatorio:
     "strict_typescript": true,
     "frontend_component_tests": true,
     "backend_integration_tests": true,
+    "security": {
+      "authority": "backend",
+      "session": "signed_token_or_server_session",
+      "forbid_client_authorization": true
+    },
     "e2e": {"required": true, "flows": ["flujo-principal"]}
   },
   "ui": {
@@ -57,11 +62,14 @@ Formato obligatorio:
 
 Reglas:
 - Incluye TODOS los REQ-XX del documento de requisitos, sin inventar ni omitir IDs.
-- Cada requisito debe tener al menos un contrato técnico y al menos un test obligatorio.
+- Cada requisito debe tener **como mínimo dos tests obligatorios** con nombres ejecutables `test_...`: uno positivo y uno negativo. Ambos deben cubrir operaciones esenciales del requisito; no generes tests redundantes.
+- Test positivo: ejecuta la operación principal del requisito contra el endpoint/servicio real con datos válidos. Debe assertar como mínimo el resultado HTTP, el cuerpo/estado persistido y el efecto observable (creado, actualizado, vinculado, eliminado o auditado). No basta `assert response.status_code == 200`.
+- Test negativo: cubre el error de mayor riesgo del propio requisito (401, 403, 404, 409, 422, 423 o transición inválida). Debe assertar el código de error y que **no** se produjo el efecto persistente.
+- Puedes añadir un test adicional a `required_tests` solo si cubre una invariante crítica no cubierta por los dos anteriores: aislamiento por rol, idempotencia, concurrencia, inmutabilidad/auditoría, eliminación con vínculos o una transición de estado distinta. No agregues más por costumbre.
+- No generes tests redundantes: no repitas el mismo happy path en varios archivos, no pruebes cada verbo GET/POST/PATCH/DELETE si el positivo ya cubre la operación esencial, no pruebes `405`/tipos Pydantic triviales/framework y no repitas autenticación por cada endpoint; una prueba de autenticación por límite de rol es suficiente.
+- Cada test debe ser independiente y determinista; usa fixtures compartidos, `example.com` para emails de prueba y `tmp_path`/`tempfile` para archivos. No dependas del orden de ejecución.
 - Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
-- Cada entrada de `required_tests` debe usar un nombre ejecutable `test_...`; no uses descripciones vagas.
-- Cada test obligatorio debe contener al menos una assertion real; los tests vacíos o con solo `pass` son inválidos.
-- Incluye al menos un test negativo por requisito cuando existan casos de error, duplicados, permisos o transiciones inválidas.
+- Cada test obligatorio debe contener assertions significativas; los tests vacíos, con solo `pass` o con solo un status son inválidos.
 - La persistencia de producción y verificación es PostgreSQL. SQLite solo se usa en pruebas locales aisladas. El esquema se gestiona con migraciones Alembic; no uses `Base.metadata.create_all` como estrategia de producción.
 - No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación.
 - No diseñes migraciones manuales: KOSMO ejecuta `alembic revision --autogenerate` después del agente y valida con `alembic check`.
@@ -69,7 +77,17 @@ Reglas:
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
 - `quality` debe ser coherente con las capacidades reales: no marques UI/E2E si el módulo no tiene interfaz; si hay UI, define flujos E2E completos que cubran setup/login/CRUD/errores relevantes. Incluye nombres de tests de componentes en `quality.frontend_component_tests` cuando aplique.
-- Los flujos E2E deben tener datos completos y selectores estables (role/testId/label o IDs existentes). No dependas de mocks de la API propia.
+- Los flujos E2E deben tener datos completos y selectores estables (role/testId/label o IDs existentes). No dependas de mocks de la API propia ni uses UUIDs estáticos en paths: navega desde listados o usa IDs creados por el propio flujo.
+- Cada página, listado, formulario, estado vacío y mensaje de éxito debe exponer un `data-testid` estable. Usa `select` para `<select>`, `fill` para inputs/textarea, `check`/`uncheck` para checkboxes y `click` para botones. Un flujo debe crear sus propios datos y no asumir registros de otro flujo.
+- Cada flujo E2E debe preparar el estado real que necesita: para multi-tutor crea un segundo tutor; para depuración crea registros duplicados o incompletos; para un rol usa credenciales/token de ese rol. Prohibido usar placeholders, listas vacías o estados "sin datos" para simular un éxito. Usa pasos `api` solo como precondición/seed; la operación bajo prueba debe ejecutarse por la UI.
+- Nunca conviertas en éxito un 409/403/422 esperado para que pase un flujo. Un duplicado debe mostrarse como error y cubrirse con un test negativo. Un flujo E2E debe verificar un efecto persistido o una respuesta real, no solo un mensaje de éxito.
+- Un flujo de solo lectura debe declarar `"read_only": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API; un mensaje de éxito sin llamada mutadora es un falso positivo.
+- No inventes recursos ni endpoints (por ejemplo gestión de usuarios/roles) solo para preparar un E2E. Usa roles y datos que ya pertenezcan a la spec; si no existen, usa el administrador o elimina ese flujo. La paridad API-Frontend exige que todo recurso nuevo tenga UI real.
+- Cita los valores de `data-testid` que contengan espacios, `@` u otros caracteres especiales al usarlos en selectores; prefiere IDs estables sin emails. El login debe esperar a persistir el token antes de navegar.
+- Si `quality.has_auth` es true, la autorización debe vivir en el backend: contraseña hasheada, token firmado o sesión server-side, y validación del rol en cada request. Prohibido confiar en `X-Actor-Rol`, `X-Actor-Id`, localStorage o un selector de rol de la UI para autorizar. Incluye tests de acceso sin credenciales (401), rol insuficiente (403) e intento de elevación mediante cabeceras/localStorage. Si `has_auth` es false, no agregues autenticación artificial.
+- Si el alcance solo cubre el setup inicial, emite el token/sesión al crear el administrador y no agregues contraseña si no habrá login. Si creas credenciales, implementa login y prueba éxito y credenciales inválidas; no dejes una cuenta que no pueda volver a iniciar sesión.
+- Si usas EmailStr, garantiza que `email-validator` esté instalado en el `.venv` generado. No elimines validación de email ni agregues fallbacks caseros de JWT/hash.
+- No modifiques `pyproject.toml` ni `uv.lock` para sortear fallos de caché/red, no guardes wheels en `vendor/`, no uses `no-index` y no elimines `ruff`, `pytest` o `httpx` del grupo dev. El verificador usa el `.venv` ya creado; los hacks de dependencias ocultan el problema y degradan el proyecto.
 """
 
 
@@ -146,16 +164,25 @@ def normalize_quality(value: dict[str, Any]) -> dict[str, Any]:
         if flow
     ]
     e2e_required = bool(e2e_raw.get("required", has_ui and bool(e2e_flows)))
+    has_auth = bool(raw.get("has_auth", any(word in text for word in ("auth", "login", "sesión", "sesion", "permiso", "rol", "role"))))
+    security_raw = raw.get("security") if isinstance(raw.get("security"), dict) else {}
     quality = {
         "profile": str(raw.get("profile") or ("high" if has_ui else "standard")),
         "has_ui": has_ui,
         "has_api": has_api,
         "has_database": has_database,
-        "has_auth": bool(raw.get("has_auth", any(word in text for word in ("auth", "login", "sesión", "sesion", "permiso", "rol", "role")))),
+        "has_auth": has_auth,
         "has_audit": bool(raw.get("has_audit", "audit" in text or "auditor" in text)),
         "strict_typescript": bool(raw.get("strict_typescript", True)),
         "frontend_component_tests": bool(raw.get("frontend_component_tests", has_ui)),
         "backend_integration_tests": bool(raw.get("backend_integration_tests", has_database)),
+        "security": {
+            "enabled": has_auth,
+            "authority": "backend" if has_auth else "not_applicable",
+            "session": str(security_raw.get("session") or ("signed_token_or_server_session" if has_auth else "not_applicable")),
+            "forbid_client_authorization": bool(security_raw.get("forbid_client_authorization", has_auth)),
+            "forbid_role_headers": True,
+        },
         "e2e": {"required": e2e_required, "flows": e2e_flows},
     }
     return quality
@@ -310,9 +337,9 @@ def validate(text: str, requirements_text: str, contract: ArchitectureContract) 
             issues.append(f"{req_id}: falta 'required_tests'.")
         elif not test_names:
             issues.append(f"{req_id}: 'required_tests' no declara nombres test_...")
-        elif item.get("error_cases") and len(test_names) < 2:
+        elif len(test_names) < 2:
             issues.append(
-                f"{req_id}: con casos de error debe declarar al menos un test positivo y uno negativo."
+                f"{req_id}: debe declarar al menos dos tests: uno positivo y uno negativo."
             )
     missing = sorted(expected - seen)
     if missing:
@@ -361,6 +388,12 @@ def render_markdown(value: dict[str, Any]) -> str:
         ):
             lines.append(f"- {label}: {'sí' if quality.get(key) else 'no'}")
         e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+        security = quality.get("security") if isinstance(quality.get("security"), dict) else {}
+        if security:
+            lines.append(
+                f"- Seguridad backend: {'sí' if security.get('enabled') else 'no'} "
+                f"(autoridad: {security.get('authority', 'backend')})"
+            )
         if e2e:
             flows = ", ".join(str(flow) for flow in (e2e.get("flows") or [])) or "sin flujos"
             lines.append(f"- E2E: {'sí' if e2e.get('required') else 'no'} ({flows})")
@@ -389,7 +422,10 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
                     "security_rules": [],
                     "state_transitions": [],
                     "error_cases": [],
-                    "required_tests": [f"test_req_{number:02d}_contract"],
+                    "required_tests": [
+                        f"test_req_{number:02d}_positivo",
+                        f"test_req_{number:02d}_negativo",
+                    ],
                 }
             )
     if not requirements:
@@ -402,7 +438,7 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
                 "security_rules": [],
                 "state_transitions": [],
                 "error_cases": [],
-                "required_tests": ["test_req_01_contract"],
+                "required_tests": ["test_req_01_positivo", "test_req_01_negativo"],
             }
         )
     return {

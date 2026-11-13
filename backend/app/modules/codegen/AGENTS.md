@@ -127,6 +127,12 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
+- **Política de tests**: mínimo dos por requisito: un positivo que ejecute la operación esencial y
+  verifique persistencia/estado, y un negativo que cubra el error de mayor riesgo y verifique que no
+  hubo efecto persistente. Un tercer test solo se justifica por una invariante crítica (rol,
+  concurrencia/idempotencia, auditoría/inmutabilidad, eliminación con vínculos o transición adicional).
+  No se permiten happy paths duplicados, pruebas de cada verbo CRUD, `405`/framework o autenticación
+  repetida por endpoint.
 - **Tests técnicos ejecutables**: los `required_tests` del contrato técnico deben existir como funciones
   `test_...` en el workspace generado y contener assertions reales; el verificador falla si falta alguno
   o si el test es vacío/tautológico. Si el contrato no produce nombres de test válidos, se regenera o se
@@ -144,8 +150,10 @@ sequenceDiagram
 - **E2E adaptativo**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,
   `.kosmo/e2e/manifest.json`. Si el contrato de calidad exige E2E real, `write_workspace` genera
   `.kosmo/e2e/run-real.sh` (migraciones + backend + Playwright) y el runner consume la API real;
-  no se usan mocks de la API propia. Sin esa marca, se conserva el smoke E2E con mocks para
-  proyectos existentes.
+  no se usan mocks de la API propia. Cada flujo mutador debe producir un POST/PATCH/PUT/DELETE
+  real; los de solo consulta declaran `read_only: true`. El paso `api` es únicamente para
+  precondiciones/seed y no cuenta como la operación probada. Sin esa marca, se conserva el smoke
+  E2E con mocks para proyectos existentes.
 - **Contrato de calidad**: el contrato técnico incluye `quality` (UI, API, BD, auth, auditoría,
   TypeScript estricto, tests de componentes, integración y E2E). Los gates de verificación lo leen
   para exigir únicamente las capacidades aplicables a cada spec.
@@ -230,6 +238,14 @@ sequenceDiagram
   (`commit_and_push_workspace`: `git add -A` — detecta borrados/renombres automáticamente — + commit con
   identidad KOSMO + push). El agente jamás toca git ni el PAT. `push_files` (Git Data API) queda SOLO para el
   push manual de specs del `GitPanelModal` (fuente navegador).
+- **Gates por etapas**: contrato/estructura y checks rápidos primero; si fallan, no se
+  ejecutan migraciones, pytest, build ni E2E. El E2E real se ejecuta aparte, solo
+  cuando el resto del candidato está limpio. Los fallos de entorno (Docker, Bun,
+  Playwright o rutas DooD) no consumen intentos de corrección del agente.
+- **Portabilidad**: el código generado y sus tests deben funcionar en Linux, Windows
+  y macOS. Los scripts de `package.json` no deben usar prefijos POSIX como
+  `NODE_ENV=...`; los tests no deben usar `/tmp` fijo. El backend DooD recibe
+  `CODEGEN_HOST_WORKSPACE_ROOT` desde Compose y acepta rutas Windows normalizadas.
 - **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el siguiente run
   restaura el workspace completo con `prepare_workspace_repo` (`git clone --depth 1`, o `init`+`remote` si hay
   archivos sin repo). El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
@@ -285,8 +301,8 @@ sequenceDiagram
   (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo
   inválido para opencode → se omite `--model` (default del proveedor).
 - **Verificación del código generado sin servidores** (`templates.py::verification_rules`): el prompt
-  instruye al agente a validar con `compileall` + `python -c "from backend.main import app"` + `ruff` + `pytest`
-  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend). PROHIBIDO TERMINANTEMENTE levantar
+  instruye al agente a validar con `uv run python -m compileall` + `uv run python -c "from backend.main import app"` + `uv run ruff` + `uv run pytest`
+  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend), siempre con el entorno del proyecto. PROHIBIDO TERMINANTEMENTE levantar
   servidores de CUALQUIER tipo, incluso como smoke test (validar endpoints con el TestClient de
   FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
 - **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);

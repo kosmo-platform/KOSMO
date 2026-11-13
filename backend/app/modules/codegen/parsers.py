@@ -121,6 +121,18 @@ class OpenCodeEventParser:
         if not isinstance(props, dict):
             props = {}
 
+        session_id = None
+        for source in (obj, props, part):
+            for key in ("sessionID", "session_id", "sessionId"):
+                candidate = source.get(key) if isinstance(source, dict) else None
+                if isinstance(candidate, str) and candidate.strip():
+                    session_id = candidate.strip()
+                    break
+            if session_id:
+                break
+        if session_id:
+            yield event("session", session_id=session_id)
+
         # ── Formato real de `run --format json` (v1.18) ────────────────────
         if etype in ("tool_use", "tool", "tool_call") or part.get("type") == "tool":
             yield from self._part_events(part)

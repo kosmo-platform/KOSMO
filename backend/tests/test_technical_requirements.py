@@ -28,9 +28,9 @@ def _contract() -> str:
     return (
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
-        '"required_tests":["test_alta"]},'
+        '"required_tests":["test_alta_positivo","test_alta_negativo"]},'
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja logica"],'
-        '"required_tests":["test_baja"]}]}'
+        '"required_tests":["test_baja_positivo","test_baja_negativo"]}]}'
     )
 
 
@@ -49,9 +49,9 @@ def test_quality_contract_is_derived_for_ui_projects():
     value, issues = validate(
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
-        '"security_rules":["login requerido"],"required_tests":["test_alta"]},'
+        '"security_rules":["login requerido"],"required_tests":["test_alta_positivo","test_alta_negativo"]},'
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
-        '"required_tests":["test_baja"]}],'
+        '"required_tests":["test_baja_positivo","test_baja_negativo"]}],'
         '"ui":{"routes":["/libros"],"flows":[{"id":"alta","steps":[]}]}}',
         REQUIREMENTS,
         contract,
@@ -78,7 +78,7 @@ def test_technical_contract_reports_missing_requirement():
     only_one = (
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
-        '"required_tests":["test_alta"]}]}'
+        '"required_tests":["test_alta_positivo","test_alta_negativo"]}]}'
     )
     _value, issues = validate(only_one, REQUIREMENTS, contract)
     assert any("REQ-02" in issue for issue in issues)
@@ -218,11 +218,17 @@ def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     value, issues = validate(_contract(), REQUIREMENTS, contract)
     assert value is not None and not issues
-    assert verify_required_tests(tmp_path, value) == ["test_alta", "test_baja"]
+    assert verify_required_tests(tmp_path, value) == [
+        "test_alta_negativo",
+        "test_alta_positivo",
+        "test_baja_negativo",
+        "test_baja_positivo",
+    ]
     tests = tmp_path / "src" / "backend" / "tests"
     tests.mkdir(parents=True)
     (tests / "test_contract.py").write_text(
-        "def test_alta():\n    pass\n\ndef test_baja():\n    pass\n",
+        "def test_alta_positivo():\n    pass\n\ndef test_alta_negativo():\n    pass\n\n"
+        "def test_baja_positivo():\n    pass\n\ndef test_baja_negativo():\n    pass\n",
         encoding="utf-8",
     )
     assert verify_required_tests(tmp_path, value) == []
@@ -252,7 +258,7 @@ def test_technical_contract_requires_negative_test_for_error_cases():
         '"required_tests":["test_baja"]}]}'
     )
     _value, issues = validate(one_test, REQUIREMENTS, contract)
-    assert any("test positivo y uno negativo" in issue for issue in issues)
+    assert any("al menos dos tests" in issue for issue in issues)
 
 
 def test_write_workspace_persists_hidden_traceability_matrix(tmp_path):
@@ -395,3 +401,17 @@ def test_quality_tooling_merges_into_existing_frontend_package(tmp_path):
     assert "vitest" in package["devDependencies"]
     tsconfig = json.loads((frontend / "tsconfig.json").read_text(encoding="utf-8"))
     assert tsconfig["compilerOptions"]["strict"] is True
+
+def test_technical_contract_allows_extra_critical_tests():
+    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
+    value, issues = validate(
+        '{"module":"catalogo","requirements":['
+        '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
+        '"required_tests":["test_alta_positivo","test_alta_negativo","test_alta_sin_auth"]},'
+        '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
+        '"required_tests":["test_baja_positivo","test_baja_negativo"]}]}',
+        REQUIREMENTS,
+        contract,
+    )
+    assert value is not None
+    assert not issues

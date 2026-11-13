@@ -81,6 +81,7 @@ class CodegenTask:
     cache_creation_tokens: int = 0
     reported_cost: float = 0.0
     usage_recorded: bool = False
+    session_id: str | None = None
 
     @property
     def env_extra(self) -> dict[str, str]:

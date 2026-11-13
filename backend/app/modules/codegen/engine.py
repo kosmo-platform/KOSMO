@@ -131,6 +131,34 @@ def normalize_opencode_model(provider: str, model: str) -> str:
     return f"{p}/{m}"
 
 
+def resolve_workspace_session_id(workspace: Path) -> str | None:
+    """Obtiene la última sesión de OpenCode persistida dentro del workspace."""
+    import sqlite3
+
+    home = workspace / ".kosmo" / "opencode-home"
+    candidates = (
+        home / ".local" / "share" / "opencode" / "opencode.db",
+        home / ".config" / "opencode" / "opencode.db",
+    )
+    for db_path in candidates:
+        if not db_path.exists():
+            continue
+        try:
+            with sqlite3.connect(str(db_path)) as conn:
+                cur = conn.cursor()
+                folder_pattern = f"%{workspace.name}%"
+                cur.execute(
+                    "SELECT id FROM session WHERE directory LIKE ? ORDER BY time_updated DESC LIMIT 1",
+                    (folder_pattern,),
+                )
+                row = cur.fetchone()
+                if row and row[0]:
+                    return str(row[0])
+        except Exception:
+            continue
+    return None
+
+
 class OpenCodeEngine:
     """V1 — opencode one-shot: `opencode run --format json --dir <ws> --auto <prompt>`.
 
@@ -149,9 +177,15 @@ class OpenCodeEngine:
     def _inspect_opencode_diagnostic(workspace: Path, returncode: int, stderr_tail: list[str]) -> tuple[str, str]:
         """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
         err_text = "; ".join(stderr_tail[-20:]).strip()
-        try:
-            db_path = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
-            if db_path.exists():
+        home = workspace / ".kosmo" / "opencode-home"
+        db_paths = (
+            home / ".local" / "share" / "opencode" / "opencode.db",
+            Path.home() / ".local" / "share" / "opencode" / "opencode.db",
+        )
+        for db_path in db_paths:
+            try:
+                if not db_path.exists():
+                    continue
                 import sqlite3
                 with sqlite3.connect(str(db_path)) as conn:
                     cur = conn.cursor()
@@ -186,8 +220,8 @@ class OpenCodeEngine:
                                     )
                                 if raw_msg:
                                     return ("provider_error", f"Proveedor de IA: {raw_msg}")
-        except Exception:
-            pass
+            except Exception:
+                continue
 
         if "Insufficient Balance" in err_text or "402" in err_text:
             return (
@@ -210,6 +244,8 @@ class OpenCodeEngine:
             "--auto",
             "--print-logs",
         ]
+        if prompt_override and task.session_id:
+            args[1:1] = ["--session", task.session_id]
         if task.provider and task.model:
             model_flag = normalize_opencode_model(task.provider, task.model)
             if model_flag:
@@ -228,6 +264,13 @@ class OpenCodeEngine:
             if key in LOCAL_ENV_ALLOWLIST or key.startswith("LC_")
         }
         env.update(task.env_extra)
+        opencode_home = task.workspace_dir / ".kosmo" / "opencode-home"
+        opencode_home.mkdir(parents=True, exist_ok=True)
+        env["HOME"] = str(opencode_home)
+        env["XDG_DATA_HOME"] = str(opencode_home / ".local" / "share")
+        env["XDG_CONFIG_HOME"] = str(opencode_home / ".config")
+        env["XDG_CACHE_HOME"] = str(opencode_home / ".cache")
+        env["XDG_STATE_HOME"] = str(opencode_home / ".local" / "state")
         skills_path = getattr(settings, "codegen_skills_path", "")
         if skills_path:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})

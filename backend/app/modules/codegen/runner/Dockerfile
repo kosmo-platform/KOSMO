@@ -43,7 +43,11 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2" \
     && ln -sf /usr/local/bin/bun /usr/local/bin/bunx
 
 # 4. Instalar uv (gestor ultrarrápido de paquetes Python)
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+# Enlazarlo en /usr/local/bin porque los shells login (bash -lc) pueden ignorar
+# /root/.local/bin del PATH de la imagen.
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
+    && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx
 
 # 5. Instalar OpenCode CLI globalmente (binario oficial directo con fallback a npm)
 RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION} \
@@ -55,7 +59,8 @@ RUN uv pip install --system --no-cache \
     'ruff>=0.9.0' \
     'pytest>=8.0' \
     'httpx>=0.27' \
-    'fastapi>=0.110.0' \
+    'fastapi>=0.115.0,<0.116.0' \
+    'starlette>=0.40.0,<0.47.0' \
     'uvicorn>=0.28.0' \
     'sqlalchemy>=2.0.0' \
     'pydantic>=2.6.0' \

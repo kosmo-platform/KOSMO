@@ -47,6 +47,8 @@ Para apagar la aplicación cuando termines:
 docker compose down
 ```
 
+En Windows, Docker Desktop debe usar contenedores Linux/WSL 2. Si la generación falla con `CODEGEN_HOST_WORKSPACE_ROOT must be configured`, el backend quedó con una configuración anterior: ejecuta de nuevo `docker compose up -d --build` y, si persiste, recrea el backend con `docker compose up -d --force-recreate backend`. No es un error del modelo ni del código generado.
+
 ---
 
 ## Opción 2: Instalación Local

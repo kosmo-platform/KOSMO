@@ -83,15 +83,19 @@ class ContainerStrategy(CodegenStrategy):
             yield status_event("running", "iniciando contenedor para autocorrección...")
 
         client = RuntimeEnvironment.get_docker_client()
-        config = build_container_config(
-            task=task,
-            image=settings.codegen_container_image,
-            cpus=settings.codegen_container_cpus,
-            memory=settings.codegen_container_memory,
-            workspace_dir=handle.workspace_dir,
-            is_dood=RuntimeEnvironment.is_inside_docker(),
-            prompt_override=prompt_override,
-        )
+        try:
+            config = build_container_config(
+                task=task,
+                image=settings.codegen_container_image,
+                cpus=settings.codegen_container_cpus,
+                memory=settings.codegen_container_memory,
+                workspace_dir=handle.workspace_dir,
+                is_dood=RuntimeEnvironment.is_inside_docker(),
+                prompt_override=prompt_override,
+            )
+        except ValueError as exc:
+            yield error_event("docker_config", str(exc))
+            return
 
         try:
             container = client.containers.run(**config)
@@ -142,7 +146,10 @@ class ContainerStrategy(CodegenStrategy):
                         )
                     )
                 elif status_code != 0:
-                    emit(error_event("container_error", f"El contenedor terminó con código {status_code}."))
+                    err_code, err_msg = OpenCodeEngine._inspect_opencode_diagnostic(
+                        task.workspace_dir, status_code, []
+                    )
+                    emit(error_event(err_code, err_msg))
             except Exception as exc:
                 emit(error_event("internal", f"Error en runtime de contenedor: {type(exc).__name__}: {exc}"))
             finally:

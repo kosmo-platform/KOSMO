@@ -190,6 +190,7 @@ No compartas `.env.docker`, `.env.docker.previous` ni el directorio `backups`.
 - **`denied` / `manifest unknown`:** comprobar que la versión existe y las imágenes son públicas.
 - **Puerto ocupado:** cambia `KOSMO_PORT` y vuelve a iniciar.
 - **Error de recursos del runner:** aumenta la memoria de Docker o ajusta el límite del runner.
+- **`CODEGEN_HOST_WORKSPACE_ROOT must be configured...`:** el backend quedó con una configuración anterior o se inició fuera del Compose del instalador. Ejecuta de nuevo `start` (Windows: `kosmo.ps1 -Action start`; Linux/macOS: `bash kosmo.sh start`) y, si persiste, recrea el backend una sola vez con `docker compose --env-file .env.docker -f compose.yaml up -d --force-recreate backend`. No es un error del modelo ni de Windows; es la traducción de la ruta del workspace para Docker-out-of-Docker.
 - **Tiempo de espera agotado:** usa la acción `logs` y `status`; revisa descarga, migraciones y daemon.
 - **Generación sin proveedor:** configura tu clave y los agentes dentro de la aplicación.
 - **`password authentication failed for user "postgres"`:** la contraseña de `.env.docker` no coincide con la que conserva el volumen de PostgreSQL. Esto puede ocurrir si se regeneró el archivo o se reutilizó el mismo `KOSMO_PROJECT` en otra carpeta. Recupera la configuración original o solicita ayuda para sincronizar la contraseña conservando los datos. Reiniciar PostgreSQL no cambia la contraseña almacenada.

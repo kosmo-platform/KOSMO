@@ -12,6 +12,7 @@ públicos conocidos, con formato compatible (frontmatter `name` + `description`)
 | `test-driven-development` (+ writing-good-tests.md) | https://github.com/obra/superpowers | MIT |
 | `verification-before-completion` | https://github.com/obra/superpowers | MIT |
 | `systematic-debugging` | https://github.com/obra/superpowers | MIT |
+| `backend-security` | Instrucciones propias de KOSMO | Uso interno |
 
 Los archivos siguen el formato estándar exigido por OpenCode. Las restricciones específicas de KOSMO
 (PROHIBIDO levantar servidores de desarrollo interactivos, comandos del proyecto: pytest/ruff/tsc/eslint/bun) viven

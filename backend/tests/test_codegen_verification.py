@@ -23,6 +23,9 @@ class CodegenVerificationTests(unittest.TestCase):
         self.backend = self.workspace / "src/backend"
         self.backend.mkdir(parents=True)
 
+    def test_workspace_python_falls_back_to_system_without_running_uv_sync(self):
+        self.assertEqual(CodegenService._workspace_python(self.workspace), [sys.executable or "python"])
+
     def test_ruff_does_not_use_generated_virtualenv(self):
         with (
             patch.object(CodegenService, "_workspace_python", return_value=["project-venv-python"]),
@@ -210,7 +213,10 @@ class CodegenVerificationTests(unittest.TestCase):
         (self.workspace / ".kosmo/e2e").mkdir(parents=True)
         (self.workspace / ".kosmo/e2e/runner.mjs").write_text("// runner", encoding="utf-8")
         (self.workspace / ".kosmo/e2e/run-real.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-        (self.workspace / ".kosmo/e2e/manifest.json").write_text('{"flows": []}', encoding="utf-8")
+        (self.workspace / ".kosmo/e2e/manifest.json").write_text(
+            '{"flows": [{"id": "login", "steps": [{"action": "goto", "path": "/"}, {"action": "expect_visible", "selector": "#root"}]}]}',
+            encoding="utf-8",
+        )
         issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
         self.assertEqual(issues, [])
 
@@ -226,3 +232,256 @@ class CodegenVerificationTests(unittest.TestCase):
         checks = CodegenService._verification_checks(self.workspace, "full")
         self.assertIn("e2e frontend (real)", [c[0] for c in checks])
         self.assertNotIn("e2e frontend", [c[0] for c in checks])
+
+    def test_verification_checks_can_skip_e2e_for_fast_remediation(self):
+        frontend = self.workspace / "src/frontend"
+        (frontend / "dist").mkdir(parents=True)
+        (frontend / "dist/index.html").write_text("<html></html>", encoding="utf-8")
+        (frontend / "package.json").write_text('{"scripts": {"build": "vite build"}}', encoding="utf-8")
+        e2e = self.workspace / ".kosmo/e2e"
+        e2e.mkdir(parents=True)
+        (e2e / "runner.mjs").write_text("// runner", encoding="utf-8")
+        (e2e / "run-real.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        fast_names = [
+            c[0] for c in CodegenService._verification_checks(self.workspace, "full", include_e2e=False)
+        ]
+        full_names = [
+            c[0] for c in CodegenService._verification_checks(self.workspace, "full", include_e2e=True)
+        ]
+        self.assertNotIn("e2e frontend (real)", fast_names)
+        self.assertIn("e2e frontend (real)", full_names)
+
+    def test_environment_problems_are_not_treated_as_generated_code_bugs(self):
+        self.assertTrue(
+            CodegenService._is_environment_problem(
+                "bun install error: bun is unable to write files to tempdir: EROFS"
+            )
+        )
+        self.assertTrue(
+            CodegenService._is_environment_problem(
+                "CODEGEN_HOST_WORKSPACE_ROOT must be configured in Docker-out-of-Docker mode"
+            )
+        )
+        self.assertFalse(
+            CodegenService._is_environment_problem(
+                "pytest backend falló: assert 422 == 201"
+            )
+        )
+
+    def test_quality_contract_flags_posix_only_scripts_and_tmp_paths(self):
+        import json
+
+        frontend = self.workspace / "src/frontend"
+        frontend.mkdir(parents=True)
+        (frontend / "package.json").write_text(
+            json.dumps({"scripts": {"test": "NODE_ENV=test vitest run"}}),
+            encoding="utf-8",
+        )
+        tests = self.workspace / "src/backend/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_example.py").write_text(
+            'DB = "sqlite:////tmp/example.db"\n', encoding="utf-8"
+        )
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({
+                "has_ui": True,
+                "strict_typescript": False,
+                "frontend_component_tests": False,
+                "e2e": {"required": False, "flows": []},
+            }),
+            encoding="utf-8",
+        )
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("NODE_ENV" in issue for issue in issues))
+        self.assertTrue(any("/tmp" in issue for issue in issues))
+
+    def test_quality_contract_rejects_static_e2e_ids(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        e2e_dir = self.workspace / ".kosmo/e2e"
+        quality_dir.mkdir(parents=True)
+        e2e_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({
+                "strict_typescript": False,
+                "frontend_component_tests": False,
+                "e2e": {"required": True, "flows": ["flujo"]},
+            }),
+            encoding="utf-8",
+        )
+        (e2e_dir / "runner.mjs").write_text("// runner", encoding="utf-8")
+        (e2e_dir / "run-real.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (e2e_dir / "manifest.json").write_text(
+            json.dumps({
+                "flows": [{
+                    "id": "flujo",
+                    "steps": [{"action": "goto", "path": "/mascotas/3f2504e0-4f89-11d3-9a0c-0305e82c3301"}],
+                }],
+            }),
+            encoding="utf-8",
+        )
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("UUIDs estáticos" in issue for issue in issues))
+
+    def test_security_gate_rejects_client_role_headers_when_auth_is_required(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "deps.py").write_text(
+            "from fastapi import Header\n\n"
+            "def get_actor(x_actor_rol: str = Header(alias='X-Actor-Rol')):\n"
+            "    return {'role': x_actor_rol}\n",
+            encoding="utf-8",
+        )
+        issues = CodegenService._security_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("cabecera cliente" in issue for issue in issues))
+
+    def test_security_gate_ignores_docs_comments_and_test_files(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "security.py").write_text(
+            '"""Nunca autorices con cabeceras X-Actor-Rol ni X-Actor-Id."""\n'
+            "# Este comentario menciona X-Actor-Rol para documentar la prohibición.\n"
+            "def token_actual(authorization: str | None = None):\n"
+            "    return authorization\n",
+            encoding="utf-8",
+        )
+        tests = self.workspace / "src/backend/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_security.py").write_text(
+            "HEADERS = {'X-Actor-Rol': 'administrador'}\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(CodegenService._security_contract_issues(self.workspace, "spec-1"), [])
+
+    def test_security_gate_rejects_actor_header_inferred_from_parameter_name(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "deps.py").write_text(
+            "from fastapi import Header\n\n"
+            "def get_actor(x_actor_rol: str = Header(default=None)):\n"
+            "    return {'role': x_actor_rol}\n",
+            encoding="utf-8",
+        )
+        issues = CodegenService._security_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("cabecera cliente" in issue for issue in issues))
+
+    def test_auth_gate_rejects_password_without_login(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "security.py").write_text(
+            "def hash_password(password: str) -> str:\n"
+            "    return 'hash-' + password\n",
+            encoding="utf-8",
+        )
+        issues = CodegenService._auth_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("login" in issue for issue in issues))
+
+    def test_auth_gate_accepts_password_with_login(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "routes.py").write_text(
+            '@router.post("/login")\n'
+            "def login(password: str):\n"
+            "    return {'token': 'x'}\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(CodegenService._auth_contract_issues(self.workspace, "spec-1"), [])
+
+    def test_auth_gate_accepts_oauth2_token_login(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "routes.py").write_text(
+            "from fastapi.security import OAuth2PasswordRequestForm\n"
+            '@router.post("/token")\n'
+            "def token(form: OAuth2PasswordRequestForm):\n"
+            "    return {'access_token': 'x'}\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(CodegenService._auth_contract_issues(self.workspace, "spec-1"), [])
+
+    def test_security_gate_is_skipped_when_auth_is_not_required(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": False, "security": {"enabled": False}}),
+            encoding="utf-8",
+        )
+        self.assertEqual(CodegenService._security_contract_issues(self.workspace, "spec-1"), [])
+
+    def test_quality_gate_validates_e2e_flow_shape(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        e2e_dir = self.workspace / ".kosmo/e2e"
+        quality_dir.mkdir(parents=True)
+        e2e_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({
+                "strict_typescript": False,
+                "frontend_component_tests": False,
+                "e2e": {"required": True, "flows": ["flujo", "flujo-inexistente"]},
+            }),
+            encoding="utf-8",
+        )
+        (e2e_dir / "runner.mjs").write_text("// runner", encoding="utf-8")
+        (e2e_dir / "run-real.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (e2e_dir / "manifest.json").write_text(
+            json.dumps({"flows": [{"id": "flujo", "steps": [{"action": "goto", "path": "/"}]}]}),
+            encoding="utf-8",
+        )
+        issues = CodegenService._quality_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("flujo-inexistente" in issue for issue in issues))
+        self.assertTrue(any("no tiene una verificación visible" in issue for issue in issues))

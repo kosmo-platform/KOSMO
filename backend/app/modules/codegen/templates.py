@@ -267,14 +267,16 @@ def verification_rules(level: str) -> str:
     rules = [
         "VERIFICACIÓN DE TU TRABAJO (sin levantar servidores):",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
-        "2. Verificación estática:",
-        '   - backend: python -m compileall backend && python -c "from backend.main import app"',
-        "   - backend: ruff check .",
+        "2. Verificación estática (siempre con el entorno del proyecto, no con el Python del sistema):",
+        '   - backend: uv run python -m compileall backend && uv run python -c "from backend.main import app"',
+        "   - backend: uv run ruff check .",
         "   - frontend: bunx tsc --noEmit && bunx eslint .",
     ]
     if level == "full":
         rules += [
-            "3. Tests dinámicos (sin servidor): pytest (backend) y bun run test / bun test (frontend).",
+            "3. Tests dinámicos (sin servidor): uv run pytest (backend) y bun run test / bun test (frontend). "
+            "Por requisito: un positivo que valide la operación esencial y un negativo que valide el error de mayor riesgo; "
+            "solo añade un tercero para una invariante crítica. No generes tests redundantes ni un test por cada endpoint.",
             "4. Build de producción: bun run build (valida el empaquetado sin dev server).",
             "5. PROHIBIDO TERMINANTEMENTE levantar servidores de CUALQUIER tipo (uvicorn, vite dev,"
             "   fastapi dev, python -m http.server, etc.), incluso como 'smoke test' o en segundo"
@@ -284,8 +286,11 @@ def verification_rules(level: str) -> str:
             "6. SKILLS (cárgalas con la herramienta 'skill' cuando aplique):",
             "   - Antes de construir la UI, invoca 'minimalist-ui' o 'high-end-visual-design'"
             "     (elige UNA estética por proyecto y sé consistente).",
-            "   - Al implementar funcionalidad, invoca 'test-driven-development' (RED-GREEN-REFACTOR:"
-            "     pytest en backend, Vitest + Testing Library en frontend).",
+            "   - Tests contractuales primero: antes de cerrar la implementación, escribe los tests positivos y negativos"
+            "     requeridos por cada requisito y verifica persistencia/estado, no solo status HTTP."
+            "     Usa 'test-driven-development' únicamente para corregir bugs o cambios pequeños;"
+            "     NO apliques su regla de borrar y reescribir módulos completos ya implementados."
+            "     Aplica los principios de 'writing-good-tests': comportamiento real, sin mocks de la API propia.",
             "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
             "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build,"
             "     mostrando la evidencia real (N passed, 0 errores).",
@@ -474,6 +479,10 @@ def build_prompt(task: CodegenTask) -> str:
         f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
         f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
         f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library. Cubre formularios, guards por rol, estados loading/empty/error y las acciones principales. Añade `data-testid` o nombres accesibles estables para los flujos E2E. No uses mocks de la API propia en E2E.\n"
+        f"     * E2E REAL: cada flujo prepara sus propios datos (segundo tutor para multi-tutor, duplicados para depuración, credenciales del rol correcto). PROHIBIDO usar placeholders o listas vacías para simular éxito, y PROHIBIDO convertir un 409/403/422 en éxito en la UI para que pase el flujo. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). Usa `api` solo para precondiciones, nunca para simular la operación bajo prueba. Verifica un efecto persistido o una respuesta real, no solo un mensaje de éxito. No inventes endpoints de usuarios/roles solo para el E2E; cita testids con espacios/@ y espera el login antes de navegar.\n"
+        f"     * PORTABILIDAD WINDOWS/MAC/LINUX: los scripts de `package.json` deben funcionar sin asignaciones POSIX como `NODE_ENV=test`; configura el entorno en `vitest.config.ts`. En pytest usa `tmp_path`/`tempfile`, nunca rutas fijas `/tmp`.\n"
+        f"     * SEGURIDAD ADAPTATIVA: si el contrato técnico tiene quality.has_auth=true, implementa autenticación real en el backend (password hash, token firmado o sesión server-side) y valida rol/permisos en cada request. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o el selector de rol de la UI. Incluye tests de 401, 403 y elevación por cabecera/localStorage. Si has_auth=false, no inventes autenticación. Si creas credenciales, implementa login; si el alcance es solo setup, no crees contraseñas inutilizables.\n"
+        f"     * ENTORNO BACKEND: verifica siempre con `uv run ...` dentro de `src/backend`; no uses el Python del sistema ni agregues fallbacks caseros de JWT/hash/EmailStr. PROHIBIDO modificar pyproject/uv.lock para sortear red/caché, guardar wheels en vendor/, usar no-index o quitar ruff/pytest/httpx del grupo dev.\n"
         f"{files_section}\n"
         f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
         f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
@@ -501,10 +510,10 @@ def project_readme(task: CodegenTask) -> str:
         "**Backend:**\n"
         "```bash\n"
         "uv sync\n"
-        "python -m compileall backend\n"
-        'python -c "from backend.main import app"   # importa la app (valida cableado, sin HTTP)\n'
-        "ruff check .\n"
-        "pytest                                  # tests con TestClient/httpx (sin servidores)\n"
+        "uv run python -m compileall backend\n"
+        'uv run python -c "from backend.main import app"   # importa la app (valida cableado, sin HTTP)\n'
+        "uv run ruff check .\n"
+        "uv run pytest                           # tests con TestClient/httpx (sin servidores)\n"
         "```\n\n"
         "**Frontend:**\n"
         "```bash\n"
@@ -670,15 +679,19 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             'name = "backend"\n'
             'version = "0.1.0"\n'
             'dependencies = [\n'
-            '    "fastapi>=0.110.0",\n'
+            '    "fastapi>=0.115.0,<0.116.0",\n'
+            '    "starlette>=0.40.0,<0.47.0",\n'
             '    "uvicorn>=0.28.0",\n'
             '    "sqlalchemy>=2.0.0",\n'
             '    "pydantic>=2.6.0",\n'
+            '    "email-validator>=2.1.0",\n'
             '    "alembic>=1.13.0",\n'
             '    "psycopg[binary]>=3.2.0",\n'
             ']\n\n'
             '[dependency-groups]\n'
             'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
+            '[tool.setuptools.packages.find]\n'
+            'include = ["backend*"]\n\n'
             '[build-system]\n'
             'requires = ["setuptools>=61.0"]\n'
             'build-backend = "setuptools.build_meta"\n',
@@ -1024,20 +1037,38 @@ def _write_real_e2e_script(workspace: Path) -> None:
         'ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"\n'
         'BACKEND="$ROOT/src/backend"\n'
         'FRONTEND="$ROOT/src/frontend"\n'
-        'PY="python3"\n'
-        'if [ -x "$BACKEND/.venv/bin/python" ]; then PY="$BACKEND/.venv/bin/python"; fi\n'
+        'py() {\n'
+        '  if [ -x "$BACKEND/.venv/bin/python" ]; then\n'
+        '    "$BACKEND/.venv/bin/python" "$@"\n'
+        '  else\n'
+        '    python3 "$@"\n'
+        '  fi\n'
+        '}\n'
         'cd "$BACKEND"\n'
-        'if [ -f alembic.ini ]; then "$PY" -m alembic -c alembic.ini upgrade head; fi\n'
-        '"$PY" -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 >/tmp/kosmo-e2e-api.log 2>&1 &\n'
+        'if [ "${KOSMO_E2E_RESET_DB:-1}" = "1" ]; then\n'
+        '  py - <<\'PYRESET\'\n'
+        'import os\n'
+        'from sqlalchemy import create_engine, text\n'
+        'url = os.environ.get("DATABASE_URL", "")\n'
+        'if url.startswith(("postgresql", "postgres")):\n'
+        '    engine = create_engine(url)\n'
+        '    with engine.begin() as conn:\n'
+        '        conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))\n'
+        '        conn.execute(text("CREATE SCHEMA public"))\n'
+        'PYRESET\n'
+        'fi\n'
+        'if [ -f alembic.ini ]; then py -m alembic -c alembic.ini upgrade head; fi\n'
+        'LOG="${TMPDIR:-/tmp}/kosmo-e2e-api.log"\n'
+        'py -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 >"$LOG" 2>&1 &\n'
         'API_PID=$!\n'
         'cleanup() { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; }\n'
         'trap cleanup EXIT\n'
         'i=0\n'
         'while [ "$i" -lt 40 ]; do\n'
-        '  if "$PY" -c "import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:8000/health\', timeout=1)" >/dev/null 2>&1; then break; fi\n'
+        '  if py -c "import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:8000/health\', timeout=1)" >/dev/null 2>&1; then break; fi\n'
         '  i=$((i + 1)); sleep 0.5\n'
         'done\n'
-        'if [ "$i" -ge 40 ]; then echo "Backend no respondió para E2E"; cat /tmp/kosmo-e2e-api.log; exit 1; fi\n'
+        'if [ "$i" -ge 40 ]; then echo "Backend no respondió para E2E"; cat "$LOG"; exit 1; fi\n'
         'cd "$FRONTEND"\n'
         'KOSMO_E2E_API_URL="http://127.0.0.1:8000" bun "$ROOT/.kosmo/e2e/runner.mjs"\n',
         encoding="utf-8",
@@ -1048,6 +1079,7 @@ def _write_real_e2e_script(workspace: Path) -> None:
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
     _remove_symlinks(workspace)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
+    (workspace / ".kosmo" / "opencode-home").mkdir(parents=True, exist_ok=True)
     stale_real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
     if stale_real_runner.exists():
         stale_real_runner.unlink(missing_ok=True)
@@ -1235,13 +1267,16 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- No ejecutes migraciones contra SQLite ni crees `app.db` para verificar; KOSMO usa PostgreSQL efímero.\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
-        "- Backend: python -m compileall backend + python -c \"from backend.main import app\" + ruff check . + pytest\n"
+        "- Backend (con el entorno del proyecto, nunca el Python del sistema): uv run python -m compileall backend + uv run python -c \"from backend.main import app\" + uv run ruff check . + uv run pytest\n"
         "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run test + bun run build\n"
-        "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto.\n"
+        "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto y prepara sus propios datos. Los flujos de solo lectura declaran `read_only: true`; el resto debe producir una mutación real. Nunca simules éxito ni conviertas 409/403/422 en éxito.\n"
+        "- No agregues fallbacks caseros de JWT/hash/EmailStr para compensar un intérprete equivocado; corrige el entorno con uv.\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"
         "- frontend-design: directiva de diseño profesional adaptada al dominio con Tailwind CSS y Lucide Icons (evita monocromos y AI-slop).\n"
-        "- test-driven-development: RED-GREEN-REFACTOR antes de escribir funcionalidad (pytest / bun test).\n"
+        "- test-driven-development: úsala para bugs y cambios pequeños; para el primer scaffold aplica tests contractuales positivos/negativos sin borrar código ya implementado.\n"
+        "- backend-security: úsala si el contrato técnico tiene quality.has_auth=true; la autoridad debe ser el backend, nunca cabeceras X-Actor-* ni localStorage.\n"
+        "- Portabilidad: usa rutas relativas y APIs multiplataforma; nada de `/tmp` fijo ni `NODE_ENV=...` en scripts.\n"
         "- verification-before-completion: muestra evidencia real (N passed, 0 errores) antes de declarar terminado.\n"
         "- systematic-debugging: úsala ante cualquier bug o test rojo.\n\n"
         "## Despliegue (Render)\n"

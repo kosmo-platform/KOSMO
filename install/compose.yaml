@@ -72,7 +72,7 @@ services:
       GENERATED_CODE_ROOT: /workspaces
       KOSMO_IN_CONTAINER: "true"
       DOCKER_HOST: unix:///run/docker.sock
-      CODEGEN_HOST_WORKSPACE_ROOT: /workspaces
+      CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-/workspaces}
       CODEGEN_STRATEGY: container
       CODEGEN_CONTAINER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION}
       CODEGEN_POSTGRES_IMAGE: ${CODEGEN_POSTGRES_IMAGE:-postgres:16-alpine}
