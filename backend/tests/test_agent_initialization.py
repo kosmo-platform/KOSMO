@@ -8,6 +8,9 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 import app.db.models  # noqa: F401 — register relationships without creating unrelated tables
+from app.core.catalog import ProviderCatalogService
+from app.core.catalog.models import ProviderModel
+from app.core.catalog.schemas import DiscoveredModel
 from app.core.crypto import encrypt_keys
 from app.core.provider_catalog import default_model_for
 from app.modules.agents.config_service import DEFAULT_CONFIGS, AgentConfigService
@@ -23,6 +26,7 @@ def store(monkeypatch):
     engine = create_engine("sqlite://")
     ApiKey.__table__.create(engine)
     AgentConfig.__table__.create(engine)
+    ProviderModel.__table__.create(engine)
 
     @contextmanager
     def session():
@@ -36,7 +40,19 @@ def store(monkeypatch):
 
     monkeypatch.setattr("app.modules.api_keys.service.get_sync_session", session)
     monkeypatch.setattr("app.modules.agents.config_service.get_sync_session", session)
-    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", lambda *_: (True, None))
+    monkeypatch.setattr("app.core.catalog.service.get_sync_session", session)
+
+    def validate_provider(provider, _key):
+        # A successful LLM validation also discovers models. Keep that catalog in
+        # the fixture DB instead of querying a developer's deployment database.
+        if provider != "github":
+            ProviderCatalogService.sync_provider_models(
+                provider,
+                [DiscoveredModel(id=f"{provider}-test-model", display_name="Test model")],
+            )
+        return True, None
+
+    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", validate_provider)
     yield session
     engine.dispose()
 

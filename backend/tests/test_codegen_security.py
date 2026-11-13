@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -106,7 +107,12 @@ def test_symlink_is_not_followed_by_deploy_writer(tmp_path):
     target.write_text("ORIGINAL")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "render.yaml").symlink_to(target)
+    try:
+        (workspace / "render.yaml").symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows requires symlink privileges for this test")
+        raise
     task = _task(workspace, {"openai": "sk-test"})
     write_deploy_files(workspace, task)
     assert target.read_text() == "ORIGINAL"
@@ -132,7 +138,7 @@ def test_git_environment_excludes_backend_secrets(monkeypatch):
     env = _git_environment()
     assert "DATABASE_URL" not in env
     assert "JWT_SECRET_KEY" not in env
-    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull
 
 
 def test_git_hooks_are_removed_before_backend_git(tmp_path):

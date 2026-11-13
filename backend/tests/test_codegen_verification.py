@@ -46,7 +46,7 @@ class CodegenVerificationTests(unittest.TestCase):
         (venv / "pyvenv.cfg").write_text("home = /usr/local/bin\n", encoding="utf-8")
         self.assertEqual(
             CodegenService._workspace_python(self.workspace),
-            [str(venv / "bin" / "python")],
+            [str(venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python")],
         )
 
     def test_ruff_does_not_use_generated_virtualenv(self):

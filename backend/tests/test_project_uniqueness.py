@@ -1,21 +1,49 @@
 import contextlib
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from dotenv import load_dotenv
 from fastapi import HTTPException
+from sqlalchemy import JSON, create_engine
+from sqlalchemy.orm import Session
 
-# Ensure backend/.env is loaded before settings/db are initialized
-load_dotenv(Path(__file__).parents[1] / ".env")
-
-import app.db.models  # noqa: E402, F401
-from app.modules.projects.schemas import (  # noqa: E402
+import app.db.models  # noqa: F401
+from app.modules.projects.models import Project, Spec
+from app.modules.projects.schemas import (
     ProjectCreateRequest,
     ProjectUpdateRequest,
 )
-from app.modules.projects.service import ProjectService  # noqa: E402
+from app.modules.projects.service import ProjectService
+
+
+@pytest.fixture(autouse=True)
+def isolated_store(monkeypatch, tmp_path):
+    # This behavior test must never read or mutate an installed KOSMO database.
+    # Adapt PostgreSQL-only values solely within this SQLite fixture.
+    for column in (Project.__table__.c.tags, Spec.__table__.c.localized_names):
+        monkeypatch.setattr(column, "type", column.type.with_variant(JSON(), "sqlite"))
+    engine = create_engine("sqlite://")
+    Project.__table__.create(engine)
+    Spec.__table__.create(engine)
+
+    @contextlib.contextmanager
+    def sessions():
+        with Session(engine, expire_on_commit=False) as session:
+            try:
+                yield session
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+
+    monkeypatch.setattr("app.modules.projects.service.get_sync_session", sessions)
+    monkeypatch.setattr("app.core.workspace.settings.generated_code_root", str(tmp_path))
+    # No translation worker runs here; advisory locks are PostgreSQL integration behavior.
+    monkeypatch.setattr("app.modules.projects.translation_lock.assert_translation_idle", lambda _: None)
+    try:
+        yield
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
