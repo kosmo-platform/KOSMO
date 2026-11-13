@@ -145,8 +145,12 @@ class SandboxVerifier:
         self.work_dir = str(self.config.get("working_dir") or "/workspace")
 
     def _container_python(self) -> str:
+        backend = self.workspace / "src" / "backend"
+        if (backend / ".venv" / "pyvenv.cfg").exists() or (backend / "pyproject.toml").exists():
+            # El enlace se repara en run_check antes de ejecutar el comando.
+            return posixpath.join(self.work_dir, "src", "backend", ".venv", "bin", "python")
         for rel in (".venv/bin/python", ".venv/bin/python3"):
-            if (self.workspace / "src" / "backend" / rel).exists():
+            if (backend / rel).exists():
                 return posixpath.join(self.work_dir, "src", "backend", rel)
         return "python3"
 
@@ -197,7 +201,14 @@ class SandboxVerifier:
 
         cwd = posixpath.join(self.work_dir, cwd_rel)
         translated = self._translate_command(cmd)
-        script = f"cd {shlex.quote(cwd)} && exec {shlex.join(translated)}"
+        # Reparación determinista del enlace de Python del venv. No hace red ni
+        # sincroniza paquetes; solo restaura .venv/bin/python si uv lo omitió.
+        repair = (
+            "if [ -f pyproject.toml ] && [ ! -x .venv/bin/python ]; then "
+            "uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1 || true; "
+            "fi; "
+        )
+        script = f"cd {shlex.quote(cwd)} && {repair}exec {shlex.join(translated)}"
         container = None
         try:
             container = client.containers.run(

@@ -162,6 +162,7 @@ def test_codegen_prompt_contains_hidden_technical_contract(tmp_path):
     prompt = build_prompt(task)
     assert "CONTRATO TÉCNICO OCULTO" in prompt
     assert "POST /libros" in prompt
+    assert "CONTEXTO DEL PROYECTO" in prompt
 
 
 def test_write_workspace_publishes_technical_contract_copy_in_specs(tmp_path):

@@ -26,6 +26,29 @@ class CodegenVerificationTests(unittest.TestCase):
     def test_workspace_python_falls_back_to_system_without_running_uv_sync(self):
         self.assertEqual(CodegenService._workspace_python(self.workspace), [sys.executable or "python"])
 
+    def test_cleanup_ephemeral_artifacts_keeps_source(self):
+        source = self.backend / "backend" / "module" / "routes.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("router = None\n", encoding="utf-8")
+        for rel in ("src/backend/.venv", "src/frontend/node_modules", "src/frontend/dist"):
+            target = self.workspace / rel
+            target.mkdir(parents=True)
+            (target / "artifact.bin").write_text("basura", encoding="utf-8")
+        CodegenService._cleanup_ephemeral_artifacts(self.workspace)
+        self.assertTrue(source.exists())
+        self.assertFalse((self.workspace / "src/backend/.venv").exists())
+        self.assertFalse((self.workspace / "src/frontend/node_modules").exists())
+        self.assertFalse((self.workspace / "src/frontend/dist").exists())
+
+    def test_workspace_python_uses_venv_path_when_python_binary_is_missing(self):
+        venv = self.backend / ".venv"
+        venv.mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("home = /usr/local/bin\n", encoding="utf-8")
+        self.assertEqual(
+            CodegenService._workspace_python(self.workspace),
+            [str(venv / "bin" / "python")],
+        )
+
     def test_ruff_does_not_use_generated_virtualenv(self):
         with (
             patch.object(CodegenService, "_workspace_python", return_value=["project-venv-python"]),
@@ -143,6 +166,17 @@ class CodegenVerificationTests(unittest.TestCase):
         )
         violations = CodegenService._check_api_frontend_parity(task)
         self.assertEqual(violations, [])
+
+    def test_verification_checks_lints_again_after_migration_generation(self):
+        (self.backend / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
+        checks = CodegenService._verification_checks(self.workspace, "full")
+        names = [check[0] for check in checks]
+        self.assertIn("migrations postgres", names)
+        self.assertIn("ruff backend (final)", names)
+        self.assertGreater(
+            names.index("ruff backend (final)"),
+            names.index("migrations postgres"),
+        )
 
     def test_verification_checks_includes_playwright_smoke(self):
         frontend_dir = self.workspace / "src/frontend"
@@ -448,6 +482,47 @@ class CodegenVerificationTests(unittest.TestCase):
             "    return {'access_token': 'x'}\n",
             encoding="utf-8",
         )
+        self.assertEqual(CodegenService._auth_contract_issues(self.workspace, "spec-1"), [])
+
+    def test_auth_gate_rejects_password_without_minimum_length(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "schemas.py").write_text(
+            "from pydantic import BaseModel, Field\n"
+            "class Login(BaseModel):\n"
+            "    password: str = Field(min_length=1)\n",
+            encoding="utf-8",
+        )
+        (backend / "routes.py").write_text('@router.post("/login")\ndef login(): pass\n', encoding="utf-8")
+        issues = CodegenService._auth_contract_issues(self.workspace, "spec-1")
+        self.assertTrue(any("mínimo de 8" in issue or "minimo de 8" in issue for issue in issues))
+
+    def test_auth_gate_accepts_password_with_minimum_length(self):
+        import json
+
+        quality_dir = self.workspace / ".kosmo/specs/spec-1"
+        quality_dir.mkdir(parents=True)
+        (quality_dir / "quality.json").write_text(
+            json.dumps({"has_auth": True, "security": {"enabled": True}}),
+            encoding="utf-8",
+        )
+        backend = self.workspace / "src/backend/backend/module"
+        backend.mkdir(parents=True)
+        (backend / "schemas.py").write_text(
+            "from pydantic import BaseModel, Field\n"
+            "class Login(BaseModel):\n"
+            "    password: str = Field(min_length=8)\n",
+            encoding="utf-8",
+        )
+        (backend / "routes.py").write_text('@router.post("/login")\ndef login(): pass\n', encoding="utf-8")
         self.assertEqual(CodegenService._auth_contract_issues(self.workspace, "spec-1"), [])
 
     def test_security_gate_is_skipped_when_auth_is_not_required(self):

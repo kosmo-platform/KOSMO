@@ -1,0 +1,215 @@
+"""Contexto incremental compacto para generación de nuevas specs.
+
+Combina dos fuentes:
+- contratos técnicos de specs ya implementadas (intención y acuerdos);
+- APIs, modelos y rutas que existen realmente en el workspace (estado actual).
+
+El contrato de la spec actual se inyecta completo por separado. Este módulo
+solo aporta contexto de integración y evita que OpenCode tenga que leer todos
+los contratos y archivos anteriores.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from app.modules.codegen.schemas import CodegenTask
+
+MAX_SPEC_CHARS = 2200
+MAX_TOTAL_CHARS = 18000
+
+
+def _clip(value: str, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def _unique(values: list[str], *, limit: int = 40) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        normalized = str(value or "").strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(normalized)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def _contract_summary(spec: dict[str, Any], raw: str) -> str:
+    try:
+        contract = json.loads(raw)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return ""
+    if not isinstance(contract, dict):
+        return ""
+
+    apis: list[str] = []
+    data_rules: list[str] = []
+    security_rules: list[str] = []
+    business_goals: list[str] = []
+    tests: list[str] = []
+    for requirement in contract.get("requirements", []) or []:
+        if not isinstance(requirement, dict):
+            continue
+        goal = str(requirement.get("business_goal") or "").strip()
+        if goal:
+            business_goals.append(f"{requirement.get('id', 'REQ')}: {goal}")
+        apis.extend(str(item) for item in (requirement.get("api_contracts") or []))
+        data_rules.extend(str(item) for item in (requirement.get("data_rules") or []))
+        security_rules.extend(str(item) for item in (requirement.get("security_rules") or []))
+        tests.extend(str(item) for item in (requirement.get("required_tests") or []))
+
+    quality = contract.get("quality") if isinstance(contract.get("quality"), dict) else {}
+    ui = contract.get("ui") if isinstance(contract.get("ui"), dict) else {}
+    ui_routes = [str(item) for item in (ui.get("routes") or [])]
+    has_auth = bool(quality.get("has_auth"))
+    has_ui = bool(quality.get("has_ui"))
+
+    lines = [f"### {spec.get('name') or 'Módulo'} (`{spec.get('id')}`)"]
+    if business_goals:
+        lines.append("- Objetivos: " + "; ".join(_unique(business_goals, limit=6)))
+    if apis:
+        lines.append("- API: " + "; ".join(_unique(apis, limit=16)))
+    if data_rules:
+        lines.append("- Datos/reglas: " + "; ".join(_unique(data_rules, limit=10)))
+    if has_auth and security_rules:
+        lines.append("- Seguridad: " + "; ".join(_unique(security_rules, limit=8)))
+    if has_ui and ui_routes:
+        lines.append("- UI: " + "; ".join(_unique(ui_routes, limit=12)))
+    if tests:
+        lines.append("- Tests: " + "; ".join(_unique(tests, limit=10)))
+    if quality:
+        flags = [
+            f"UI={'sí' if has_ui else 'no'}",
+            f"API={'sí' if quality.get('has_api') else 'no'}",
+            f"BD={'sí' if quality.get('has_database') else 'no'}",
+            f"auth={'sí' if has_auth else 'no'}",
+            f"E2E={'sí' if (quality.get('e2e') or {}).get('required') else 'no'}",
+        ]
+        lines.append("- Quality: " + ", ".join(flags))
+    return _clip("\n".join(lines), MAX_SPEC_CHARS)
+
+
+def _code_summary(workspace: Path | None) -> str:
+    if workspace is None or not workspace.exists():
+        return ""
+
+    backend = workspace / "src" / "backend" / "backend"
+    frontend = workspace / "src" / "frontend" / "src"
+    routes: list[str] = []
+    models: list[str] = []
+    ui_routes: list[str] = []
+
+    route_re = re.compile(
+        r"@(?:router|app)\.(get|post|put|patch|delete|options|head)\(\s*[\"']([^\"']+)",
+        re.IGNORECASE,
+    )
+    if backend.exists():
+        for path in backend.rglob("*.py"):
+            if "tests" in path.parts or "__pycache__" in path.parts:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for method, route in route_re.findall(text):
+                routes.append(f"{method.upper()} {route}")
+            for match in re.finditer(r"class\s+(\w+)\s*\(\s*Base\s*\)", text):
+                models.append(match.group(1))
+
+    if frontend.exists():
+        for path in frontend.rglob("*.tsx"):
+            if "tests" in path.parts or ".test." in path.name:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for match in re.finditer(r"path=[\"']([^\"']+)[\"']", text):
+                ui_routes.append(match.group(1))
+
+    if not routes and not models and not ui_routes:
+        return ""
+
+    lines = ["### Estado real del código"]
+    if routes:
+        lines.append("- Endpoints existentes: " + "; ".join(_unique(routes, limit=50)))
+    if models:
+        lines.append("- Modelos existentes: " + "; ".join(_unique(models, limit=30)))
+    if ui_routes:
+        lines.append("- Rutas frontend existentes: " + "; ".join(_unique(ui_routes, limit=30)))
+    return "\n".join(lines)
+
+
+def build_project_context_from_docs(
+    documents: dict[str, Any],
+    specs: list[dict[str, Any]] | None,
+    implemented_spec_ids: set[str] | None,
+    spec_id: str | None,
+    workspace: Path | None = None,
+    *,
+    max_chars: int = MAX_TOTAL_CHARS,
+) -> str:
+    """Construye contexto de integración desde documentos de proyecto."""
+    docs = documents.get("specs", {}) if isinstance(documents, dict) else {}
+    spec_list = specs or []
+    current_id = str(spec_id or "")
+    implemented = implemented_spec_ids or set()
+    previous = [
+        spec for spec in spec_list
+        if str(spec.get("id")) in implemented and str(spec.get("id")) != current_id
+    ]
+
+    sections: list[str] = []
+    for spec in previous:
+        raw = str((docs.get(str(spec.get("id")), {}) or {}).get("technical_requirements") or "")
+        summary = _contract_summary(spec, raw)
+        if summary:
+            sections.append(summary)
+
+    code_summary = _code_summary(workspace)
+    if code_summary:
+        sections.append(code_summary)
+
+    if not sections:
+        return (
+            "=== CONTEXTO DEL PROYECTO ===\n"
+            "No hay specs implementadas ni código existente. Esta es la primera spec; "
+            "no inventes autenticación, roles, integraciones externas ni datos de otras áreas."
+        )
+
+    return _clip(
+        "=== CONTEXTO DEL PROYECTO (specs previas + código actual) ===\n"
+        "Usa este contexto para integrarte. No reimplementes módulos existentes ni "
+        "modifiques archivos de specs previas salvo que la tarea actual lo indique. "
+        "Si el contrato previo y el código actual difieren, usa el código para la "
+        "integración y reporta la discrepancia en tu resumen.\n\n"
+        + "\n\n".join(sections),
+        max_chars,
+    )
+
+
+
+def build_project_context(
+    task: CodegenTask,
+    workspace: Path | None = None,
+    *,
+    max_chars: int = MAX_TOTAL_CHARS,
+) -> str:
+    """Construye contexto de integración para una spec nueva."""
+    return build_project_context_from_docs(
+        task.documents,
+        task.specs,
+        task.implemented_spec_ids,
+        task.spec_id,
+        workspace,
+        max_chars=max_chars,
+    )

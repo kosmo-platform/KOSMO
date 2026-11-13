@@ -64,6 +64,7 @@ from app.modules.codegen.events import (
     event,
     status_event,
 )
+from app.modules.codegen.project_context import build_project_context_from_docs
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import strategy_for
 from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
@@ -522,6 +523,13 @@ class CodegenService:
         incremental_context = contract.render_existing_context(specs or [], implemented_spec_ids or set())
         if workspace is not None:
             incremental_context += workspace_file_summary(workspace, contract)
+        incremental_context += "\n" + build_project_context_from_docs(
+            documents,
+            specs,
+            implemented_spec_ids,
+            spec_id,
+            workspace,
+        )
         architecture_contract = contract.render_for_prompt()
         issues: list[str] = []
         value: dict[str, Any] | None = None
@@ -645,6 +653,13 @@ class CodegenService:
         )
         if workspace is not None:
             incremental_context += workspace_file_summary(workspace, contract)
+        incremental_context += "\n" + build_project_context_from_docs(
+            documents,
+            specs,
+            implemented_spec_ids,
+            spec_id,
+            workspace,
+        )
         validation_errors: list[str] | None = issues or None
         tasks_content = existing_tasks
 
@@ -1188,6 +1203,10 @@ class CodegenService:
                 # del proyecto y todos los documentos doc_key="code" (specs/tareas se conservan).
                 with contextlib.suppress(Exception):
                     self.reset_project_code(task.user_id, task.project_id)
+            elif handle is not None and retain:
+                # El código fuente puede conservarse para la siguiente spec, pero
+                # los entornos y builds ocupan cientos de MB y se recrean.
+                self._cleanup_ephemeral_artifacts(handle.workspace_dir)
             duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
             self._finish(task, outcome, {
                 "files_count": len(artifacts.files),
@@ -1278,15 +1297,21 @@ class CodegenService:
 
     @staticmethod
     def _workspace_python(workspace: Path) -> list[str]:
-        """Python del venv del workspace (multiplataforma) o el del sistema.
+        """Python del venv del workspace, incluso si el ejecutable aún falta.
 
-        La verificación nunca ejecuta ``uv sync``: el sandbox no tiene red y
-        recrear el venv desde un lock puede dejar el proyecto sin dependencias.
+        El verificador repara el enlace de Python antes de importar. Si hay
+        ``pyproject.toml`` no se cae al Python global: se exige el entorno del
+        proyecto para no ocultar dependencias ausentes.
         """
+        backend = workspace / "src" / "backend"
         for rel in (".venv/Scripts/python.exe", ".venv/bin/python", ".venv/bin/python3"):
-            candidate = workspace / "src" / "backend" / rel
+            candidate = backend / rel
             if candidate.exists():
                 return [str(candidate)]
+        venv_cfg = backend / ".venv" / "pyvenv.cfg"
+        if venv_cfg.exists() or (backend / "pyproject.toml").exists():
+            rel = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
+            return [str(backend / rel)]
         return [sys.executable or "python"]
 
     @staticmethod
@@ -1677,8 +1702,11 @@ class CodegenService:
         script = (
             "set -eu\n"
             'if [ -z "${DATABASE_URL:-}" ]; then echo "DATABASE_URL no configurada"; exit 1; fi\n'
+            'if [ ! -x .venv/bin/python ] && [ -f pyproject.toml ]; then\n'
+            '  uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1 || true\n'
+            'fi\n'
             'PY=.venv/bin/python\n'
-            'if [ ! -x "$PY" ]; then PY=python3; fi\n'
+            'if [ ! -x "$PY" ]; then echo "El .venv del proyecto no tiene Python"; exit 1; fi\n'
             '"$PY" -m alembic -c alembic.ini upgrade head\n'
             'if [ ! -d migrations/versions ] || [ -z "$(find migrations/versions -maxdepth 1 -name \'*.py\' -print -quit)" ]; then\n'
             '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_initial\n'
@@ -1737,6 +1765,10 @@ class CodegenService:
                     cls._migration_check_command(workspace),
                 )
             )
+            # La migración inicial se autogenera durante el check anterior. Hay
+            # que volver a pasar lint después; de lo contrario se publican
+            # migraciones con imports sin ordenar y el CI del repo falla.
+            checks.append(("ruff backend (final)", "src/backend", ruff_cmd))
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
                 ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
@@ -1871,6 +1903,36 @@ class CodegenService:
             )
 
     @staticmethod
+    def _cleanup_ephemeral_artifacts(workspace: Path) -> None:
+        """Elimina entornos y builds efímeros para no consumir disco.
+
+        El código fuente se conserva (o se elimina según ``retention``); lo que
+        nunca debe persistir son ``.venv``, ``node_modules``, ``dist`` ni caches
+        de herramientas. En la siguiente generación se recrean desde el código
+        clonado de GitHub.
+        """
+        for rel in (
+            "src/backend/.venv",
+            "src/frontend/node_modules",
+            "src/frontend/dist",
+            "dist",
+            "build",
+            ".venv",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".mypy_cache",
+            "src/backend/.pytest_cache",
+            "src/backend/.ruff_cache",
+            "src/backend/.mypy_cache",
+        ):
+            target = workspace / rel
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            elif target.is_file():
+                with contextlib.suppress(OSError):
+                    target.unlink(missing_ok=True)
+
+    @staticmethod
     def _security_scan_text(path: Path, text: str) -> str:
         """Extrae solo código ejecutable; ignora comentarios, docstrings y tests.
 
@@ -1953,6 +2015,40 @@ class CodegenService:
                     ]
         return []
 
+    @staticmethod
+    def _password_minimum_issue(root: Path) -> str | None:
+        """Detecta campos ``password`` sin un mínimo razonable en Pydantic."""
+        for path in root.rglob("*.py"):
+            if "tests" in path.parts or path.name.startswith("test_"):
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError):
+                continue
+            for node in ast.walk(tree):
+                if not (
+                    isinstance(node, ast.AnnAssign)
+                    and isinstance(node.target, ast.Name)
+                    and node.target.id == "password"
+                ):
+                    continue
+                min_length: int | None = None
+                value = node.value
+                if isinstance(value, ast.Call):
+                    for keyword in value.keywords:
+                        if (
+                            keyword.arg == "min_length"
+                            and isinstance(keyword.value, ast.Constant)
+                            and isinstance(keyword.value.value, int)
+                        ):
+                            min_length = keyword.value.value
+                if min_length is None or min_length < 8:
+                    return (
+                        f"{path.relative_to(root)}: el campo password "
+                        "no exige mínimo de 8 caracteres en Pydantic."
+                    )
+        return None
+
     @classmethod
     def _auth_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
         """Si se crean credenciales, debe existir un login utilizable."""
@@ -1989,12 +2085,17 @@ class CodegenService:
                 has_credentials = True
             if login_pattern.search(text):
                 has_login = True
+        issues: list[str] = []
         if has_credentials and not has_login:
-            return [
+            issues.append(
                 "La spec crea credenciales/contraseñas pero no expone un login. "
                 "Implementa autenticación con login y tests, o elimina la contraseña si el alcance es solo setup."
-            ]
-        return []
+            )
+        if has_credentials:
+            password_issue = cls._password_minimum_issue(root)
+            if password_issue:
+                issues.append(password_issue)
+        return issues
 
     @staticmethod
     def _quality_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
@@ -2296,6 +2397,7 @@ class CodegenService:
                         "e2e frontend",
                         "e2e frontend (real)",
                         "ruff backend",
+                        "ruff backend (final)",
                         "tsc frontend",
                         "eslint frontend",
                         "migrations postgres",

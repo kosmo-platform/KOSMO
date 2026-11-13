@@ -164,6 +164,11 @@ sequenceDiagram
   una copia legible en `specs/<spec_id>/technical_requirements.md` para revisión y respaldo en
   GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Si el modelo falla, el
   pipeline usa un contrato de recuperación determinista y continúa.
+- **Contexto incremental de proyecto**: `project_context.py` resume los contratos de specs ya
+  implementadas (APIs, datos, seguridad solo si `has_auth`, UI y tests) y añade las rutas, modelos
+  y rutas frontend que existen realmente en el workspace. Ese resumen se inyecta en el prompt de
+  codegen y en la planificación de tareas. No reemplaza el contrato completo de la spec actual y
+  evita que OpenCode lea indiscriminadamente todos los contratos y archivos anteriores.
 - **Contrato de arquitectura y tareas validadas**: `contracts.py` define una única ruta canónica
   (`src/backend/backend/{slug}/`, `src/frontend/src/views/{slug}/`, prefijo `/api/{slug}`).
   `tasks_contract.py` parsea el plan, exige cobertura de todos los `REQ-XX`, rechaza rutas de
@@ -180,7 +185,7 @@ sequenceDiagram
   y `tasks.json` como contrato estructurado, colapsando los grados de libertad de OpenCode y garantizando
   determinismo sin sobrecargar al usuario.
 
-- **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
+- **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="delete"`,
   `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea
   sin ellos), `CODEGEN_LEVEL="full"`, `CODEGEN_COMMIT_MESSAGE_TEMPLATE` (placeholders
   `{spec_name}`, `{spec_id}`). `CodegenRequest` trae esos campos opcionales: si el cliente no
@@ -248,7 +253,12 @@ sequenceDiagram
   `CODEGEN_HOST_WORKSPACE_ROOT` desde Compose y acepta rutas Windows normalizadas.
 - **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el siguiente run
   restaura el workspace completo con `prepare_workspace_repo` (`git clone --depth 1`, o `init`+`remote` si hay
-  archivos sin repo). El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
+  archivos sin repo). Además, tras el run se eliminan `.venv`, `node_modules`, `dist` y caches de
+  herramientas aunque se conserve el código fuente: son efímeros y se recrean desde GitHub. El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
+- **Entorno Python del workspace**: la verificación usa siempre el `.venv` del proyecto. Si `uv`
+  omitió el enlace `.venv/bin/python`, el verificador lo repara con `uv venv --allow-existing`
+  antes del primer comando; si no existe intérprete, falla como entorno. No se usa el Python global
+  del runner para ocultar dependencias del proyecto. El `.venv` se elimina al finalizar el run.
 - **Verificación PostgreSQL**: `CODEGEN_POSTGRES_IMAGE` (default `postgres:16-alpine`) levanta un
   sidecar efímero para `alembic upgrade`, autogenerate, `alembic check` y tests; se destruye al
   terminar. No usa la base de KOSMO ni datos persistentes.

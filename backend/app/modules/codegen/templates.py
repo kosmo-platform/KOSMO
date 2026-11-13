@@ -27,6 +27,7 @@ from app.modules.codegen.alembic_templates import (
     SCRIPT_PY_MAKO,
 )
 from app.modules.codegen.contracts import ArchitectureContract
+from app.modules.codegen.project_context import build_project_context
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
     render_markdown as render_technical_requirements,
@@ -416,7 +417,10 @@ def build_prompt(task: CodegenTask) -> str:
     planning_rule = (
         "8. EJECUCIÓN ESTRICTA DEL PLAN DE TAREAS: La Regla 0 es prescriptiva. "
         "Implementa cada tarea en orden, respeta los archivos indicados y mapea cada cambio "
-        "al requisito EARS que declara. No improvises un plan alternativo ni omitas tareas.\n"
+        "al requisito EARS que declara. No improvises un plan alternativo ni omitas tareas. "
+        "Si una tarea declara un archivo concreto y tu implementación vive en otro archivo canónico, "
+        "crea también el archivo declarado como re-export mínimo para que la trazabilidad no falle; "
+        "nunca dejes una tarea sin su path declarado.\n"
         if tasks_rule
         else (
             "8. AUTO-PLANIFICACIÓN Y CONVENCIONES: Sigue specs/project/steering.md (stack bun/uv). "
@@ -426,11 +430,13 @@ def build_prompt(task: CodegenTask) -> str:
             "externas: tú planificas y ejecutas de inmediato.\n"
         )
     )
+    project_context = build_project_context(task, task.workspace_dir)
 
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
         f"{technical_section}"
+        f"{project_context}\n"
         f"{tasks_rule}"
         "1. PROHIBICIÓN TERMINANTE DE SALIDA PREMATURA O RESPUESTAS DE SOLO TEXTO:\n"
         "Está TERMINANTEMENTE PROHIBIDO terminar tu turno emitiendo únicamente explicaciones, resúmenes, lecturas "
@@ -481,7 +487,9 @@ def build_prompt(task: CodegenTask) -> str:
         f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library. Cubre formularios, guards por rol, estados loading/empty/error y las acciones principales. Añade `data-testid` o nombres accesibles estables para los flujos E2E. No uses mocks de la API propia en E2E.\n"
         f"     * E2E REAL: cada flujo prepara sus propios datos (segundo tutor para multi-tutor, duplicados para depuración, credenciales del rol correcto). PROHIBIDO usar placeholders o listas vacías para simular éxito, y PROHIBIDO convertir un 409/403/422 en éxito en la UI para que pase el flujo. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). Usa `api` solo para precondiciones, nunca para simular la operación bajo prueba. Verifica un efecto persistido o una respuesta real, no solo un mensaje de éxito. No inventes endpoints de usuarios/roles solo para el E2E; cita testids con espacios/@ y espera el login antes de navegar.\n"
         f"     * PORTABILIDAD WINDOWS/MAC/LINUX: los scripts de `package.json` deben funcionar sin asignaciones POSIX como `NODE_ENV=test`; configura el entorno en `vitest.config.ts`. En pytest usa `tmp_path`/`tempfile`, nunca rutas fijas `/tmp`.\n"
-        f"     * SEGURIDAD ADAPTATIVA: si el contrato técnico tiene quality.has_auth=true, implementa autenticación real en el backend (password hash, token firmado o sesión server-side) y valida rol/permisos en cada request. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o el selector de rol de la UI. Incluye tests de 401, 403 y elevación por cabecera/localStorage. Si has_auth=false, no inventes autenticación. Si creas credenciales, implementa login; si el alcance es solo setup, no crees contraseñas inutilizables.\n"
+        f"     * SEGURIDAD ADAPTATIVA: si el contrato técnico tiene quality.has_auth=true, implementa autenticación real en el backend (password hash, token firmado o sesión server-side) y valida rol/permisos en cada request. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o el selector de rol de la UI. Incluye tests de 401, 403 y elevación por cabecera/localStorage. Si has_auth=false, no inventes autenticación ni roles. Si creas credenciales, implementa login y mínimo 8 caracteres; si el alcance es solo setup, no crees contraseñas inutilizables.\n"
+        f"     * SERVICIOS EXTERNOS/IA: si la spec usa APIs de terceros o modelos de IA, las claves viven solo en backend/.env; nunca en frontend, logs, fixtures reales ni respuestas. Añade timeout, manejo de errores y tests con fakes. No inventes integraciones que la spec no pida.\n"
+        f"     * IDENTIDAD/OPERACIONES DESTRUCTIVAS: usa solo las claves de identidad declaradas (email, teléfono, ISBN, etc.). No uses aproximaciones como primer nombre. Toda consolidación/borrado/purga debe validar pertenencia al grupo detectado, conservar vínculos y tener tests de falsos positivos e IDs ajenos.\n"
         f"     * ENTORNO BACKEND: verifica siempre con `uv run ...` dentro de `src/backend`; no uses el Python del sistema ni agregues fallbacks caseros de JWT/hash/EmailStr. PROHIBIDO modificar pyproject/uv.lock para sortear red/caché, guardar wheels en vendor/, usar no-index o quitar ruff/pytest/httpx del grupo dev.\n"
         f"{files_section}\n"
         f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
@@ -1038,11 +1046,13 @@ def _write_real_e2e_script(workspace: Path) -> None:
         'BACKEND="$ROOT/src/backend"\n'
         'FRONTEND="$ROOT/src/frontend"\n'
         'py() {\n'
-        '  if [ -x "$BACKEND/.venv/bin/python" ]; then\n'
-        '    "$BACKEND/.venv/bin/python" "$@"\n'
-        '  else\n'
-        '    python3 "$@"\n'
+        '  if [ ! -x "$BACKEND/.venv/bin/python" ] && [ -f "$BACKEND/pyproject.toml" ]; then\n'
+        '    (cd "$BACKEND" && uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1) || true\n'
         '  fi\n'
+        '  if [ ! -x "$BACKEND/.venv/bin/python" ]; then\n'
+        '    echo "ERROR: el .venv del backend no tiene intérprete Python"; exit 1\n'
+        '  fi\n'
+        '  "$BACKEND/.venv/bin/python" "$@"\n'
         '}\n'
         'cd "$BACKEND"\n'
         'if [ "${KOSMO_E2E_RESET_DB:-1}" = "1" ]; then\n'

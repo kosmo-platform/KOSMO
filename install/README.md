@@ -128,7 +128,7 @@ confirmará automáticamente. Después selecciona o crea un repositorio en los a
 del proyecto. Si ya generaste código con `CODEGEN_SYNC_GITHUB=false`, utiliza
 **Publicar código en GitHub** en la fase Código: verifica y sube los archivos existentes
 sin ejecutar de nuevo el agente de IA. El modo local sigue disponible con `false`.
-Conserva `CODEGEN_RETENTION=keep`.
+Usa `CODEGEN_RETENTION=delete` si GitHub es la fuente de verdad y no quieres almacenar código en el servidor.
 
 El paquete ya incluye el Client ID público de la OAuth App de KOSMO. No tienes que
 crear una OAuth App, proporcionar un Client Secret ni configurar callbacks. Cada

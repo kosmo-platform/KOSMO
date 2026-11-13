@@ -92,7 +92,7 @@ services:
       KOSMO_IN_CONTAINER: "true"
       DOCKER_HOST: unix:///run/docker.sock
       CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-/generated_projects}
-      CODEGEN_RETENTION: ${CODEGEN_RETENTION:-keep}
+      CODEGEN_RETENTION: ${CODEGEN_RETENTION:-delete}
       CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-true}
       CODEGEN_LEVEL: ${CODEGEN_LEVEL:-full}
       CODEGEN_STACK: ${CODEGEN_STACK:-fastapi-react}
