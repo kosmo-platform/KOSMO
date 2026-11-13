@@ -88,6 +88,7 @@ def get_benchmark_api_keys() -> dict[str, str]:
     ds_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     if ds_key and ds_key != "tu_deepseek_api_key_aqui":
         keys["deepseek"] = ds_key
+        keys["DEEPSEEK_API_KEY"] = ds_key
 
     for provider, env_var in [
         ("openai", "OPENAI_API_KEY"),
@@ -97,6 +98,7 @@ def get_benchmark_api_keys() -> dict[str, str]:
         val = os.getenv(env_var, "").strip()
         if val:
             keys[provider] = val
+            keys[env_var] = val
 
     return keys
 
@@ -248,6 +250,10 @@ async def monitor_hardware(
         "system_ram_percent",
         "system_cpu_percent",
         "docker_ram_gb",
+        "docker_max_container_ram_mb",
+        "docker_avg_container_ram_mb",
+        "net_rx_mb_s",
+        "net_tx_mb_s",
         "disk_read_mb_s",
         "disk_write_mb_s",
     ])
@@ -255,6 +261,7 @@ async def monitor_hardware(
     start_time = time.monotonic()
     time_prev = start_time
     disk_prev = psutil.disk_io_counters()
+    net_prev = psutil.net_io_counters()
 
     import docker
     docker_client = None
@@ -270,12 +277,18 @@ async def monitor_hardware(
             sys_mem = psutil.virtual_memory()
             sys_cpu = psutil.cpu_percent(interval=None)
             disk_now = psutil.disk_io_counters()
+            net_now = psutil.net_io_counters()
 
             disk_w = ((disk_now.write_bytes - disk_prev.write_bytes) / dt) / (1024**2)
             disk_r = ((disk_now.read_bytes - disk_prev.read_bytes) / dt) / (1024**2)
             disk_prev = disk_now
 
+            net_rx = ((net_now.bytes_recv - net_prev.bytes_recv) / dt) / (1024**2) if net_prev else 0.0
+            net_tx = ((net_now.bytes_sent - net_prev.bytes_sent) / dt) / (1024**2) if net_prev else 0.0
+            net_prev = net_now
+
             docker_ram = 0.0
+            container_rams: list[float] = []
             if docker_client:
                 with contextlib.suppress(Exception):
                     runners = docker_client.containers.list(filters={"ancestor": container_image})
@@ -283,7 +296,10 @@ async def monitor_hardware(
                         stats = c.stats(stream=False)
                         usage = stats.get("memory_stats", {}).get("usage", 0)
                         docker_ram += usage / (1024**3)
+                        container_rams.append(usage / (1024**2))
 
+            max_cont_ram = max(container_rams, default=0.0)
+            avg_cont_ram = (sum(container_rams) / len(container_rams)) if container_rams else 0.0
             active_cnt = sum(1 for s in active_states.values() if not s.get("finished", False))
 
             writer.writerow([
@@ -294,6 +310,10 @@ async def monitor_hardware(
                 sys_mem.percent,
                 sys_cpu,
                 round(docker_ram, 3),
+                round(max_cont_ram, 1),
+                round(avg_cont_ram, 1),
+                round(net_rx, 2),
+                round(net_tx, 2),
                 round(disk_r, 2),
                 round(disk_w, 2),
             ])

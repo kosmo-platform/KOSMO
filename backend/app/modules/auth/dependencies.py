@@ -43,9 +43,12 @@ def get_current_user(
 
         # Cleanup stale cache entries if cache grows
         if len(_TOKEN_CACHE) > 500:
-            stale = [k for k, v in _TOKEN_CACHE.items() if v[2] <= now]
+            stale = [k for k, v in list(_TOKEN_CACHE.items()) if v[2] <= now]
             for k in stale:
                 _TOKEN_CACHE.pop(k, None)
+            if len(_TOKEN_CACHE) > 1000:
+                for k in list(_TOKEN_CACHE.keys())[:200]:
+                    _TOKEN_CACHE.pop(k, None)
 
         return user
     except Exception as exc:

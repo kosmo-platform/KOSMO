@@ -7,6 +7,7 @@
 import { apiClient, authenticatedFetch } from "./client";
 import { BACKEND_URL } from "./transport";
 import { consumeGenerationStream } from "./generation-stream";
+import { assistantProgressMessage } from "../assistant-progress";
 
 // ─── Types (mirror backend Pydantic schemas) ──────────────────────────────
 
@@ -27,6 +28,7 @@ export type AuthSessionResponse = {
 };
 
 export type ProjectResponse = {
+  content_language: "es" | "en";
   id: string;
   owner_id: string;
   name: string;
@@ -35,6 +37,7 @@ export type ProjectResponse = {
   tags: string[];
   cost: number;
   tokens: number;
+  specs_count: number;
   created_at: string;
   updated_at: string;
 };
@@ -44,12 +47,14 @@ export type ProjectListResponse = {
 };
 
 export type ProjectCreateBody = {
+  content_language?: "es" | "en";
   name: string;
   description?: string;
   tags?: string[];
 };
 
 export type ProjectUpdateBody = {
+  content_language?: "es" | "en";
   name?: string;
   description?: string;
   status?: "active" | "paused" | "archived";
@@ -181,7 +186,7 @@ export function streamDiscovery(
     docKey === "design"
       ? setTimeout(() => {
           reportError(
-            "La generación de diseño superó el tiempo de espera. Se conserva el diseño anterior; vuelve a intentar o cambia de modelo.",
+            "La generación de diseño superó el tiempo de espera. Se conserva el diseño anterior. Vuelve a intentar o cambia de modelo.",
           );
           controller.abort();
         }, 210_000)
@@ -304,77 +309,87 @@ export function streamChatMessage(
         return;
       }
 
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let eventType = "";
+      try {
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let eventType = "";
+        let terminalEvent = false;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
 
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) {
-            eventType = "";
-            continue;
-          }
-          if (line.startsWith("event: ")) {
-            eventType = line.slice(7).trim();
-          } else if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-            if (eventType === "raw_chunk") {
-              if (onRawChunk) {
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) {
+              eventType = "";
+              continue;
+            }
+            if (line.startsWith("event: ")) {
+              eventType = line.slice(7).trim();
+            } else if (line.startsWith("data: ")) {
+              const data = line.slice(6);
+              if (eventType === "raw_chunk") {
+                if (onRawChunk) {
+                  try {
+                    const parsed = JSON.parse(data);
+                    const rawDelta = parsed.text || (typeof parsed === "string" ? parsed : "");
+                    if (rawDelta) onRawChunk(rawDelta);
+                  } catch {
+                    if (data) onRawChunk(data);
+                  }
+                }
+              } else if (eventType === "chunk" || eventType === "reply_chunk") {
                 try {
                   const parsed = JSON.parse(data);
-                  const rawDelta = parsed.text || (typeof parsed === "string" ? parsed : "");
-                  if (rawDelta) onRawChunk(rawDelta);
+                  const textDelta =
+                    parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
+                  if (textDelta) onChunk(textDelta);
                 } catch {
-                  if (data) onRawChunk(data);
+                  onChunk(data);
                 }
-              }
-            } else if (eventType === "chunk" || eventType === "reply_chunk") {
-              try {
-                const parsed = JSON.parse(data);
-                const textDelta =
-                  parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
-                if (textDelta) onChunk(textDelta);
-              } catch {
-                onChunk(data);
-              }
-            } else if (eventType === "log" || eventType === "status") {
-              if (onLog) {
+              } else if (eventType === "log" || eventType === "status") {
+                if (onLog) {
+                  try {
+                    const parsed = JSON.parse(data);
+                    const logText = assistantProgressMessage(parsed);
+                    if (logText) onLog(logText);
+                  } catch {
+                    if (data) onLog(data);
+                  }
+                }
+              } else if (eventType === "complete" || eventType === "final_response") {
+                terminalEvent = true;
                 try {
                   const parsed = JSON.parse(data);
-                  const logText =
-                    parsed.text || parsed.message || (typeof parsed === "string" ? parsed : "");
-                  if (logText) onLog(logText);
-                } catch {
-                  if (data) onLog(data);
+                  onComplete(parsed);
+                } catch (parseErr) {
+                  console.error("[streamChatMessage] Error parsing complete payload:", parseErr);
                 }
+                return;
+              } else if (eventType === "error") {
+                terminalEvent = true;
+                try {
+                  const parsed = JSON.parse(data);
+                  onError(parsed.error || "Error en el chat");
+                } catch {
+                  onError("Error en el chat");
+                }
+                return;
               }
-            } else if (eventType === "complete" || eventType === "final_response") {
-              try {
-                const parsed = JSON.parse(data);
-                onComplete(parsed);
-              } catch (parseErr) {
-                console.error("[streamChatMessage] Error parsing complete payload:", parseErr);
-              }
-              return;
-            } else if (eventType === "error") {
-              try {
-                const parsed = JSON.parse(data);
-                onError(parsed.error || "Error en el chat");
-              } catch {
-                onError("Error en el chat");
-              }
-              return;
             }
           }
         }
+        if (!terminalEvent) {
+          onError("La conexión terminó sin una respuesta completa.");
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
       }
     } catch (err: unknown) {
       if ((err as Error)?.name !== "AbortError") {
@@ -806,12 +821,13 @@ export async function saveProjectGithub(
 // ─── Provider catalog (single source of truth, served by the backend) ─────
 
 export type ModelDetails = {
-  tier: "basic" | "balanced" | "advanced";
-  input_price: number;
-  output_price: number;
-  cached_input_price: number;
-  verified_at: string;
-  source_url: string;
+  tier?: "basic" | "balanced" | "advanced";
+  is_reasoning?: boolean;
+  input_price?: number;
+  output_price?: number;
+  cached_input_price?: number;
+  verified_at?: string;
+  source_url?: string;
   alias_for?: string;
   off_peak_input_price?: number;
   off_peak_output_price?: number;
@@ -936,41 +952,46 @@ async function consumeSseFrames(
   let eventType = "";
   let sawTerminal = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(":")) {
-        eventType = "";
-        continue;
-      }
-      if (line.startsWith("event: ")) {
-        eventType = line.slice(7).trim();
-      } else if (line.startsWith("data: ")) {
-        const data = line.slice(6);
-        try {
-          const parsed = JSON.parse(data) as Record<string, unknown>;
-          if (withRunFrame && eventType === "run") {
-            handlers.onRun?.(String(parsed.run_id ?? ""));
-            continue;
-          }
-          if (eventType) {
-            if (eventType === "done" || eventType === "error") {
-              sawTerminal = true;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith(":")) {
+          eventType = "";
+          continue;
+        }
+        if (line.startsWith("event: ")) {
+          eventType = line.slice(7).trim();
+        } else if (line.startsWith("data: ")) {
+          const data = line.slice(6);
+          try {
+            const parsed = JSON.parse(data) as Record<string, unknown>;
+            if (withRunFrame && eventType === "run") {
+              handlers.onRun?.(String(parsed.run_id ?? ""));
+              continue;
             }
-            handlers.onEvent?.(eventType, parsed);
+            if (eventType) {
+              if (eventType === "done" || eventType === "error") {
+                sawTerminal = true;
+              }
+              handlers.onEvent?.(eventType, parsed);
+            }
+          } catch {
+            /* frame inválido */
           }
-        } catch {
-          /* frame inválido */
         }
       }
     }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 
   // Cierre sin frame terminal (done/error): el backend pudo reiniciarse o la

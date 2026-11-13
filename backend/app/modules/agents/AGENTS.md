@@ -2,16 +2,14 @@
 
 ## Responsabilidad y Propósito
 
-Este módulo gestiona el ciclo de vida completo de las 7 fases del pipeline Spec-Driven Development (SDD) asistidas por Inteligencia Artificial:
-1. **Discovery (Brief)**: Definición del alcance del producto, arquitectura de alto nivel y stack técnico.
+Este módulo gestiona el ciclo de vida del pipeline Spec-Driven Development (SDD) asistido por Inteligencia Artificial:
+1. **Discovery (Brief)**: Definición del alcance del producto, visión de negocio y stack técnico de alto nivel.
 2. **Roadmap**: Desglose secuencial del sistema en módulos funcionales y Grafo Dirigido Acíclico (DAG) de dependencias.
 3. **Specs**: Extracción formal y registro en base de datos de cada módulo especificado en el Roadmap, preservando el orden estricto (`position`) y la matriz de dependencias (`SpecDependency`).
 4. **Overview**: Delimitación funcional, límites de responsabilidad ("Qué hace" y "Qué NO hace") y contratos de integración para cada módulo individual.
 5. **Requirements**: Especificación formal de requisitos funcionales en sintaxis EARS (*Easy Approach to Requirements Syntax*) con criterios de aceptación estructurados en formato *Given-When-Then*.
-6. **Design**: Especificación de arquitectura interna del módulo en dos artefactos complementarios:
-   - Árbol canónico de directorios con raíz única en `src/` marcando explícitamente `[Existente]` y `[Nuevo]`.
-   - Diagrama y especificación exhaustiva de clases de software (Entidades, Servicios, Controladores/Routers, Repositorios, Esquemas) con tipado estricto de Python 3.12+ (PEP 484/526), atributos, métodos, invariantes y relaciones.
-7. **Tasks**: Plan de implementación atómico dividido en fases lógicas con identificadores únicos (`TASK-XXX`), asignación exacta a los archivos del diseño y pasos de verificación automatizada.
+6. **Headless Tasks (Compilación Técnica JIT)**: Derivación automatizada en backend del plan prescriptivo de implementación atómico dividido en 4 fases lógicas (Modelos, Endpoints/Lógica, Vistas React, Verificación), asignando a cada tarea el requisito EARS que satisface (`[Satisface REQ-XX]`). En el paradigma *Citizen Developer*, esta fase opera silenciosamente (headless) antes de la generación de código para reducir la variabilidad del LLM sin exponer jerga técnica al usuario.
+7. **Design**: Especificación de arquitectura interna del módulo (árbol canónico de directorios y modelo de clases de dominio).
 
 Adicionalmente, el módulo proporciona el asistente conversacional interactivo para refinamiento y propagación de cambios en cascada entre especificaciones downstream.
 
@@ -32,9 +30,9 @@ app/modules/agents/
 ├── config_service.py            # Jerarquía y resolución de configuraciones de agentes por proyecto y usuario
 └── propagation/                 # Submódulo para análisis y propagación de impactos downstream
     ├── AGENTS.md                # Guía de orquestación de propagación
-    ├── downstream_collector.py  # Algoritmo de recolección de dependencias y recorrido del DAG
-    ├── impact_analyzer.py       # Análisis de impacto asistido por LLM ante modificaciones
-    ├── propagation_coordinator.py # Coordinación de propagaciones paralelas o secuenciales
+    ├── downstream_fetcher.py    # Recolección del Grafo Dirigido Acíclico (DAG) y artefactos downstream
+    ├── downstream_analyzer.py   # Evaluación estructurada de impacto asistida por LLM
+    ├── parallel_propagation.py  # Orquestador de flujos de actualización y paralelización
     └── schemas.py               # Contratos Pydantic de propuestas de impacto y trazabilidad
 ```
 
@@ -48,7 +46,7 @@ app/modules/agents/
   - **Pre-carga en Python**: En lugar de depender de que el LLM invoque herramientas de lectura (`read_brief()`, `read_roadmap()`, etc.) con posibles fallos de parsing o bucles de llamadas, todo el contexto previo necesario (documentos upstream, arquitectura acumulada, steering) se recupera de PostgreSQL en Python antes de construir el prompt.
   - **Invocación Estructurada**: Se envía el prompt enriquecido al modelo mediante `resolved_model.invoke(messages)`.
   - **Extracción Determinista**: Se extraen los artefactos limpios de cercas Markdown usando funciones utilitarias (`_clean_markdown_fences`, `_extract_design_artifacts`, `parse_specs_json`).
-  - **Persistencia Determinista**: Los documentos y especificaciones se persisten directamente en PostgreSQL mediante SQLAlchemy en un hilo en segundo plano (`_bg_save_document`), garantizando que la base de datos se actualice inmediatamente sin depender de la probabilidad estocástica de que el LLM decida llamar a una herramienta de guardado.
+  - **Persistencia Determinista**: Los documentos y especificaciones se persisten directamente en PostgreSQL mediante SQLAlchemy antes de emitir `complete` (`save_phase_document`/`sync_specs_to_db`); los errores de persistencia se propagan al stream. No depende de que el LLM decida llamar a una herramienta.
   - **Evaluación Fast-Path (0ms)**: Validadores estructurales mecánicos (`_eval_roadmap_mechanically`, `_eval_specs_mechanically`, `_eval_overview_mechanically`, `_eval_requirements_mechanically`, `_eval_design_mechanically`, `_eval_tasks_mechanically`) verifican la presencia de secciones obligatorias y emiten el resultado de rúbrica satisfecho de inmediato sin consumir tiempo ni tokens en llamadas de LLM de evaluación.
 - **Preservación del Grafo de Dependencias (DAG)**:
   - `_sync_specs_to_db` recibe el array estructurado de specs generado desde el Roadmap, asigna el orden `position = i` en la entidad `Spec`, y registra las dependencias upstream en la tabla de asociación `spec_dependencies` (`SpecDependency(spec_id, depends_on_spec_id)`).
@@ -73,7 +71,7 @@ app/modules/agents/
   - `OVERVIEW_CREATOR_SYSTEM`: Límites explícitos de alcance y contratos con el resto del sistema.
   - `REQUIREMENTS_CREATOR_SYSTEM`: Sintaxis formal EARS (*Ubiquitous*, *Event-driven*, *State-driven*, *Unwanted behaviour*, *Optional*) y criterios de aceptación *Given-When-Then*.
   - `DESIGN_CREATOR_SYSTEM`: Árbol de directorios canónico con raíz `src/` indicando `[Existente]` / `[Nuevo]` y diagrama de clases de software con tipado estricto de Python 3.12+.
-  - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación.
+  - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación. El planificador recibe el contrato canónico de arquitectura y no puede inventar rutas de compatibilidad.
 - **Eliminación Total de Directivas de Herramientas**: No contiene instrucciones que induzcan al LLM a emitir llamadas sintácticas o bloques de herramientas (`<｜DSML｜>`, `read_...()`, `save_...()`).
 
 ### 4. `prompts.py` (Plantillas y Rúbricas)
@@ -83,7 +81,7 @@ app/modules/agents/
 ### 5. `tools.py` (Herramientas LangChain Síncronas)
 - Contiene herramientas decoradas con `@tool` para lectura y persistencia (`read_full_brief`, `read_full_roadmap`, `save_roadmap`, etc.).
 - Se ejecutan con sesiones síncronas (`get_sync_session()`) operando sobre `Document`, `Spec` y `SpecDependency`.
-- Se preservan para el asistente interactivo de chat por subfase y compatibilidad con agentes conversacionales.
+- Se usan por el asistente interactivo de chat por subfase; no son el mecanismo de persistencia de las fases generativas.
 
 ### 6. `models.py` y `repository.py` (Persistencia de Agentes)
 - **`models.py`**:
@@ -127,8 +125,8 @@ app/modules/agents/
         │       │
         │       ├── 4. Limpia cercas Markdown y extrae artefactos estructurados
         │       │
-        │       ├── 5. Persistencia determinista en hilo daemon (_bg_save_document)
-        │       │      (Escribe en tabla `documents` y `specs` con SQLAlchemy)
+        │       ├── 5. Persistencia determinista antes de `complete`
+        │       │      (`save_phase_document`/`sync_specs_to_db`)
         │       │
         │       └── 6. Ejecuta validador mecánico Fast-Path (0ms)
         │
@@ -151,7 +149,7 @@ app/modules/agents/
 4. **Validaciones Fast-Path de 0ms**: Mantén los validadores mecánicos (`_eval_*_mechanically`) actualizados ante cambios en las secciones o sintaxis requerida por los prompts de sistema.
 5. **Aislamiento Multi-Inquilino**: Toda lectura y persistencia de documentos o specs debe estar acotada a `project_id` y `spec_id`.
 6. **Resolución Unificada de Modelos (`init_chat_model`)**: Todos los modelos LLM (OpenAI, Anthropic, Google Gemini, DeepSeek) se instancian a través de `_resolve_model()` utilizando la fábrica canónica `init_chat_model()` de LangChain.
-7. **Arquitectura Limpia sin `deepagents`**: El módulo opera exclusivamente con LangChain estándar, FastAPI y SQLAlchemy 2.0 ORM. La dependencia histórica de `deepagents` fue completamente erradicada, permitiendo instalaciones estándar con `pip install -r requirements.txt` sin `--no-deps`.
+7. **Arquitectura limpia**: El módulo opera con LangChain estándar, FastAPI y SQLAlchemy 2.0 ORM; las fases generativas no usan tool-calling.
 
 ---
 
@@ -171,4 +169,10 @@ app/modules/agents/
      - Consulta de historial (`GET /chat-history`): limitado a **60 peticiones por minuto**.
 4. **Ocultación de Trazas de Error en Canales SSE:**
    - *Amenaza:* Fuga de excepciones internas de LangChain, credenciales o nombres de archivo en eventos `event: error`.
-   - *Prevención:* Los bloques try/except registran la traza completa internamente con `logger.error(..., exc_info=True)` y emiten un payload JSON con mensaje genérico sanitizado hacia el cliente web.
+   - *Prevención:* Los bloques try/except registran la traza completa internamente y emiten un payload JSON genérico; no se envía `traceback` ni `str(exc)` al cliente.
+5. **Prevención de Desbordamiento de Ventana de Contexto y Resiliencia en LangGraph (`common/phase_graph.py`, `runners/tasks_runner.py`, `runners/design_runner.py`):**
+   - *Deduplicación de Contexto en Ciclos Revisor-Creador:* En iteraciones > 1, `phase_graph.py` no duplica el borrador previo dentro de `HumanMessage` cuando ya existe en el historial como `AIMessage`, ahorrando miles de tokens de entrada.
+   - *Acumulación Completa de Auditorías:* `PhaseGraphState` preserva la lista histórica de todas las iteraciones en `evaluations: list[dict]`, evitando sobrescribir la auditoría de iteraciones previas.
+   - *Compactación Semántica de Diagramas para Tareas:* `tasks_runner.py` ejecuta `compact_design_classes_for_prompt()`, despojando coordenadas visuales de UI (bounds x, y, width, height, strokeColor) y pasando únicamente las clases, atributos, métodos y relaciones requeridas.
+   - *Truncamiento y parseo:* `specs_runner.py` aborta si detecta truncamiento antes de parsear; no se eliminan specs a partir de una respuesta parcial. `json_repair` se usa solo para tolerar formato, no para aceptar contenido cortado.
+   - *Cancelación y deadline:* `phase_graph.py` comprueba `context.cancelled`/`context.deadline` en cada nodo; al desconectar el cliente no se sigue consumiendo tokens ni se persiste trabajo tardío.

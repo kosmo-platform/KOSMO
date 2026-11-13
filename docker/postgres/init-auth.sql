@@ -87,8 +87,3 @@ LANGUAGE sql STABLE AS $$
         'authenticated'
     );
 $$;
-
--- 5. Usuario demo por defecto para pruebas y desarrollo local
-INSERT INTO auth.users (id, email, raw_user_meta_data)
-VALUES ('00000000-0000-0000-0000-000000000000', 'demo@kosmo.local', '{"name": "Demo User"}'::jsonb)
-ON CONFLICT (id) DO NOTHING;

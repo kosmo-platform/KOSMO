@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from app.core.catalog.models import ProviderModel
+from app.core.catalog.schemas import DiscoveredModel
+from app.db.session import get_sync_session
+
+logger = logging.getLogger(__name__)
+
+CATALOG_PATH = Path(__file__).resolve().parent / "default_catalog.json"
+_DEFAULT_CATALOG_CACHE: dict[str, dict[str, Any]] | None = None
+
+
+def _load_default_catalog() -> dict[str, dict[str, Any]]:
+    global _DEFAULT_CATALOG_CACHE
+    if _DEFAULT_CATALOG_CACHE is not None:
+        return _DEFAULT_CATALOG_CACHE
+    try:
+        if CATALOG_PATH.exists():
+            _DEFAULT_CATALOG_CACHE = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+            return _DEFAULT_CATALOG_CACHE
+    except Exception as exc:
+        logger.error("[catalog] Error loading default_catalog.json: %s", exc)
+    return {}
+
+
+class ProviderCatalogService:
+    """Single Source of Truth for provider and model metadata in KOSMO."""
+
+    @classmethod
+    def get_default_catalog(cls) -> dict[str, dict[str, Any]]:
+        return _load_default_catalog()
+
+    @classmethod
+    def get_catalog(cls) -> dict[str, dict[str, Any]]:
+        """Returns the public catalog payload, merging the default base with discovered models from DB."""
+        base_catalog = json.loads(json.dumps(_load_default_catalog()))
+
+        # Query active models from database
+        db_models_by_provider: dict[str, list[DiscoveredModel]] = {}
+        try:
+            with get_sync_session() as session:
+                stmt = (
+                    select(ProviderModel)
+                    .where(ProviderModel.is_active.is_(True))
+                    .order_by(ProviderModel.model_id)
+                )
+                rows = session.scalars(stmt).all()
+                for row in rows:
+                    p = row.provider.lower()
+                    if p not in db_models_by_provider:
+                        db_models_by_provider[p] = []
+                    db_models_by_provider[p].append(
+                        DiscoveredModel(
+                            id=row.model_id,
+                            display_name=row.display_name or row.model_id,
+                            context_window=row.context_window,
+                            is_reasoning=row.is_reasoning,
+                        )
+                    )
+        except Exception as exc:
+            # Table might not exist yet or DB connection issue; fallback to default
+            logger.debug("[catalog] Using default catalog due to DB lookup exception: %s", exc)
+
+        for provider, entry in base_catalog.items():
+            discovered = db_models_by_provider.get(provider, [])
+            if discovered:
+                seen: set[str] = set()
+                merged_models: list[str] = []
+                for m in discovered:
+                    if m.id not in seen:
+                        seen.add(m.id)
+                        merged_models.append(m.id)
+                entry["models"] = merged_models
+            else:
+                entry["models"] = []
+
+            # Dynamic default and small model selection from discovered models
+            models = entry.get("models", [])
+            if models:
+                insignia_map = {
+                    "openai": ["gpt-4o", "o3-mini", "gpt-4-turbo"],
+                    "anthropic": ["claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022", "claude-3-7-sonnet-latest"],
+                    "google": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"],
+                    "deepseek": ["deepseek-chat", "deepseek-reasoner"],
+                }
+                candidates = insignia_map.get(provider, [])
+                entry["default_model"] = next((c for c in candidates if c in models), models[0])
+                small_candidates = [m for m in models if any(k in m.lower() for k in ("mini", "flash", "haiku", "lite"))]
+                entry["small_model"] = small_candidates[0] if small_candidates else entry["default_model"]
+            else:
+                entry["default_model"] = ""
+                entry["small_model"] = ""
+
+            # Build clean metadata details without misleading rates or arbitrary tiers
+            details: dict[str, dict[str, Any]] = {}
+            for m_id in entry.get("models", []):
+                is_reasoning = any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
+                details[m_id] = {
+                    "is_reasoning": is_reasoning,
+                    "display_name": m_id,
+                }
+            entry["model_details"] = details
+            entry["is_llm"] = provider != "github"
+
+        return base_catalog
+
+    @classmethod
+    def sync_provider_models(cls, provider: str, models: list[DiscoveredModel]) -> int:
+        """Upserts a list of discovered models into the provider_models table."""
+        if not models:
+            return 0
+
+        p = provider.strip().lower()
+        now = datetime.now(UTC)
+        upserted_count = 0
+
+        try:
+            with get_sync_session() as session:
+                dialect_name = session.bind.dialect.name if session.bind else "postgresql"
+
+                for m in models:
+                    payload = {
+                        "provider": p,
+                        "model_id": m.id,
+                        "display_name": m.display_name,
+                        "context_window": m.context_window,
+                        "is_reasoning": m.is_reasoning,
+                        "is_active": True,
+                        "last_synced_at": now,
+                    }
+
+                    if dialect_name == "postgresql":
+                        stmt = (
+                            pg_insert(ProviderModel)
+                            .values(**payload)
+                            .on_conflict_do_update(
+                                constraint="uq_provider_model",
+                                set_={
+                                    "display_name": payload["display_name"],
+                                    "context_window": payload["context_window"],
+                                    "is_reasoning": payload["is_reasoning"],
+                                    "is_active": True,
+                                    "last_synced_at": now,
+                                },
+                            )
+                        )
+                    else:
+                        stmt = (
+                            sqlite_insert(ProviderModel)
+                            .values(**payload)
+                            .on_conflict_do_update(
+                                index_elements=["provider", "model_id"],
+                                set_={
+                                    "display_name": payload["display_name"],
+                                    "context_window": payload["context_window"],
+                                    "is_reasoning": payload["is_reasoning"],
+                                    "is_active": True,
+                                    "last_synced_at": now,
+                                },
+                            )
+                        )
+                    session.execute(stmt)
+                    upserted_count += 1
+
+                session.commit()
+                logger.info("[catalog] Synchronized %d models for provider '%s'", upserted_count, p)
+        except Exception as exc:
+            logger.error("[catalog] Failed to sync models for provider '%s': %s", p, exc)
+
+        return upserted_count
+
+    @classmethod
+    def default_model_for(cls, provider: str) -> str:
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        if entry and entry.get("default_model"):
+            return entry["default_model"]
+        models = entry.get("models", []) if entry else []
+        return models[0] if models else ""
+
+    @classmethod
+    def small_model_for(cls, provider: str) -> str:
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        if entry and entry.get("small_model"):
+            return entry["small_model"]
+        models = entry.get("models", []) if entry else []
+        return models[-1] if models else ""
+
+    @classmethod
+    def models_for(cls, provider: str) -> list[str]:
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        return list(entry.get("models", [])) if entry else []
+
+    @classmethod
+    def resolve_model(cls, provider: str, requested_model: str) -> str:
+        """Tolerant model resolver: if requested_model is empty, returns default_model."""
+        p = (provider or "").strip().lower()
+        rm = (requested_model or "").strip()
+        if not rm:
+            return cls.default_model_for(p)
+        return rm

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { clearUserSessionStorage } from "@/lib/storage";
+import { API_URL } from "@/lib/api/transport";
 import {
   AUTH_CHANGE_EVENT,
   AUTH_SESSION_KEY,
@@ -95,6 +96,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     saveAuthSession(null);
     cleanupSession();
     setSession(null);
+    try {
+      await fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include" });
+    } catch {
+      // Local logout remains valid even when the network is unavailable.
+    }
   };
 
   return (

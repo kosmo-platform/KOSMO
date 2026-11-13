@@ -35,11 +35,12 @@ export function useProjectsRaw() {
         id: r.id,
         name: r.name,
         description: r.description ?? "",
+        contentLanguage: r.content_language ?? "es",
         status: (r.status as ProjectStatus) ?? "active",
         updatedAt: r.updated_at,
         cost: Number(r.cost) || 0,
         tokens: r.tokens || 0,
-        specsCount: 0, // TODO (iter. futura): contar specs desde backend
+        specsCount: r.specs_count || 0,
         tags: r.tags ?? [],
       }));
     },
@@ -78,9 +79,21 @@ export function useCreateProject() {
   const token = session?.access_token ?? null;
 
   return useMutation({
-    mutationFn: async ({ name, idea }: { name: string; idea: string }) => {
+    mutationFn: async ({
+      name,
+      idea,
+      contentLanguage,
+    }: {
+      name: string;
+      idea: string;
+      contentLanguage?: "es" | "en";
+    }) => {
       if (!user || !token) throw new Error("not authenticated");
-      const project = await createProject(token, { name, description: idea });
+      const project = await createProject(token, {
+        name,
+        description: idea,
+        content_language: contentLanguage ?? "es",
+      });
       return project.id;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["projects", user?.id] }),
@@ -94,7 +107,13 @@ export function useUpdateProject(projectId: string) {
 
   return useMutation({
     mutationFn: async (
-      patch: Partial<{ name: string; description: string; tags: string[]; status: ProjectStatus }>,
+      patch: Partial<{
+        name: string;
+        description: string;
+        tags: string[];
+        status: ProjectStatus;
+        content_language: "es" | "en";
+      }>,
     ) => {
       if (!token) throw new Error("not authenticated");
       await updateProject(token, projectId, patch);
@@ -122,38 +141,40 @@ export function useDeletedProjects() {
   return [[] as string[], setDeleted] as const;
 }
 
-// ─── Specs (mock data persistido localmente) ──
+// ─── Specs (server data, with a shared local cache) ──
 
 export function useProjectSpecs(_projectId: string) {
   const [specs, setSpecs] = useLocal<SpecRef[]>(`kosmo.mock.specs.${_projectId}`, []);
   const { session } = useAuth();
+  const qc = useQueryClient();
 
   useEffect(() => {
     if (!session?.access_token || !_projectId) return;
     fetchSpecs(session.access_token, _projectId)
       .then((data) => {
-        if (data && data.length > 0) {
-          setSpecs(data);
-        }
+        setSpecs(data);
       })
       .catch((err) => console.error("Failed to fetch specs:", err));
   }, [_projectId, session?.access_token, setSpecs]);
 
   useEffect(() => {
     const handleUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<{ projectId: string; specs: SpecRef[] }>).detail;
-      if (detail && detail.projectId === _projectId && detail.specs) {
+      const detail = (e as CustomEvent<{ projectId: string; specs?: SpecRef[] }>).detail;
+      if (!detail || detail.projectId !== _projectId) return;
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      if (detail.specs) {
         setSpecs(detail.specs);
+        return;
       }
-      if (session?.access_token && _projectId) {
-        fetchSpecs(session.access_token, _projectId).then((data) => {
-          if (data && data.length > 0) setSpecs(data);
-        });
+      if (session?.access_token) {
+        fetchSpecs(session.access_token, _projectId)
+          .then(setSpecs)
+          .catch((err) => console.error("Failed to refresh specs:", err));
       }
     };
     window.addEventListener("kosmo:specs_updated", handleUpdate);
     return () => window.removeEventListener("kosmo:specs_updated", handleUpdate);
-  }, [_projectId, session?.access_token, setSpecs]);
+  }, [_projectId, session?.access_token, setSpecs, qc]);
 
   const updateSpecs = useCallback(
     async (next: SpecRef[]) => {
@@ -165,7 +186,7 @@ export function useProjectSpecs(_projectId: string) {
   return [specs, updateSpecs] as const;
 }
 
-import { resetCodeGenState } from "./use-codegen";
+import { clearProjectCodeGenState } from "./use-codegen";
 
 // ─── Generated phases (mock data persistido localmente) ──
 
@@ -199,22 +220,9 @@ export function useGenerated(_projectId: string) {
         setGenerated(next);
         setIsLoaded(true);
 
-        // Solo reiniciar si el usuario ya cerró el widget explícitamente (widgetOpen === false)
+        // Limpia runs terminados de este proyecto sin tocar generaciones activas.
         if (!hasCode) {
-          try {
-            const rawRun = localStorage.getItem("kosmo.codegen.run");
-            if (rawRun) {
-              const snap = JSON.parse(rawRun);
-              if (
-                snap.projectId === _projectId &&
-                snap.status !== "generating" &&
-                snap.widgetOpen === false
-              ) {
-                localStorage.removeItem("kosmo.codegen.run");
-                resetCodeGenState();
-              }
-            }
-          } catch {}
+          clearProjectCodeGenState(_projectId);
         }
       })
       .catch((err) => {

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 STATUS_CREATED = "created"              # repo vinculado, aún sin desplegar
 STATUS_AWAITING = "awaiting_blueprint"  # el usuario abrió el 1-Click; falta confirmar
@@ -38,7 +38,17 @@ class DeploymentUpdateRequest(BaseModel):
     """Confirmación manual del usuario tras completar el wizard de Render."""
 
     status: str = Field(default=STATUS_LIVE, pattern="^(created|awaiting_blueprint|live)$")
-    urls: dict[str, str] = Field(default_factory=dict)  # {web?, api?}
+    urls: dict[str, str] = Field(default_factory=dict, max_length=2)  # {web?, api?}
+
+    @field_validator("urls")
+    @classmethod
+    def valid_urls(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, url in value.items():
+            if key not in {"web", "api"}:
+                raise ValueError("unsupported deployment URL key")
+            if not url.startswith(("https://", "http://")):
+                raise ValueError("deployment URLs must use http or https")
+        return value
 
 
 class DeploymentUpdateResponse(BaseModel):

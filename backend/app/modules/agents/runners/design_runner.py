@@ -26,7 +26,7 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
     cancelled = context.cancelled or threading.Event()
     deadline = context.deadline or (time.monotonic() + service.DESIGN_TIMEOUT_SECONDS)
 
-    resolved_model = service._resolve_model(context.provider, context.model_name, context.api_key, timeout=60, max_retries=0)
+    resolved_model = service._resolve_model(context.provider, context.model_name, context.api_key, timeout=60, max_retries=2)
     token_tracker = create_phase_token_tracker(context, stage=DesignPhaseMessages.STAGE, agent_role=DesignPhaseMessages.ROLE)
 
     report_progress(context.status_listener, "Paso 1: Pre-cargando contexto de arquitectura, Steering y spec...")

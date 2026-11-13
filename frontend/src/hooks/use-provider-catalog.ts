@@ -23,7 +23,7 @@ function toCatalog(raw: ProviderCatalog) {
       models: entry.models ?? [],
       keyUrl: entry.key_url,
       keyPrefix: entry.key_prefix,
-      isLlm: entry.is_llm ?? (provider !== "github" && (entry.models?.length ?? 0) > 0),
+      isLlm: entry.is_llm ?? provider !== "github",
       defaultModel: entry.default_model,
       modelDetails: entry.model_details,
     };
@@ -38,7 +38,7 @@ function toCatalog(raw: ProviderCatalog) {
 export function useProviderCatalog(): Record<string, CatalogEntry> {
   const { data } = useQuery({
     queryKey: ["provider_catalog"],
-    staleTime: Infinity,
+    staleTime: 60_000,
     queryFn: fetchProviderCatalog,
     initialData: undefined,
   });
@@ -55,7 +55,7 @@ export function isLlmProvider(
 ): boolean {
   if (provider === "github") return false;
   if (entry?.isLlm !== undefined) return entry.isLlm;
-  return (entry?.models?.length ?? 0) > 0;
+  return provider !== "github";
 }
 
 /**

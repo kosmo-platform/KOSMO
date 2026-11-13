@@ -10,14 +10,45 @@ TemplateWriter + Simple Factories:
 """
 from __future__ import annotations
 
+import contextlib
+import html
 import json
+import os
 import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app.modules.codegen.alembic_templates import (
+    ALEMBIC_ENV,
+    ALEMBIC_INI,
+    DATABASE_PY,
+    SCRIPT_PY_MAKO,
+)
+from app.modules.codegen.contracts import ArchitectureContract
+from app.modules.codegen.project_context import build_project_context
 from app.modules.codegen.schemas import CodegenTask
+from app.modules.codegen.technical_requirements import (
+    render_markdown as render_technical_requirements,
+)
+
+
+def _remove_symlinks(root: Path) -> None:
+    """Remove symlinks from an untrusted workspace before KOSMO writes into it."""
+    if not root.exists():
+        return
+    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        for name in list(dirs):
+            candidate = current_path / name
+            if candidate.is_symlink():
+                candidate.unlink(missing_ok=True)
+                dirs.remove(name)
+        for name in files:
+            candidate = current_path / name
+            if candidate.is_symlink():
+                candidate.unlink(missing_ok=True)
 
 LINT_ALLOWLIST = [
     "bun install",
@@ -47,8 +78,8 @@ def _slugify(name: str, salt: str | None = None) -> str:
 
 DEPLOY_RULES_FASTAPI_REACT = (
     "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
-    "1. backend/database.py: usa DATABASE_URL del entorno si existe (postgresql:// o sqlite:///./app.db). "
-    "Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
+    "1. backend/database.py: usa DATABASE_URL del entorno. En producción Render usa PostgreSQL; "
+    "SQLite solo se usa en pruebas locales aisladas; PostgreSQL es el motor de producción y verificación. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
     "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins, allow_origin_regex y allow_credentials=True. "
     "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
     "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
@@ -58,12 +89,18 @@ DEPLOY_RULES_FASTAPI_REACT = (
     "(o `@/api/client`). apiRequest ya normaliza URLs, maneja VITE_API_URL y absorbe arranques en frío de Render.\n"
     "6. backend: Todos los routers de módulos funcionales se registran en main.py con prefijo `/api/{modulo}`.\n"
     "7. El paquete Python del backend DEBE importarse como `backend.main` (carpeta src/backend/backend/ con __init__.py y main.py) — "
-    "el Dockerfile canónico ejecuta `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
+    "el Dockerfile canónico ejecuta migraciones y `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
     "8. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
     "9. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href> o window.location.\n"
     "10. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil hardcodeado en producción.\n"
     "11. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
     "12. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
+    "13. PROHIBIDO usar Base.metadata.create_all como mecanismo de producción. El esquema se crea y evoluciona "
+    "con migraciones Alembic versionadas.\n"
+    "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/migrations/`. No los elimines ni "
+    "modifiques migraciones anteriores; KOSMO ejecuta `alembic revision --autogenerate` después del agente.\n"
+    "15. SQLite solo se usa para pruebas locales aisladas. La verificación y Render usan PostgreSQL.\n"
+    "16. No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación. KOSMO usa un PostgreSQL efímero.\n"
 )
 
 
@@ -76,7 +113,7 @@ def _dockerfile_fastapi_react() -> str:
         "COPY src/backend ./backend\n\n"
         "RUN pip install --no-cache-dir ./backend\n\n"
         "EXPOSE 8000\n"
-        'CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
+        'CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
     )
 
 
@@ -85,8 +122,12 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "# Blueprint de Render generado por KOSMO (NO modificar manualmente).\n"
         "# Los nombres de servicio son deterministas: {slug}-api / {slug}-web\n"
         "# -> URLs https://{slug}-api.onrender.com y https://{slug}-web.onrender.com\n"
-        "# Nota free tier: sin disco persistente; SQLite es efímero (se pierde al\n"
-        "# redeployar/spin-down). Para datos persistentes: Postgres o plan pago.\n"
+        "# PostgreSQL Free persiste los datos, pero Render lo elimina 30 días después\n"
+        "# de su creación. Para producción real: plan pago o PostgreSQL externo.\n"
+        "databases:\n"
+        f"  - name: {slug}-db\n"
+        "    plan: free\n"
+        f"    databaseName: {slug.replace('-', '_')}\n"
         "services:\n"
         "  - type: web\n"
         f"    name: {slug}-api\n"
@@ -96,7 +137,9 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "    healthCheckPath: /health\n"
         "    envVars:\n"
         "      - key: DATABASE_URL\n"
-        "        value: sqlite:///./app.db\n"
+        "        fromDatabase:\n"
+        f"          name: {slug}-db\n"
+        "          property: connectionString\n"
         "      - key: BACKEND_CORS_ORIGINS\n"
         f"        value: https://{slug}-web.onrender.com,http://localhost:5173,http://localhost:3000\n"
         "      - key: PYTHON_VERSION\n"
@@ -198,6 +241,21 @@ def _manifest(specs: list[dict[str, Any]], implemented_spec_ids: set[str] | None
     }
 
 
+def write_manifest(
+    workspace: Path,
+    task: CodegenTask,
+    implemented_spec_ids: set[str] | None = None,
+) -> None:
+    """Escribe el manifiesto de specs con el estado de implementación explícito."""
+    specs_dir = workspace / "specs" / "project"
+    specs_dir.mkdir(parents=True, exist_ok=True)
+    implemented = implemented_spec_ids if implemented_spec_ids is not None else task.implemented_spec_ids
+    (specs_dir / "manifest.json").write_text(
+        json.dumps(_manifest(task.specs, implemented), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
 def verification_rules(level: str) -> str:
     """Instrucciones de verificación del código generado por nivel (sin levantar servidores)."""
     if level == "static-pure":
@@ -210,14 +268,16 @@ def verification_rules(level: str) -> str:
     rules = [
         "VERIFICACIÓN DE TU TRABAJO (sin levantar servidores):",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
-        "2. Verificación estática:",
-        '   - backend: python -m compileall app && python -c "from backend.main import app"',
-        "   - backend: ruff check .",
+        "2. Verificación estática (siempre con el entorno del proyecto, no con el Python del sistema):",
+        '   - backend: uv run python -m compileall backend && uv run python -c "from backend.main import app"',
+        "   - backend: uv run ruff check .",
         "   - frontend: bunx tsc --noEmit && bunx eslint .",
     ]
     if level == "full":
         rules += [
-            "3. Tests dinámicos (sin servidor): pytest (backend) y bun test (frontend).",
+            "3. Tests dinámicos (sin servidor): uv run pytest (backend) y bun run test / bun test (frontend). "
+            "Por requisito: un positivo que valide la operación esencial y un negativo que valide el error de mayor riesgo; "
+            "solo añade un tercero para una invariante crítica. No generes tests redundantes ni un test por cada endpoint.",
             "4. Build de producción: bun run build (valida el empaquetado sin dev server).",
             "5. PROHIBIDO TERMINANTEMENTE levantar servidores de CUALQUIER tipo (uvicorn, vite dev,"
             "   fastapi dev, python -m http.server, etc.), incluso como 'smoke test' o en segundo"
@@ -227,8 +287,11 @@ def verification_rules(level: str) -> str:
             "6. SKILLS (cárgalas con la herramienta 'skill' cuando aplique):",
             "   - Antes de construir la UI, invoca 'minimalist-ui' o 'high-end-visual-design'"
             "     (elige UNA estética por proyecto y sé consistente).",
-            "   - Al implementar funcionalidad, invoca 'test-driven-development' (RED-GREEN-REFACTOR:"
-            "     pytest en backend, bun test con Vitest + Testing Library en frontend).",
+            "   - Tests contractuales primero: antes de cerrar la implementación, escribe los tests positivos y negativos"
+            "     requeridos por cada requisito y verifica persistencia/estado, no solo status HTTP."
+            "     Usa 'test-driven-development' únicamente para corregir bugs o cambios pequeños;"
+            "     NO apliques su regla de borrar y reescribir módulos completos ya implementados."
+            "     Aplica los principios de 'writing-good-tests': comportamiento real, sin mocks de la API propia.",
             "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
             "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build,"
             "     mostrando la evidencia real (N passed, 0 errores).",
@@ -236,14 +299,25 @@ def verification_rules(level: str) -> str:
         ]
     else:
         rules.append("3. PROHIBIDO levantar servidores o ejecutar la aplicación.")
+    rules.append(
+        "7. MIGRACIONES: no escribas migraciones manualmente ni modifiques "
+        "migraciones existentes. KOSMO ejecutará Alembic autogenerate después "
+        "de tu turno; asegúrate de que todos los modelos sean importables."
+    )
+    rules.append(
+        "8. BASE DE DATOS: no ejecutes migraciones contra SQLite ni crees "
+        "`app.db` como base de verificación. KOSMO valida con PostgreSQL efímero."
+    )
     rules.append("Corrige TODOS los errores reportados antes de terminar.")
     return "\n".join(rules)
 
 
-def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
-    """Extrae el nombre del paquete del módulo (ej. 'gestion_citas') y los archivos sugeridos en design_files.md."""
+def _extract_module_hints(
+    task: CodegenTask, contract: ArchitectureContract | None = None
+) -> tuple[str, list[str]]:
+    """Extrae el slug canónico del módulo y los archivos sugeridos compatibles."""
     spec_docs = task.documents.get("specs", {}).get(task.spec_id, {}) if task.spec_id else {}
-    design_files_text = spec_docs.get("design_files.md") or ""
+    design_files_text = spec_docs.get("design_files") or spec_docs.get("design_files.md") or ""
 
     module_name = ""
     new_files: list[str] = []
@@ -258,9 +332,28 @@ def _extract_module_hints(task: CodegenTask) -> tuple[str, list[str]]:
                 if folder not in ("src", "backend", "frontend", "api", "components", "views"):
                     module_name = folder
             new_files.append(item)
-    if not module_name and task.spec_name:
+    if contract is not None:
+        module_name = contract.module_slug
+        new_files = [path for path in new_files if contract.is_allowed_path(path)]
+    elif not module_name and task.spec_name:
         module_name = _slugify(task.spec_name).replace("-", "_")
     return module_name or "modulo", new_files
+
+
+def _format_tasks_execution_rule(task: CodegenTask) -> str:
+    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+    spec_tasks = spec_docs.get("tasks")
+    if not spec_tasks or spec_docs.get("tasks_valid") is False:
+        return ""
+    return (
+        f"0. PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL (specs/{task.spec_id}/tasks.md):\n"
+        f"Tu guía de ingeniería obligatoria es el plan de tareas detallado en `specs/{task.spec_id}/tasks.md` "
+        f"y su contrato estructurado en `specs/{task.spec_id}/tasks.json`. "
+        "Ejecuta de forma secuencial y estricta cada una de las tareas: "
+        "primero modelos de persistencia (Fase 1), luego rutas y lógica API (Fase 2), "
+        "después vistas e interfaz de usuario (Fase 3), y finalmente verificación automatizada (Fase 4). "
+        "Cada tarea declara explícitamente el requisito EARS que satisface y los archivos específicos a tocar.\n\n"
+    )
 
 
 def build_prompt(task: CodegenTask) -> str:
@@ -282,7 +375,11 @@ def build_prompt(task: CodegenTask) -> str:
     dep_names = [
         (s.get("name") or d) for d in dep_ids for s in task.specs if s.get("id") == d
     ] or dep_ids
-    dep_lines = "\n".join(f"- specs/{d}/design.json define las interfaces del módulo {n}" for d, n in zip(dep_ids, dep_names, strict=True))
+    dep_lines = "\n".join(
+        f"- El área funcional previa '{n}' ya está implementada en 'src/backend/backend/{_slugify(n).replace('-', '_')}/'. "
+        f"Inspecciona directamente sus archivos 'models.py' y 'routes.py' en disco para importar sus modelos o usar sus ForeignKeys."
+        for d, n in zip(dep_ids, dep_names, strict=True)
+    )
 
     implemented_names = [
         s.get("name") for s in task.specs
@@ -293,57 +390,112 @@ def build_prompt(task: CodegenTask) -> str:
         if implemented_names else ""
     )
 
-    module_name, new_files = _extract_module_hints(task)
+    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+    module_name, new_files = _extract_module_hints(task, contract)
     files_hint = "\n".join(f"   - {f}" for f in new_files[:15]) if new_files else ""
     files_section = (
         f"\nArchivos clave definidos en la especificación:\n{files_hint}\n"
         if files_hint else ""
     )
 
+    tasks_rule = _format_tasks_execution_rule(task)
+    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+    technical_raw = str(spec_docs.get("technical_requirements") or "")
+    technical_section = ""
+    if technical_raw:
+        try:
+            technical_section = (
+                "=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
+                + render_technical_requirements(json.loads(technical_raw))
+                + "\n"
+            )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            technical_section = (
+                "=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
+                f"{technical_raw}\n"
+            )
+    planning_rule = (
+        "8. EJECUCIÓN ESTRICTA DEL PLAN DE TAREAS: La Regla 0 es prescriptiva. "
+        "Implementa cada tarea en orden, respeta los archivos indicados y mapea cada cambio "
+        "al requisito EARS que declara. No improvises un plan alternativo ni omitas tareas. "
+        "Si una tarea declara un archivo concreto y tu implementación vive en otro archivo canónico, "
+        "crea también el archivo declarado como re-export mínimo para que la trazabilidad no falle; "
+        "nunca dejes una tarea sin su path declarado.\n"
+        if tasks_rule
+        else (
+            "8. AUTO-PLANIFICACIÓN Y CONVENCIONES: Sigue specs/project/steering.md (stack bun/uv). "
+            "Traza mentalmente tu plan de construcción (1. Modelos SQLAlchemy y esquemas Pydantic -> "
+            "2. Servicios de negocio y routers FastAPI -> 3. Vistas React completas con Tailwind -> "
+            "4. Registro en main.py y App.tsx -> 5. Build y Tests). No requieres listas de tareas "
+            "externas: tú planificas y ejecutas de inmediato.\n"
+        )
+    )
+    project_context = build_project_context(task, task.workspace_dir)
+
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
         "REGLAS ESTRICTAS:\n"
-        "0. PROHIBICIÓN TERMINANTE DE SALIDA PREMATURA O RESPUESTAS DE SOLO TEXTO:\n"
+        f"{technical_section}"
+        f"{project_context}\n"
+        f"{tasks_rule}"
+        "1. PROHIBICIÓN TERMINANTE DE SALIDA PREMATURA O RESPUESTAS DE SOLO TEXTO:\n"
         "Está TERMINANTEMENTE PROHIBIDO terminar tu turno emitiendo únicamente explicaciones, resúmenes, lecturas "
         "o planes de acción sin haber invocado herramientas de creación o edición de código (`write` / `edit`). "
         "Tu tarea NO es responder con un resumen de lo que leíste; tu tarea es IMPLEMENTAR FÍSICAMENTE "
         "todo el código funcional en el disco. No te detengas hasta haber escrito los modelos, esquemas, servicios, "
         "rutas y vistas correspondientes.\n\n"
-        "1. ANÁLISIS E INTEGRACIÓN CON CÓDIGO EXISTENTE:\n"
+        "2. ANÁLISIS E INTEGRACIÓN CON CÓDIGO EXISTENTE:\n"
         "Examina los archivos ya presentes en `src/` (como `src/backend/backend/database.py`, `src/backend/backend/main.py`, "
         "`src/frontend/src/api/client.ts`, `src/frontend/src/App.tsx`). El esqueleto base es solo la plantilla inicial del sistema; "
         "NO asumas que el proyecto ya está terminado por el simple hecho de que existan archivos base. Tu responsabilidad es "
         "incorporar la lógica de negocio completa de este módulo, conectando la base de datos y la interfaz de usuario.\n\n"
-        "2. REGLA DE REUTILIZACIÓN:\n"
+        "3. REGLA DE REUTILIZACIÓN:\n"
         f"Reutiliza la infraestructura base existente (`database.py`, configuración de CORS, scripts de `package.json`), pero "
         f"NO omitas la implementación de este módulo. Si los archivos funcionales propios de '{task.spec_name}' no existen o "
         "están vacíos, CRÉALOS inmediatamente con su lógica completa.\n\n"
-        "3. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
+        "4. RUTAS RELATIVAS OBLIGATORIAS: Usa SIEMPRE rutas de archivo relativas que inicien con src/ "
         "(por ejemplo: `src/backend/...` o `src/frontend/...`). PROHIBIDO usar rutas absolutas "
         "o que comiencen con `/workspaces/`.\n\n"
-        f"4. ESTRUCTURA Y ARCHIVOS DEL MÓDULO:\n"
-        f"Crea y modifica los archivos definidos en specs/{task.spec_id}/design_files.md dentro de src/:\n"
+        f"{contract.render_for_prompt()}\n"
+        f"5. ARQUITECTURA CANÓNICA DETERMINISTA Y FLEXIBILIDAD DOMINIAL:\n"
+        f"Implementa físicamente el módulo en src/ respetando la arquitectura modular de KOSMO:\n"
         f"   - Backend: Crea el paquete del módulo en `src/backend/backend/{module_name}/` con sus componentes:\n"
         f"     * `src/backend/backend/{module_name}/__init__.py`\n"
         f"     * `src/backend/backend/{module_name}/models.py` (modelos SQLAlchemy vinculados a `backend.database.Base`)\n"
         f"     * `src/backend/backend/{module_name}/schemas.py` (esquemas Pydantic para request/response)\n"
         f"     * `src/backend/backend/{module_name}/services.py` (lógica y consultas a la base de datos)\n"
         f"     * `src/backend/backend/{module_name}/routes.py` (APIRouter con endpoints REST del módulo)\n"
+        f"   - FLEXIBILIDAD ESTRUCTURAL: Si el dominio del proyecto o las tareas requieren módulos auxiliares, utilitarios de cálculo, exportación de reportes o clientes de servicios externos, crea esos archivos dentro de `{contract.backend_dir}/` o `{contract.frontend_dir}/`. PROHIBIDO crear rutas de compatibilidad fuera del contrato.\n"
         f"   - Integración en el Backend: Registra obligatoriamente el router en `src/backend/backend/main.py` mediante:\n"
         f"     `from backend.{module_name}.routes import router as {module_name}_router`\n"
         f"     `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`\n"
         f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
-        f"   - Integración en el Frontend: Crea las vistas y componentes para '{task.spec_name}' en `src/frontend/src/` "
-        f"(formularios, listados, modales) y conéctalas en `src/frontend/src/App.tsx`. "
-        f"IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`. "
-        f"ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend. "
-        f"Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
+        f"   - Frontend e Integración en la UI (PARIDAD TOTAL CON BACKEND Y COBERTURA DE UI OBLIGATORIA):\n"
+        f"     * UBICACIÓN CANÓNICA: Crea las vistas y componentes interactivos del módulo en `src/frontend/src/views/{module_name}/` y vincúlalos en `src/frontend/src/App.tsx` con su ruta correspondiente.\n"
+        f"     * DISTRIBUCIÓN DE ESFUERZO 50/50: Distribuye tu tiempo equitativamente: 50% Backend y 50% Frontend. Un backend con decenas de endpoints no tiene valor si el frontend solo tiene una pantalla de bienvenida o un dashboard vacío. Los verificadores de KOSMO rechazarán la entrega si los endpoints de la API no tienen vista en React.\n"
+        f"     * COBERTURA TOTAL DE RECURSOS EN UI: Por cada entidad o recurso gestionado en el backend de este módulo (ej. {module_name}, usuarios, etc.):\n"
+        f"       1. Crea componentes de tabla o listado completos que consuman `GET /api/{module_name}` con datos reales, columnas claras, badges de estado y botones de acción.\n"
+        f"       2. Crea formularios o modales de alta y edición que consuman `POST` y `PUT` con validación de campos.\n"
+        f"       3. Conecta botones de acción (eliminar, cambiar estado, renovar) hacia los endpoints correspondientes usando `apiRequest`.\n"
+        f"       4. Prohibido terminantemente dejar 'dashboards vacíos' o solo mensajes de texto estático. Si creas un Dashboard o Home, debe incluir la navegación y tarjetas interactivas hacia las vistas funcionales de este módulo.\n"
+        f"     * ESTILO PROFESIONAL CON TAILWIND CSS Y LUCIDE: Usa la skill `frontend-design`. El proyecto ya cuenta con Tailwind CSS v3, PostCSS y `lucide-react` preconfigurados en `package.json`, `tailwind.config.js` y `src/index.css`.\n"
+        f"       PROHIBIDO usar estilos inline `style={{ ... }}`. Usa clases de Tailwind (`bg-white`, `rounded-xl`, `shadow-sm`, `border`, `border-slate-200`, `text-slate-800`).\n"
+        f"       Adapta la paleta sobria al dominio del proyecto (salud/veterinaria: acentos esmeralda/teal; biblioteca/educación: índigo/azul pizarra; inventario/logística: azul acero/ámbar; finanzas: cobalto/verde).\n"
+        f"     * IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`.\n"
+        f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
+        f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
+        f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library. Cubre formularios, guards por rol, estados loading/empty/error y las acciones principales. Añade `data-testid` o nombres accesibles estables para los flujos E2E. No uses mocks de la API propia en E2E.\n"
+        f"     * E2E REAL: cada flujo prepara sus propios datos (segundo tutor para multi-tutor, duplicados para depuración, credenciales del rol correcto). PROHIBIDO usar placeholders o listas vacías para simular éxito, y PROHIBIDO convertir un 409/403/422 en éxito en la UI para que pase el flujo. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). Usa `api` solo para precondiciones, nunca para simular la operación bajo prueba. Verifica un efecto persistido o una respuesta real, no solo un mensaje de éxito. No inventes endpoints de usuarios/roles solo para el E2E; cita testids con espacios/@ y espera el login antes de navegar.\n"
+        f"     * PORTABILIDAD WINDOWS/MAC/LINUX: los scripts de `package.json` deben funcionar sin asignaciones POSIX como `NODE_ENV=test`; configura el entorno en `vitest.config.ts`. En pytest usa `tmp_path`/`tempfile`, nunca rutas fijas `/tmp`.\n"
+        f"     * SEGURIDAD ADAPTATIVA: si el contrato técnico tiene quality.has_auth=true, implementa autenticación real en el backend (password hash, token firmado o sesión server-side) y valida rol/permisos en cada request. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o el selector de rol de la UI. Incluye tests de 401, 403 y elevación por cabecera/localStorage. Si has_auth=false, no inventes autenticación ni roles. Si creas credenciales, implementa login y mínimo 8 caracteres; si el alcance es solo setup, no crees contraseñas inutilizables.\n"
+        f"     * SERVICIOS EXTERNOS/IA: si la spec usa APIs de terceros o modelos de IA, las claves viven solo en backend/.env; nunca en frontend, logs, fixtures reales ni respuestas. Añade timeout, manejo de errores y tests con fakes. No inventes integraciones que la spec no pida.\n"
+        f"     * IDENTIDAD/OPERACIONES DESTRUCTIVAS: usa solo las claves de identidad declaradas (email, teléfono, ISBN, etc.). No uses aproximaciones como primer nombre. Toda consolidación/borrado/purga debe validar pertenencia al grupo detectado, conservar vínculos y tener tests de falsos positivos e IDs ajenos.\n"
+        f"     * ENTORNO BACKEND: verifica siempre con `uv run ...` dentro de `src/backend`; no uses el Python del sistema ni agregues fallbacks caseros de JWT/hash/EmailStr. PROHIBIDO modificar pyproject/uv.lock para sortear red/caché, guardar wheels en vendor/, usar no-index o quitar ruff/pytest/httpx del grupo dev.\n"
         f"{files_section}\n"
-        f"5. Cumple los requisitos EARS de specs/{task.spec_id}/requirements.md y el modelo de clases de "
-        f"specs/{task.spec_id}/design.json.\n"
+        f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
         f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
         "7. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
-        "8. Sigue specs/project/steering.md (stack bun/uv y convenciones) y specs/{spec}/tasks.md.\n"
+        f"{planning_rule}"
         f"9. {implemented_line}\n"
         f"10. {verification_rules(task.level)}\n"
         f"11. {deploy_rules_for(task.stack)}\n"
@@ -366,22 +518,26 @@ def project_readme(task: CodegenTask) -> str:
         "**Backend:**\n"
         "```bash\n"
         "uv sync\n"
-        "python -m compileall app\n"
-        'python -c "from app.main import app"   # importa la app (valida cableado, sin HTTP)\n'
-        "ruff check .\n"
-        "pytest                                  # tests con TestClient/httpx (sin servidores)\n"
+        "uv run python -m compileall backend\n"
+        'uv run python -c "from backend.main import app"   # importa la app (valida cableado, sin HTTP)\n'
+        "uv run ruff check .\n"
+        "uv run pytest                           # tests con TestClient/httpx (sin servidores)\n"
         "```\n\n"
         "**Frontend:**\n"
         "```bash\n"
         "bun install\n"
-        "bunx tsc --noEmit                        # typecheck\n"
+        "bunx tsc --noEmit                        # typecheck estricto\n"
         "bunx eslint .\n"
-        "bun test                                # tests de componentes (Vitest + Testing Library)\n"
+        "bun run test                            # tests de componentes (Vitest + Testing Library)\n"
         "bun run build                           # build de producción (sin dev server)\n"
+        "```\n\n"
+        "## Aplicar migraciones\n\n"
+        "```bash\n"
+        "alembic -c backend/alembic.ini upgrade head\n"
         "```\n\n"
         "## Ejecutar (manual, cuando quieras)\n\n"
         "```bash\n"
-        "uv run uvicorn app.main:app --reload --port 8000\n"
+        "uv run uvicorn backend.main:app --reload --port 8000\n"
         "bun run dev\n"
         "```\n\n"
         "## Despliegue (Render)\n\n"
@@ -392,9 +548,10 @@ def project_readme(task: CodegenTask) -> str:
         "`VITE_API_URL` apunta a `https://{slug}-api.onrender.com/api`.\n"
         "El nombre del Blueprint en Render es libre (solo es una etiqueta); los nombres de\n"
         "los servicios y sus URLs los define este `render.yaml`.\n"
-        "ATENCIÓN free tier: SQLite es efímero — los datos se pierden al dormir/redeployar.\n"
-        "Para persistencia usa Postgres (el backend ya soporta `DATABASE_URL` postgresql://)\n"
-        "o un plan pago.\n"
+        "El Blueprint crea PostgreSQL Free y conecta `DATABASE_URL` automáticamente.\n"
+        "ATENCIÓN: PostgreSQL Free de Render expira a los 30 días. Para producción real,\n"
+        "usa un plan pago o un PostgreSQL externo. El contenedor ejecuta\n"
+        "`alembic upgrade head` al arrancar.\n"
     )
 
 
@@ -405,9 +562,82 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     para garantizar que el commit SIEMPRE lleve el deploy config correcto aunque el
     agente los haya tocado.
     """
+    _remove_symlinks(workspace)
     slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
     (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
+
+
+def _write_alembic_scaffold(workspace: Path) -> None:
+    """Crea la infraestructura Alembic sin borrar migraciones existentes."""
+    backend_root = workspace / "src" / "backend"
+    migrations_dir = backend_root / "migrations"
+    versions_dir = migrations_dir / "versions"
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    files = {
+        backend_root / "alembic.ini": ALEMBIC_INI,
+        migrations_dir / "env.py": ALEMBIC_ENV,
+        migrations_dir / "script.py.mako": SCRIPT_PY_MAKO,
+        versions_dir / ".gitkeep": "",
+    }
+    for path, content in files.items():
+        if not path.exists():
+            path.write_text(content, encoding="utf-8")
+
+
+def _ensure_frontend_quality_tooling(frontend_root: Path) -> None:
+    """Añade tooling de tests sin borrar configuración existente del proyecto."""
+    package_path = frontend_root / "package.json"
+    if not package_path.exists():
+        return
+    try:
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return
+    if not isinstance(package, dict):
+        return
+    scripts = package.setdefault("scripts", {})
+    changed = False
+    if isinstance(scripts, dict) and "test" not in scripts:
+        scripts["test"] = "vitest run --passWithNoTests"
+        scripts.setdefault("test:watch", "vitest")
+        changed = True
+    dev = package.setdefault("devDependencies", {})
+    required = {
+        "vitest": "^2.1.9",
+        "jsdom": "^25.0.0",
+        "@testing-library/react": "^16.0.0",
+        "@testing-library/jest-dom": "^6.4.0",
+        "@testing-library/user-event": "^14.5.2",
+    }
+    if isinstance(dev, dict):
+        for name, version in required.items():
+            if name not in dev:
+                dev[name] = version
+                changed = True
+    if changed:
+        package_path.write_text(json.dumps(package, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    tsconfig_path = frontend_root / "tsconfig.json"
+    if tsconfig_path.exists():
+        try:
+            tsconfig = json.loads(tsconfig_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            tsconfig = None
+        if isinstance(tsconfig, dict):
+            options = tsconfig.setdefault("compilerOptions", {})
+            if isinstance(options, dict):
+                options["strict"] = True
+                types = options.get("types")
+                if not isinstance(types, list):
+                    types = []
+                for item in ("vite/client", "vitest/globals"):
+                    if item not in types:
+                        types.append(item)
+                options["types"] = types
+                tsconfig_path.write_text(
+                    json.dumps(tsconfig, indent=2) + "\n", encoding="utf-8"
+                )
 
 
 def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
@@ -417,57 +647,24 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     (main.py, __init__.py, database.py, pyproject.toml, api/client.ts) existan físicamente,
     satisfaciendo el contrato de despliegue antes de que el agente implemente el módulo.
     """
+    _remove_symlinks(workspace)
     backend_pkg = workspace / "src" / "backend" / "backend"
+    backend_pkg.mkdir(parents=True, exist_ok=True)
+    init_file = backend_pkg / "__init__.py"
+    if not init_file.exists():
+        init_file.write_text('"""Paquete backend principal."""\n', encoding="utf-8")
+
+    db_file = backend_pkg / "database.py"
+    if not db_file.exists():
+        db_file.write_text(DATABASE_PY, encoding="utf-8")
+
     main_py = backend_pkg / "main.py"
     if not main_py.exists():
-        backend_pkg.mkdir(parents=True, exist_ok=True)
-        init_file = backend_pkg / "__init__.py"
-        if not init_file.exists():
-            init_file.write_text('"""Paquete backend principal."""\n', encoding="utf-8")
-
-        db_file = backend_pkg / "database.py"
-        if not db_file.exists():
-            db_file.write_text(
-                "import importlib\n"
-                "import os\n"
-                "import pkgutil\n"
-                "from sqlalchemy import create_engine\n"
-                "from sqlalchemy.orm import declarative_base, sessionmaker\n\n"
-                'DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")\n'
-                "connect_args = {'check_same_thread': False} if 'sqlite' in DATABASE_URL else {}\n"
-                "engine = create_engine(DATABASE_URL, connect_args=connect_args)\n"
-                "SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)\n"
-                "Base = declarative_base()\n\n"
-                "def get_db():\n"
-                "    db = SessionLocal()\n"
-                "    try:\n"
-                "        yield db\n"
-                "    finally:\n"
-                "        db.close()\n\n"
-                "def init_db():\n"
-                '    """Importa dinámicamente modelos de submódulos y crea sus tablas."""\n'
-                "    import backend\n"
-                "    for _, modname, ispkg in pkgutil.walk_packages(backend.__path__, backend.__name__ + '.'):\n"
-                '        if modname.endswith(".models"):\n'
-                "            try:\n"
-                "                importlib.import_module(modname)\n"
-                "            except Exception:\n"
-                "                pass\n"
-                "    Base.metadata.create_all(bind=engine)\n",
-                encoding="utf-8",
-            )
-
         main_py.write_text(
             "import os\n"
-            "from contextlib import asynccontextmanager\n"
             "from fastapi import FastAPI\n"
-            "from fastapi.middleware.cors import CORSMiddleware\n"
-            "from backend.database import Base, engine, init_db\n\n"
-            "@asynccontextmanager\n"
-            "async def lifespan(app: FastAPI):\n"
-            "    init_db()\n"
-            "    yield\n\n"
-            f'app = FastAPI(title="{task.project_name}", lifespan=lifespan)\n\n'
+            "from fastapi.middleware.cors import CORSMiddleware\n\n"
+            f'app = FastAPI(title={json.dumps(task.project_name)})\n\n'
             'origins = [o.strip() for o in os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",") if o.strip()]\n'
             "app.add_middleware(\n"
             "    CORSMiddleware,\n"
@@ -483,25 +680,85 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             encoding="utf-8",
         )
 
-        pyproject = workspace / "src" / "backend" / "pyproject.toml"
-        if not pyproject.exists():
-            pyproject.write_text(
-                '[project]\n'
-                'name = "backend"\n'
-                'version = "0.1.0"\n'
-                'dependencies = [\n'
-                '    "fastapi>=0.110.0",\n'
-                '    "uvicorn>=0.28.0",\n'
-                '    "sqlalchemy>=2.0.0",\n'
-                '    "pydantic>=2.6.0",\n'
-                ']\n\n'
-                '[dependency-groups]\n'
-                'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
-                '[build-system]\n'
-                'requires = ["setuptools>=61.0"]\n'
-                'build-backend = "setuptools.build_meta"\n',
-                encoding="utf-8",
-            )
+    pyproject = workspace / "src" / "backend" / "pyproject.toml"
+    if not pyproject.exists():
+        pyproject.write_text(
+            '[project]\n'
+            'name = "backend"\n'
+            'version = "0.1.0"\n'
+            'dependencies = [\n'
+            '    "fastapi>=0.115.0,<0.116.0",\n'
+            '    "starlette>=0.40.0,<0.47.0",\n'
+            '    "uvicorn>=0.28.0",\n'
+            '    "sqlalchemy>=2.0.0",\n'
+            '    "pydantic>=2.6.0",\n'
+            '    "email-validator>=2.1.0",\n'
+            '    "alembic>=1.13.0",\n'
+            '    "psycopg[binary]>=3.2.0",\n'
+            ']\n\n'
+            '[dependency-groups]\n'
+            'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
+            '[tool.setuptools.packages.find]\n'
+            'include = ["backend*"]\n\n'
+            '[build-system]\n'
+            'requires = ["setuptools>=61.0"]\n'
+            'build-backend = "setuptools.build_meta"\n',
+            encoding="utf-8",
+        )
+
+    _write_alembic_scaffold(workspace)
+
+    ci_file = workspace / ".github" / "workflows" / "ci.yml"
+    if not ci_file.exists():
+        ci_file.parent.mkdir(parents=True, exist_ok=True)
+        ci_file.write_text(
+            "name: ci\n"
+            "on:\n"
+            "  push:\n"
+            "  pull_request:\n"
+            "jobs:\n"
+            "  backend:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    services:\n"
+            "      postgres:\n"
+            "        image: postgres:16-alpine\n"
+            "        env:\n"
+            "          POSTGRES_USER: postgres\n"
+            "          POSTGRES_PASSWORD: postgres\n"
+            "          POSTGRES_DB: app_test\n"
+            "        ports: ['5432:5432']\n"
+            "        options: >-\n"
+            "          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10\n"
+            "    env:\n"
+            "      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/app_test\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - uses: actions/setup-python@v5\n"
+            "        with: {python-version: '3.12'}\n"
+            "      - run: python -m pip install -e ./src/backend ruff pytest httpx\n"
+            "      - run: ruff check .\n"
+            "        working-directory: src/backend\n"
+            "      - run: alembic -c alembic.ini upgrade head\n"
+            "        working-directory: src/backend\n"
+            "      - run: pytest -q\n"
+            "        working-directory: src/backend\n"
+            "  frontend:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - uses: oven-sh/setup-bun@v2\n"
+            "      - run: bun install\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bunx tsc --noEmit\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bunx eslint .\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bun run test\n"
+            "        working-directory: src/frontend\n"
+            "      - run: bun run build\n"
+            "        working-directory: src/frontend\n",
+            encoding="utf-8",
+        )
 
     frontend_root = workspace / "src" / "frontend"
     api_dir = frontend_root / "src" / "api"
@@ -581,11 +838,16 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "dev": "vite",
                         "build": "vite build",
                         "preview": "vite preview",
+                        "test": "vitest run --passWithNoTests",
+                        "test:watch": "vitest",
                     },
                     "dependencies": {
                         "react": "^18.3.1",
                         "react-dom": "^18.3.1",
                         "react-router-dom": "^6.22.0",
+                        "lucide-react": "^0.344.0",
+                        "clsx": "^2.1.0",
+                        "tailwind-merge": "^2.2.1",
                     },
                     "devDependencies": {
                         "@types/react": "^18.3.1",
@@ -593,12 +855,51 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "@vitejs/plugin-react": "^4.2.1",
                         "typescript": "^5.2.2",
                         "vite": "^5.1.4",
+                        "vitest": "^2.1.9",
+                        "jsdom": "^25.0.0",
+                        "@testing-library/react": "^16.0.0",
+                        "@testing-library/jest-dom": "^6.4.0",
+                        "@testing-library/user-event": "^14.5.2",
+                        "tailwindcss": "^3.4.1",
+                        "postcss": "^8.4.35",
+                        "autoprefixer": "^10.4.18",
                     },
                 },
                 indent=2,
                 ensure_ascii=False,
             )
             + "\n",
+            encoding="utf-8",
+        )
+
+    _ensure_frontend_quality_tooling(frontend_root)
+
+    tailwind_config = frontend_root / "tailwind.config.js"
+    if not tailwind_config.exists():
+        tailwind_config.write_text(
+            "/** @type {import('tailwindcss').Config} */\n"
+            "export default {\n"
+            "  content: [\n"
+            "    './index.html',\n"
+            "    './src/**/*.{js,ts,jsx,tsx}',\n"
+            "  ],\n"
+            "  theme: {\n"
+            "    extend: {},\n"
+            "  },\n"
+            "  plugins: [],\n"
+            "};\n",
+            encoding="utf-8",
+        )
+
+    postcss_config = frontend_root / "postcss.config.js"
+    if not postcss_config.exists():
+        postcss_config.write_text(
+            "export default {\n"
+            "  plugins: {\n"
+            "    tailwindcss: {},\n"
+            "    autoprefixer: {},\n"
+            "  },\n"
+            "};\n",
             encoding="utf-8",
         )
 
@@ -629,13 +930,36 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "isolatedModules": True,
                         "noEmit": True,
                         "jsx": "react-jsx",
-                        "strict": False,
+                        "strict": True,
+                        "types": ["vite/client", "vitest/globals"],
                     },
                     "include": ["src"],
                 },
                 indent=2,
             )
             + "\n",
+            encoding="utf-8",
+        )
+
+    vitest_config = frontend_root / "vitest.config.ts"
+    if not vitest_config.exists():
+        vitest_config.write_text(
+            "import { defineConfig } from 'vitest/config';\n"
+            "import react from '@vitejs/plugin-react';\n"
+            "import { fileURLToPath, URL } from 'node:url';\n\n"
+            "export default defineConfig({\n"
+            "  plugins: [react()],\n"
+            "  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },\n"
+            "  test: { environment: 'jsdom', setupFiles: ['./src/test/setup.ts'], globals: true },\n"
+            "});\n",
+            encoding="utf-8",
+        )
+
+    test_setup = frontend_root / "src" / "test" / "setup.ts"
+    test_setup.parent.mkdir(parents=True, exist_ok=True)
+    if not test_setup.exists():
+        test_setup.write_text(
+            "import '@testing-library/jest-dom/vitest';\n",
             encoding="utf-8",
         )
 
@@ -647,7 +971,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "  <head>\n"
             '    <meta charset="UTF-8" />\n'
             '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
-            f"    <title>{task.project_name}</title>\n"
+            f"    <title>{html.escape(task.project_name)}</title>\n"
             "  </head>\n"
             "  <body>\n"
             '    <div id="root"></div>\n'
@@ -659,12 +983,29 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
 
     frontend_src = frontend_root / "src"
     frontend_src.mkdir(parents=True, exist_ok=True)
+    index_css = frontend_src / "index.css"
+    if not index_css.exists():
+        index_css.write_text(
+            "@tailwind base;\n"
+            "@tailwind components;\n"
+            "@tailwind utilities;\n\n"
+            "body {\n"
+            "  margin: 0;\n"
+            "  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n"
+            "  background-color: #f8fafc;\n"
+            "  color: #0f172a;\n"
+            "  -webkit-font-smoothing: antialiased;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
     main_tsx = frontend_src / "main.tsx"
     if not main_tsx.exists():
         main_tsx.write_text(
             "import React from 'react';\n"
             "import ReactDOM from 'react-dom/client';\n"
-            "import App from './App';\n\n"
+            "import App from './App';\n"
+            "import './index.css';\n\n"
             "ReactDOM.createRoot(document.getElementById('root')!).render(\n"
             "  <React.StrictMode>\n"
             "    <App />\n"
@@ -679,9 +1020,11 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "import React from 'react';\n\n"
             "export default function App() {\n"
             "  return (\n"
-            "    <div style={{ padding: '2rem', fontFamily: 'system-ui, sans-serif' }}>\n"
-            f"      <h1>{task.project_name}</h1>\n"
-            "      <p>Módulos de la aplicación inicializados.</p>\n"
+            "    <div className=\"min-h-screen bg-slate-50 text-slate-900 p-8\">\n"
+            "      <div className=\"max-w-4xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6\">\n"
+            f"        <h1 className=\"text-2xl font-bold text-slate-800\">{html.escape(task.project_name)}</h1>\n"
+            "        <p className=\"text-slate-500 mt-2\">Módulos de la aplicación inicializados.</p>\n"
+            "      </div>\n"
             "    </div>\n"
             "  );\n"
             "}\n",
@@ -689,8 +1032,67 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
         )
 
 
+def _write_real_e2e_script(workspace: Path) -> None:
+    """Genera el orquestador E2E real: backend + migraciones + runner sin mocks de API."""
+    e2e_dir = workspace / ".kosmo" / "e2e"
+    e2e_dir.mkdir(parents=True, exist_ok=True)
+    script = e2e_dir / "run-real.sh"
+    if script.exists():
+        return
+    script.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        'ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"\n'
+        'BACKEND="$ROOT/src/backend"\n'
+        'FRONTEND="$ROOT/src/frontend"\n'
+        'py() {\n'
+        '  if [ ! -x "$BACKEND/.venv/bin/python" ] && [ -f "$BACKEND/pyproject.toml" ]; then\n'
+        '    (cd "$BACKEND" && uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1) || true\n'
+        '  fi\n'
+        '  if [ ! -x "$BACKEND/.venv/bin/python" ]; then\n'
+        '    echo "ERROR: el .venv del backend no tiene intérprete Python"; exit 1\n'
+        '  fi\n'
+        '  "$BACKEND/.venv/bin/python" "$@"\n'
+        '}\n'
+        'cd "$BACKEND"\n'
+        'if [ "${KOSMO_E2E_RESET_DB:-1}" = "1" ]; then\n'
+        '  py - <<\'PYRESET\'\n'
+        'import os\n'
+        'from sqlalchemy import create_engine, text\n'
+        'url = os.environ.get("DATABASE_URL", "")\n'
+        'if url.startswith(("postgresql", "postgres")):\n'
+        '    engine = create_engine(url)\n'
+        '    with engine.begin() as conn:\n'
+        '        conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))\n'
+        '        conn.execute(text("CREATE SCHEMA public"))\n'
+        'PYRESET\n'
+        'fi\n'
+        'if [ -f alembic.ini ]; then py -m alembic -c alembic.ini upgrade head; fi\n'
+        'LOG="${TMPDIR:-/tmp}/kosmo-e2e-api.log"\n'
+        'py -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 >"$LOG" 2>&1 &\n'
+        'API_PID=$!\n'
+        'cleanup() { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; }\n'
+        'trap cleanup EXIT\n'
+        'i=0\n'
+        'while [ "$i" -lt 40 ]; do\n'
+        '  if py -c "import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:8000/health\', timeout=1)" >/dev/null 2>&1; then break; fi\n'
+        '  i=$((i + 1)); sleep 0.5\n'
+        'done\n'
+        'if [ "$i" -ge 40 ]; then echo "Backend no respondió para E2E"; cat "$LOG"; exit 1; fi\n'
+        'cd "$FRONTEND"\n'
+        'KOSMO_E2E_API_URL="http://127.0.0.1:8000" bun "$ROOT/.kosmo/e2e/runner.mjs"\n',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
+    _remove_symlinks(workspace)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
+    (workspace / ".kosmo" / "opencode-home").mkdir(parents=True, exist_ok=True)
+    stale_real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
+    if stale_real_runner.exists():
+        stale_real_runner.unlink(missing_ok=True)
 
     # Limpieza preventiva de subentornos y cachés efímeros residuales:
     # NUNCA se tocan archivos de código fuente (src/backend/backend, src/frontend/src, etc.),
@@ -736,6 +1138,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                 "*.sqlite",
                 "*.sqlite3",
                 ".opencode/",
+                ".kosmo/",
                 "",
             ]
         ),
@@ -746,6 +1149,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
     # Cada run regenera la copia (determinista; fuente: skills/NOTICE.md).
     skills_src = Path(__file__).parent / "skills"
     if skills_src.exists():
+        shutil.rmtree(workspace / ".opencode", ignore_errors=True)
         for skill_dir in skills_src.iterdir():
             if not skill_dir.is_dir():
                 continue
@@ -765,9 +1169,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         content = project_docs.get(key)
         if content:
             (specs_dir / "project" / filename).write_text(content, encoding="utf-8")
-    (specs_dir / "project" / "manifest.json").write_text(
-        json.dumps(_manifest(task.specs, task.implemented_spec_ids), indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    write_manifest(workspace, task)
 
     # specs/{spec_id}/*
     for spec in task.specs:
@@ -782,6 +1184,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             "design": "design.json",
             "design_files": "design_files.md",
             "tasks": "tasks.md",
+            "tasks_json": "tasks.json",
             "design_doc": "design_doc.md",
             "design_research": "design_research.md",
             "design_review": "design_review.md",
@@ -789,7 +1192,68 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         for doc_key, filename in mapping.items():
             content = spec_docs.get(doc_key)
             if content:
-                (spec_dir / filename).write_text(content, encoding="utf-8")
+                if isinstance(content, (list, dict)):
+                    content = json.dumps(content, indent=2, ensure_ascii=False)
+                (spec_dir / filename).write_text(str(content), encoding="utf-8")
+
+    # Contrato técnico: copia legible en specs/ para GitHub y copia interna en .kosmo para runtime.
+    for spec in task.specs:
+        spec_id = str(spec.get("id"))
+        technical_raw = docs.get("specs", {}).get(spec_id, {}).get("technical_requirements")
+        if not technical_raw:
+            continue
+        hidden_dir = workspace / ".kosmo" / "specs" / spec_id
+        hidden_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(technical_raw, (dict, list)):
+            technical_raw = json.dumps(technical_raw, indent=2, ensure_ascii=False)
+        (hidden_dir / "technical_requirements.json").write_text(
+            str(technical_raw), encoding="utf-8"
+        )
+        with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
+            technical_value = json.loads(str(technical_raw))
+            rendered_technical = render_technical_requirements(technical_value)
+            (hidden_dir / "technical_requirements.md").write_text(
+                rendered_technical,
+                encoding="utf-8",
+            )
+            visible_spec_dir = workspace / "specs" / spec_id
+            visible_spec_dir.mkdir(parents=True, exist_ok=True)
+            (visible_spec_dir / "technical_requirements.md").write_text(
+                rendered_technical,
+                encoding="utf-8",
+            )
+            traceability = technical_value.get("traceability")
+            if isinstance(traceability, dict):
+                (hidden_dir / "traceability.json").write_text(
+                    json.dumps(traceability, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+            quality = technical_value.get("quality")
+            if isinstance(quality, dict):
+                (hidden_dir / "quality.json").write_text(
+                    json.dumps(quality, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+                if e2e.get("required") and (workspace / "src" / "frontend" / "package.json").exists():
+                    _write_real_e2e_script(workspace)
+        try:
+            technical_value = json.loads(str(technical_raw))
+            ui = technical_value.get("ui") if isinstance(technical_value, dict) else None
+            if isinstance(ui, dict):
+                e2e_dir = workspace / ".kosmo" / "e2e"
+                e2e_dir.mkdir(parents=True, exist_ok=True)
+                (e2e_dir / "manifest.json").write_text(
+                    json.dumps(ui, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+
+    runner_src = Path(__file__).parent / "e2e_runner.mjs"
+    if runner_src.exists():
+        runner_dir = workspace / ".kosmo" / "e2e"
+        runner_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(runner_src, runner_dir / "runner.mjs")
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(
@@ -803,19 +1267,26 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "## DAG de módulos (specs)\n"
         f"{dag_lines or '- (sin specs)'}\n\n"
         "## Alcance por generación\n"
-        "Cada run implementa UNA spec (ver specs/{spec_id}/design_files.md) dentro de src/,\n"
-        "consumiendo las interfaces de sus specs upstream. No modificar módulos ajenos.\n"
-        "- El árbol de design_files.md usa `src/` como raíz; sus rutas coinciden con el repo.\n"
-        "- Paquete Python canónico: src/backend/backend/ (se importa como `backend.main`).\n"
-        "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n\n"
+        f"Cada run implementa UNA área funcional (spec) (ver specs/{task.spec_id}/requirements.md) dentro de src/,\n"
+        "consumiendo directamente los modelos de sus áreas upstream en 'src/backend/backend/<upstream_slug>/models.py'. No modificar módulos ajenos.\n"
+        "- Arquitectura Canónica: Backend en src/backend/backend/<nombre_modulo>/ (se importa como `backend.<nombre_modulo>`).\n"
+        "- Frontend en src/frontend/src/views/<nombre_modulo>/ y registro en App.tsx.\n"
+        "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n"
+        "- Persistencia: PostgreSQL en Render; SQLite solo para pruebas locales aisladas. No uses `Base.metadata.create_all` en producción.\n"
+        "- Migraciones: no escribas migraciones manualmente; KOSMO usa `alembic revision --autogenerate` después del agente. No borres ni modifiques migraciones existentes.\n"
+        "- No ejecutes migraciones contra SQLite ni crees `app.db` para verificar; KOSMO usa PostgreSQL efímero.\n\n"
         "## Verificación (sin levantar servidores)\n"
         "La verificación del agente NO levanta servidores de larga duración:\n"
-        "- Backend: python -m compileall app + python -c \"from app.main import app\" + ruff check . + pytest\n"
-        "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run build\n"
+        "- Backend (con el entorno del proyecto, nunca el Python del sistema): uv run python -m compileall backend + uv run python -c \"from backend.main import app\" + uv run ruff check . + uv run pytest\n"
+        "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run test + bun run build\n"
+        "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto y prepara sus propios datos. Los flujos de solo lectura declaran `read_only: true`; el resto debe producir una mutación real. Nunca simules éxito ni conviertas 409/403/422 en éxito.\n"
+        "- No agregues fallbacks caseros de JWT/hash/EmailStr para compensar un intérprete equivocado; corrige el entorno con uv.\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"
-        "- minimalist-ui / high-end-visual-design: elige UNA estética para la UI del proyecto y sé consistente.\n"
-        "- test-driven-development: RED-GREEN-REFACTOR antes de escribir funcionalidad (pytest / bun test).\n"
+        "- frontend-design: directiva de diseño profesional adaptada al dominio con Tailwind CSS y Lucide Icons (evita monocromos y AI-slop).\n"
+        "- test-driven-development: úsala para bugs y cambios pequeños; para el primer scaffold aplica tests contractuales positivos/negativos sin borrar código ya implementado.\n"
+        "- backend-security: úsala si el contrato técnico tiene quality.has_auth=true; la autoridad debe ser el backend, nunca cabeceras X-Actor-* ni localStorage.\n"
+        "- Portabilidad: usa rutas relativas y APIs multiplataforma; nada de `/tmp` fijo ni `NODE_ENV=...` en scripts.\n"
         "- verification-before-completion: muestra evidencia real (N passed, 0 errores) antes de declarar terminado.\n"
         "- systematic-debugging: úsala ante cualquier bug o test rojo.\n\n"
         "## Despliegue (Render)\n"

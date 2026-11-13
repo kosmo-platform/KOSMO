@@ -215,6 +215,9 @@ class SpecRepository:
             description=description,
             position=position,
         )
+        project = await self.session.get(Project, project_id)
+        if project:
+            spec.remember_name(project.content_language)
         self.session.add(spec)
         await self.session.flush()
         return spec

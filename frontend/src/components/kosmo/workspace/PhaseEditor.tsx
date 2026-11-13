@@ -1,6 +1,6 @@
 import { authenticatedFetch } from "@/lib/api/client";
-import { useState, useEffect, useRef, useCallback } from "react";
-import type { ReactNode } from "react";
+import { useState, useEffect, useRef, useCallback, useImperativeHandle } from "react";
+import type { ReactNode, Ref } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
@@ -100,7 +100,7 @@ import type {
   View,
 } from "@/lib/types";
 import { DOCS, SPEC_DOCS } from "@/lib/constants";
-import { mdToHtml, htmlToMd } from "@/lib/markdown";
+import { mdToHtml, htmlToMd, sanitizeHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAuth } from "@/hooks/use-auth";
@@ -109,6 +109,12 @@ import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
+import {
+  runDocumentAction,
+  type DocumentAction,
+  type MissingDocumentSection,
+} from "@/lib/document-structure";
+import { DocumentStructureModal } from "./DocumentStructureModal";
 import {
   useDeletedProjects,
   useGenerated,
@@ -120,7 +126,6 @@ import {
 import {
   Card,
   CardHeader,
-  Badge,
   Stat,
   KpiCard,
   Donut,
@@ -130,23 +135,17 @@ import {
   IconBtn,
   ToolBtn,
   ToolDiv,
-  Section,
-  Tree,
-  DiagramBox,
-  Arrow,
   Dot,
   InnerSidebar,
   iconFor,
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
   SidebarItem,
   MenuItem,
-  ProjectTree,
 } from "@/components/kosmo/common";
 
 /** Check if this is a project-level brief (doc=brief, no spec) with a valid projectId. */
@@ -154,13 +153,17 @@ function isProjectLevelBrief(doc: DocKey, projectId: string): boolean {
   return doc === "brief" && !!projectId;
 }
 
+export type PhaseEditorHandle = { prepareToLeave: () => Promise<boolean> };
+
 export function PhaseEditor({
+  ref,
   projectId,
   specId,
   scopeKey,
   doc,
   fileName,
   specName,
+  displaySpecName,
   chatOpen,
   onToggleChat,
   outlineOpen,
@@ -169,12 +172,14 @@ export function PhaseEditor({
   isGenerated,
   readOnly = false,
 }: {
+  ref?: Ref<PhaseEditorHandle>;
   projectId: string;
   specId?: string | null;
   scopeKey: string;
   doc: DocKey;
   fileName: string;
   specName: string | null;
+  displaySpecName?: string | null;
   chatOpen: boolean;
   onToggleChat: () => void;
   outlineOpen: boolean;
@@ -194,7 +199,27 @@ export function PhaseEditor({
   const [toastMessage, setToastMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [loadedFromBackend, setLoadedFromBackend] = useState(false);
+  const [toastIsError, setToastIsError] = useState(false);
+  const [structureWarning, setStructureWarning] = useState<{
+    missing: MissingDocumentSection[];
+    action: DocumentAction;
+    changed: boolean;
+  } | null>(null);
+  const pendingWarning = useRef<{ resolve: (accepted: boolean) => void; html: string } | null>(
+    null,
+  );
+  const actionPending = useRef(false);
   const storageKey = `kosmo.phase.${projectId}.${scopeKey}`;
+
+  useEffect(() => {
+    const check = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; blocked: boolean }>).detail;
+      if (detail.projectId === projectId && (dirty || isSaving || actionPending.current))
+        detail.blocked = true;
+    };
+    window.addEventListener("kosmo:translation-check", check);
+    return () => window.removeEventListener("kosmo:translation-check", check);
+  }, [projectId, dirty, isSaving]);
 
   const isContentReady = isGenerated || loadedFromBackend;
 
@@ -235,7 +260,7 @@ export function PhaseEditor({
       },
     },
     content: "",
-    editable: isContentReady && !readOnly,
+    editable: isContentReady && !readOnly && !isSaving,
     onUpdate: ({ editor }) => {
       const html = editor.getHTML();
       if (html !== seedRef.current) {
@@ -257,10 +282,10 @@ export function PhaseEditor({
 
   useEffect(() => {
     // El lock puede activarse a mitad de sesión (arranca un run): reflejar en el editor.
-    if (editor && editor.isEditable !== (isContentReady && !readOnly)) {
-      editor.setEditable(isContentReady && !readOnly);
+    if (editor && editor.isEditable !== (isContentReady && !readOnly && !isSaving)) {
+      editor.setEditable(isContentReady && !readOnly && !isSaving);
     }
-  }, [editor, isContentReady, readOnly]);
+  }, [editor, isContentReady, readOnly, isSaving]);
 
   // Re-seed editor whenever the active doc/scope changes. Load saved content
   // from localStorage (per project + scope) if any, else use the template.
@@ -287,7 +312,7 @@ export function PhaseEditor({
     // 1. If we have local storage content, display it immediately
     const cleanHtml = html.replace(/<[^>]*>?/gm, "").trim();
     if (html && cleanHtml.length > 0) {
-      const contentToSet = html.trim().startsWith("<") ? html : mdToHtml(html);
+      const contentToSet = html.trim().startsWith("<") ? sanitizeHtml(html) : mdToHtml(html);
       setEditorContent(contentToSet);
       setLoadedFromBackend(true);
       return;
@@ -354,13 +379,9 @@ export function PhaseEditor({
     setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
   }, [storageKey, doc, specName, isGenerated, projectId, token, specId, editor]);
 
-  const onSave = useCallback(async () => {
-    if (isSaving || !editor || readOnly) return;
+  const persistDocument = useCallback(async (): Promise<boolean> => {
+    if (isSaving || !editor || editor.isDestroyed || readOnly) return false;
     const html = editor.getHTML();
-    try {
-      localStorage.setItem(storageKey, html);
-    } catch {}
-
     setIsSaving(true);
     try {
       await apiClient.put(
@@ -368,20 +389,97 @@ export function PhaseEditor({
         { content: html, spec_id: specId || null },
         token,
       );
-      seedRef.current = editor.getHTML();
-      setDirty(false);
+      // Only cache a version after the server has accepted that exact snapshot.
+      try {
+        localStorage.setItem(storageKey, html);
+      } catch {}
+      seedRef.current = html;
+      const unchanged = !editor.isDestroyed && editor.getHTML() === html;
+      setDirty(!unchanged);
+      setToastIsError(!unchanged);
+      if (!unchanged) {
+        setToastMessage(t("documentStructure.changedWhileSaving"));
+        setShowToast(true);
+        return false;
+      }
       setToastMessage(t("common.saved", "Guardado exitosamente"));
       setShowToast(true);
       setTimeout(() => setShowToast(false), 2000);
+      return true;
     } catch (err) {
       console.error("Error guardando documento:", err);
-      // Fallback a solo local si falla
-      seedRef.current = editor.getHTML();
-      setDirty(false);
+      // Keep dirty state so a translation cannot overwrite unsaved edits.
+      setToastIsError(true);
+      setToastMessage(t("documentStructure.saveFailed"));
+      setShowToast(true);
+      return false;
     } finally {
       setIsSaving(false);
     }
   }, [isSaving, projectId, doc, specId, token, storageKey, editor, t, readOnly]);
+
+  const settleWarning = useCallback(
+    (accepted: boolean) => {
+      const pending = pendingWarning.current;
+      pendingWarning.current = null;
+      setStructureWarning(null);
+      if (!pending) return;
+      const unchanged = editor && !editor.isDestroyed && editor.getHTML() === pending.html;
+      if (accepted && !unchanged) {
+        setToastIsError(true);
+        setToastMessage(t("documentStructure.changedWhileReviewing"));
+        setShowToast(true);
+      }
+      pending.resolve(accepted && !!unchanged);
+    },
+    [editor, t],
+  );
+  const cancelWarning = useCallback(() => settleWarning(false), [settleWarning]);
+
+  useEffect(
+    () => () => {
+      pendingWarning.current?.resolve(false);
+      pendingWarning.current = null;
+    },
+    [],
+  );
+
+  const requestDocumentAction = useCallback(
+    async (action: DocumentAction): Promise<boolean> => {
+      if (actionPending.current || isSaving) return false;
+      if (!editor || editor.isDestroyed || !isContentReady) return action === "continue";
+      if (readOnly) return action === "continue" && !dirty;
+      actionPending.current = true;
+      const html = editor.getHTML();
+      const changed = html !== seedRef.current;
+      try {
+        return await runDocumentAction({
+          doc,
+          document: editor.getJSON(),
+          action,
+          changed,
+          confirm: (missing) =>
+            new Promise<boolean>((resolve) => {
+              pendingWarning.current = { resolve, html };
+              setStructureWarning({ missing, action, changed });
+            }),
+          save: persistDocument,
+        });
+      } finally {
+        actionPending.current = false;
+      }
+    },
+    [isSaving, editor, isContentReady, readOnly, dirty, doc, persistDocument],
+  );
+
+  const onSave = useCallback(() => requestDocumentAction("save"), [requestDocumentAction]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      prepareToLeave: () => requestDocumentAction("continue"),
+    }),
+    [requestDocumentAction],
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -464,7 +562,9 @@ export function PhaseEditor({
               return <Icon className="h-4 w-4 text-muted-foreground" />;
             })()}
             <span className="text-sm font-semibold text-slate-800">{fileName}</span>
-            {specName && <span className="text-[11px] text-slate-400">· {specName}</span>}
+            {(displaySpecName || specName) && (
+              <span className="text-[11px] text-slate-400">· {displaySpecName || specName}</span>
+            )}
             {dirty && (
               <div
                 className="h-2.5 w-2.5 rounded-full bg-amber-500 flex-shrink-0"
@@ -498,7 +598,10 @@ export function PhaseEditor({
                 disabled={readOnly}
                 title={
                   readOnly
-                    ? "Solo lectura durante la generación de código"
+                    ? t(
+                        "workspace.readOnlyDuringCodeGen",
+                        "Solo lectura durante la generación de código",
+                      )
                     : t("workspace.regeneratePhaseTooltip", "Regenerate this phase with AI")
                 }
                 className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mr-1"
@@ -509,7 +612,8 @@ export function PhaseEditor({
             )}
             {readOnly && (
               <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-1 text-[10px] font-semibold text-amber-700 mr-1">
-                <Lock className="h-3 w-3 text-amber-600" /> Solo lectura
+                <Lock className="h-3 w-3 text-amber-600" />{" "}
+                {t("workspace.readOnly", "Solo lectura")}
               </span>
             )}
             <IconBtn title={t("common.copy")} onClick={onCopyMd}>
@@ -692,11 +796,24 @@ export function PhaseEditor({
           </div>
           {showToast && (
             <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-50 rounded-full bg-slate-800 text-white px-4 py-2 text-sm shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-4 duration-300">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" /> {toastMessage}
+              {toastIsError ? (
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              )}{" "}
+              {toastMessage}
             </div>
           )}
         </div>
       </div>
+      {structureWarning && (
+        <DocumentStructureModal
+          doc={doc}
+          {...structureWarning}
+          onCancel={cancelWarning}
+          onConfirm={() => settleWarning(true)}
+        />
+      )}
     </>
   );
 }
@@ -750,279 +867,6 @@ export function phaseInitialHtml(doc: DocKey, specName?: string | null, _variant
     <h1>${doc} · ${spec}</h1>
     <p><em>${pending}</em></p>
   `;
-}
-
-export function phaseDocName(p: string) {
-  return (
-    {
-      overview: "Documento de Visión",
-      specs: "Requerimientos & Historias",
-      design: "Diseño",
-      tasks: "Plan de Ejecución",
-    }[p] || ""
-  );
-}
-
-export function rawMarkdown(p: string) {
-  if (p === "overview")
-    return "# Documento de Visión\n\n## Problema\n...\n\n## Usuarios objetivo\n- Lectores...\n";
-  if (p === "specs")
-    return "## US-01\nComo usuario quiero...\n\n### Criterios\n- [ ] CA-1\n- [ ] CA-2\n";
-  if (p === "design") return "## Arquitectura\n- Frontend: Next.js\n- Backend: Node + Postgres\n";
-  return "## Sprint 1\n- [ ] Setup repo\n- [ ] Auth\n";
-}
-
-export function PhaseDocument({ phase }: { phase: string }) {
-  if (phase === "overview") {
-    return (
-      <article className="prose-kosmo max-w-3xl">
-        <h1 className="text-3xl font-semibold tracking-tight">Documento de Visión</h1>
-        <p className="mt-2 text-muted-foreground">Versión 1.2 · Actualizado hace 2 horas</p>
-        <Section title="Problema">
-          <p>
-            Los lectores intercambian libros físicos sin un sistema centralizado de descubrimiento,
-            lo que genera fricción al encontrar títulos disponibles cerca y coordinar el intercambio
-            de forma segura.
-          </p>
-        </Section>
-        <Section title="Usuarios objetivo">
-          <ul className="list-disc pl-6 space-y-1 text-slate-700">
-            <li>Lectores recurrentes que prefieren formato físico.</li>
-            <li>Clubes de lectura urbanos.</li>
-            <li>Bibliotecas comunitarias informales.</li>
-          </ul>
-        </Section>
-        <Section title="Métricas de éxito">
-          <table className="w-full text-sm border border-border rounded-lg overflow-hidden">
-            <thead className="bg-slate-50 text-slate-600 text-left">
-              <tr>
-                <th className="px-3 py-2">Métrica</th>
-                <th className="px-3 py-2">Meta Q1</th>
-                <th className="px-3 py-2">Meta Q4</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              <tr>
-                <td className="px-3 py-2">Intercambios completados</td>
-                <td className="px-3 py-2">200</td>
-                <td className="px-3 py-2">5,000</td>
-              </tr>
-              <tr>
-                <td className="px-3 py-2">Usuarios activos / sem</td>
-                <td className="px-3 py-2">120</td>
-                <td className="px-3 py-2">3,200</td>
-              </tr>
-            </tbody>
-          </table>
-        </Section>
-      </article>
-    );
-  }
-  if (phase === "specs") return <SpecsView />;
-  if (phase === "design") return <DesignView />;
-  return <TasksView />;
-}
-
-export function SpecsView() {
-  const stories = [
-    { id: "US-01", title: "Registro de libro", priority: "Alta", status: "Listo" },
-    { id: "US-02", title: "Buscar libros cerca", priority: "Alta", status: "En review" },
-    { id: "US-03", title: "Coordinar intercambio", priority: "Media", status: "Draft" },
-    { id: "US-04", title: "Calificar lector", priority: "Baja", status: "Backlog" },
-  ];
-  const [criteria, setCriteria] = useState([true, true, false, false, false]);
-  const labels = [
-    "El usuario puede crear una ficha con ISBN.",
-    "El sistema valida el ISBN contra Open Library.",
-    "Se muestran libros en un radio de 5 km.",
-    "El intercambio queda confirmado por ambas partes.",
-    "El usuario puede dejar una reseña post-intercambio.",
-  ];
-  return (
-    <div className="max-w-4xl">
-      <h1 className="text-3xl font-semibold tracking-tight">Historias de Usuario</h1>
-      <p className="mt-2 text-muted-foreground">12 historias · 4 en sprint actual</p>
-      <div className="mt-6 overflow-hidden rounded-lg border border-border">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-slate-600">
-            <tr>
-              <th className="px-4 py-2.5 font-medium">ID</th>
-              <th className="px-4 py-2.5 font-medium">Historia</th>
-              <th className="px-4 py-2.5 font-medium">Prioridad</th>
-              <th className="px-4 py-2.5 font-medium">Estado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {stories.map((s) => (
-              <tr key={s.id} className="hover:bg-slate-50/60">
-                <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{s.id}</td>
-                <td className="px-4 py-2.5 font-medium">{s.title}</td>
-                <td className="px-4 py-2.5">
-                  <Badge
-                    tone={
-                      s.priority === "Alta" ? "red" : s.priority === "Media" ? "amber" : "slate"
-                    }
-                  >
-                    {s.priority}
-                  </Badge>
-                </td>
-                <td className="px-4 py-2.5">
-                  <Badge
-                    tone={
-                      s.status === "Listo" ? "green" : s.status === "En review" ? "indigo" : "slate"
-                    }
-                  >
-                    {s.status}
-                  </Badge>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <h2 className="mt-10 text-lg font-semibold">Criterios de Aceptación · US-02</h2>
-      <div className="mt-3 space-y-2">
-        {labels.map((l, i) => (
-          <label
-            key={i}
-            className="flex items-start gap-3 rounded-md border border-border p-3 hover:bg-slate-50 cursor-pointer"
-          >
-            <button
-              onClick={() => setCriteria((c) => c.map((v, idx) => (idx === i ? !v : v)))}
-              className={`mt-0.5 grid h-4 w-4 place-items-center rounded border ${criteria[i] ? "bg-indigo-600 border-indigo-600 text-white" : "border-slate-300 bg-card"}`}
-            >
-              {criteria[i] && <CheckCircle2 className="h-3 w-3" />}
-            </button>
-            <span
-              className={`text-sm ${criteria[i] ? "text-muted-foreground line-through" : "text-slate-800"}`}
-            >
-              {l}
-            </span>
-          </label>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function DesignView() {
-  return (
-    <div className="max-w-4xl">
-      <h1 className="text-3xl font-semibold tracking-tight">Diseño</h1>
-      <p className="mt-2 text-muted-foreground">
-        Arquitectura, modelos de datos y estructura del repo.
-      </p>
-
-      <h2 className="mt-8 text-lg font-semibold">Diagrama de componentes</h2>
-      <div className="mt-3 rounded-xl border border-border bg-gradient-to-br from-slate-50 to-white p-6">
-        <div className="grid grid-cols-3 gap-4 items-center">
-          <DiagramBox title="Web Client" sub="Next.js" tone="indigo" />
-          <Arrow />
-          <DiagramBox title="API Gateway" sub="tRPC" tone="violet" />
-        </div>
-        <div className="grid grid-cols-3 gap-4 items-center mt-4">
-          <DiagramBox title="Auth Service" sub="Lucia" tone="slate" />
-          <Arrow />
-          <DiagramBox title="Postgres" sub="Drizzle ORM" tone="emerald" />
-        </div>
-      </div>
-
-      <h2 className="mt-8 text-lg font-semibold">Estructura del repositorio</h2>
-      <div className="mt-3 rounded-xl border border-border bg-slate-900 text-slate-100 p-5 font-mono text-[13px] leading-6">
-        <div className="text-slate-400">pasa-libro/</div>
-        <Tree depth={1} icon="folder">
-          apps/
-        </Tree>
-        <Tree depth={2} icon="folder">
-          web/
-        </Tree>
-        <Tree depth={2} icon="folder">
-          api/
-        </Tree>
-        <Tree depth={1} icon="folder">
-          packages/
-        </Tree>
-        <Tree depth={2} icon="folder">
-          db/
-        </Tree>
-        <Tree depth={2} icon="folder">
-          ui/
-        </Tree>
-        <Tree depth={1} icon="file">
-          package.json
-        </Tree>
-        <Tree depth={1} icon="file">
-          turbo.json
-        </Tree>
-      </div>
-    </div>
-  );
-}
-
-export function TasksView() {
-  const columns = [
-    {
-      name: "Backlog",
-      tone: "slate",
-      tasks: [
-        { t: "Configurar CI", p: "Media", m: "Infra" },
-        { t: "Diseño de logo", p: "Baja", m: "Brand" },
-      ],
-    },
-    {
-      name: "In Progress",
-      tone: "indigo",
-      tasks: [
-        { t: "Endpoint /books", p: "Alta", m: "API" },
-        { t: "Pantalla de búsqueda", p: "Alta", m: "Web" },
-      ],
-    },
-    { name: "Review", tone: "amber", tasks: [{ t: "Auth con magic link", p: "Alta", m: "Auth" }] },
-    {
-      name: "Done",
-      tone: "emerald",
-      tasks: [
-        { t: "Schema DB inicial", p: "Alta", m: "DB" },
-        { t: "Bootstrap monorepo", p: "Media", m: "Infra" },
-      ],
-    },
-  ];
-  return (
-    <div>
-      <h1 className="text-3xl font-semibold tracking-tight">Tareas</h1>
-      <p className="mt-2 text-muted-foreground">Sprint 1 · 6 tareas activas</p>
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {columns.map((c) => (
-          <div key={c.name} className="rounded-xl bg-slate-50 border border-border p-3">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <span className={`h-2 w-2 rounded-full bg-${c.tone}-500`} />
-                {c.name}
-              </div>
-              <span className="text-xs text-slate-400">{c.tasks.length}</span>
-            </div>
-            <div className="space-y-2">
-              {c.tasks.map((t, i) => (
-                <div
-                  key={i}
-                  className="rounded-lg bg-card border border-border p-3 shadow-sm hover:shadow-md transition"
-                >
-                  <div className="text-sm font-medium">{t.t}</div>
-                  <div className="mt-2 flex items-center justify-between">
-                    <Badge tone="slate">{t.m}</Badge>
-                    <Badge tone={t.p === "Alta" ? "red" : t.p === "Media" ? "amber" : "slate"}>
-                      {t.p}
-                    </Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 /* ============== CHAT ============== */

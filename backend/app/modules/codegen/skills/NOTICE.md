@@ -8,17 +8,12 @@ públicos conocidos, con formato compatible (frontmatter `name` + `description`)
 
 | Skill | Fuente | Licencia |
 |---|---|---|
-| `minimalist-ui` | https://github.com/Leonxlnx/taste-skill (skills/minimalist-skill) | MIT |
-| `high-end-visual-design` | https://github.com/Leonxlnx/taste-skill (skills/soft-skill) | MIT |
+| `frontend-design` | https://github.com/anthropics/skills (skills/frontend-design) | MIT |
 | `test-driven-development` (+ writing-good-tests.md) | https://github.com/obra/superpowers | MIT |
 | `verification-before-completion` | https://github.com/obra/superpowers | MIT |
 | `systematic-debugging` | https://github.com/obra/superpowers | MIT |
+| `backend-security` | Instrucciones propias de KOSMO | Uso interno |
 
-Los archivos se conservan VERBATIM (solo se renombró la carpeta para que coincida con el
-`name` del frontmatter, requisito de opencode). Las restricciones específicas de KOSMO
-(PROHIBIDO levantar servidores, comandos del proyecto: pytest/ruff/tsc/eslint/bun) viven
-en el prompt (`verification_rules`) y en el AGENTS.md del workspace — las skills no se
-modifican.
-
-Ninguna de estas skills levanta servidores ni hace smoke tests: solo guían testing
-unitario (pytest/bun test) y verificación de evidencia antes de declarar completado.
+Los archivos siguen el formato estándar exigido por OpenCode. Las restricciones específicas de KOSMO
+(PROHIBIDO levantar servidores de desarrollo interactivos, comandos del proyecto: pytest/ruff/tsc/eslint/bun) viven
+en el prompt (`verification_rules`) y en el AGENTS.md del workspace.

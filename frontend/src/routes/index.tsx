@@ -25,6 +25,7 @@ import { useCodeGen, resumeFromServer } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useVisibleProjects } from "@/hooks/use-project";
 import { useAuth } from "@/hooks/use-auth";
+import { useLocal } from "@/hooks/use-local";
 import { useProfile } from "@/hooks/use-profile";
 import { useAgentPrefs } from "@/hooks/use-agents";
 import { SidebarItem, SidebarProjectRow, MenuItem, ProjectTree } from "@/components/kosmo/common";
@@ -38,6 +39,7 @@ import {
   ProjectSettings,
 } from "@/components/kosmo/views";
 import { Workspace } from "@/components/kosmo/workspace";
+import { ProjectTranslationModal } from "@/components/kosmo/modals/ProjectTranslationModal";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -83,10 +85,11 @@ function KosmoApp() {
 function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const { t, i18n } = useTranslation();
   const [view, setView] = useState<View>({ kind: "home" });
+  const [translationRevision, setTranslationRevision] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useLocal<"light" | "dark">("kosmo_theme", "light");
   const [chatOpen, setChatOpen] = useState(true);
   const [gitOpen, setGitOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -106,14 +109,13 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   useEffect(() => {
     if (
       view.kind === "workspace" &&
-      codeGen.isGenerating &&
-      codeGen.projectId === view.projectId &&
+      codeGen.runs.some((run) => run.projectId === view.projectId && run.isGenerating) &&
       isBlockingMode
     ) {
       triggerToast(t("codegen.projectAccessBlocked"));
       setView({ kind: "my-workspace" });
     }
-  }, [view, codeGen.isGenerating, codeGen.projectId, isBlockingMode, t]);
+  }, [view, codeGen.runs, isBlockingMode, t]);
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -173,6 +175,30 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
+  // Auto-expand and smoothly scroll to active project in sidebar when opening a project workspace or settings
+  const activeProjectId =
+    view.kind === "workspace" || view.kind === "project-settings" ? view.projectId : null;
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+
+    // 1. Auto-expand project tree if not already expanded
+    setExpanded((prev) => (prev[activeProjectId] ? prev : { ...prev, [activeProjectId]: true }));
+
+    // 2. Smoothly scroll into view in the sidebar
+    const timer = setTimeout(() => {
+      const elementId = sidebarCollapsed
+        ? `sidebar-project-collapsed-${activeProjectId}`
+        : `sidebar-project-${activeProjectId}`;
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }, 80);
+
+    return () => clearTimeout(timer);
+  }, [activeProjectId, sidebarCollapsed]);
+
   const toggleProject = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
   const toggleTheme = () => setTheme((t) => (t === "light" ? "dark" : "light"));
 
@@ -202,8 +228,8 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 </div>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-bold tracking-tight text-slate-800 text-base">KOSMO</span>
-                  <span className="text-[10px] font-semibold text-slate-400 bg-card border border-border px-1.5 py-0.5 rounded">
-                    SDD
+                  <span className="text-[10px] font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded dark:bg-indigo-950/50 dark:text-indigo-400 dark:border-indigo-800">
+                    Low-Code
                   </span>
                 </div>
               </div>
@@ -274,13 +300,15 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 const isHovered = hoveredProjectInfo?.id === p.id;
                 const isCurrentProject = view.kind === "workspace" && view.projectId === p.id;
                 const isProjectGenerating =
-                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                  isBlockingMode &&
+                  codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
                 const pInitials = p.name ? p.name.substring(0, 2).toUpperCase() : "PR";
 
                 return (
                   <div
                     key={p.id}
-                    className="relative group/proj flex items-center justify-center w-full"
+                    id={`sidebar-project-collapsed-${p.id}`}
+                    className="relative group/proj flex items-center justify-center w-full scroll-mt-2"
                     onMouseEnter={(e) => !isProjectGenerating && handleProjectMouseEnter(p.id, e)}
                     onMouseLeave={handleProjectMouseLeave}
                   >
@@ -380,13 +408,16 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
             <>
               {visibleProjects.map((p) => {
                 const isOpen = !!expanded[p.id];
+                const isCurrent = activeProjectId === p.id;
                 const isGenerating =
-                  codeGen.isGenerating && codeGen.projectId === p.id && isBlockingMode;
+                  isBlockingMode &&
+                  codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
                 return (
-                  <div key={p.id} className="mb-0.5">
+                  <div key={p.id} id={`sidebar-project-${p.id}`} className="mb-0.5 scroll-mt-2">
                     <SidebarProjectRow
                       project={p}
                       isOpen={isOpen}
+                      isActive={isCurrent}
                       isGenerating={isGenerating}
                       onBlockedClick={() =>
                         triggerToast(t("codegen.projectGeneratingFollowProgress"))
@@ -475,9 +506,6 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 <div className="text-left min-w-0">
                   <div className="truncate text-sm font-medium">
                     {profile.name || t("sidebar.defaultUser", "Usuario")}
-                  </div>
-                  <div className="truncate text-[11px] text-muted-foreground">
-                    {t("settings.proPlan", "Plan Pro")}
                   </div>
                 </div>
                 <MoreHorizontal className="ml-auto h-4 w-4 text-slate-400" />
@@ -620,6 +648,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
           )}
           {view.kind === "workspace" && (
             <Workspace
+              key={`${view.projectId}:${translationRevision}`}
               projectId={view.projectId}
               specId={view.specId}
               doc={view.doc}
@@ -651,6 +680,13 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
       </main>
 
       {/* Floating Pill Toast Notification */}
+      <ProjectTranslationModal
+        activeProjectId={view.kind === "workspace" ? view.projectId : null}
+        onTranslated={() => setTranslationRevision((revision) => revision + 1)}
+        onConfigure={(projectId) =>
+          setView({ kind: "project-settings", projectId, tab: "Coding Agents" })
+        }
+      />
       {globalToast && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[9999] rounded-full bg-slate-900/90 backdrop-blur-md text-white px-5 py-2.5 text-sm font-medium shadow-2xl flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-4 duration-300 border border-slate-700/50">
           <CheckCircle2 className="h-4.5 w-4.5 text-emerald-400 shrink-0" />

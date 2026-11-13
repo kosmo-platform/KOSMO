@@ -29,7 +29,6 @@ uvicorn app.main:app --reload --port 8000
 ## Database Configuration
 
 The backend connects directly to PostgreSQL using SQLAlchemy 2.0 (`asyncpg` for asynchronous endpoints and `psycopg` for synchronous workers and migrations):
-- Set `AUTH_PROVIDER=local`, `DB_PROVIDER=postgres`.
 - Point `DATABASE_URL` (`postgresql+asyncpg://...`) and `DATABASE_URL_SYNC` (`postgresql://...`) to your PostgreSQL database.
 
 

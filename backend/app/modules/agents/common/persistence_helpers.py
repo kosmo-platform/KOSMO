@@ -1,15 +1,12 @@
-import json
 import logging
 import re
 import sys
-import threading
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 import json_repair
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.db.session import get_sync_session
 from app.modules.agents.common.content_sanitizers import sanitize_brief_text
@@ -39,6 +36,7 @@ class ProjectMetadata:
     name: str = "Nuevo Proyecto"
     description: str = ""
     tags: list[str] = field(default_factory=list)
+    content_language: str = "es"
 
     def get(self, key: str, default: Any = None) -> Any:
         return getattr(self, key, default)
@@ -72,6 +70,7 @@ def read_project_info(access_token: str, project_id: str) -> ProjectMetadata:
                     name=project.name or "Nuevo Proyecto",
                     description=project.description or "",
                     tags=project.tags or [],
+                    content_language=project.content_language,
                 )
     except Exception as error:
         logger.error("[read_project_info] Error reading project %s: %s", project_id, error)
@@ -114,8 +113,11 @@ def read_spec_info(access_token: str, project_id: str, spec_id: str | None) -> S
         return SpecMetadata()
     try:
         spec_uuid = uuid.UUID(spec_id)
+        project_uuid = uuid.UUID(str(project_id))
         with get_sync_session() as session:
-            spec = session.get(Spec, spec_uuid)
+            spec = session.scalar(
+                select(Spec).where(Spec.id == spec_uuid, Spec.project_id == project_uuid)
+            )
             if spec:
                 dependency_ids = [d.id for d in (spec.dependencies or [])]
                 dependency_names = []
@@ -162,6 +164,7 @@ def read_upstream_requirements(project_id: str, spec_id: str | None) -> str:
         return ""
     try:
         spec_uuid = uuid.UUID(str(spec_id))
+        project_uuid = uuid.UUID(str(project_id))
         with get_sync_session() as session:
             dependency_ids = list(session.scalars(
                 select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == spec_uuid)
@@ -170,6 +173,7 @@ def read_upstream_requirements(project_id: str, spec_id: str | None) -> str:
                 return "Módulo fundacional (sin dependencias upstream)."
             requirements_list = list(session.scalars(
                 select(Document.content).where(
+                    Document.project_id == project_uuid,
                     Document.spec_id.in_(dependency_ids),
                     Document.doc_key == "requirements",
                 )
@@ -187,27 +191,22 @@ def parse_specs_json(content_text: str) -> list[dict]:
         return []
 
     clean_text = str(content_text).strip()
-    clean_text = re.sub(r"^```(?:json)?\s*", "", clean_text, flags=re.IGNORECASE)
-    clean_text = re.sub(r"\s*```$", "", clean_text)
-    clean_text = clean_text.strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean_text, flags=re.IGNORECASE)
+    candidate_texts = [fence_match.group(1).strip(), clean_text] if fence_match else [clean_text]
 
-    try:
-        parsed = json_repair.loads(clean_text)
-        if isinstance(parsed, list):
-            return [item for item in parsed if isinstance(item, dict) and "name" in item]
-        if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
-            return [item for item in parsed["specs"] if isinstance(item, dict) and "name" in item]
-    except Exception:
-        pass
-
-    try:
-        parsed = json.loads(clean_text)
-        if isinstance(parsed, list):
-            return [item for item in parsed if isinstance(item, dict) and "name" in item]
-        if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
-            return [item for item in parsed["specs"] if isinstance(item, dict) and "name" in item]
-    except Exception:
-        pass
+    for text in candidate_texts:
+        try:
+            parsed = json_repair.loads(text)
+            if isinstance(parsed, list):
+                result = [item for item in parsed if isinstance(item, dict) and "name" in item]
+                if result:
+                    return result
+            if isinstance(parsed, dict) and "specs" in parsed and isinstance(parsed["specs"], list):
+                result = [item for item in parsed["specs"] if isinstance(item, dict) and "name" in item]
+                if result:
+                    return result
+        except Exception:
+            pass
 
     bracket_match = re.search(r"\[[\s\S]*\]", clean_text)
     if bracket_match:
@@ -221,82 +220,24 @@ def parse_specs_json(content_text: str) -> list[dict]:
     return []
 
 
-def sync_specs_to_db(project_id: str, specs_data: list[dict]) -> None:
+def sync_specs_to_db(project_id: str, specs_data: list[dict], *, prune: bool = False) -> None:
     if not specs_data:
         return
-    project_uuid = uuid.UUID(str(project_id))
+    from app.modules.projects.spec_sync import reconcile_specs
+
     with get_sync_session() as session:
-        query = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
-        existing_specs = list(session.scalars(query).all())
-        existing_by_name = {s.name.strip().lower(): s for s in existing_specs if s.name}
-        existing_by_pos = {s.position: s for s in existing_specs}
-
-        created_map: dict[str, uuid.UUID] = {}
-        processed_ids: set[uuid.UUID] = set()
-
-        for position_index, spec in enumerate(specs_data):
-            if not isinstance(spec, dict) or "name" not in spec:
-                continue
-            spec_name = str(spec["name"]).strip()
-            spec_description = str(spec.get("description", "")).strip()
-
-            matched_spec = existing_by_name.get(spec_name.lower()) or existing_by_pos.get(position_index)
-            if matched_spec:
-                matched_spec.name = spec_name
-                matched_spec.description = spec_description
-                matched_spec.position = position_index
-                matched_spec.updated_at = datetime.now(UTC)
-                spec_record = matched_spec
-            else:
-                spec_record = Spec(
-                    project_id=project_uuid,
-                    name=spec_name,
-                    description=spec_description,
-                    position=position_index,
-                )
-                session.add(spec_record)
-                session.flush()
-
-            processed_ids.add(spec_record.id)
-            created_map[spec_name] = spec_record.id
-
-        for old_spec in existing_specs:
-            if old_spec.id not in processed_ids:
-                session.delete(old_spec)
-        session.flush()
-
-        for spec in specs_data:
-            if not isinstance(spec, dict) or "name" not in spec:
-                continue
-            dependencies = spec.get("dependencies", [])
-            if not isinstance(dependencies, list) or not dependencies:
-                continue
-
-            current_spec_id = created_map.get(str(spec["name"]).strip())
-            if not current_spec_id:
-                continue
-
-            session.execute(
-                delete(SpecDependency).where(SpecDependency.spec_id == current_spec_id)
-            )
-
-            for dependency_name in dependencies:
-                dependency_spec_id = created_map.get(str(dependency_name).strip())
-                if dependency_spec_id and dependency_spec_id != current_spec_id:
-                    session.add(
-                        SpecDependency(spec_id=current_spec_id, depends_on_spec_id=dependency_spec_id)
-                    )
-        session.commit()
+        project = session.get(Project, uuid.UUID(str(project_id)))
+        if project is None:
+            raise ValueError("Project not found")
+        reconcile_specs(session, project, specs_data, prune=prune)
 
 
 def save_phase_document(access_token: str, project_id: str, doc_key: str, content: str, spec_id: str | None = None) -> None:
-    def write_worker():
-        try:
-            _save_document(project_id, doc_key, content, spec_id)
-        except Exception as error:
-            logger.error("[save_phase_document] Error saving %s: %s", doc_key, error)
-
-    threading.Thread(target=write_worker, daemon=True).start()
+    try:
+        _save_document(project_id, doc_key, content, spec_id)
+    except Exception as error:
+        logger.error("[save_phase_document] Error saving %s: %s", doc_key, error)
+        raise
 
 
 _read_project_info_from_db = read_project_info

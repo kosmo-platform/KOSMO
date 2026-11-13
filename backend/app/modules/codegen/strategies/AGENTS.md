@@ -17,9 +17,9 @@ provision()  ──>  execute(engine)  ──>  collect()  ──>  cleanup()
 
 | Estrategia | Clase | Alias / Identificador | Descripción |
 |:---|:---|:---|:---|
-| **Local** | `LocalStrategy` | `local` | Ejecuta OpenCode como subproceso directo en el host del backend. Rápido y sin dependencias externas complejas. |
-| **Contenedor** | `ContainerStrategy` | `container`, `docker` | Ejecuta OpenCode dentro de un contenedor efímero aislado (`kosmo-codegen-runner`), montando el workspace vía volumen bind. Protege el host y soporta Docker-out-of-Docker (DooD). |
-| **Cloud Sandbox** | `CloudSandboxStrategy` | `cloud` | Firma para entornos sandbox remotos administrados (ej. Daytona, E2B, Modal). |
+| **Local** | `LocalStrategy` | `local` | Subproceso directo en el host; solo desarrollo y **prohibido en producción** porque ejecuta código no confiable sin sandbox. |
+| **Contenedor** | `ContainerStrategy` | `container`, `docker` | OpenCode en contenedor efímero (`kosmo-codegen-runner`) con workspace bind, caps limitadas, `no-new-privileges`, `pids_limit`, `read_only`, `cap_drop=ALL` y una sola clave LLM. Soporta DooD con host root explícito. |
+| **Cloud Sandbox** | `CloudSandboxStrategy` | `cloud` | Placeholder de integración para sandboxes remotos; no implementado end-to-end. |
 
 ## Selección y Configuración Dinámica
 La estrategia activa se selecciona mediante la variable de entorno `CODEGEN_STRATEGY` en el `.env` o la configuración central (`settings.codegen_strategy`).
@@ -41,10 +41,11 @@ CODEGEN_STRATEGY=container
 
 # Opciones de contenedor runner
 CODEGEN_CONTAINER_IMAGE=kosmo-codegen-runner:latest
-CODEGEN_CONTAINER_CPUS=2.0
-CODEGEN_CONTAINER_MEMORY=4g
+CODEGEN_CONTAINER_CPUS=2.5
+CODEGEN_CONTAINER_MEMORY=2.5g
+CODEGEN_MAX_CONCURRENT=1
 
-# En entornos Docker-out-of-Docker (backend corriendo en contenedor)
+# En Docker-out-of-Docker es obligatorio; el runner solo ve el subdirectorio del proyecto.
 KOSMO_IN_CONTAINER=true
 CODEGEN_HOST_WORKSPACE_ROOT=/ruta/en/el/host/a/generated_projects
 ```
@@ -54,5 +55,5 @@ CODEGEN_HOST_WORKSPACE_ROOT=/ruta/en/el/host/a/generated_projects
 - `base.py`: Clase base abstracta `CodegenStrategy`.
 - `local.py`: Implementación de ejecución local en host.
 - `container.py`: Implementación de ejecución en contenedor Docker.
-- `_container_runtime.py`: Módulo privado para detección de sistema operativo, resolución de socket Docker/pipes, mapeo de volúmenes host/DooD y sanitización estricta de variables de entorno (filtrando credenciales de bases de datos y tokens de auth).
-- `cloud.py`: Declaración y contratos para futuros proveedores cloud.
+- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
+- `cloud.py`: Contrato placeholder; no usar como estrategia de producción hasta implementarlo.

@@ -1,19 +1,22 @@
+from typing import Any
+
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from app.modules.agents.system_prompts import DESIGN_CREATOR_SYSTEM
 
 
 def build_design_prompt_messages(
-    spec_info: dict,
+    spec_info: Any,
     overview_text: str,
     requirements_text: str,
     accumulated_context: str,
     steering_text: str,
     custom_template: str | None = None,
 ) -> list[BaseMessage]:
-    spec_name = spec_info.get("name") or "Módulo Actual"
-    spec_desc = spec_info.get("description") or ""
-    spec_deps = spec_info.get("dependencies") or "Ninguna"
+    spec_name = getattr(spec_info, "name", None) or (spec_info.get("name") if isinstance(spec_info, dict) else "Módulo Actual")
+    spec_desc = getattr(spec_info, "description", None) or (spec_info.get("description") if isinstance(spec_info, dict) else "")
+    spec_deps = getattr(spec_info, "dependencies", None) or (spec_info.get("dependencies") if isinstance(spec_info, dict) else "Ninguna")
+
 
     is_initial_module = (
         not spec_deps

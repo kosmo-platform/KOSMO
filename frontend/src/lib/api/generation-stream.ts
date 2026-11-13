@@ -1,6 +1,7 @@
 type Callbacks = {
   evaluation: (data: Record<string, unknown>) => void;
   status?: (message: string) => void;
+  progress?: (data: Record<string, unknown>) => void;
   complete: (data: Record<string, unknown>) => void | Promise<void>;
   error: (error: string | Record<string, unknown>) => void;
 };
@@ -23,13 +24,17 @@ export async function consumeGenerationStream(
     data = [];
     const kind = event;
     event = "";
+    if (["inventory", "document", "saving"].includes(kind)) {
+      callbacks.progress?.({ type: kind, ...JSON.parse(text) });
+      return;
+    }
     if (!["complete", "error", "rubric_evaluation", "status", "thinking"].includes(kind)) return;
     const value = JSON.parse(text);
     if (kind === "complete") {
       await callbacks.complete(value);
       terminal = true;
     } else if (kind === "error") {
-      callbacks.error(value.error || "Error de generación.");
+      callbacks.error(value.error || (value.code ? value : "Error de generación."));
       terminal = true;
     } else if (kind === "rubric_evaluation") callbacks.evaluation(value);
     else callbacks.status?.(value.message || text);
@@ -60,7 +65,7 @@ export async function consumeGenerationStream(
     }
     if (!terminal && !signal.aborted) {
       throw new Error(
-        "La conexión terminó sin recibir el resultado de la generación. Vuelve a intentar; se conserva el diseño anterior.",
+        "La conexión terminó sin recibir el resultado de la generación. Vuelve a intentar. Se conserva el diseño anterior.",
       );
     }
   } finally {

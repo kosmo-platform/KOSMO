@@ -1,32 +1,49 @@
+import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { useState } from "react";
-import { Briefcase, AlertTriangle, Plus } from "lucide-react";
+import { Briefcase, AlertTriangle, AlertCircle, Plus } from "lucide-react";
 import { MAX_PROJECTS } from "@/lib/constants";
-import { useAuth } from "@/hooks/use-auth";
 import { useVisibleProjects, useCreateProject } from "@/hooks/use-project";
 
-import { Card, Badge } from "@/components/kosmo/common";
+import { Card } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
 
 export function NewProjectView({ onCreated }: { onCreated: (projectId: string) => void }) {
-  const { t } = useTranslation();
-  const { session } = useAuth();
+  const { t, i18n } = useTranslation();
   const PROJECTS = useVisibleProjects();
   const [name, setName] = useState("");
   const [idea, setIdea] = useState("");
+  const [contentLanguage, setContentLanguage] = useState<"es" | "en">(() =>
+    (i18n.resolvedLanguage ?? i18n.language).startsWith("en") ? "en" : "es",
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const createProject = useCreateProject();
   const projectCount = PROJECTS.length;
   const limitReached = projectCount >= MAX_PROJECTS;
 
+  const isDuplicateName =
+    name.trim().length > 0 &&
+    PROJECTS.some((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase());
+
   const canCreate =
-    !limitReached && name.trim().length > 1 && idea.trim().length > 5 && !createProject.isPending;
+    !limitReached &&
+    !isDuplicateName &&
+    name.trim().length > 1 &&
+    idea.trim().length > 5 &&
+    !createProject.isPending;
 
   const handleCreate = async () => {
     if (!canCreate) return;
+    setErrorMessage(null);
     try {
-      const id = await createProject.mutateAsync({ name: name.trim(), idea: idea.trim() });
+      const id = await createProject.mutateAsync({
+        name: name.trim(),
+        idea: idea.trim(),
+        contentLanguage,
+      });
       onCreated(id);
     } catch (e: unknown) {
-      alert((e as Error)?.message ?? t("newProject.errorCreating", "Error creando proyecto"));
+      const msg = (e as Error)?.message ?? t("newProject.errorCreating", "Error creando proyecto");
+      setErrorMessage(msg);
     }
   };
 
@@ -78,23 +95,51 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
           </div>
         )}
 
+        {errorMessage && (
+          <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50/80 dark:border-rose-900/60 dark:bg-rose-950/40 p-3.5 flex items-center gap-2.5 text-xs text-rose-800 dark:text-rose-200">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
         <Card className="mt-6">
-          <label className="text-xs font-medium text-slate-600">
+          <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
             {t("newProject.projectName", "Nombre del proyecto")}
           </label>
           <input
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setErrorMessage(null);
+            }}
             placeholder={t("newProject.projectNamePlaceholder", "Ej: Sistema Contable Empresarial")}
-            className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            className={`mt-1 w-full rounded-md border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+              isDuplicateName
+                ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/30"
+                : "border-border focus:border-indigo-500 focus:ring-indigo-500/30"
+            }`}
           />
+          {isDuplicateName && (
+            <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400 font-medium flex items-center gap-1.5">
+              <AlertCircle className="h-3 w-3 shrink-0" />
+              <span>
+                {t(
+                  "newProject.projectNameExists",
+                  "Ya tienes un proyecto activo con este nombre. Elige un nombre diferente.",
+                )}
+              </span>
+            </p>
+          )}
 
-          <label className="mt-5 block text-xs font-medium text-slate-600">
+          <label className="mt-5 block text-xs font-medium text-slate-600 dark:text-slate-300">
             {t("newProject.projectIdea", "Idea del proyecto")}
           </label>
           <textarea
             value={idea}
-            onChange={(e) => setIdea(e.target.value)}
+            onChange={(e) => {
+              setIdea(e.target.value);
+              setErrorMessage(null);
+            }}
             placeholder={t(
               "newProject.projectIdeaPlaceholder",
               "Describe en pocas líneas el problema que resuelve y para quién…",
@@ -103,11 +148,20 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
             className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
 
+          <div className="mt-5">
+            <ProjectLanguageField
+              id="new-project-content-language"
+              value={contentLanguage}
+              onChange={setContentLanguage}
+              disabled={createProject.isPending}
+            />
+          </div>
+
           <div className="mt-6 flex items-center justify-end gap-2">
             <button
               onClick={handleCreate}
               disabled={!canCreate}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="h-4 w-4" />{" "}
               {createProject.isPending

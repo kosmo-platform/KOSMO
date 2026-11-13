@@ -11,9 +11,8 @@ El pipeline corre en background (`CodegenService.start`): el POST solo emite el 
 `run` y luego streamea igual que una reconexión (`attach` desde seq 0). La desconexión
 del cliente nunca cancela la generación.
 """
-import shutil
+import asyncio
 import traceback
-from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -63,7 +62,7 @@ async def generate_code_stream(
 ) -> StreamingResponse:
     service = CodegenService()
     try:
-        task = service.build_task(current_user, project_id, payload)
+        task = await asyncio.to_thread(service.build_task, current_user, project_id, payload)
         # Registrar ANTES de emitir el primer frame: el attach inmediato del cliente
         # (o una reconexión temprana) ya encuentra el run.
         service.start(task)
@@ -78,9 +77,9 @@ async def generate_code_stream(
                 yield to_sse(ev)
         except CodegenError as exc:
             yield to_sse(error_event(exc.code, exc.message))
-        except Exception as exc:  # red de seguridad del stream
+        except Exception:  # red de seguridad del stream
             traceback.print_exc()
-            yield to_sse(error_event("internal", f"{type(exc).__name__}: {exc}"[:400]))
+            yield to_sse(error_event("internal", "Error interno durante el stream; consulta los logs con el run_id."))
 
     return StreamingResponse(generator(), media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -103,9 +102,9 @@ async def attach_codegen_stream(
                 yield to_sse(ev)
         except CodegenError as exc:
             yield to_sse(error_event(exc.code, exc.message))
-        except Exception as exc:  # red de seguridad del stream
+        except Exception:  # red de seguridad del stream
             traceback.print_exc()
-            yield to_sse(error_event("internal", f"{type(exc).__name__}: {exc}"[:400]))
+            yield to_sse(error_event("internal", "Error interno durante el stream; consulta los logs con el run_id."))
 
     return StreamingResponse(generator(), media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -134,16 +133,22 @@ def cancel_codegen(
     project_id: str,
     payload: CodegenCancelRequest = Body(...),
     current_user: CurrentUser = Depends(get_current_user),
+    project=Depends(get_authorized_project),
 ) -> dict:
     service = CodegenService()
     task = service._runs.get(payload.run_id)
+    active = CodegenService.active_run(project.id)
     if task is not None and task.user_id == current_user.id:
         service.cancel(payload.run_id)
+    elif active is not None:
+        raise http_error(
+            "Hay otra generación activa en este proyecto; no se purgó su workspace",
+            status_code=409,
+        )
     else:
-        # Si la tarea ya expiró de memoria o terminó previamente, purgar el workspace residual del proyecto
-        ws = Path(settings.generated_code_root) / current_user.id / project_id
-        if ws.exists():
-            shutil.rmtree(ws, ignore_errors=True)
+        # Sin run activo: cancelar equivale a un reset total del código generado.
+        # Conserva specs, requisitos, tareas y diseño; elimina el workspace y los doc_key="code".
+        CodegenService().reset_project_code(current_user.id, project.id)
     return {"status": "cancelled"}
 
 

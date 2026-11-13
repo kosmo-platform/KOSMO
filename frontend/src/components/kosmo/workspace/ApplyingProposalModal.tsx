@@ -1,5 +1,6 @@
 import { CheckCircle2, Loader2, Sparkles, FileText, AlertCircle, ArrowRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { phaseLabel } from "@/lib/assistant-progress";
 
 export interface ApplyStepItem {
   id: string;
@@ -24,6 +25,7 @@ export function ApplyingProposalModal({
 }) {
   const { t } = useTranslation();
   if (!isOpen) return null;
+  const hasErrors = steps.some((step) => step.status === "error");
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-slate-950/75 backdrop-blur-md p-4 animate-in fade-in duration-200">
@@ -32,12 +34,16 @@ export function ApplyingProposalModal({
         <div className="flex items-center gap-3.5">
           <div
             className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
-              isFinished
-                ? "bg-emerald-50 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30"
-                : "bg-indigo-50 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 animate-pulse"
+              hasErrors
+                ? "bg-rose-50 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30"
+                : isFinished
+                  ? "bg-emerald-50 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30"
+                  : "bg-indigo-50 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 animate-pulse"
             }`}
           >
-            {isFinished ? (
+            {hasErrors ? (
+              <AlertCircle className="h-6 w-6 text-rose-600 dark:text-rose-400" />
+            ) : isFinished ? (
               <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <Sparkles
@@ -49,11 +55,17 @@ export function ApplyingProposalModal({
 
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
-              {isFinished ? t("proposalApply.successTitle") : t("proposalApply.applyingTitle")}
+              {isFinished
+                ? t(hasErrors ? "proposalApply.errorTitle" : "proposalApply.successTitle")
+                : t("proposalApply.applyingTitle")}
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
               {isFinished
-                ? t("proposalApply.successDescription")
+                ? t(
+                    hasErrors
+                      ? "proposalApply.errorDescription"
+                      : "proposalApply.successDescription",
+                  )
                 : t("proposalApply.applyingDescription")}
             </p>
           </div>
@@ -70,9 +82,11 @@ export function ApplyingProposalModal({
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/50">
             <div
               className={`h-full transition-all duration-300 ease-out rounded-full ${
-                isFinished
-                  ? "bg-gradient-to-r from-emerald-500 to-teal-500"
-                  : "bg-gradient-to-r from-indigo-500 via-indigo-600 to-violet-600 dark:from-indigo-500 dark:via-indigo-400 dark:to-violet-400"
+                hasErrors
+                  ? "bg-rose-500"
+                  : isFinished
+                    ? "bg-gradient-to-r from-emerald-500 to-teal-500"
+                    : "bg-gradient-to-r from-indigo-500 via-indigo-600 to-violet-600 dark:from-indigo-500 dark:via-indigo-400 dark:to-violet-400"
               }`}
               style={{ width: `${Math.max(5, progress)}%` }}
             />
@@ -111,7 +125,10 @@ export function ApplyingProposalModal({
                             : "text-slate-400 dark:text-slate-600"
                     }`}
                   />
-                  <span className="truncate">{step.label}</span>
+                  <span className="truncate">
+                    {step.label ||
+                      `${phaseLabel(step.doc_key)}${step.spec_name ? ` · ${step.spec_name}` : ""}`}
+                  </span>
                 </div>
 
                 <div className="shrink-0 flex items-center">

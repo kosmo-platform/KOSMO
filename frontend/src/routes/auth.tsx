@@ -65,7 +65,6 @@ function AuthPage() {
       // Save session in local storage for agnostic auth
       const localSession = {
         access_token: session.access_token,
-        refresh_token: session.refresh_token,
         expires_in: session.expires_in,
         user: {
           id: session.user.id,
@@ -129,7 +128,7 @@ function AuthPage() {
           <div>
             <div className="text-xl font-semibold tracking-tight">KOSMO</div>
             <div className="text-[11px] uppercase tracking-[0.18em] text-white/70">
-              Spec-Driven Development
+              {t("auth.tagline", "Plataforma Low-Code · Agentes IA")}
             </div>
           </div>
         </div>
@@ -148,21 +147,23 @@ function AuthPage() {
             <p className="mt-6 text-base text-white/80 mx-auto max-w-sm">
               {t(
                 "auth.heroDesc",
-                "KOSMO orquesta el ciclo SDD y la práctica de Vibe Modeling — descubrimiento, requisitos, diseño y tareas — en un solo espacio colaborativo.",
+                "KOSMO conduce tu idea a través de un flujo estructurado de refinamiento progresivo — desde la concepción del problema hasta el código funcional — permitiendo refinar y validar cada etapa con agentes de IA bajo tu control total.",
               )}
             </p>
 
             <div className="mt-8 grid grid-cols-2 gap-3 mx-auto max-w-sm">
               {[
-                { icon: FileText, label: t("auth.featSpecs", "Specs vivas") },
-                { icon: Layers, label: t("auth.featDesign", "Diseño Apollon") },
+                { icon: Sparkles, label: t("auth.featRefine", "Refinamiento de ideas") },
+                { icon: FileText, label: t("auth.featSpecs", "Flujo guiado") },
                 { icon: Bot, label: t("auth.featAgents", "Agentes por etapa") },
-                { icon: Wand2, label: t("auth.featVibe", "Vibe Modeling") },
-                { icon: ShieldCheck, label: t("auth.featControl", "Tu API key, tu control") },
-              ].map((f) => (
+                { icon: ShieldCheck, label: t("auth.featQuality", "Control y calidad") },
+                { icon: Wand2, label: t("auth.featControl", "Tu API key, tu control") },
+              ].map((f, idx) => (
                 <div
                   key={f.label}
-                  className="flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 backdrop-blur px-3 py-2 text-xs text-left"
+                  className={`flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 backdrop-blur px-3 py-2 text-xs text-left ${
+                    idx === 4 ? "col-span-2 justify-center" : ""
+                  }`}
                 >
                   <f.icon className="h-3.5 w-3.5 text-white/80 shrink-0" />
                   <span className="text-white/90 font-medium">{f.label}</span>
@@ -304,7 +305,7 @@ function AuthPage() {
                 <input
                   type={showPwd ? "text" : "password"}
                   required
-                  minLength={6}
+                  minLength={8}
                   value={pwd}
                   onChange={(e) => setPwd(e.target.value)}
                   placeholder={t("auth.passwordPlaceholder", "••••••••")}

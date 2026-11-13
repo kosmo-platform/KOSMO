@@ -8,6 +8,8 @@ Zero external runtime dependencies required, with thread-safe sliding-window tra
 from __future__ import annotations
 
 import functools
+import hashlib
+import ipaddress
 import threading
 import time
 from collections import defaultdict
@@ -15,6 +17,8 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import HTTPException, Request, status
+
+from app.core.config import settings
 
 
 class SlidingWindowLimiter:
@@ -32,6 +36,9 @@ class SlidingWindowLimiter:
             valid = [t for t in timestamps if t > cutoff]
             self._history[key] = valid
 
+            if len(self._history) > 500:
+                self._prune_inactive_keys_locked(now)
+
             if len(valid) >= max_requests:
                 earliest = valid[0]
                 retry_after = max(1, int(earliest + window_seconds - now))
@@ -39,6 +46,14 @@ class SlidingWindowLimiter:
 
             valid.append(now)
             return True, 0
+
+    def _prune_inactive_keys_locked(self, now: float) -> None:
+        keys_to_delete = [
+            k for k, ts_list in self._history.items()
+            if not any(t > now - 3600 for t in ts_list)
+        ]
+        for k in keys_to_delete:
+            self._history.pop(k, None)
 
     def cleanup_old_keys(self) -> None:
         now = time.time()
@@ -76,27 +91,65 @@ def _parse_rate_limit(rate_str: str) -> tuple[int, float]:
     return count, window
 
 
-def get_client_identifier(request: Request) -> str:
-    """Extracts client identity: Bearer token prefix for logged-in users, otherwise client IP."""
+def _trusted_proxy(host: str | None) -> bool:
+    if not host:
+        return False
+    raw = settings.trusted_proxy_ips.strip()
+    if not raw:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            if address in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def get_client_identifier(request: Request, *, authenticated: bool = True) -> str:
+    """Extract a stable identity without trusting client-controlled headers by default."""
     auth = request.headers.get("Authorization")
-    if auth and auth.lower().startswith("bearer "):
-        # Use first 32 chars of token as unique user identifier
-        return f"user:{auth[7:39]}"
-    # Check X-Forwarded-For if behind a reverse proxy (e.g. Nginx)
+    if authenticated and auth and auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        if token:
+            return f"user:{hashlib.sha256(token.encode()).hexdigest()}"
     forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        ip = forwarded.split(",")[0].strip()
-        return f"ip:{ip}"
-    client = request.client
-    return f"ip:{client.host}" if client else "ip:unknown"
+    client_host = request.client.host if request.client else None
+    if forwarded and _trusted_proxy(client_host):
+        return f"ip:{forwarded.split(',')[0].strip()}"
+    return f"ip:{client_host}" if client_host else "ip:unknown"
 
 
-def rate_limit(rate: str):
+def enforce_account_rate_limit(scope: str, email: str, max_requests: int = 10, window_seconds: float = 60.0) -> None:
+    """Limit login/register attempts per account even when many clients share an IP."""
+    normalized = (email or "").strip().lower()
+    if not normalized:
+        return
+    digest = hashlib.sha256(normalized.encode()).hexdigest()
+    allowed, retry_after = limiter_storage.is_allowed(
+        f"{scope}:email:{digest}", max_requests, window_seconds
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Demasiados intentos para esta cuenta. Espera {retry_after} segundos.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def rate_limit(rate: str, *, authenticated: bool = True):
     """Decorator for FastAPI endpoint functions.
 
     Usage:
         @router.post("/login")
-        @rate_limit("10/minute")
+        @rate_limit("60/minute", authenticated=False)
         def login(payload: LoginRequest):
             ...
     """
@@ -113,7 +166,7 @@ def rate_limit(rate: str):
                         request = arg
                         break
             if request:
-                ident = get_client_identifier(request)
+                ident = get_client_identifier(request, authenticated=authenticated)
                 key = f"{func.__name__}:{ident}"
                 allowed, retry_after = limiter_storage.is_allowed(key, max_req, window_sec)
                 if not allowed:
@@ -133,7 +186,7 @@ def rate_limit(rate: str):
                         request = arg
                         break
             if request:
-                ident = get_client_identifier(request)
+                ident = get_client_identifier(request, authenticated=authenticated)
                 key = f"{func.__name__}:{ident}"
                 allowed, retry_after = limiter_storage.is_allowed(key, max_req, window_sec)
                 if not allowed:

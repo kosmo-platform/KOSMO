@@ -23,10 +23,13 @@ from app.modules.agents.prompts import (
     ROADMAP_RUBRIC,
     SPECS_CREATOR_TEMPLATE,
     SPECS_RUBRIC,
+    TASKS_CREATOR_TEMPLATE,
+    TASKS_RUBRIC,
 )
 from app.modules.api_keys.models import ApiKey
 
 DEFAULT_CONFIGS: dict[str, dict] = {
+    "translator": {"provider": "", "model": "", "system_prompt": "", "source": "none"},
     "code": {
         "provider": "",
         "model": "",
@@ -45,7 +48,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "discovery.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": DISCOVERY_RUBRIC,
     },
     "roadmap.creator": {
         "provider": "",
@@ -55,7 +58,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "roadmap.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": ROADMAP_RUBRIC,
     },
     "specs.creator": {
         "provider": "",
@@ -65,7 +68,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "specs.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": SPECS_RUBRIC,
     },
     "requirements.creator": {
         "provider": "",
@@ -75,7 +78,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "requirements.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": REQUIREMENTS_RUBRIC,
     },
     "overview.creator": {
         "provider": "",
@@ -85,7 +88,7 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "overview.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": OVERVIEW_RUBRIC,
     },
     "design.creator": {
         "provider": "",
@@ -95,17 +98,17 @@ DEFAULT_CONFIGS: dict[str, dict] = {
     "design.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": DESIGN_RUBRIC,
     },
     "tasks.creator": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": TASKS_CREATOR_TEMPLATE,
     },
     "tasks.reviewer": {
         "provider": "",
         "model": "",
-        "system_prompt": "",
+        "system_prompt": TASKS_RUBRIC,
     },
 }
 
@@ -116,6 +119,7 @@ DEFAULT_RUBRICS: dict[str, str] = {
     "overview": OVERVIEW_RUBRIC,
     "requirements": REQUIREMENTS_RUBRIC,
     "design": DESIGN_RUBRIC,
+    "tasks": TASKS_RUBRIC,
 }
 
 
@@ -133,7 +137,9 @@ class AgentConfigService:
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
         provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
         if provider:
-            for cfg in merged.values():
+            for slot, cfg in merged.items():
+                if slot == "translator":
+                    continue
                 cfg["provider"] = provider
                 cfg["model"] = default_model_for(provider)
         local_overrides = []
@@ -148,7 +154,9 @@ class AgentConfigService:
             if sk in merged:
                 if row.provider and row.provider in LLM_PROVIDERS:
                     merged[sk]["provider"] = row.provider
-                    merged[sk]["model"] = row.model or default_model_for(row.provider)
+                    merged[sk]["model"] = row.model if sk == "translator" else row.model or default_model_for(row.provider)
+                    if sk == "translator":
+                        merged[sk]["source"] = "global"
                 merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
                     sk, {}
                 ).get("system_prompt", "")
@@ -160,7 +168,9 @@ class AgentConfigService:
                 if base_sk in merged:
                     if row.provider and row.provider in LLM_PROVIDERS:
                         merged[base_sk]["provider"] = row.provider
-                        merged[base_sk]["model"] = row.model or default_model_for(row.provider)
+                        merged[base_sk]["model"] = row.model if base_sk == "translator" else row.model or default_model_for(row.provider)
+                        if base_sk == "translator":
+                            merged[base_sk]["source"] = "project"
                     if row.system_prompt:
                         merged[base_sk]["system_prompt"] = row.system_prompt
 
@@ -180,6 +190,9 @@ class AgentConfigService:
 
         from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
         if provider and provider not in LLM_PROVIDERS:
+            if slot_key.rsplit(".", 1)[-1] == "translator":
+                from fastapi import HTTPException
+                raise HTTPException(400, detail="translation_invalid_provider")
             provider = "deepseek"
             model = default_model_for(provider)
 

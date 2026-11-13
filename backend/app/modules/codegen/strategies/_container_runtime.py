@@ -7,6 +7,7 @@ NO es API pública; solo debe consumirse desde `app.modules.codegen.strategies.c
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import re
 import sys
@@ -94,7 +95,11 @@ class RuntimeEnvironment:
 
         base_url = cls.detect_docker_url()
         try:
-            client = docker.DockerClient(base_url=base_url) if base_url else docker.from_env()
+            client = (
+                docker.DockerClient(base_url=base_url, timeout=5)
+                if base_url
+                else docker.from_env(timeout=5)
+            )
             client.ping()
             return client
         except Exception as exc:
@@ -142,45 +147,38 @@ def resolve_volume_binding(
     resolved_path = workspace_dir.resolve()
 
     if is_dood:
-        # En DooD, si se especificó host_root explícito (p.ej. bind mount del host)
         host_root = host_workspace_root or os.environ.get("CODEGEN_HOST_WORKSPACE_ROOT")
-        if host_root:
-            # A dedicated Docker daemon sees /workspaces too. Preserve the user /
-            # project hierarchy, and bind only the project's workspace to its runner.
-            generated_root = os.environ.get("GENERATED_CODE_ROOT")
-            relative = (
-                resolved_path.relative_to(Path(generated_root).resolve()).as_posix()
-                if generated_root
-                else resolved_path.name
+        if not host_root:
+            raise ValueError(
+                "CODEGEN_HOST_WORKSPACE_ROOT must be configured in Docker-out-of-Docker mode. "
+                "Si usas Docker Compose, recrea el backend con "
+                "'docker compose up -d --force-recreate backend' o define la variable "
+                "con la ruta del host que corresponde a generated_projects."
             )
-            host_path = f"{host_root.rstrip('/')}/{relative}"
-            return {
-                host_path: {
-                    "bind": "/workspace",
-                    "mode": "rw",
-                }
+        generated_root = os.environ.get("GENERATED_CODE_ROOT")
+        if generated_root:
+            try:
+                relative = resolved_path.relative_to(Path(generated_root).resolve()).as_posix()
+            except ValueError as exc:
+                raise ValueError("workspace is outside GENERATED_CODE_ROOT") from exc
+        else:
+            relative = resolved_path.name
+        host_path = (
+            ntpath.normpath(
+                ntpath.join(host_root.replace("/", "\\"), relative.replace("/", "\\"))
+            )
+            if re.match(r"^[A-Za-z]:[\\/]", host_root)
+            else f"{host_root.rstrip('/')}/{relative}"
+        )
+        return {
+            host_path: {
+                "bind": "/workspace",
+                "mode": "rw",
             }
-
-        # En DooD sin host_root explícito, montar el volumen Docker compartido
-        docker_vol = _detect_docker_volume(resolved_path) or "kosmo_generated_projects"
-        gen_root = os.environ.get("GENERATED_CODE_ROOT", "/workspaces").rstrip("/")
-        resolved_str = str(resolved_path).replace("\\", "/")
-        resolved_posix = resolved_str[2:] if re.match(r"^[a-zA-Z]:", resolved_str) else resolved_str
-
-        if resolved_posix.startswith(gen_root) or resolved_str.startswith(gen_root):
-            return {
-                docker_vol: {
-                    "bind": gen_root,
-                    "mode": "rw",
-                }
-            }
-
-        host_path = docker_vol
-    else:
-        host_path = str(resolved_path)
+        }
 
     return {
-        host_path: {
+        str(resolved_path): {
             "bind": "/workspace",
             "mode": "rw",
         }
@@ -224,16 +222,27 @@ def build_container_config(
         if k not in FORBIDDEN_ENV_KEYS:
             env[k] = str(v)
 
-    if task.api_keys:
-        for k, v in task.api_keys.items():
-            if k not in FORBIDDEN_ENV_KEYS:
-                env[k] = str(v)
-
     env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
-    env.setdefault("HOME", "/tmp")
+    opencode_home = f"{work_dir.rstrip('/')}/.kosmo/opencode-home"
+    env["HOME"] = opencode_home
+    env["XDG_DATA_HOME"] = f"{opencode_home}/.local/share"
+    env["XDG_CONFIG_HOME"] = f"{opencode_home}/.config"
+    env["XDG_CACHE_HOME"] = f"{opencode_home}/.cache"
+    env["XDG_STATE_HOME"] = f"{opencode_home}/.local/state"
+    env.setdefault("TMPDIR", "/tmp")
+    env.setdefault("TMP", "/tmp")
+    env.setdefault("TEMP", "/tmp")
+    env.setdefault("BUN_INSTALL", "/tmp/.bun")
+    env.setdefault("BUN_INSTALL_CACHE_DIR", "/tmp/.bun/cache")
+    env.setdefault("npm_config_cache", "/tmp/npm-cache")
+    env.setdefault("NPM_CONFIG_CACHE", "/tmp/npm-cache")
+    env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
+    env.setdefault("PIP_CACHE_DIR", "/tmp/pip-cache")
     env.setdefault("XDG_DATA_HOME", "/tmp/.local/share")
     env.setdefault("XDG_CONFIG_HOME", "/tmp/.config")
+    env.setdefault("XDG_CACHE_HOME", "/tmp/.cache")
     env.setdefault("XDG_STATE_HOME", "/tmp/.local/state")
+    env.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/opt/playwright")
     env.setdefault("PATH", "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
 
     skills_path = getattr(settings, "codegen_skills_path", "")
@@ -248,6 +257,8 @@ def build_container_config(
         "--auto",
         "--print-logs",
     ]
+    if prompt_override and task.session_id:
+        command[1:1] = ["--session", task.session_id]
     if task.provider and task.model:
         model_flag = normalize_opencode_model(task.provider, task.model)
         if model_flag:
@@ -275,6 +286,17 @@ def build_container_config(
 
     if cpus and cpus > 0:
         config["nano_cpus"] = int(cpus * 1_000_000_000)
+
+    config.update(
+        {
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges"],
+            "pids_limit": 512,
+            "shm_size": "256m",
+            "read_only": True,
+            "tmpfs": {"/tmp": "rw,exec,nosuid,nodev"},
+        }
+    )
 
     # En Linux no-DooD, pasar uid:gid para preservar permisos en los archivos generados
     current_os = RuntimeEnvironment.get_os()

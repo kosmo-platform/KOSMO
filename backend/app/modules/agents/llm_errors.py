@@ -236,13 +236,20 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
     ):
         code = "content_filter"
 
-    # 7. Red / Timeout
+    # 7. Red / Timeout real (no confundir con TypeErrors que mencionen 'timeout' como argumento)
     elif (
-        "connecterror" in searchable
-        or "timeout" in searchable
-        or "connection reset" in searchable
-        or "remotedisconnected" in searchable
-        or "name or service not known" in searchable
+        not isinstance(exc, (TypeError, AttributeError, NameError, KeyError, IndexError, SyntaxError))
+        and (
+            isinstance(exc, TimeoutError)
+            or "connecterror" in searchable
+            or "timed out" in searchable
+            or "read timeout" in searchable
+            or "connect timeout" in searchable
+            or "connection reset" in searchable
+            or "remotedisconnected" in searchable
+            or "name or service not known" in searchable
+            or ("timeout" in searchable and "argument" not in searchable and "parameter" not in searchable)
+        )
     ):
         code = "network_error"
 
@@ -255,6 +262,8 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
         or "internal server error" in searchable
     ):
         code = "provider_unavailable"
+
+
 
     # Generación de títulos y descripciones amigables
     if code == "insufficient_balance":
@@ -357,7 +366,7 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
         "provider": canonical_provider,
         "provider_label": provider_label,
         "status_code": status_code,
-        "billing_url": billing_url,
+        "billing_url": billing_url if code == "insufficient_balance" else None,
         "title_es": title_es,
         "title_en": title_en,
         "description_es": desc_es,

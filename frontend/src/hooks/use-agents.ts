@@ -184,6 +184,8 @@ export function mergeBackendToAgents(
   let allHaveKeys = true;
 
   for (const [slotKey, cfg] of Object.entries(configs)) {
+    // The optional translator does not determine whether SDD/code agents are ready.
+    if (slotKey === "translator") continue;
     if (!cfg?.provider || cfg.provider === "github") continue;
     if (!cfg?.model && slotKey !== "code") continue;
     hasAny = true;

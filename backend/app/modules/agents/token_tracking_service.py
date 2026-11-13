@@ -17,13 +17,33 @@ from app.core.provider_catalog import default_model_for
 
 logger = logging.getLogger(__name__)
 
+def _resolve_default_pricing(provider: str, models: dict) -> dict[str, float]:
+    dm = default_model_for(provider)
+    if dm in models and isinstance(models[dm], dict):
+        return {
+            "in": float(models[dm].get("input_price", 0.0)),
+            "out": float(models[dm].get("output_price", 0.0)),
+        }
+    for item in models.values():
+        if isinstance(item, dict) and "input_price" in item:
+            return {
+                "in": float(item.get("input_price", 0.0)),
+                "out": float(item.get("output_price", 0.0)),
+            }
+    return {"in": 0.0, "out": 0.0}
+
 # Compatibility export; rates and selector metadata share one source of truth.
 MODEL_PRICING = {
     provider: {
-        **{model: {"in": item["input_price"], "out": item["output_price"]}
-           for model, item in models.items()},
-        "_default": {"in": models[default_model_for(provider)]["input_price"],
-                     "out": models[default_model_for(provider)]["output_price"]},
+        **{
+            model: {
+                "in": float(item.get("input_price", 0.0)),
+                "out": float(item.get("output_price", 0.0)),
+            }
+            for model, item in models.items()
+            if isinstance(item, dict)
+        },
+        "_default": _resolve_default_pricing(provider, models),
     }
     for provider, models in MODEL_METADATA.items()
 }
@@ -42,7 +62,16 @@ def calculate_token_cost(
     """Estimate standard text API cost; DeepSeek uses conservative peak rates."""
     provider = "google" if provider.lower() == "google_genai" else provider.lower()
     models = MODEL_METADATA.get(provider, {})
-    rates = models.get(model.lower())
+    requested = (model or "").strip().lower()
+    rates = models.get(requested)
+    if rates is None:
+        aliases = [
+            (name, details)
+            for name, details in models.items()
+            if requested.startswith(name) or name.startswith(requested)
+        ]
+        if aliases:
+            rates = max(aliases, key=lambda item: len(item[0]))[1]
     if rates is None:
         logger.warning("No verified token tariff available for this provider/model")
         return {"input_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0}

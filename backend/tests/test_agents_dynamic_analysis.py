@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessageChunk
 
 from app.modules.agents import service
 from app.modules.agents.llm_errors import normalize_llm_error
+from app.modules.agents.prompts.roadmap_prompts import build_roadmap_prompt_messages
 from app.modules.agents.service import (
     _load_design_chat_system,
     _load_discovery_chat_system,
@@ -18,6 +19,7 @@ from app.modules.agents.service import (
     _load_specs_chat_system,
     run_design_agent,
     run_discovery_agent,
+    run_roadmap_agent,
     run_specs_agent,
 )
 
@@ -183,3 +185,55 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
         norm_anthropic = normalize_llm_error(anthropic_raw, provider="anthropic")
         self.assertEqual(norm_anthropic["code"], "invalid_key")
         self.assertIn("inválida", norm_anthropic["title_es"])
+        # Should not leak billing_url for non-balance errors
+        self.assertIsNone(norm_anthropic["billing_url"])
+
+        # Unknown / technical error should never display billing_url
+        technical_err = AttributeError("'str' object has no attribute 'get'")
+        norm_unknown = normalize_llm_error(technical_err, provider="anthropic")
+        self.assertEqual(norm_unknown["code"], "unknown_error")
+        self.assertIsNone(norm_unknown["billing_url"], "billing_url must be None for non-balance errors")
+
+    def test_build_roadmap_prompt_messages_defensive(self):
+        """Verify build_roadmap_prompt_messages works with 2 args (str) and 3 args (dict/object)."""
+        # 1. Called with brief_content as string (2 args)
+        msgs_str = build_roadmap_prompt_messages("# Brief de Veterinaria\nDetalles del proyecto...", None)
+        self.assertEqual(len(msgs_str), 2)
+        self.assertIn("Veterinaria", msgs_str[1].content)
+
+        # 2. Called with project_info as dict (3 args)
+        msgs_dict = build_roadmap_prompt_messages({"name": "Clínica Vet"}, "Brief content...", None)
+        self.assertEqual(len(msgs_dict), 2)
+        self.assertIn("Clínica Vet", msgs_dict[1].content)
+
+    @patch("app.modules.agents.runners.roadmap_runner.get_chat_model")
+    @patch("app.modules.agents.runners.roadmap_runner.read_project_info")
+    @patch("app.modules.agents.runners.roadmap_runner.read_brief_document")
+    @patch("app.modules.agents.runners.roadmap_runner.save_phase_document")
+    def test_run_roadmap_agent_dynamic(self, mock_save, mock_brief, mock_info, mock_model_fact):
+        """Verify run_roadmap_agent executes successfully end-to-end without argument mismatch."""
+        mock_info.return_value = MagicMock(name="Pet Care Clinic", description="Veterinaria")
+        mock_brief.return_value = "# Brief del Producto\n\n## Visión General\nClínica veterinaria."
+        mock_model = MagicMock()
+        mock_model.invoke.return_value = MagicMock(
+            content="# Roadmap: Pet Care Clinic\n\n## 1. Visión\nMonolito modular.\n\n## 2. Módulos (Specs)\n### 1. Citas\n\n## 3. Matriz de Dependencias\n| Módulo | Dependencias |\n| --- | --- |\n| Citas | Ninguna |"
+        )
+        mock_model_fact.return_value = mock_model
+
+        events = []
+        result = run_roadmap_agent(
+            project_id="00000000-0000-0000-0000-000000000001",
+            user_id="user_test",
+            access_token="tok_test",
+            api_key="sk-ant-test",
+            provider="anthropic",
+            model_name="claude-haiku-4-5",
+            status_listener=lambda msg: events.append(msg),
+        )
+
+        self.assertIn("content", result)
+        self.assertIn("evaluations", result)
+        self.assertTrue(len(events) > 0)
+        self.assertIn("Roadmap: Pet Care Clinic", result["content"])
+        mock_save.assert_called_once()
+

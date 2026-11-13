@@ -10,6 +10,7 @@ from app.modules.agents.router import router as agents_router
 from app.modules.api_keys.router import router as api_keys_router
 from app.modules.auth.router import router as auth_router
 from app.modules.projects.router import router as projects_router
+from app.modules.projects.translation_router import router as translation_router
 
 
 def _ensure_dns_resolvers() -> None:
@@ -31,6 +32,7 @@ def _ensure_dns_resolvers() -> None:
 
 
 def create_app() -> FastAPI:
+    settings.validate_production_secrets()
     _ensure_dns_resolvers()
     app = FastAPI(title=settings.app_name)
 
@@ -73,6 +75,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(projects_router, prefix=settings.api_v1_prefix)
+    app.include_router(translation_router, prefix=settings.api_v1_prefix)
     app.include_router(api_keys_router, prefix=settings.api_v1_prefix)
     app.include_router(agents_router, prefix=settings.api_v1_prefix)
 

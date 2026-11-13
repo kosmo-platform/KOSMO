@@ -26,7 +26,7 @@ class LocalStrategy(CodegenStrategy):
         prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=200)
+        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue()
         done = asyncio.Event()
 
         def emit(ev: CodegenEvent) -> None:

@@ -19,7 +19,6 @@ import {
   Circle,
   Github,
   Cpu,
-  AlertTriangle,
   Globe,
   Wrench,
   BarChart3,
@@ -113,7 +112,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -121,7 +119,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -138,13 +135,11 @@ import {
   AgentPicker,
   AgentPickerInner,
   PromptEditorModal,
-  buildUsage,
 } from "@/components/kosmo/agents";
 import { GlobalMonitoringTab } from "@/components/kosmo/agents/GlobalMonitoringTab";
 import { ApiKeysTab } from "@/components/kosmo/settings/ApiKeysTab";
 import { GitHubOAuthCard } from "@/components/kosmo/settings/GitHubOAuthCard";
 import { WorkspaceGeneralTab } from "@/components/kosmo/settings/WorkspaceGeneralTab";
-import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";
 
 export function GlobalSettings({
   tab,
@@ -156,48 +151,41 @@ export function GlobalSettings({
   onOpenApiKeys: () => void;
 }) {
   const { t } = useTranslation();
-  const tabKeys = [
-    "General",
-    "API Keys",
-    "Coding Agents",
-    "Standards",
-    "Integrations",
-    "Global Monitoring",
-    "Danger Zone",
-  ];
+  const tabKeys = ["General", "API Keys", "Coding Agents", "Integrations", "Global Monitoring"];
   const tabLabels: Record<string, string> = {
     General: t("globalSettings.tabGeneral", "General"),
     "API Keys": t("globalSettings.tabApiKeys", "API Keys"),
     "Coding Agents": t("globalSettings.tabCodingAgents", "Coding Agents"),
-    Standards: t("globalSettings.tabStandards", "Standards"),
     Integrations: t("globalSettings.tabIntegrations", "Integrations"),
     "Global Monitoring": t("globalSettings.tabMonitoring", "Global Monitoring"),
-    "Danger Zone": t("globalSettings.tabDangerZone", "Danger Zone"),
   };
+  const activeTab = tabKeys.includes(tab) ? tab : "General";
   const [prefs, setPrefs] = useAgentPrefs();
   return (
     <div className="flex h-full">
       <InnerSidebar
         title={t("globalSettings.title", "Workspace Settings")}
         tabs={tabKeys}
-        active={tab}
+        active={activeTab}
         onSelect={onTab}
         tabLabels={tabLabels}
       />
       <div className="flex-1 overflow-y-auto px-10 py-8">
-        {tab !== "Coding Agents" && (
+        {activeTab !== "Coding Agents" && (
           <>
-            <h1 className="text-2xl font-semibold tracking-tight">{tabLabels[tab] || tab}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {tabLabels[activeTab] || activeTab}
+            </h1>
             <p className="mt-1 text-sm text-muted-foreground">
               {t("globalSettings.subtitle", "Manage settings across your entire KOSMO workspace.")}
             </p>
           </>
         )}
-        <div className={tab === "Coding Agents" ? "" : "mt-8"}>
-          {tab === "Global Monitoring" && <GlobalMonitoringTab />}
-          {tab === "Integrations" && <Integrations />}
-          {tab === "API Keys" && <ApiKeysTab />}
-          {tab === "Coding Agents" && (
+        <div className={activeTab === "Coding Agents" ? "" : "mt-8"}>
+          {activeTab === "Global Monitoring" && <GlobalMonitoringTab />}
+          {activeTab === "Integrations" && <Integrations />}
+          {activeTab === "API Keys" && <ApiKeysTab />}
+          {activeTab === "Coding Agents" && (
             <CodingAgentsTab
               agents={prefs}
               setAgents={setPrefs}
@@ -206,27 +194,7 @@ export function GlobalSettings({
               onOpenApiKeys={onOpenApiKeys}
             />
           )}
-          {tab === "General" && <WorkspaceGeneralTab />}
-          {tab === "Standards" && <StandardsTab />}
-          {tab === "Danger Zone" && (
-            <div className="rounded-xl border border-red-200 bg-red-50/50 p-6">
-              <div className="flex items-center gap-2 text-red-700">
-                <AlertTriangle className="h-4 w-4" />
-                <span className="font-medium">
-                  {t("globalSettings.deleteWorkspace", "Delete workspace")}
-                </span>
-              </div>
-              <p className="mt-2 text-sm text-red-700/80">
-                {t(
-                  "globalSettings.deleteWorkspaceDesc",
-                  "This action is permanent. All projects, specs, and history will be removed.",
-                )}
-              </p>
-              <button className="mt-4 rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700">
-                {t("globalSettings.deleteWorkspaceBtn", "Delete workspace")}
-              </button>
-            </div>
-          )}
+          {activeTab === "General" && <WorkspaceGeneralTab />}
         </div>
       </div>
     </div>

@@ -73,7 +73,7 @@ class ContainerStrategy(CodegenStrategy):
         prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue(maxsize=200)
+        queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue()
         done = asyncio.Event()
 
         if prompt_override is None:
@@ -83,15 +83,19 @@ class ContainerStrategy(CodegenStrategy):
             yield status_event("running", "iniciando contenedor para autocorrección...")
 
         client = RuntimeEnvironment.get_docker_client()
-        config = build_container_config(
-            task=task,
-            image=settings.codegen_container_image,
-            cpus=settings.codegen_container_cpus,
-            memory=settings.codegen_container_memory,
-            workspace_dir=handle.workspace_dir,
-            is_dood=RuntimeEnvironment.is_inside_docker(),
-            prompt_override=prompt_override,
-        )
+        try:
+            config = build_container_config(
+                task=task,
+                image=settings.codegen_container_image,
+                cpus=settings.codegen_container_cpus,
+                memory=settings.codegen_container_memory,
+                workspace_dir=handle.workspace_dir,
+                is_dood=RuntimeEnvironment.is_inside_docker(),
+                prompt_override=prompt_override,
+            )
+        except ValueError as exc:
+            yield error_event("docker_config", str(exc))
+            return
 
         try:
             container = client.containers.run(**config)
@@ -112,14 +116,21 @@ class ContainerStrategy(CodegenStrategy):
 
         def runner() -> None:
             try:
+                buffer = ""
                 for raw_chunk in container.logs(stream=True, follow=True, stdout=True, stderr=True):
                     text = raw_chunk.decode("utf-8", "replace") if isinstance(raw_chunk, bytes) else str(raw_chunk)
-                    for line in text.splitlines():
+                    buffer += text
+                    lines = buffer.split("\n")
+                    buffer = lines.pop()
+                    for line in lines:
                         clean = line.strip()
                         if not clean:
                             continue
                         for ev in parser.parse_line(clean):
                             emit(ev)
+                if buffer.strip():
+                    for ev in parser.parse_line(buffer.strip()):
+                        emit(ev)
 
                 wait_res = container.wait()
                 status_code = (
@@ -127,8 +138,18 @@ class ContainerStrategy(CodegenStrategy):
                     if isinstance(wait_res, dict)
                     else int(wait_res)
                 )
-                if status_code != 0:
-                    emit(error_event("container_error", f"El contenedor terminó con código {status_code}."))
+                if status_code == 137:
+                    emit(
+                        error_event(
+                            "container_oom",
+                            "El contenedor fue detenido por el sistema debido a agotamiento de memoria RAM (límite de 2.5GB superado).",
+                        )
+                    )
+                elif status_code != 0:
+                    err_code, err_msg = OpenCodeEngine._inspect_opencode_diagnostic(
+                        task.workspace_dir, status_code, []
+                    )
+                    emit(error_event(err_code, err_msg))
             except Exception as exc:
                 emit(error_event("internal", f"Error en runtime de contenedor: {type(exc).__name__}: {exc}"))
             finally:

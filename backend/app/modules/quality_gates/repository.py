@@ -53,7 +53,7 @@ class QualityGateRepository:
         else:
             stmt = stmt.where(Checklist.spec_id.is_(None))
 
-        stmt = stmt.order_by(desc(Checklist.created_at)).limit(1)
+        stmt = stmt.order_by(desc(Checklist.updated_at)).limit(1)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 

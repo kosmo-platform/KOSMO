@@ -6,7 +6,7 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
 
 - Un hook debe exponer datos, carga y error con tipos claros; la vista no debe conocer URLs ni headers.
 - Usa query keys estables y anula/invalida las queries afectadas después de mutaciones.
-- Obtén el bearer token desde `useAuth`; no copies tokens a almacenamiento propio ni argumentos de URL.
+- Obtén el access token desde `useAuth`; no copies tokens a almacenamiento propio ni URLs. El refresh vive en cookie HttpOnly y no debe persistirse en JS.
 - Al cambiar un endpoint, ajusta el hook y sus consumidores juntos, incluido el comportamiento optimista y de error.
 
 ## Fuentes de verdad backend
@@ -24,29 +24,33 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
   y soporta prop `enabled` para no consultar cuando el widget o vista consumidora esté inactiva.
 - **Vínculo GitHub por proyecto**: `useProjectGithub` lee/escribe `GET/PUT /projects/{id}/github-config`
   (BD, RLS). No usar localStorage para repo/branch.
-- **Generación de código y ciclo de sesión**: `useCodeGen` es un singleton global que consume `streamCodegenEvents` (SSE)
-  y se re-conecta tras reload con `attachCodegenStream` (replay por `seq` desde un snapshot en localStorage);
-  sin porcentaje de progreso (barra indeterminada). El snapshot incluye `userId` para aislar runs entre usuarios.
-  El token de sesión se pasa por `startGeneration`.
+- **Generación de código y ciclo de sesión**: `useCodeGen` mantiene un registro global de runs por
+  `key`/`runId` (máximo 2 activos por usuario; uno por proyecto). Cada run conserva su propio
+  `AbortController`, `lastSeq`, logs y estado de reconexión; el run seleccionado es el que consumen
+  los componentes clásicos. Consume `streamCodegenEvents` (SSE) y se reconecta tras reload con
+  `attachCodegenStream` (replay por `seq`), sin porcentaje de progreso. El snapshot incluye `userId`
+  para aislar runs entre usuarios y se persiste como array en localStorage.
   Al cerrar sesión (`signOut`) o cambiar de cuenta en `useAuth`, se ejecuta `cleanupSession`: purga selectiva de
   `localStorage` (`clearUserSessionStorage` preservando solo `kosmo_lang` y `kosmo_sidebar_collapsed`),
-  reseteo del singleton en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query
+  reseteo del registro de runs en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query
   (`queryClient.clear()`).
   Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
   (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
-  y backoff; `run_not_found` (404 HTTP o frame error) → fallback al documento durable
-  `documents/code`; el estado `done` lleva `durationMinutes` (calculado por el backend) que el
-  widget y el modal renderizan al final.
+  y backoff limitado a 5 intentos; `run_not_found` (404 HTTP o frame error) → fallback al documento
+  durable `documents/code`; 4xx/auth son terminales. El estado `done` lleva `durationMinutes`.
+- **Prompt por ámbito**: `usePromptTemplate` usa `project_<id>.<slot>` y `GET /agents/configs?project_id=` para proyectos; no escribas siempre el prompt global.
+- **Aplicar propuesta**: no marques la propuesta como aplicada de forma optimista; espera al PUT principal y a los downstream. Si falla el principal, no se aplican downstream.
+- **Etiquetas**: el filtro “Todas las etiquetas” está oculto; no reintroduzcas el selector sin decisión de producto. Las etiquetas siguen editándose en Project Settings → General.
 
 ---
 
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
 1. **Aislamiento de Sesión y Purga de Caché (`use-auth.tsx`):**
-   - *Amenaza:* Persistencia de tokens o datos sensibles de un usuario anterior en la caché de React Query o en `localStorage` al iniciar sesión con otra cuenta en una máquina compartida.
-   - *Prevención:* La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el estado singleton de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
+   - _Amenaza:_ Persistencia de tokens o datos sensibles de un usuario anterior en la caché de React Query o en `localStorage` al iniciar sesión con otra cuenta en una máquina compartida.
+   - _Prevención:_ La función `cleanupSession` invocada en `signOut` limpia el almacenamiento de sesión de usuario (`kosmo_auth_session`), resetea el registro de runs de `useCodeGen` y ejecuta `queryClient.clear()`, garantizando que ninguna consulta previa quede en memoria.
 2. **Autorización GitHub Device Flow (`use-github-oauth.ts`):**
    - El backend vincula el intento al usuario y conserva el `device_code` y token. El hook solo mantiene el identificador opaco/código visible en memoria, hace polling secuencial y respeta el intervalo y rate limiting. Cancela al desmontar o cambiar de usuario; renovar el JWT del mismo usuario no cancela el intento.
 3. **Consumo Seguro de API Keys (`use-api-keys.ts`):**
-   - *Amenaza:* Exfiltración innecesaria de credenciales en texto claro.
-   - *Prevención:* Las claves se muestran siempre enmascaradas en la UI (`••••••••`). La invocación al endpoint `/reveal` exige confirmación explícita del usuario y captura errores de rate limiting (10 req/min) evitando peticiones en cascada.
+   - _Amenaza:_ Exfiltración innecesaria de credenciales en texto claro.
+   - _Prevención:_ Las claves se muestran siempre enmascaradas en la UI (`••••••••`). La invocación al endpoint `/reveal` exige confirmación explícita del usuario y captura errores de rate limiting (10 req/min) evitando peticiones en cascada.

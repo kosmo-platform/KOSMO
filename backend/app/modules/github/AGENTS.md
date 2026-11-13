@@ -44,12 +44,17 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
   garantiza `.git` en el workspace (clone `--depth 1` si está vacío; `init` + `remote add origin` si
   ya tiene archivos; fetch + reset --mixed a la rama remota conserva sus archivos y su
   historia). Devuelve True si clonó/creó (para el estado SSE "cloning").
-- `commit_and_push_workspace(...)`: `git add -A` (detecta borrados/renombres automáticamente) +
-  commit con identidad fija (`-c user.name=KOSMO -c user.email=kosmo@kosmo.local`) + `push origin HEAD:{branch}`.
+- `commit_and_push_workspace(...)`: sanea el workspace, ejecuta `git add -A` +
+  commit con identidad fija (`-c user.name=KOSMO -c user.email=kosmo@kosmo.local`,
+  `--no-verify`) + `push --no-verify origin HEAD:{branch}`.
   Sin cambios → no crea commit (`no_changes: true`), pero siempre intenta subir HEAD
   y devuelve su SHA (permite reintentar un push fallido). Push rechazado (non-fast-forward) → error 409 limpio.
-- `_run_git(args, cwd, token)`: el token de GitHub viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0`
-  (`http.extraHeader`) — **nunca en argv (visible en ps) ni en URL**.
+- `_run_git(args, cwd, token)`: el token viaja por `GIT_CONFIG_COUNT/KEY_0/VALUE_0`
+  (`http.extraHeader`), nunca en argv/URL. Usa un entorno allowlist sin secretos del backend,
+  `GIT_CONFIG_GLOBAL/SYSTEM` desactivados y `GIT_TERMINAL_PROMPT=0`.
+- `_sanitize_git_workspace(ws)`: antes de commit/push elimina hooks, `core.hooksPath`,
+  `fsmonitor`, `sshCommand`, filtros y credential helpers; rechaza `.git/config` symlink.
+  Commit y push usan `--no-verify`. El workspace generado nunca se confía.
 - `push_files`/Git Data API queda **solo para el push manual de specs del `GitPanelModal`** (fuente navegador);
   el codegen no lo usa.
 

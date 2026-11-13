@@ -18,11 +18,21 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
+    column,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.db.base import Base
+
+# Keep historical phase keys valid for already saved projects.
+INTERNAL_DOCUMENT_KEYS = frozenset({"technical_requirements"})
+DOCUMENT_KEYS = (
+    "brief", "roadmap", "specs", "overview", "requirements", "design",
+    "design_routes", "design_api", "design_files", "design_doc", "design_json",
+    "design_research", "design_review", "steering", "tasks", "code",
+    "technical_requirements",
+)
 
 if TYPE_CHECKING:
     from app.modules.agents.models import ChatMessage, TokenUsageLog
@@ -65,6 +75,7 @@ class Project(Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
+    content_language: Mapped[str] = mapped_column(Text, default="es", server_default="es", nullable=False)
     status: Mapped[str] = mapped_column(Text, default="active")
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     cost: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal("0"))
@@ -110,6 +121,7 @@ class Project(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("content_language IN ('es', 'en')", name="projects_content_language_check"),
         CheckConstraint("status IN ('active', 'paused', 'archived')", name="projects_status_check"),
         Index("projects_owner_active_idx", "owner_id", "updated_at", postgresql_where="deleted_at IS NULL"),
     )
@@ -125,6 +137,9 @@ class Spec(Base):
         UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    localized_names: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False,
+    )
     description: Mapped[str] = mapped_column(Text, default="")
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(
@@ -150,6 +165,21 @@ class Spec(Base):
         secondaryjoin="Spec.id == SpecDependency.depends_on_spec_id",
         backref="dependents",
     )
+
+    def display_name(self, language: str) -> str:
+        return (self.localized_names or {}).get(language) or self.name
+
+    def remember_name(self, language: str) -> None:
+        """Seed the source label, without replacing an existing translated label."""
+        if language in {"es", "en"}:
+            self.localized_names = {language: self.name, **(self.localized_names or {})}
+
+    @validates("name")
+    def invalidate_old_labels(self, _key, value):
+        # Actual specification edits may rename it. Translation never assigns name.
+        if self.name is not None and self.name != value:
+            self.localized_names = {}
+        return value
 
     __table_args__ = (
         Index("specs_project_position_idx", "project_id", "position"),
@@ -186,6 +216,7 @@ class Document(Base):
     spec: Mapped[Spec | None] = relationship("Spec", back_populates="documents")
 
     __table_args__ = (
+        CheckConstraint(column("doc_key").in_(DOCUMENT_KEYS), name="documents_doc_key_check"),
         Index("documents_project_dockey_idx", "project_id", "doc_key"),
         Index("idx_documents_project_root_unique", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL"),
         Index("idx_documents_project_spec_unique", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL"),

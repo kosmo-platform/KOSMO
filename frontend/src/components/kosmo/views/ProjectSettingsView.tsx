@@ -120,7 +120,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -128,7 +127,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -145,7 +143,6 @@ import {
   AgentPicker,
   AgentPickerInner,
   PromptEditorModal,
-  buildUsage,
 } from "@/components/kosmo/agents";
 import { ProjectGeneralTab } from "@/components/kosmo/settings/ProjectGeneralTab";
 import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";
@@ -243,6 +240,7 @@ export function RepositoryTab({
     repoName,
     branch,
     githubConnected,
+    githubUsername,
     patConfigured,
     linkRepo,
     unlinkRepo,
@@ -321,20 +319,19 @@ export function RepositoryTab({
       <Card>
         <div className="flex items-center gap-2">
           <GitBranch className="h-4 w-4 text-muted-foreground" />
-          <h3 className="font-semibold">{t("projectSettings.linkedRepo", "Linked repository")}</h3>
+          <h3 className="font-semibold">
+            {t("projectSettings.projectRepoTitle", "Repositorio de Código del Proyecto")}
+          </h3>
         </div>
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/40 p-4">
           <div className="flex items-center gap-1.5 text-amber-800 dark:text-amber-200 text-sm font-medium">
             <AlertTriangle className="h-4 w-4" />
-            {t(
-              "projectSettings.patWarning",
-              "Conecta tu cuenta de GitHub para vincular repositorios",
-            )}
+            {t("projectSettings.githubAuthRequired", "Conexión con GitHub requerida")}
           </div>
           <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
             {t(
-              "projectSettings.oauthConnectDesc",
-              "Autoriza KOSMO con el código de GitHub para seleccionar repositorios o crear uno nuevo.",
+              "projectSettings.githubAuthRequiredDesc",
+              "Para asignar o crear un repositorio para este proyecto, primero debes autorizar tu cuenta de GitHub en KOSMO.",
             )}
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -352,7 +349,9 @@ export function RepositoryTab({
               ) : (
                 <>
                   <Github className="h-4 w-4" />
-                  <span>{t("globalSettings.connectWithGithub")}</span>
+                  <span>
+                    {t("projectSettings.authorizeGithubAccount", "Autorizar cuenta de GitHub")}
+                  </span>
                 </>
               )}
             </button>
@@ -380,13 +379,34 @@ export function RepositoryTab({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <GitBranch className="h-4 w-4 text-muted-foreground" />
-          <h3 className="font-semibold">{t("projectSettings.linkedRepo", "Linked repository")}</h3>
+          <h3 className="font-semibold">
+            {t("projectSettings.projectRepoTitle", "Repositorio de Código del Proyecto")}
+          </h3>
         </div>
         {linked ? (
-          <Badge tone="green">{t("projectSettings.linked", "Linked")}</Badge>
+          <Badge tone="green">{t("projectSettings.repoAssigned", "Repositorio Asignado")}</Badge>
         ) : (
-          <Badge tone="slate">{t("globalSettings.notConnected", "Not connected")}</Badge>
+          <Badge tone="slate">
+            {t("projectSettings.noRepoAssigned", "Sin repositorio asignado")}
+          </Badge>
         )}
+      </div>
+
+      {/* Account indicator badge/pill */}
+      <div className="mt-3.5 inline-flex items-center gap-2 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-1 text-xs text-emerald-800 dark:text-emerald-300">
+        <span className="relative flex h-2 w-2">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+        </span>
+        <Github className="h-3.5 w-3.5" />
+        <span className="font-medium">
+          {githubUsername
+            ? t("projectSettings.connectedAccount", {
+                username: githubUsername,
+                defaultValue: `Cuenta de GitHub activa: @${githubUsername}`,
+              })
+            : t("projectSettings.connectedAccountGeneric", "Cuenta de GitHub activa y autorizada")}
+        </span>
       </div>
 
       {linked ? (
@@ -435,10 +455,10 @@ export function RepositoryTab({
         </div>
       ) : (
         <>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
             {t(
               "projectSettings.linkedRepoDesc",
-              "Link this project to a GitHub repository so KOSMO can read and write code.",
+              "Tu cuenta de GitHub ya está conectada. Selecciona un repositorio existente (o crea uno nuevo) para sincronizar el código y las especificaciones de este proyecto.",
             )}
           </p>
 
@@ -487,14 +507,17 @@ export function RepositoryTab({
                 >
                   {creating
                     ? t("projectSettings.creatingRepository", "Creating...")
-                    : t("projectSettings.repoCreate", "Create repository")}
+                    : t(
+                        "projectSettings.createRepoOnGithub",
+                        "Crear un nuevo repositorio en GitHub",
+                      )}
                 </button>
               </div>
             </div>
           ) : (
             <div className="mt-5">
               <label className="text-xs font-medium text-slate-600">
-                {t("projectSettings.repository", "Repository")}
+                {t("projectSettings.selectRepoFromGithub", "Seleccionar repositorio de tu GitHub:")}
               </label>
               <div className="mt-1 flex gap-2">
                 <select
@@ -506,7 +529,7 @@ export function RepositoryTab({
                   className="flex-1 rounded-md border border-border px-3 py-2 text-sm bg-card"
                 >
                   <option value="">
-                    {t("projectSettings.selectRepository", "— Select repository —")}
+                    {t("projectSettings.chooseFromList", "— Elige un repositorio de tu lista —")}
                   </option>
                   {loading && (
                     <option disabled>
@@ -523,9 +546,9 @@ export function RepositoryTab({
                 <button
                   onClick={handleLink}
                   disabled={!repoInput}
-                  className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
                 >
-                  {t("projectSettings.linkRepository", "Link repository")}
+                  {t("projectSettings.assignToProject", "Asignar a este proyecto")}
                 </button>
               </div>
               <div className="mt-4 flex items-center gap-2">
@@ -538,10 +561,10 @@ export function RepositoryTab({
                   setError(null);
                   setShowCreate(true);
                 }}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                {t("projectSettings.repoCreate", "Create repository")}
+                {t("projectSettings.createRepoOnGithub", "Crear un nuevo repositorio en GitHub")}
               </button>
             </div>
           )}

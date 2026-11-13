@@ -34,7 +34,7 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
               <p className="text-xs text-muted-foreground">
                 {t(
                   "agentModal.subtitle",
-                  "Desarrollo Guiado por Especificaciones (SDD) con agentes colaborativos.",
+                  "Desarrollo guiado por refinamiento de ideas con agentes colaborativos.",
                 )}
               </p>
             </div>
@@ -50,16 +50,18 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
 
         {/* Content */}
         <div className="p-6 space-y-5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed overflow-y-auto max-h-[75vh] kosmo-scroll">
-          {/* Section 1: SDD Pipeline */}
+          {/* Section 1: Progressive Refinement Pipeline */}
           <div className="rounded-xl border border-border/70 bg-slate-50/60 dark:bg-slate-900/30 p-4 space-y-2">
             <div className="flex items-center gap-2 font-semibold text-foreground text-xs">
               <Sparkles className="h-4 w-4 text-violet-500" />
-              <span>{t("agentModal.pipelineTitle", "1. Flujo Estructurado en 8 Fases")}</span>
+              <span>
+                {t("agentModal.pipelineTitle", "1. Flujo Estructurado de Refinamiento Progresivo")}
+              </span>
             </div>
             <p>
               {t(
                 "agentModal.pipelineText",
-                "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Discovery → Roadmap → Specs) y 5 fases por cada módulo (Overview → Requirements → Design → Tasks → Code), asegurando que cada línea de código responda a un requerimiento verificado.",
+                "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Descubrimiento → Hoja de Ruta → Especificaciones) y 3 etapas por área funcional (Visión → Requisitos → Generación de Código), permitiendo refinar la idea paso a paso y asegurando que cada incremento responda fielmente a las necesidades del negocio.",
               )}
             </p>
           </div>
@@ -79,7 +81,7 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
                 <p className="text-[11px] text-muted-foreground">
                   {t(
                     "agentModal.creatorAgentDesc",
-                    "Redacta la propuesta formal de la fase (brief, historias EARS, modelos UML o tareas).",
+                    "Redacta la propuesta formal de la fase (brief de descubrimiento, áreas funcionales de negocio o requerimientos estructurados EARS).",
                   )}
                 </p>
               </div>
@@ -113,7 +115,7 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
             <p>
               {t(
                 "agentModal.transversalText",
-                "El Agente Clarificador interviene de manera interactiva para resolver dudas tempranas en la visión y en los requerimientos. Las Puertas de Calidad (Checklist y Analizador de Coherencia) auditan la completitud y trazabilidad cruzada antes de que el código sea generado.",
+                "El Agente Clarificador interviene de manera interactiva para refinar dudas tempranas en la visión y en los requerimientos. Las Puertas de Calidad (Checklist y Analizador de Coherencia) auditan la completitud y trazabilidad cruzada antes de que el código sea generado.",
               )}
             </p>
           </div>
@@ -127,7 +129,7 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
             <p>
               {t(
                 "agentModal.codeText",
-                "La fase final toma las especificaciones aprobadas e invoca a OpenCode en un entorno aislado. El código debe pasar verificaciones estrictas (linters, pruebas automatizadas y compilación) antes de realizar el commit y push definitivo a tu repositorio de GitHub.",
+                "La fase final toma las especificaciones refinadas e invoca a OpenCode en un entorno aislado. El código debe pasar verificaciones estrictas (linters, pruebas automatizadas y compilación) antes de realizar el commit y push definitivo a tu repositorio de GitHub.",
               )}
             </p>
           </div>

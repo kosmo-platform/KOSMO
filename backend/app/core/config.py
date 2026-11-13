@@ -14,9 +14,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     backend_cors_origins: str = Field(default="http://localhost:3000,http://localhost:5173")
+    trusted_proxy_ips: str = ""
 
-    auth_provider: str = "local"
-    db_provider: str = "postgres"
     jwt_secret_key: str = "kosmo-super-secret-jwt-key-change-in-production-min-32-chars"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
@@ -37,15 +36,18 @@ class Settings(BaseSettings):
 
     # Code generation (opencode)
     generated_code_root: str = "generated_projects"
-    codegen_max_concurrent: int = 3
+    codegen_max_concurrent: int = 5
+    codegen_max_concurrent_per_user: int = 2
+    codegen_max_remediation_attempts: int = 5
     codegen_timeout_minutes: int = 45
     opencode_binary: str = "opencode"
     codegen_skills_path: str = ""
     codegen_strategy: str = "docker"  # docker | container | local | cloud
     codegen_container_image: str = "kosmo-codegen-runner:latest"
-    codegen_container_cpus: float = 2.0
-    codegen_container_memory: str = "4g"
-    codegen_retention: str = "keep"  # keep | delete (delete exige repo y borra tras push exitoso)
+    codegen_postgres_image: str = "postgres:16-alpine"
+    codegen_container_cpus: float = 2.5
+    codegen_container_memory: str = "2.5g"
+    codegen_retention: str = "delete"  # keep | delete (delete exige repo y borra tras push exitoso)
     codegen_sync_github: bool = True  # True: commit+push obligatorio al terminar (preflight exige GitHub)
     codegen_level: str = "full"  # static-pure | static-lint | full
     codegen_commit_message_template: str = "feat({spec_name}): generación de código — spec {spec_id}"

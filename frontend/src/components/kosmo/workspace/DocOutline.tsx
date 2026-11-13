@@ -112,7 +112,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -120,7 +119,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -130,9 +128,19 @@ import {
 } from "@/components/kosmo/common";
 
 import { useTranslation } from "react-i18next";
+import { displaySpecReferences } from "@/lib/spec-labels";
 
-export function DocOutline({ editorScope }: { editorScope: string }) {
+export function DocOutline({
+  editorScope,
+  projectId,
+  projectName,
+}: {
+  editorScope: string;
+  projectId: string;
+  projectName: string;
+}) {
   const { t } = useTranslation();
+  const [specs] = useProjectSpecs(projectId);
   const [items, setItems] = useState<{ level: number; text: string; index: number }[]>([]);
 
   useEffect(() => {
@@ -205,7 +213,7 @@ export function DocOutline({ editorScope }: { editorScope: string }) {
                     : "pl-9 text-[11.5px]"
             }`}
           >
-            {it.text}
+            {it.text === projectName ? it.text : displaySpecReferences(it.text, specs)}
           </a>
         ))}
       </nav>

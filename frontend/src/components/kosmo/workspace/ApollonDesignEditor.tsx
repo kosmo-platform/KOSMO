@@ -230,8 +230,8 @@ export function ApollonDesignEditor({
       const markInteracted = () => {
         userInteracted.current = true;
       };
-      containerRef.current?.addEventListener("pointerdown", markInteracted);
-      containerRef.current?.addEventListener("keydown", markInteracted);
+      containerRef.current?.addEventListener("pointerdown", markInteracted, { once: true });
+      containerRef.current?.addEventListener("keydown", markInteracted, { once: true });
 
       // Auto-save on every model change
       editor.subscribeToModelChange((m: unknown) => {

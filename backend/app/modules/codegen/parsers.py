@@ -40,6 +40,60 @@ def _stringify(value: Any) -> str:
         return str(value)[:MAX_TEXT]
 
 
+def _as_int(value: Any) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _as_float(value: Any) -> float:
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _extract_step_usage(obj: dict, part: dict, props: dict) -> dict | None:
+    sources = (part, props, obj)
+    tokens = next(
+        (
+            source["tokens"]
+            for source in sources
+            if isinstance(source.get("tokens"), dict)
+        ),
+        {},
+    )
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    input_tokens = _as_int(tokens.get("input", tokens.get("input_tokens", tokens.get("prompt_tokens"))))
+    output_tokens = _as_int(tokens.get("output", tokens.get("output_tokens", tokens.get("completion_tokens"))))
+    reasoning_tokens = _as_int(tokens.get("reasoning", tokens.get("reasoning_tokens")))
+    cached_input_tokens = _as_int(
+        cache.get("read", tokens.get("cache_read", tokens.get("cache_read_input_tokens")))
+    )
+    cache_creation_tokens = _as_int(
+        cache.get("write", tokens.get("cache_write", tokens.get("cache_creation_input_tokens")))
+    )
+    cost = _as_float(
+        next(
+            (source["cost"] for source in sources if "cost" in source),
+            0.0,
+        )
+    )
+    if not any(
+        (input_tokens, output_tokens, reasoning_tokens, cached_input_tokens, cache_creation_tokens, cost)
+    ):
+        return None
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "cached_input_tokens": cached_input_tokens,
+        "cache_creation_tokens": cache_creation_tokens,
+        "cost": cost,
+    }
+
+
 class OpenCodeEventParser:
     """NDJSON de `opencode run --format json` → CodegenEvent.
 
@@ -67,6 +121,18 @@ class OpenCodeEventParser:
         if not isinstance(props, dict):
             props = {}
 
+        session_id = None
+        for source in (obj, props, part):
+            for key in ("sessionID", "session_id", "sessionId"):
+                candidate = source.get(key) if isinstance(source, dict) else None
+                if isinstance(candidate, str) and candidate.strip():
+                    session_id = candidate.strip()
+                    break
+            if session_id:
+                break
+        if session_id:
+            yield event("session", session_id=session_id)
+
         # ── Formato real de `run --format json` (v1.18) ────────────────────
         if etype in ("tool_use", "tool", "tool_call") or part.get("type") == "tool":
             yield from self._part_events(part)
@@ -78,8 +144,19 @@ class OpenCodeEventParser:
                 yield event("text", text=text.strip()[:MAX_TEXT])
             return
 
-        if etype in ("step_start", "step_finish"):
-            # step_finish lleva reason/tokens; no aporta texto útil al feed.
+        if etype in ("step_finish", "step-finish") or part.get("type") in (
+            "step_finish",
+            "step-finish",
+        ):
+            usage = _extract_step_usage(obj, part, props)
+            if usage:
+                yield event("usage", **usage)
+            return
+
+        if etype in ("step_start", "step-start") or part.get("type") in (
+            "step_start",
+            "step-start",
+        ):
             return
 
         # ── Defensivo: otras superficies/versiones ─────────────────────────
@@ -163,4 +240,10 @@ class OpenCodeEventParser:
                     yield event("file_written", path=str(path))
             return
 
-        # Partes desconocidas (step-start/step-finish/reasoning): ignorar.
+        if ptype in ("step_finish", "step-finish"):
+            usage = _extract_step_usage({}, part, {})
+            if usage:
+                yield event("usage", **usage)
+            return
+
+        # Partes desconocidas (step-start/reasoning): ignorar.

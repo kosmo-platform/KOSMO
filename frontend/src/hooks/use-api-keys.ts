@@ -58,9 +58,10 @@ export function useApiKeys() {
       if (userId) {
         setCachedKeys(userId, next);
       }
-      // Invalidate agent configs so UI reflects any auto-completed changes
+      // Invalidate agent configs and provider catalog so UI reflects any auto-completed changes & fresh models
       qc.invalidateQueries({ queryKey: ["agent_configs"] });
       qc.invalidateQueries({ queryKey: ["project_agents"] });
+      qc.invalidateQueries({ queryKey: ["provider_catalog"] });
       return next;
     },
     [token, qc, userId],
@@ -87,12 +88,18 @@ export function useApiKeys() {
 
   const testKey = useCallback(
     async (provider: ProviderKey, key?: string): Promise<TestResult> => {
+      let res: TestResult;
       if (key !== undefined) {
-        return apiClient.post<TestResult>("/auth/me/api-keys/test", { provider, key }, token);
+        res = await apiClient.post<TestResult>("/auth/me/api-keys/test", { provider, key }, token);
+      } else {
+        res = await apiClient.post<TestResult>(`/auth/me/api-keys/${provider}/test`, {}, token);
       }
-      return apiClient.post<TestResult>(`/auth/me/api-keys/${provider}/test`, {}, token);
+      if (res.ok) {
+        qc.invalidateQueries({ queryKey: ["provider_catalog"] });
+      }
+      return res;
     },
-    [token],
+    [token, qc],
   );
 
   const revealKey = useCallback(

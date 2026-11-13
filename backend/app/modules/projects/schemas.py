@@ -1,22 +1,26 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
 class ProjectCreateRequest(BaseModel):
+    content_language: Literal["es", "en"] = "es"
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(default="", max_length=2000)
     tags: list[str] = Field(default_factory=list, max_length=12)
 
 
 class ProjectUpdateRequest(BaseModel):
+    content_language: Literal["es", "en"] | None = None
     name: str | None = Field(default=None, min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     tags: list[str] | None = Field(default=None, max_length=12)
 
 
 class ProjectResponse(BaseModel):
+    content_language: Literal["es", "en"] = "es"
     id: str
     owner_id: str
     name: str
@@ -25,6 +29,7 @@ class ProjectResponse(BaseModel):
     tags: list[str]
     cost: Decimal = Decimal("0")
     tokens: int = 0
+    specs_count: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -34,7 +39,7 @@ class ProjectListResponse(BaseModel):
 
 
 class DocumentUpdateRequest(BaseModel):
-    content: str
+    content: str = Field(max_length=2_000_000)
     spec_id: str | None = None
 
 

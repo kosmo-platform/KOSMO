@@ -94,8 +94,9 @@ class TestCascadePropagation(unittest.TestCase):
 
     @patch("app.modules.agents.propagation.downstream_fetcher.get_sync_session")
     def test_fetch_requirements_downstream(self, mock_get_sync_session):
-        """Test that source_doc_key='requirements' fetches design for the specified spec_id."""
+        """Test that source_doc_key='requirements' fetches downstream dependent specs in the DAG."""
         spec_1 = "00000000-0000-0000-0000-000000000001"
+        spec_2 = "00000000-0000-0000-0000-000000000002"
         mock_session = MagicMock()
         mock_get_sync_session.return_value.__enter__.return_value = mock_session
 
@@ -106,12 +107,16 @@ class TestCascadePropagation(unittest.TestCase):
         mock_spec_1 = MagicMock(id=uuid.UUID(spec_1), description="Desc 1", dependencies=[])
         mock_spec_1.name = "Módulo Auth"
 
+        mock_dep = MagicMock(id=uuid.UUID(spec_1))
+        mock_spec_2 = MagicMock(id=uuid.UUID(spec_2), description="Desc 2", dependencies=[mock_dep])
+        mock_spec_2.name = "Módulo Pagos"
+
         def mock_execute(stmt):
             res = MagicMock()
             res.all.return_value = [
-                ("design", spec_1, "class AuthService:\n    pass"),
+                ("requirements", spec_2, "# Requisitos: Módulo Pagos"),
             ]
-            res.scalars.return_value.all.return_value = [mock_spec_1]
+            res.scalars.return_value.all.return_value = [mock_spec_1, mock_spec_2]
             return res
 
         mock_session.execute.side_effect = mock_execute
@@ -124,9 +129,10 @@ class TestCascadePropagation(unittest.TestCase):
         )
 
         self.assertEqual(len(artifacts), 1)
-        self.assertEqual(artifacts[0]["doc_key"], "design")
-        self.assertEqual(artifacts[0]["spec_id"], spec_1)
-        self.assertEqual(artifacts[0]["name"], "Diseño: Módulo Auth")
+        self.assertEqual(artifacts[0]["doc_key"], "requirements")
+        self.assertEqual(artifacts[0]["spec_id"], spec_2)
+        self.assertEqual(artifacts[0]["name"], "Requisitos: Módulo Pagos")
+        self.assertEqual(artifacts[0]["content"], "# Requisitos: Módulo Pagos")
 
     def test_analyze_downstream_impact_overview(self):
         """Test analyzing Specs -> Overview impact."""
@@ -322,7 +328,7 @@ class TestCascadePropagation(unittest.TestCase):
 
         mock_model = MagicMock()
 
-        async def _mock_astream(_messages):
+        async def _mock_astream(_messages, **kwargs):
             yield MagicMock(content='{"reply_text": "Propuesta lista.", "has_proposal": true, ')
             yield MagicMock(content='"proposal": {"summary": "Ajuste en brief", "proposed_content": "# Nuevo Brief", "changes": []}}')
 

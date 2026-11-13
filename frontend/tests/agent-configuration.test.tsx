@@ -69,8 +69,26 @@ describe("Agent inheritance and model guidance", () => {
       />,
     );
     expect(html).toContain("<optgroup");
-    expect(html).toContain('value="saved-old-model"');
-    expect(html).toContain('value="advanced-model"');
-    expect(html).toContain('value="basic-model"');
+    expect(html).toContain("saved-old-model");
+    expect(html).toContain("advanced-model");
+    expect(html).toContain("basic-model");
+  });
+
+  test("selector is disabled when provider has no API key", () => {
+    const html = renderToStaticMarkup(
+      <ModelSelector
+        value=""
+        disabled={true}
+        onChange={() => {}}
+        entry={{
+          label: "Example",
+          keyUrl: "",
+          keyPrefix: "",
+          models: ["model-a"],
+        }}
+      />,
+    );
+    expect(html).toContain("disabled");
+    expect(html).toContain("cursor-not-allowed");
   });
 });

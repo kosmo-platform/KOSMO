@@ -99,6 +99,8 @@ sequenceDiagram
     participant DB as PostgreSQL (SQLAlchemy ORM)
 
     R->>S: build_task (keys + slot code + artefactos + specs implementadas)
+    Note over S: Síntesis Headless JIT: deriva tasks.md desde requisitos EARS si no existe (temp=0.0)
+    S->>S: _ensure_headless_tasks (trazabilidad EARS -> TASK en 4 fases)
     R->>S: start() → register en _runs + create_task(_pipeline)
     Note over S: el pipeline NUNCA se cancela por desconexión del cliente
     S->>S: preflight: lock → opencode_not_found → llm_key_missing
@@ -125,7 +127,65 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
-- **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="keep"`,
+- **Política de tests**: mínimo dos por requisito: un positivo que ejecute la operación esencial y
+  verifique persistencia/estado, y un negativo que cubra el error de mayor riesgo y verifique que no
+  hubo efecto persistente. Un tercer test solo se justifica por una invariante crítica (rol,
+  concurrencia/idempotencia, auditoría/inmutabilidad, eliminación con vínculos o transición adicional).
+  No se permiten happy paths duplicados, pruebas de cada verbo CRUD, `405`/framework o autenticación
+  repetida por endpoint.
+- **Tests técnicos ejecutables**: los `required_tests` del contrato técnico deben existir como funciones
+  `test_...` en el workspace generado y contener assertions reales; el verificador falla si falta alguno
+  o si el test es vacío/tautológico. Si el contrato no produce nombres de test válidos, se regenera o se
+  usa el fallback; no se inventan resultados.
+- **Trazabilidad cerrada**: `traceability.py` construye la matriz requisito → tarea → test → archivos y
+  se persiste en el contrato oculto (`.kosmo/specs/<id>/traceability.json`). En verificación es fatal
+  que un requisito no tenga tarea/test, que una tarea apunte a archivos inexistentes o que un test
+  requerido no exista. La matriz se recalcula tras generar código.
+- **Tests frontend**: si hay archivos `.test.*`/`.spec.*`, el pipeline ejecuta `bun run test` (o
+  `bun test`) y un fallo es fatal. Los tests backend de pytest y los linters/typecheck también son
+  gates fatales.
+- **Hashes incrementales**: el contrato técnico oculto guarda `requirements_hash`, `tasks_hash` y
+  `technical_hash` (este último excluye el estado mutable). Si los requisitos cambian aunque conserven
+  los mismos IDs, se invalida el contrato y el plan de tareas.
+- **E2E adaptativo**: cada workspace recibe `.kosmo/e2e/runner.mjs` y, si el contrato incluye `ui`,
+  `.kosmo/e2e/manifest.json`. Si el contrato de calidad exige E2E real, `write_workspace` genera
+  `.kosmo/e2e/run-real.sh` (migraciones + backend + Playwright) y el runner consume la API real;
+  no se usan mocks de la API propia. Cada flujo mutador debe producir un POST/PATCH/PUT/DELETE
+  real; los de solo consulta declaran `read_only: true`. El paso `api` es únicamente para
+  precondiciones/seed y no cuenta como la operación probada. Sin esa marca, se conserva el smoke
+  E2E con mocks para proyectos existentes.
+- **Contrato de calidad**: el contrato técnico incluye `quality` (UI, API, BD, auth, auditoría,
+  TypeScript estricto, tests de componentes, integración y E2E). Los gates de verificación lo leen
+  para exigir únicamente las capacidades aplicables a cada spec.
+- **Contrato técnico oculto**: `technical_requirements.py` genera un JSON interno por spec con
+  contratos API, invariantes, seguridad, errores y tests obligatorios. Se persiste en el doc
+  `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se
+  inyecta en el planificador de tareas y en el prompt de codegen. Además, cada workspace genera
+  una copia legible en `specs/<spec_id>/technical_requirements.md` para revisión y respaldo en
+  GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Si el modelo falla, el
+  pipeline usa un contrato de recuperación determinista y continúa.
+- **Contexto incremental de proyecto**: `project_context.py` resume los contratos de specs ya
+  implementadas (APIs, datos, seguridad solo si `has_auth`, UI y tests) y añade las rutas, modelos
+  y rutas frontend que existen realmente en el workspace. Ese resumen se inyecta en el prompt de
+  codegen y en la planificación de tareas. No reemplaza el contrato completo de la spec actual y
+  evita que OpenCode lea indiscriminadamente todos los contratos y archivos anteriores.
+- **Contrato de arquitectura y tareas validadas**: `contracts.py` define una única ruta canónica
+  (`src/backend/backend/{slug}/`, `src/frontend/src/views/{slug}/`, prefijo `/api/{slug}`).
+  `tasks_contract.py` parsea el plan, exige cobertura de todos los `REQ-XX`, rechaza rutas de
+  compatibilidad y verifica que los archivos declarados existan antes del push. El planificador recibe
+  diseño, dependencias, árbol actual y este contrato; el código no debe crear wrappers paralelos.
+- **Tareas Técnicas Ocultas (Headless Tasks JIT con Trazabilidad EARS)**:
+  Para reconciliar el paradigma *Citizen Developer* (cero exposición de jerga técnica o UML en la interfaz)
+  con el rigor formal de la ingeniería de software guiada por especificaciones (SDD), `build_task()` ejecuta
+  `_ensure_headless_tasks()`. Si `specs/{spec_id}/tasks.md` no existe en la BD, se sintetiza de forma automatizada
+  utilizando el mismo proveedor, modelo (`temperature=0.0`) y credenciales configurados para codegen.
+  El modelo (`TASKS_CREATOR_SYSTEM`) actúa como *Principal Software Architect*, traduciendo los requisitos EARS
+  a 4 fases prescriptivas (Modelos, Endpoints/Routers, UI React y Tests) con mapeo estricto `[Satisface REQ-XX]`.
+  En tiempo de codegen, `build_prompt()` inyecta `tasks.md` como Regla 0 (`PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL`),
+  y `tasks.json` como contrato estructurado, colapsando los grados de libertad de OpenCode y garantizando
+  determinismo sin sobrecargar al usuario.
+
+- **Defaults del sistema (settings/.env, NO del front)**: `CODEGEN_RETENTION="delete"`,
   `CODEGEN_SYNC_GITHUB=true` (commit+push obligatorio: el preflight exige PAT y repo y bloquea
   sin ellos), `CODEGEN_LEVEL="full"`, `CODEGEN_COMMIT_MESSAGE_TEMPLATE` (placeholders
   `{spec_name}`, `{spec_id}`). `CodegenRequest` trae esos campos opcionales: si el cliente no
@@ -141,31 +201,27 @@ sequenceDiagram
   deploy-readiness del prompt (DATABASE_URL, CORS por env, VITE_API_URL, /health, dist/). Añadir
   un stack = añadir una entrada al registro; el módulo `deployments` es agnóstico al stack.
 - **Deploy-ready por diseño**: `write_workspace` escribe `render.yaml` (servicios deterministas
-  `{slug}-api`/`{slug}-web`, plan Free SIN disco persistente — los free web services no lo
-  soportan — y `DATABASE_URL=sqlite:///./app.db` efímero; `VITE_API_URL` con el prefijo `/api`,
-  rewrite SPA `/* → /index.html` y `SECRET_KEY` con `generateValue: true`) y `Dockerfile` (raíz,
-  python slim + `pip install ./backend` + uvicorn en `$PORT`, import `backend.main`). El agente
-  tiene regla explícita de NO modificarlos. La regla de `DATABASE_URL` (sqlite local por defecto,
-  postgres si la env existe) deja preparada la migración futura a Postgres.
+  `{slug}-api`/`{slug}-web`, PostgreSQL Free con `fromDatabase` para `DATABASE_URL`,
+  `VITE_API_URL` con el prefijo `/api`, rewrite SPA `/* → /index.html` y `SECRET_KEY` con
+  `generateValue: true`) y `Dockerfile` (python slim + `pip install ./backend`, migraciones
+  Alembic al arrancar y uvicorn en `$PORT`, import `backend.main`). El agente tiene regla
+  explícita de NO modificarlos. SQLite queda solo para pruebas locales aisladas; la verificación usa PostgreSQL efímero.
 - **Verificación determinista post-agente (hard gates)**: tras `collect()` y ANTES del push, el
-  pipeline: (1) re-escribe `render.yaml`/`Dockerfile` canónicos (`write_deploy_files`), y
-  (2) ejecuta `_verify_artifact_contract` en DOS niveles:
-  - **Fatales** (bloquean, `deploy_check_failed`, sin push): paquete `src/backend/backend/`,
-    `main.py` con `/health`, api client con `import.meta.env.VITE_API_URL ?? '/api'` — sin
-    ellos la app no despliega o el frontend rompe en producción.
-  - **Advertencias** (NO bloquean; se publican como `▲ Advertencia de despliegue: …` en la
-    terminal del widget): CORS/env y DATABASE_URL/env — chequeo TOLERANTE: busca
-    `cors_origins`/`database_url` en minúsculas en todo el paquete (cubre pydantic-settings,
-    `os.environ` y `getenv` con cualquier caso). Evita falsos positivos (incidente
-    documentado: el agente usó `settings.backend_cors_origins` y el grep literal en main.py
-    bloqueó un run correcto).
-  - Toolchain (`ruff`, import `backend.main`, `pytest -p no:cacheprovider`, `bunx tsc
-    --noEmit`, `bunx eslint`, y `bun run build` con level=full) con timeout de 10 min por
-    check; fallo → `verification_failed`, sin push. Los bugs lógicos no cubiertos por tests
-    siguen siendo imposibles de garantizar en general; Playwright queda como fase futura on-demand.
-  - **Reutilización**: el prompt instruye al agente a reutilizar `src/` si ya contiene una
-    implementación previa de la misma spec (ejecuciones interrumpidas): corrige solo lo que
-    falte/falle, no reescribe desde cero.
+  pipeline reescribe `render.yaml`/`Dockerfile` y ejecuta `_verify_artifact_contract`:
+  - **Fatales** (bloquean, sin push): contrato de despliegue, import `backend.main`, smoke backend,
+    migraciones PostgreSQL (`alembic upgrade head`, `revision --autogenerate`, `alembic check`) y
+    migraciones destructivas (`drop_table`/`drop_column`) sin revisión,
+    `pytest`, Ruff, TypeScript, ESLint, build frontend y Playwright; la verificación se ejecuta
+    en contenedores sandbox (`verification.py`) con `cap_drop=ALL`, `no-new-privileges`,
+    `pids_limit` y `read_only`. Cuando hay migraciones, se levanta un PostgreSQL efímero en una
+    red privada temporal; el resto de checks usa `network_mode=none`.
+  - **Advertencias** (no bloquean): CORS/env, DATABASE_URL/env.
+  - Si Docker no está disponible, la verificación **falla cerrada**; no se publica código sin sandbox.
+  - Toolchain: `ruff`, import/smoke backend, migraciones PostgreSQL, `pytest`, `bunx tsc`,
+    `eslint`, build y smoke Playwright cuando level=full. Timeout por check de 10 min. Los checks
+    se traducen dentro del contenedor y leen solo archivos regulares (symlinks/FIFOs rechazados).
+  - **Reutilización**: el prompt instruye reutilizar `src/` si ya contiene una implementación previa
+    de la misma spec; corrige lo que falte/falle, no reescribe desde cero.
 - **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el
   enlace 1-Click de Render (wizard una vez por repo); el estado lo gestiona
   `app/modules/deployments` (ver su AGENTS.md). El pipeline de codegen NO hace llamadas a
@@ -187,11 +243,30 @@ sequenceDiagram
   (`commit_and_push_workspace`: `git add -A` — detecta borrados/renombres automáticamente — + commit con
   identidad KOSMO + push). El agente jamás toca git ni el PAT. `push_files` (Git Data API) queda SOLO para el
   push manual de specs del `GitPanelModal` (fuente navegador).
+- **Gates por etapas**: contrato/estructura y checks rápidos primero; si fallan, no se
+  ejecutan migraciones, pytest, build ni E2E. El E2E real se ejecuta aparte, solo
+  cuando el resto del candidato está limpio. Los fallos de entorno (Docker, Bun,
+  Playwright o rutas DooD) no consumen intentos de corrección del agente.
+- **Portabilidad**: el código generado y sus tests deben funcionar en Linux, Windows
+  y macOS. Los scripts de `package.json` no deben usar prefijos POSIX como
+  `NODE_ENV=...`; los tests no deben usar `/tmp` fijo. El backend DooD recibe
+  `CODEGEN_HOST_WORKSPACE_ROOT` desde Compose y acepta rutas Windows normalizadas.
 - **Retención**: `delete` solo borra el workspace tras push exitoso (nunca perder código); el siguiente run
   restaura el workspace completo con `prepare_workspace_repo` (`git clone --depth 1`, o `init`+`remote` si hay
-  archivos sin repo). El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
-- **Concurrencia**: cola + `asyncio.Semaphore(settings.codegen_max_concurrent)` + **lock por
-  proyecto** (in-memory → PoC con 1 worker uvicorn; a Redis al escalar).
+  archivos sin repo). Además, tras el run se eliminan `.venv`, `node_modules`, `dist` y caches de
+  herramientas aunque se conserve el código fuente: son efímeros y se recrean desde GitHub. El token viaja por env `GIT_CONFIG_COUNT/KEY_0/VALUE_0` — **nunca en argv ni URL**.
+- **Entorno Python del workspace**: la verificación usa siempre el `.venv` del proyecto. Si `uv`
+  omitió el enlace `.venv/bin/python`, el verificador lo repara con `uv venv --allow-existing`
+  antes del primer comando; si no existe intérprete, falla como entorno. No se usa el Python global
+  del runner para ocultar dependencias del proyecto. El `.venv` se elimina al finalizar el run.
+- **Verificación PostgreSQL**: `CODEGEN_POSTGRES_IMAGE` (default `postgres:16-alpine`) levanta un
+  sidecar efímero para `alembic upgrade`, autogenerate, `alembic check` y tests; se destruye al
+  terminar. No usa la base de KOSMO ni datos persistentes.
+- **Concurrencia**: `CODEGEN_MAX_CONCURRENT` limita runs simultáneos en el proceso y
+  `CODEGEN_MAX_CONCURRENT_PER_USER` (default 2) limita runs por usuario; cada proyecto sigue
+  limitado a uno. Hay lock por proyecto en memoria. El instalador usa `CODEGEN_MAX_CONCURRENT=2`
+  y un worker. Para réplicas o
+  múltiples workers, mover runs/locks a almacenamiento compartido y usar advisory locks de PostgreSQL.
 - **Spawn multiplataforma (sin dependencia del loop)**: `OpenCodeEngine.run` es **síncrono**
   (`subprocess.Popen` + `readline`, con drenado de stderr en hilo aparte); `LocalStrategy.execute`
   lo corre en un hilo del executor y cruza los eventos con `asyncio.Queue` +
@@ -215,9 +290,9 @@ sequenceDiagram
   `doc_key="code"` (`status` incluye running/completed/cancelled/timeout/error/internal y
   `duration_minutes`). El frontend persiste `lastSeq` en localStorage y re-conecta con
   `GET /runs/{run_id}/stream?after=`; si el run expiró (404 HTTP), cae al documento durable.
-- **Errores con contexto**: el `except` genérico de `CodegenService.start_run` captura
-  `traceback.format_exc()` → log completo en consola del backend + campo `detail` en el evento
-  `error` (nunca más un "NotImplementedError:" sin pista).
+- **Errores con contexto**: el `except` genérico de `CodegenService._pipeline` registra el
+  traceback completo en logs internos; al cliente solo se envía un mensaje estable con `run_id`,
+  sin rutas, SQL ni trazas.
 - **Anti-cuelgues**: `question: deny`, `doom_loop: deny` (único hang real en headless), watchdog
   `settings.codegen_timeout_minutes` vía `asyncio.timeout`, kill de árbol con **psutil**
   (multiplataforma: Windows/Linux/mac). Además:
@@ -229,19 +304,24 @@ sequenceDiagram
     "command still running" para opencode; sin el timeout por defecto, nunca retornaba). Por eso
     `verification_rules` ahora PROHIBE levantar servidores incluso como smoke test: se valida con
     el TestClient de FastAPI/httpx dentro de pytest (sin puertos).
-- **Sin telemetría de tokens** para codegen (opencode corre en subprocess con keys BYOK del
-  usuario: invisibles para LangChain). La etapa Code es externa al dashboard.
+- **Telemetría de codegen**: el uso emitido por OpenCode se acumula y se registra con
+  `feature="code_generation"`; no se inventan costes cuando el proveedor no reporta uso.
 - **Sin porcentaje de progreso** (opencode no lo reporta): el frontend usa barra indeterminada.
 - **Modelos/proveedores**: el slot `code` se resuelve con el catálogo único
   (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo
   inválido para opencode → se omite `--model` (default del proveedor).
 - **Verificación del código generado sin servidores** (`templates.py::verification_rules`): el prompt
-  instruye al agente a validar con `compileall` + `python -c "from app.main import app"` + `ruff` + `pytest`
-  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend). PROHIBIDO TERMINANTEMENTE levantar
+  instruye al agente a validar con `uv run python -m compileall` + `uv run python -c "from backend.main import app"` + `uv run ruff` + `uv run pytest`
+  (backend) y `tsc --noEmit` + `eslint` + `bun run build` (frontend), siempre con el entorno del proyecto. PROHIBIDO TERMINANTEMENTE levantar
   servidores de CUALQUIER tipo, incluso como smoke test (validar endpoints con el TestClient de
   FastAPI/httpx dentro de pytest). El workspace incluye `README.md` autogenerado con esos comandos.
 - **Incrementalidad**: `build_task` calcula `implemented_spec_ids` (documentos `doc_key="code"` generados);
   `manifest.json` incluye el flag `implemented` y el prompt lista los módulos ya implementados (no modificarlos).
+  El manifiesto se reescribe después de verificar la spec actual (antes del commit), no al inicio del run.
+  Los hashes de requisitos/tareas y el commit permiten detectar specs desactualizadas en una siguiente fase.
+- **Cancelación**: cancelar un run de generación purga el workspace local del proyecto y todos los
+  documentos `doc_key="code"`; specs, requisitos, tareas y diseño se conservan. GitHub no se modifica.
+  Si ya existe otro run activo, el cancelado no borra el workspace compartido.
 - **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `container` | `docker` | `cloud`) → `strategy_for()`. En modo contenedor (`CODEGEN_STRATEGY=container` o `docker`), OpenCode corre dentro de la imagen `kosmo-codegen-runner:latest`, aislando el sistema de archivos del host y garantizando compatibilidad multiplataforma (Linux, Windows, macOS y entornos Docker-out-of-Docker).
 - **Multiplataforma**: psutil (kill), `pathlib` (rutas), subprocess con decode `utf-8/errors=replace`.
 - Binario: `settings.opencode_binary` (PATH o ruta absoluta; `resolve_binary()`); ausente →
@@ -298,25 +378,28 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
     bloqueados visualmente (badge con spinner, clics deshabilitados con toast explicativo).
   - `read-only`: permite consultar los documentos del proyecto en modo lectura mientras se genera
     el código, pero bloquea las mutaciones (HTTP 409).
-  - `free`: permite edición concurrente sin restricciones (legacy / no recomendado).
+  - `free`: permite edición concurrente sin restricciones; no recomendado.
   Además: **orden spec-por-spec** (`CODEGEN_STRICT_SPEC_ORDER=true`, default) —
   `assert_phase_order` bloquea las fases de una spec hasta que TODAS las specs anteriores
   (por `position`) están terminadas (`doc_key=code` generado); `assert_codegen_allowed`
   bloquea generar código fuera de orden (`spec_out_of_order`: solo la primera spec no
   implementada; scaffold solo si no hay implementadas). Con la bandera en `false`, todo el
-  orden se relaja (comportamiento legacy). Exclusión mutua siempre: `project_busy` (rechazo
+  orden se relaja. Exclusión mutua siempre: `project_busy` (rechazo
   inmediato, no cola silenciosa). NO importa CodegenService (el estado del run activo lo
   pasa el caller vía `CodegenService.active_run(project_id)`).
+- `verification.py` — `SandboxVerifier` para checks deterministas; usa red aislada solo hacia el PostgreSQL efímero cuando hay migraciones, sin secretos, y falla cerrado si Docker no está disponible.
 - `strategies/` — Subsistema de estrategias de ejecución (patrón Strategy: `provision` → `execute` → `collect` → `cleanup`). Ver [strategies/AGENTS.md](strategies/AGENTS.md).
   - `__init__.py` — Re-exporta `CodegenStrategy`, `LocalStrategy`, `ContainerStrategy`, alias `DockerStrategy` y la factoría `strategy_for(kind)`.
   - `base.py` — `CodegenStrategy` (ABC).
   - `local.py` — `LocalStrategy` (subproceso en host con executor + queue asíncrona).
-  - `container.py` — `ContainerStrategy` (contenedor efímero, streaming de logs NDJSON, montaje bind de workspace).
-  - `_container_runtime.py` — Módulo privado para detección de SO, resolución de volúmenes host/DooD, conexión Docker client y sanitización de env vars.
+  - `container.py` — `ContainerStrategy` (contenedor efímero, streaming NDJSON con buffer de líneas, montaje bind del workspace).
+  - `_container_runtime.py` — Detección de SO, resolución de volúmenes host/DooD (host root obligatorio), cliente Docker y sanitización de env.
   - `cloud.py` — `CloudSandboxStrategy` (firma para proveedores sandbox remotos).
 - `runner/` — Activos de empaquetado del contenedor runner de ejecución. Ver [runner/AGENTS.md](runner/AGENTS.md).
-  - `Dockerfile` — Imagen base basada en `python:3.12-slim-bookworm` con Node 20 LTS, Bun, uv y OpenCode CLI.
+  - `Dockerfile` — `python:3.12-slim-bookworm` con Node 22 LTS, Bun, uv, Ruff, Playwright/Chromium y OpenCode CLI; Bun se copia a `/usr/local/bin` para ejecución no-root.
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
+- `contracts.py` — contrato canónico de arquitectura y resumen del workspace para planificación incremental.
+- `tasks_contract.py` — parser/validador determinista del plan de tareas y verificación de archivos declarados.
 - `templates.py` — TemplateWriter + Simple Factories `level_config(level)` y `STACK_REGISTRY`/`stack_config(stack)`
   (render.yaml + Dockerfile + reglas de deploy-readiness por stack) + `verification_rules` + `project_readme` +
   `build_prompt` (acota la spec actual y lista las implementadas) + `.gitignore` ampliado + copia de skills vendored.
@@ -326,8 +409,7 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
 
 - El prompt de cada run acota el módulo: "solo archivos de `specs/{spec_id}/design_files.md`
   dentro de `src/`; consumir interfaces de specs upstream (`design.json`), no reimplementar".
-- No expongas claves: van solo al env del subprocess (`CodegenTask.env_extra`) y al `GIT_CONFIG_*` del push,
-  nunca a logs/SSE/BD ni argv.
+- No expongas claves: solo la clave del proveedor activo va al env del runner (`CodegenTask.env_extra`) y el token de GitHub a `GIT_CONFIG_*` durante el push; nunca a logs/SSE/BD ni argv. El runner no recibe secretos del backend ni el socket Docker.
 - El push usa `git add -A` sobre el workspace: el `.gitignore` (generado) excluye `node_modules/`, `.venv/`,
   `__pycache__/`, `*.pyc`, `.env`, `opencode.json`, `.run.pid`, caches (`pytest/ruff/mypy`), `dist/`,
   `build/` y `*.db`/`*.sqlite*`. No hay walk manual de archivos.
@@ -344,13 +426,19 @@ Formato NDJSON REAL verificado con probe (v1.18.25, `run --format json`): `step_
    - *Prevención:* `service.py` (`build_task`) valida explícitamente `project.owner_id == uuid.UUID(user_id)`. Los endpoints `attach` y `get_run_status` exigen `user_id` y aíslan los runs registrados en memoria. Intentos ajenos lanzan `HTTP 404 Not Found`.
 2. **Mitigación de DoS y Agotamiento de Cómputo (Rate Limiting):**
    - *Amenaza:* Disparo concurrente o repetitivo de pipelines pesados de OpenCode que sature los núcleos de CPU y memoria del host.
-   - *Prevención:* El endpoint SSE de generación `POST /codegen/projects/{project_id}/generate/stream` aplica rate limiting estricto de **10 peticiones por minuto**. Además, `CODEGEN_MAX_CONCURRENT` limita a un máximo de 3 runs simultáneos en el servidor, rechazando tareas con 429 cuando el sistema está saturado.
+   - *Prevención:* el endpoint SSE aplica **10 peticiones por minuto**. `CODEGEN_MAX_CONCURRENT` limita runs simultáneos (instalación: 2); el límite es por proceso y debe externalizarse para escalar.
 3. **Aislamiento del Entorno de Ejecución (Anti-Breakout):**
    - *Amenaza:* Ejecución de comandos arbitrarios en el host o escalada de privilegios a través de Docker.
-   - *Prevención:* En despliegues contenerizados se eliminó la exposición del socket `/var/run/docker.sock`. Los contenedores ejecutores operan con límites de recursos (CPU, RAM) y sólo tienen acceso al subdirectorio montado de su propio workspace.
+   - *Prevención:* dev/instalación usan un daemon DinD dedicado con socket Unix compartido solo por backend/init; el runner no recibe socket y corre con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una única clave LLM. En DooD `CODEGEN_HOST_WORKSPACE_ROOT` es obligatorio y se monta solo el workspace del proyecto. El sandbox de verificación no tiene red.
 4. **Protección de Credenciales en Invocaciones de Subprocesos:**
    - *Amenaza:* Filtración de API keys o tokens de GitHub en la tabla de procesos (`ps aux` / línea de comandos).
    - *Prevención:* Las credenciales jamás se pasan en argumentos de línea de comandos (argv). Se inyectan únicamente a través del entorno seguro del subproceso (`env_extra`) y mediante variables transitorias `GIT_CONFIG_KEY_*` para operaciones Git.
+5. **Resiliencia de Streaming SSE, Desconexiones y Gestión de Memoria (`service.py` & `strategies/container.py`):**
+   - *Prevención de Deadlock en Cola:* `container.py` utiliza colas `asyncio.Queue` no acotadas para garantizar que el centinela `None` nunca sea descartado por `QueueFull`, previniendo bloqueos de 45 minutos.
+   - *Mapeo Explícito de OOM Killer:* El código de salida 137 del contenedor Docker se traduce a `container_oom` con mensaje explicativo para el usuario ("Límite de memoria RAM de 2.5GB superado").
+   - *Limpieza Proactiva de Suscriptores Lentos:* `service.py` detecta colas de clientes saturadas (>250 eventos en espera) y las desuscribe automáticamente liberando memoria RAM de inmediato.
+   - *Desalojo de Bloqueos en Eliminación:* `evict_project(project_id)` libera cualquier cerrojo en memoria cuando el proyecto es eliminado en BD.
+   - *Anti-IDOR en Reset de Código:* `reset_project_code` verifica estrictamente la pertenencia del proyecto (`project.owner_id == user_id`) antes de purgar documentos y workspaces.
 
 ## Publicar código ya generado
 

@@ -273,18 +273,6 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
       icon: ListChecks,
     },
     {
-      key: "design",
-      title: t("workspace.design"),
-      subtitle: t("agentFlow.designSubtitle"),
-      icon: Wrench,
-    },
-    {
-      key: "tasks",
-      title: t("workspace.tasks"),
-      subtitle: t("agentFlow.tasksSubtitle"),
-      icon: CheckSquare,
-    },
-    {
       key: "code",
       title: t("workspace.code"),
       subtitle: t("agentFlow.codeSubtitle"),

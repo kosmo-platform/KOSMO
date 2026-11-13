@@ -10,16 +10,16 @@ class GitRepoCreateRequest(BaseModel):
 
 
 class GitFile(BaseModel):
-    path: str
-    content: str
+    path: str = Field(max_length=500)
+    content: str = Field(max_length=1_000_000)
 
 
 class GitPushRequest(BaseModel):
     repo_name: str
     branch: str = "main"
     message: str
-    files: list[GitFile] = Field(default_factory=list)
-    deleted_paths: list[str] = Field(default_factory=list)
+    files: list[GitFile] = Field(default_factory=list, max_length=500)
+    deleted_paths: list[str] = Field(default_factory=list, max_length=500)
 
 
 class GitPullRequest(BaseModel):

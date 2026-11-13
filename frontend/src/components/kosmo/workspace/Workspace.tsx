@@ -1,6 +1,8 @@
+import { persistProjectDocument } from "@/lib/project-documents";
 import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { specDisplayName } from "@/lib/spec-labels";
 import {
   Home,
   Briefcase,
@@ -93,7 +95,7 @@ import type {
 } from "@/lib/types";
 import { DOCS, SPEC_DOCS, STAGE_COLORS } from "@/lib/constants";
 import { docKey, generatedKey } from "@/lib/storage";
-import { mdToHtml } from "@/lib/markdown";
+import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
@@ -125,7 +127,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -133,7 +134,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -143,7 +143,11 @@ import {
 } from "@/components/kosmo/common";
 
 import { DocOutline } from "@/components/kosmo/workspace/DocOutline";
-import { PhaseEditor, phaseInitialHtml } from "@/components/kosmo/workspace/PhaseEditor";
+import {
+  PhaseEditor,
+  phaseInitialHtml,
+  type PhaseEditorHandle,
+} from "@/components/kosmo/workspace/PhaseEditor";
 import { VibeChat } from "@/components/kosmo/workspace/VibeChat";
 import { AgentWorkingModal } from "@/components/kosmo/workspace/AgentWorkingModal";
 import { DesignPhaseView } from "@/components/kosmo/workspace/DesignPhaseView";
@@ -208,85 +212,6 @@ function getSavedProposal(pId: string, dKey: string, sId?: string | null): Propo
   return null;
 }
 
-function parseSpecsMarkdown(
-  markdown: string,
-): { name: string; description: string; dependencies?: string }[] {
-  const parsedSpecs: { name: string; description: string; dependencies?: string }[] = [];
-  if (!markdown || !markdown.trim()) return parsedSpecs;
-
-  const lines = markdown.split("\n");
-  let currentSpec: { name: string; description: string; dependencies?: string } | null = null;
-  let currentDescLines: string[] = [];
-  let currentDepsLines: string[] = [];
-  let mode: "desc" | "deps" | "none" = "none";
-
-  for (const line of lines) {
-    const headerMatch = line.match(/^#{2,3}\s+(?:\d+[.-]\s*)?(.+)/);
-    if (headerMatch) {
-      const title = headerMatch[1].trim();
-      if (
-        title.toLowerCase().includes("especificaciones") ||
-        title.toLowerCase().includes("módulos identificados") ||
-        title.toLowerCase().includes("matriz de dependencias")
-      ) {
-        continue;
-      }
-
-      if (currentSpec) {
-        currentSpec.description = currentDescLines.join(" ").trim();
-        if (currentDepsLines.length > 0) {
-          currentSpec.dependencies = currentDepsLines.join(" ").trim();
-        }
-        parsedSpecs.push(currentSpec);
-      }
-
-      currentSpec = { name: title, description: "", dependencies: "Ninguna" };
-      currentDescLines = [];
-      currentDepsLines = [];
-      mode = "desc";
-      continue;
-    }
-
-    if (!currentSpec) continue;
-
-    if (line.match(/^\s*-\s*\*\*Dependencias:\*\*/i) || line.match(/^\s*\*\*Dependencias:\*\*/i)) {
-      mode = "deps";
-      const depVal = line
-        .replace(/^\s*-\s*\*\*Dependencias:\*\*/i, "")
-        .replace(/^\s*\*\*Dependencias:\*\*/i, "")
-        .trim();
-      if (depVal) currentDepsLines.push(depVal);
-      continue;
-    }
-
-    if (line.match(/^\s*-\s*\*\*Descripción:\*\*/i) || line.match(/^\s*\*\*Descripción:\*\*/i)) {
-      mode = "desc";
-      const descVal = line
-        .replace(/^\s*-\s*\*\*Descripción:\*\*/i, "")
-        .replace(/^\s*\*\*Descripción:\*\*/i, "")
-        .trim();
-      if (descVal) currentDescLines.push(descVal);
-      continue;
-    }
-
-    if (mode === "deps") {
-      if (line.trim()) currentDepsLines.push(line.trim());
-    } else if (mode === "desc") {
-      if (line.trim()) currentDescLines.push(line.trim());
-    }
-  }
-
-  if (currentSpec) {
-    currentSpec.description = currentDescLines.join(" ").trim();
-    if (currentDepsLines.length > 0) {
-      currentSpec.dependencies = currentDepsLines.join(" ").trim();
-    }
-    parsedSpecs.push(currentSpec);
-  }
-
-  return parsedSpecs;
-}
-
 export function Workspace({
   projectId,
   specId,
@@ -323,6 +248,8 @@ export function Workspace({
   const token = session?.access_token ?? null;
   const [agents] = useProjectAgents(projectId);
   const project = useProjectById(projectId);
+  const phaseEditorRef = useRef<PhaseEditorHandle>(null);
+  const phaseNavigationPending = useRef(false);
   const [specs] = useProjectSpecs(projectId);
   const {
     repoName: gitRepoName,
@@ -349,15 +276,31 @@ export function Workspace({
   const lock = useProjectLock(projectId, specs as ProjectSpecRef[]);
   const autoStartedRef = useRef<string | null>(null);
 
-  // Reanudación robusta: si el estado global está idle, recuperar el run activo del servidor
+  const phaseActionLabel = (targetDoc: DocKey) => {
+    const phaseLabel =
+      targetDoc === "code"
+        ? t("workspace.codeButton", "Código")
+        : t(`workspace.${targetDoc}`, DOCS[targetDoc].label);
+    return t("workspace.generatePhase", {
+      phase: phaseLabel,
+      defaultValue: "Generar {{phase}}",
+    });
+  };
+
+  // Reanudación robusta: recuperar todos los runs activos del servidor.
   // (protege contra Ctrl+Shift+R / storage limpio; el snapshot de localStorage es vía rápida).
   useEffect(() => {
     if (!projectId) return;
     void resumeFromServer(projectId);
-    // El estado global de codegen pertenece a OTRO proyecto (p.ej. proyecto recién borrado y
-    // uno nuevo creado): limpiar el snapshot para no mostrar commit/repo viejos en este proyecto.
-    // Si hay una generación ACTIVA se conserva (el widget global debe seguir streameando ese run).
-    if (codeGen.status !== "generating" && codeGen.projectId && codeGen.projectId !== projectId) {
+    // El run seleccionado puede pertenecer a OTRO proyecto. Si no hay una generación
+    // activa para este proyecto, limpiar el seleccionado para no mostrar datos ajenos.
+    // Las generaciones activas de otros proyectos se conservan en el registro.
+    if (
+      !codeGen.runs.some((run) => run.projectId === projectId && run.isGenerating) &&
+      codeGen.status !== "generating" &&
+      codeGen.projectId &&
+      codeGen.projectId !== projectId
+    ) {
       codeGen.resetState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -366,11 +309,14 @@ export function Workspace({
   // Guard de modo bloqueante: si este proyecto está generando código, no permitir estar en el workspace
   useEffect(() => {
     const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
-    if (codeGen.isGenerating && codeGen.projectId === projectId && isBlocking) {
+    const projectIsGenerating = codeGen.runs.some(
+      (run) => run.projectId === projectId && run.isGenerating,
+    );
+    if (projectIsGenerating && isBlocking) {
       toast.info(t("codegen.projectAccessBlocked"));
       onHome();
     }
-  }, [codeGen.isGenerating, codeGen.projectId, projectId, settings.lock_mode, onHome, t]);
+  }, [codeGen.runs, projectId, settings.lock_mode, onHome, t]);
 
   const [activeProposal, setActiveProposal] = useState<ProposalData | null>(() => {
     return getSavedProposal(projectId, doc, specId);
@@ -421,16 +367,16 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "primary",
-        label: `Guardando ${DOCS[slot.doc]?.sub || slot.doc}${slot.specName ? ` · ${slot.specName}` : ""}`,
+        label: "",
         doc_key: slot.doc,
-        spec_name: slot.specName,
+        spec_name: specDisplayName(specs.find((s) => s.id === slot.specId)) || slot.specName,
         status: "running",
       },
       ...downstreamValid.map((imp, idx) => ({
         id: `downstream_${idx}_${imp.doc_key}_${imp.spec_id || "global"}`,
-        label: imp.name || `Actualizando ${imp.doc_key}`,
+        label: "",
         doc_key: imp.doc_key,
-        spec_name: imp.spec_name,
+        spec_name: specDisplayName(specs.find((s) => s.id === imp.spec_id)) || imp.spec_name,
         status: "pending" as const,
       })),
     ];
@@ -446,48 +392,10 @@ export function Workspace({
     try {
       const primaryContent = proposalObj.proposed_content;
       const htmlContent = primaryContent.trim().startsWith("<")
-        ? primaryContent
+        ? sanitizeHtml(primaryContent)
         : mdToHtml(primaryContent);
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
-      localStorage.setItem(storageKey, htmlContent);
-      setCurrentDocContent(htmlContent);
-
-      if (slot.doc === "specs") {
-        const parsedSpecs = parseSpecsMarkdown(primaryContent);
-        if (parsedSpecs.length > 0 && token) {
-          const backendUrl =
-            (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-            "http://localhost:8000";
-          try {
-            const res = await authenticatedFetch(
-              `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ specs: parsedSpecs }),
-              },
-            );
-            if (res.ok) {
-              const data = await res.json();
-              const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-              try {
-                localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
-              } catch {}
-              window.dispatchEvent(
-                new CustomEvent("kosmo:specs_updated", {
-                  detail: { projectId, specs: updatedSpecs },
-                }),
-              );
-            }
-          } catch (err) {
-            console.error("Failed to sync specs with backend:", err);
-          }
-        }
-      }
 
       if (slot.doc === "design") {
         try {
@@ -507,15 +415,14 @@ export function Workspace({
         }
       }
 
-      if (token) {
-        const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
-        await apiClient.put(
-          `/projects/${projectId}/documents/${realDocKey}`,
-          { content: primaryContent, spec_id: slot.specId || null },
-          token,
-        );
+      if (!token) {
+        throw new Error(t("chat.signInRequired"));
       }
+      const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
+      await persistProjectDocument(token, projectId, realDocKey, primaryContent, slot.specId);
 
+      localStorage.setItem(storageKey, htmlContent);
+      setCurrentDocContent(htmlContent);
       setGenerated((prev) => ({ ...prev, [currentKey]: true }));
 
       // Update primary step to completed
@@ -528,13 +435,17 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("[handleApplyProposal] Error applying primary doc:", err);
+      toast.error(err instanceof Error ? err.message : t("proposalApply.errorDescription"));
       setApplyingModalState((prev) => ({
         ...prev,
+        isFinished: true,
         steps: prev.steps.map((s, i) => (i === 0 ? { ...s, status: "error" } : s)),
       }));
+      return;
     }
 
     // 2. Apply downstream impacts sequentially
+    let downstreamFailed = false;
     for (let i = 0; i < downstreamValid.length; i++) {
       const impact = downstreamValid[i];
       const stepIndex = i + 1;
@@ -546,61 +457,20 @@ export function Workspace({
 
       try {
         const htmlContent = impact.proposed_content.trim().startsWith("<")
-          ? impact.proposed_content
+          ? sanitizeHtml(impact.proposed_content)
           : mdToHtml(impact.proposed_content);
 
         const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
         const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
+        if (!token) throw new Error(t("chat.signInRequired"));
+        await persistProjectDocument(
+          token,
+          projectId,
+          impact.doc_key,
+          impact.proposed_content,
+          impact.spec_id,
+        );
         localStorage.setItem(storageKey, htmlContent);
-
-        if (token && impact.doc_key !== "specs") {
-          const realImpactDocKey = impact.doc_key === "discovery" ? "brief" : impact.doc_key;
-          await apiClient.put(
-            `/projects/${projectId}/documents/${realImpactDocKey}`,
-            { content: impact.proposed_content, spec_id: impact.spec_id },
-            token,
-          );
-        }
-
-        if (impact.doc_key === "specs") {
-          const parsedSpecs = parseSpecsMarkdown(impact.proposed_content);
-          if (parsedSpecs.length > 0 && token) {
-            const backendUrl =
-              (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-              "http://localhost:8000";
-            try {
-              const res = await authenticatedFetch(
-                `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
-                {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
-                  },
-                  body: JSON.stringify({ specs: parsedSpecs }),
-                },
-              );
-              if (res.ok) {
-                const data = await res.json();
-                const updatedSpecs =
-                  data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-                try {
-                  localStorage.setItem(
-                    `kosmo.mock.specs.${projectId}`,
-                    JSON.stringify(updatedSpecs),
-                  );
-                } catch {}
-                window.dispatchEvent(
-                  new CustomEvent("kosmo:specs_updated", {
-                    detail: { projectId, specs: updatedSpecs },
-                  }),
-                );
-              }
-            } catch (err) {
-              console.error("Failed to sync specs with backend:", err);
-            }
-          }
-        }
 
         if (impact.doc_key === "design") {
           try {
@@ -635,6 +505,8 @@ export function Workspace({
           ),
         }));
       } catch (impErr) {
+        downstreamFailed = true;
+        toast.error(impErr instanceof Error ? impErr.message : t("proposalApply.errorDescription"));
         console.error(
           `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
           impErr,
@@ -644,6 +516,11 @@ export function Workspace({
           steps: prev.steps.map((s, idx) => (idx === stepIndex ? { ...s, status: "error" } : s)),
         }));
       }
+    }
+
+    if (downstreamFailed) {
+      setApplyingModalState((prev) => ({ ...prev, isFinished: true }));
+      return;
     }
 
     // 3. Mark proposal as applied and cleanup local storage proposal draft
@@ -720,28 +597,42 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "clarify_1",
-        label: `Consolidando ${approvedQuestionIds.length} decisiones seleccionadas`,
+        label: t(
+          "workspace.clarifyStepConsolidating",
+          `Consolidando ${approvedQuestionIds.length} decisiones seleccionadas`,
+          { count: approvedQuestionIds.length },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "completed",
       },
       {
         id: "clarify_2",
-        label: `Agente IA integrando decisiones y refinando ${phaseName}`,
+        label: t(
+          "workspace.clarifyStepRefining",
+          `Agente IA integrando decisiones y refinando ${phaseName}`,
+          { phase: phaseName },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "running",
       },
       {
         id: "clarify_3",
-        label: "Persistiendo especificación refinada en la base de datos",
+        label: t(
+          "workspace.clarifyStepPersisting",
+          "Persistiendo especificación refinada en la base de datos",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
       },
       {
         id: "clarify_4",
-        label: "Actualizando editor y sincronizando vista en vivo",
+        label: t(
+          "workspace.clarifyStepUpdating",
+          "Actualizando editor y sincronizando vista en vivo",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -820,28 +711,42 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "analyze_1",
-        label: `Consolidando ${acceptedFindingIds.length} remediaciones seleccionadas`,
+        label: t(
+          "workspace.analyzeStepConsolidating",
+          `Consolidando ${acceptedFindingIds.length} remediaciones seleccionadas`,
+          { count: acceptedFindingIds.length },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "completed",
       },
       {
         id: "analyze_2",
-        label: `Agente IA integrando remediaciones y corrigiendo ${phaseName}`,
+        label: t(
+          "workspace.analyzeStepRefining",
+          `Agente IA integrando remediaciones y corrigiendo ${phaseName}`,
+          { phase: phaseName },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "running",
       },
       {
         id: "analyze_3",
-        label: "Persistiendo especificación corregida en la base de datos",
+        label: t(
+          "workspace.analyzeStepPersisting",
+          "Persistiendo especificación corregida en la base de datos",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
       },
       {
         id: "analyze_4",
-        label: "Actualizando editor y sincronizando vista en vivo",
+        label: t(
+          "workspace.clarifyStepUpdating",
+          "Actualizando editor y sincronizando vista en vivo",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -916,28 +821,42 @@ export function Workspace({
     const initialSteps: ApplyStepItem[] = [
       {
         id: "checklist_1",
-        label: `Consolidando ${failedItemIds.length} criterios del checklist a corregir`,
+        label: t(
+          "workspace.checklistStepConsolidating",
+          `Consolidando ${failedItemIds.length} criterios del checklist a corregir`,
+          { count: failedItemIds.length },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "completed",
       },
       {
         id: "checklist_2",
-        label: `Agente IA remediando criterios y refinando ${phaseName}`,
+        label: t(
+          "workspace.checklistStepRefining",
+          `Agente IA remediando criterios y refinando ${phaseName}`,
+          { phase: phaseName },
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "running",
       },
       {
         id: "checklist_3",
-        label: "Persistiendo especificación corregida en la base de datos",
+        label: t(
+          "workspace.analyzeStepPersisting",
+          "Persistiendo especificación corregida en la base de datos",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
       },
       {
         id: "checklist_4",
-        label: "Actualizando editor y sincronizando vista en vivo",
+        label: t(
+          "workspace.clarifyStepUpdating",
+          "Actualizando editor y sincronizando vista en vivo",
+        ),
         doc_key: slot.doc,
         spec_name: slot.specName,
         status: "pending",
@@ -1049,6 +968,9 @@ export function Workspace({
   const seq = buildSequence(specs);
   const idx = seq.findIndex((x) => x.specId === specId && x.doc === doc);
   const slot = seq[idx] ?? seq[0];
+  const visibleSpecName = slot.specId
+    ? specDisplayName(specs.find((spec) => spec.id === slot.specId)) || slot.specName
+    : null;
   const prev = idx > 0 ? seq[idx - 1] : null;
   const next = idx >= 0 && idx < seq.length - 1 ? seq[idx + 1] : null;
 
@@ -1069,12 +991,24 @@ export function Workspace({
     );
   };
 
-  const navigateTo = (targetSpecId: string | null, targetDoc: DocKey) => {
+  const navigateTo = async (targetSpecId: string | null, targetDoc: DocKey) => {
     if (!isSpecPhaseUnlocked(targetSpecId, targetDoc)) {
       toast.info(t("workspace.completePreviousPhaseFirst"));
       return;
     }
-    onNav(targetSpecId, targetDoc);
+    if (phaseNavigationPending.current) return;
+    const targetIndex = seq.findIndex(
+      (target) => target.specId === targetSpecId && target.doc === targetDoc,
+    );
+    phaseNavigationPending.current = true;
+    try {
+      if (targetIndex > idx && phaseEditorRef.current) {
+        if (!(await phaseEditorRef.current.prepareToLeave())) return;
+      }
+      onNav(targetSpecId, targetDoc);
+    } finally {
+      phaseNavigationPending.current = false;
+    }
   };
 
   // Si la fase es 'code' pero el servidor no tiene código generado y no hay generación en curso,
@@ -1089,62 +1023,20 @@ export function Workspace({
     ) {
       codeGen.resetState();
     }
-  }, [slot.doc, generatedLoaded, isGenerated, codeGen.status]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slot.doc, generatedLoaded, isGenerated, codeGen.status, codeGen.resetState]);
 
   const handleApplyProposalContent = async (proposedContent: string) => {
     try {
       const htmlContent = proposedContent.trim().startsWith("<")
-        ? proposedContent
+        ? sanitizeHtml(proposedContent)
         : mdToHtml(proposedContent);
 
       const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
-      localStorage.setItem(storageKey, htmlContent);
-      setCurrentDocContent(htmlContent);
-
-      if (slot.doc === "specs") {
-        const parsedSpecs = parseSpecsMarkdown(proposedContent);
-
-        if (parsedSpecs.length > 0 && token) {
-          const backendUrl =
-            (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-            "http://localhost:8000";
-          try {
-            const res = await authenticatedFetch(
-              `${backendUrl}/api/v1/projects/${projectId}/specs/sync`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ specs: parsedSpecs }),
-              },
-            );
-            if (res.ok) {
-              const data = await res.json();
-              const updatedSpecs = data?.specs && data.specs.length > 0 ? data.specs : parsedSpecs;
-              try {
-                localStorage.setItem(`kosmo.mock.specs.${projectId}`, JSON.stringify(updatedSpecs));
-              } catch {}
-              window.dispatchEvent(
-                new CustomEvent("kosmo:specs_updated", {
-                  detail: { projectId, specs: updatedSpecs },
-                }),
-              );
-            }
-          } catch (err) {
-            console.error("Failed to sync specs with backend:", err);
-          }
-        }
-      }
 
       const realDocKey = slot.doc;
       if (token) {
-        await apiClient.put(
-          `/projects/${projectId}/documents/${realDocKey}`,
-          { content: proposedContent, spec_id: slot.specId || null },
-          token,
-        );
+        await persistProjectDocument(token, projectId, realDocKey, proposedContent, slot.specId);
       }
       setEditorKey((k) => k + 1);
     } catch (e) {
@@ -1260,7 +1152,7 @@ export function Workspace({
   const phaseOrderLocked =
     settings.strict_spec_order && !!slot.specId && !lock.specUnlocked(slot.specId);
 
-  // Stepper context: 5 spec-level steps (Overview → Requirements → Design → Tasks → Code)
+  // Stepper context: 3 spec-level steps (Visión → Requisitos → Construir Solución)
   const specStepDocs: DocKey[] = SPEC_DOCS;
   const contextSpec = slot.specId ? (specs.find((s) => s.id === slot.specId) ?? null) : null;
   const specStepActiveIdx = isSpecPhase ? specStepDocs.indexOf(slot.doc) : -1;
@@ -1385,13 +1277,15 @@ export function Workspace({
             <div>
               <div className="text-xs font-bold flex items-center gap-2">
                 <span className={`${stageTheme.text} dark:text-slate-100`}>
-                  ⚡ Propuesta de Cambios Pendiente en{" "}
-                  {t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || "Descubrimiento")}
+                  ⚡{" "}
+                  {t("workspace.pendingProposal", {
+                    phase: t(`workspace.${slot.doc === "brief" ? "discovery" : slot.doc}`),
+                  })}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold tracking-wider ${stageTheme.iconBg}`}
                 >
-                  {activeProposal.changes.length} cambios
+                  {t("workspace.proposalChanges", { count: activeProposal.changes.length })}
                 </span>
               </div>
               <div className="text-[11px] text-slate-600 dark:text-slate-400 font-normal truncate max-w-2xl mt-0.5">
@@ -1404,13 +1298,14 @@ export function Workspace({
               onClick={() => setDiffModalProposal(activeProposal)}
               className={`flex items-center gap-1.5 font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition-all ${stageTheme.iconBg} hover:opacity-90 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700`}
             >
-              <FileDiff className="h-3.5 w-3.5" /> Revisar Cambios (Diff)
+              <FileDiff className="h-3.5 w-3.5" />{" "}
+              {t("workspace.reviewChangesDiff", "Revisar Cambios (Diff)")}
             </button>
             <button
               onClick={() => handleApplyProposal(activeProposal)}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 text-xs rounded-xl shadow-2xs transition cursor-pointer"
             >
-              <Check className="h-3.5 w-3.5" /> Aplicar Directo
+              <Check className="h-3.5 w-3.5" /> {t("workspace.applyDirect", "Aplicar Directo")}
             </button>
             <button
               onClick={() => handleDiscardProposal(activeProposal)}
@@ -1443,7 +1338,7 @@ export function Workspace({
                 onClick={() => navigateTo(contextSpec.id, "overview")}
                 className="hover:text-indigo-600 hover:underline"
               >
-                {contextSpec.name}
+                {specDisplayName(contextSpec)}
               </button>
             </>
           )}
@@ -1457,7 +1352,9 @@ export function Workspace({
           <h1 className="text-xl font-semibold tracking-tight">
             {project.name}
             {contextSpec && (
-              <span className="ml-2 text-slate-400 font-normal text-lg">/ {contextSpec.name}</span>
+              <span className="ml-2 text-slate-400 font-normal text-lg">
+                / {specDisplayName(contextSpec)}
+              </span>
             )}
           </h1>
 
@@ -1535,14 +1432,22 @@ export function Workspace({
               return (
                 <div className="flex items-center gap-2">
                   {/* ── Background Code Generation Pill (active during generation) ── */}
-                  {codeGen.isGenerating && (
+                  {codeGen.activeCount > 0 && (
                     <button
-                      onClick={codeGen.openWidget}
+                      onClick={() => {
+                        const active = codeGen.runs.find((run) => run.isGenerating);
+                        if (active) codeGen.selectRun(active.key);
+                        codeGen.openWidget();
+                      }}
                       title={t("codegen.viewGenerationProgress")}
                       className="inline-flex items-center gap-1.5 rounded-full border border-violet-300 dark:border-violet-700 bg-violet-50/95 dark:bg-violet-950/90 px-3 py-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300 shadow-2xs hover:bg-violet-100 dark:hover:bg-violet-900 transition-all cursor-pointer animate-pulse"
                     >
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-600 dark:text-violet-400" />
-                      <span>{t("codegen.generatingProgress", { progress: codeGen.progress })}</span>
+                      <span>
+                        {codeGen.activeCount > 1
+                          ? t("codegen.activeGenerations", { count: codeGen.activeCount })
+                          : t("codegen.generatingTitle")}
+                      </span>
                     </button>
                   )}
 
@@ -1657,7 +1562,7 @@ export function Workspace({
           </button>
         )}
 
-        {/* ── Spec Stepper (4 phases, only when viewing a spec) ── */}
+        {/* ── Spec Stepper (3 phases: Visión, Requisitos, Construir) ── */}
         {isSpecPhase && contextSpec && (
           <div className="mt-4">
             <div className="flex items-center">
@@ -1731,9 +1636,11 @@ export function Workspace({
         <div className="border-b border-amber-200 bg-amber-50 px-8 py-2.5 flex items-center gap-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-300">
           <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>
-            Generación de código en curso
-            {lock.runningSpecName ? ` (${lock.runningSpecName})` : ""} — documentos en solo lectura.
-            Puedes crear/editar documentos de specs no generadas.
+            {t(
+              "workspace.codeGenBannerRunning",
+              "Generación de código en curso{{spec}} — documentos en solo lectura. Puedes crear/editar documentos de specs no generadas.",
+              { spec: lock.runningSpecName ? ` (${lock.runningSpecName})` : "" },
+            )}
           </span>
         </div>
       )}
@@ -1748,7 +1655,12 @@ export function Workspace({
               slot.doc !== "code" &&
               slot.doc !== "design" &&
               slot.doc !== "specs" && (
-                <DocOutline key={`${currentKey}-${editorKey}`} editorScope={currentKey} />
+                <DocOutline
+                  key={`${currentKey}-${editorKey}`}
+                  editorScope={currentKey}
+                  projectId={projectId}
+                  projectName={project.name}
+                />
               )}
             <div className="flex-1 min-w-0 min-h-0">
               {slot.doc === "specs" ? (
@@ -1766,7 +1678,7 @@ export function Workspace({
                       specId: null,
                       doc: "brief",
                       mode: "generate-specs",
-                      toLabel: "Especificaciones del Producto",
+                      toLabel: t("workspace.productSpecs", "Especificaciones del Producto"),
                     })
                   }
                 />
@@ -1776,6 +1688,7 @@ export function Workspace({
                   projectName={project.name}
                   specId={slot.specId}
                   specName={slot.specName}
+                  displaySpecName={visibleSpecName}
                   onGenerated={() =>
                     setGenerated((prev) => ({ ...prev, [docKey(slot.specId, "code")]: true }))
                   }
@@ -1802,6 +1715,7 @@ export function Workspace({
                 />
               ) : (
                 <PhaseEditor
+                  ref={phaseEditorRef}
                   key={`${currentKey}-${editorKey}`}
                   projectId={projectId}
                   specId={slot.specId}
@@ -1809,6 +1723,7 @@ export function Workspace({
                   doc={slot.doc}
                   fileName={DOCS[slot.doc].file}
                   specName={slot.specName}
+                  displaySpecName={visibleSpecName}
                   chatOpen={chatOpen}
                   onToggleChat={onToggleChat}
                   outlineOpen={outlineOpen}
@@ -1828,7 +1743,7 @@ export function Workspace({
             <div className="text-xs text-muted-foreground">
               <span className="text-slate-700 font-medium">
                 {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
-                {slot.specName ? ` · ${slot.specName}` : ""}
+                {visibleSpecName ? ` · ${visibleSpecName}` : ""}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -1860,7 +1775,7 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateDiscovery")}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("brief")}
                   </button>
                 ) : (
                   <button
@@ -1878,8 +1793,7 @@ export function Workspace({
                     onClick={() => startGenerate(slot, "generate")}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />{" "}
-                    {t("workspace.generateRoadmap", "Generar Hoja de Ruta")}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("roadmap")}
                   </button>
                 ) : (
                   <button
@@ -1903,7 +1817,7 @@ export function Workspace({
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateSpecsWithAI")}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("specs")}
                   </button>
                 ) : (
                   <button
@@ -1932,8 +1846,7 @@ export function Workspace({
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generate")}{" "}
-                    {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc].sub)}
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel(slot.doc)}
                   </button>
                 </div>
               ) : (
@@ -1987,6 +1900,7 @@ export function Workspace({
           onApply={handleApplyProposal}
           onDiscard={handleDiscardProposal}
           specs={specs}
+          projectName={project.name}
         />
       )}
 
@@ -2177,7 +2091,7 @@ export function Workspace({
         projectId={projectId}
         docKey={slot.doc}
         specId={slot.specId}
-        specName={slot.specName}
+        specName={visibleSpecName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyChecklistRemediations}
         applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
@@ -2215,7 +2129,7 @@ export function Workspace({
         projectId={projectId}
         docKey={slot.doc}
         specId={slot.specId}
-        specName={slot.specName}
+        specName={visibleSpecName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyBatch={handleApplyClarifyBatch}
         applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}
@@ -2244,7 +2158,7 @@ export function Workspace({
         projectId={projectId}
         docKey={slot.doc}
         specId={slot.specId}
-        specName={slot.specName}
+        specName={visibleSpecName}
         phaseLabel={t(`workspace.${slot.doc}`, DOCS[slot.doc]?.label || slot.doc)}
         onApplyRemediations={handleApplyAnalyzeRemediations}
         applyDisabled={lock.projectLocked && !lock.canWriteDoc(slot.specId)}

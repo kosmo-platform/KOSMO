@@ -23,6 +23,7 @@ export function CodeGenView({
   projectId,
   specId,
   specName,
+  displaySpecName,
   projectName,
   onGenerated,
   onOpenSettings,
@@ -33,6 +34,7 @@ export function CodeGenView({
   projectId: string;
   specId: string | null;
   specName: string | null;
+  displaySpecName?: string | null;
   projectName?: string;
   onGenerated?: () => void;
   onOpenSettings?: () => void;
@@ -57,10 +59,20 @@ export function CodeGenView({
     projectId: runProjectId,
     specId: runSpecId,
     startGeneration,
+    runs,
+    selectedKey,
+    selectRun,
   } = useCodeGen();
 
-  // El estado global es un singleton: solo mostrar datos del run cuando pertenece a ESTE
-  // proyecto (evita que un proyecto nuevo muestre commit/repo/estado de uno borrado o ajeno).
+  // El registro es multi-run. Al ENTRAR a otro proyecto/spec seleccionamos su run;
+  // no reaccionamos a cambios de `runs` para no anular el selector global del widget.
+  useEffect(() => {
+    const match = runs.find(
+      (run) => run.projectId === projectId && (specId ? run.specId === specId : !run.specId),
+    );
+    if (match && match.key !== selectedKey) selectRun(match.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, specId]);
   const isThisProject = !runProjectId || runProjectId === projectId;
   const isThisSpec = runProjectId === projectId && runSpecId === specId;
   const { user, session } = useAuth();
@@ -135,7 +147,7 @@ export function CodeGenView({
       resetState();
       queryClient.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
       queryClient.invalidateQueries({ queryKey: ["project_documents", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["codegen_result", projectId, specId] });
+      queryClient.invalidateQueries({ queryKey: ["codegen_result"] });
       toast.success(
         t(
           "codegen.resetSuccess",
@@ -143,7 +155,7 @@ export function CodeGenView({
         ),
       );
     } catch (err: unknown) {
-      toast.error((err as Error)?.message || "Error al reiniciar");
+      toast.error((err as Error)?.message || t("codegen.resetError", "Error al reiniciar"));
     } finally {
       setIsResetting(false);
     }
@@ -180,7 +192,7 @@ export function CodeGenView({
             </div>
             {specName && (
               <p className="text-[11px] text-muted-foreground">
-                {t("codegen.activeModule", { name: specName })}
+                {t("codegen.activeModule", { name: displaySpecName || specName })}
               </p>
             )}
           </div>
@@ -458,7 +470,7 @@ export function CodeGenView({
                 </button>
               </div>
               <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
-                {lastError}
+                {lastErrorCode ? t(`codegen.errors.${lastErrorCode}`, lastError) : lastError}
               </p>
               <div className="flex flex-wrap gap-2">
                 {lastErrorCode === "agent_code_not_configured" && onOpenAgents && (
@@ -595,7 +607,7 @@ export function CodeGenView({
                     {t("codegen.frontend")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
-                    React · Vite · TypeScript · Tailwind v4
+                    React 18 · Vite 5 · TypeScript · Tailwind 3
                   </div>
                 </div>
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
@@ -603,7 +615,7 @@ export function CodeGenView({
                     {t("codegen.backend")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
-                    FastAPI · Python · SQLAlchemy
+                    FastAPI · Python 3.12 · SQLAlchemy 2.x
                   </div>
                 </div>
                 <div className="rounded-xl border border-border bg-muted/30 p-3.5">
@@ -611,7 +623,7 @@ export function CodeGenView({
                     {t("codegen.database")}
                   </div>
                   <div className="mt-1 text-xs font-semibold text-foreground">
-                    SQLite Sandbox (aiosqlite)
+                    PostgreSQL · Alembic
                   </div>
                 </div>
               </div>

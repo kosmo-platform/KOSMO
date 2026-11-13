@@ -154,14 +154,18 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 
 ### Backend
 - Framework: FastAPI
-- ORM: SQLAlchemy 2.0 (compatible con SQLite y PostgreSQL vía DATABASE_URL)
+- ORM: SQLAlchemy 2.0; PostgreSQL vía DATABASE_URL (SQLite solo en pruebas locales aisladas)
 - Validación: Pydantic v2
 - Health Check: Endpoint GET `/health` obligatorio devolviendo {"status": "ok"}
 - CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
 
 ### Base de Datos
-- Motor: SQLite por defecto (archivo local app.db) con soporte de PostgreSQL vía DATABASE_URL
-- Inicialización: Creación autónoma de esquemas y tablas al arranque de la aplicación
+- Desarrollo local: SQLite solo como respaldo aislado de pruebas.
+- Producción y verificación: PostgreSQL vía DATABASE_URL.
+- Migraciones: Alembic versionado; `alembic upgrade head` al arrancar.
+- Prohibido usar `Base.metadata.create_all` como estrategia de producción.
+- Prohibido verificar migraciones contra SQLite o crear `app.db` como base de verificación.
+- No modificar migraciones publicadas; los cambios de esquema requieren una nueva revisión.
 
 ### API
 - Estilo: REST
@@ -292,11 +296,6 @@ def create_specs(specs_json: str) -> str:
             created_map[spec_name] = spec_obj.id
             created_list.append({"id": str(spec_obj.id), "name": spec_name, "dependencies": deps_str})
 
-        # Cleanup unreferenced specs
-        for old_spec in existing_specs:
-            if old_spec.id not in processed_ids:
-                session.delete(old_spec)
-
         session.flush()
 
         # Pass 2: Synchronize dependencies in spec_dependencies junction table
@@ -304,8 +303,8 @@ def create_specs(specs_json: str) -> str:
             if not isinstance(spec, dict) or "name" not in spec:
                 continue
             deps = spec.get("dependencies", [])
-            if not isinstance(deps, list) or not deps:
-                continue
+            if not isinstance(deps, list):
+                deps = []
 
             spec_id = created_map.get(str(spec["name"]).strip())
             if not spec_id:
@@ -317,11 +316,10 @@ def create_specs(specs_json: str) -> str:
                 if matches:
                     dep_ids.append(created_map[matches[0]])
 
-            if dep_ids:
-                session.execute(delete(SpecDependency).where(SpecDependency.spec_id == spec_id))
-                for did in dep_ids:
-                    if did != spec_id:
-                        session.add(SpecDependency(spec_id=spec_id, depends_on_spec_id=did))
+            session.execute(delete(SpecDependency).where(SpecDependency.spec_id == spec_id))
+            for did in dep_ids:
+                if did != spec_id:
+                    session.add(SpecDependency(spec_id=spec_id, depends_on_spec_id=did))
 
         return f"Created {len(created_list)} specs: {json.dumps(created_list)}"
 
@@ -357,8 +355,9 @@ def read_spec_info() -> str:
         return "Error: No spec_id in context."
 
     s_uuid = uuid.UUID(spec_id)
+    p_uuid = uuid.UUID(str(ctx.get("project_id")))
     with get_sync_session() as session:
-        s = session.get(Spec, s_uuid)
+        s = session.scalar(select(Spec).where(Spec.id == s_uuid, Spec.project_id == p_uuid))
         if not s:
             return "Error: Spec not found."
 
@@ -540,6 +539,7 @@ def read_upstream_requirements() -> str:
         return "Error: No spec_id in context."
 
     s_uuid = uuid.UUID(spec_id)
+    p_uuid = uuid.UUID(str(ctx.get("project_id")))
     with get_sync_session() as session:
         dep_ids = session.scalars(
             select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
@@ -549,6 +549,7 @@ def read_upstream_requirements() -> str:
 
         reqs = session.scalars(
             select(Document.content).where(
+                Document.project_id == p_uuid,
                 Document.spec_id.in_(dep_ids),
                 Document.doc_key == "requirements",
             )
@@ -636,6 +637,7 @@ def read_upstream_architecture() -> str:
         return "Error: No spec_id in context."
 
     s_uuid = uuid.UUID(spec_id)
+    p_uuid = uuid.UUID(str(ctx.get("project_id")))
     with get_sync_session() as session:
         dep_ids = session.scalars(
             select(SpecDependency.depends_on_spec_id).where(SpecDependency.spec_id == s_uuid)
@@ -645,6 +647,7 @@ def read_upstream_architecture() -> str:
 
         designs = session.execute(
             select(Document.doc_key, Document.content).where(
+                Document.project_id == p_uuid,
                 Document.spec_id.in_(dep_ids),
                 Document.doc_key.in_(["design_json", "design"]),
             )
@@ -662,8 +665,8 @@ def read_upstream_architecture() -> str:
 def fetch_accumulated_project_context(client_unused: Any, project_id: str, current_spec_id: str | None = None) -> str:
     """Fetch accumulated context of all completed specs in the project (having a design_doc or design)."""
     try:
-        p_uuid = uuid.UUID(project_id)
-        cur_s_uuid = uuid.UUID(current_spec_id) if current_spec_id else None
+        p_uuid = uuid.UUID(str(project_id))
+        cur_s_uuid = uuid.UUID(str(current_spec_id)) if current_spec_id else None
 
         with get_sync_session() as session:
             stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)

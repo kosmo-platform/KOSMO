@@ -1,3 +1,4 @@
+import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
@@ -84,7 +85,6 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { usePromptTemplate } from "@/hooks/use-prompt-template";
@@ -114,7 +114,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -122,7 +121,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -138,7 +136,6 @@ import {
   AgentPicker,
   AgentPickerInner,
   PromptEditorModal,
-  buildUsage,
 } from "@/components/kosmo/agents";
 
 export function ProjectGeneralTab({ projectId }: { projectId: string }) {
@@ -148,8 +145,6 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
   const [name, setName] = useState(project.name);
   const [desc, setDesc] = useState(project.description);
   const [tagsStr, setTagsStr] = useState(project.tags.join(", "));
-  const [visibility, setVisibility] = useLocal(`kosmo.project.${projectId}.visibility`, "private");
-  const [icon, setIcon] = useLocal(`kosmo.project.${projectId}.icon`, "folder");
   const projectTagsStr = project.tags.join(",");
 
   useEffect(() => {
@@ -209,6 +204,24 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
             />
           </PField>
         </div>
+      </Card>
+
+      <Card>
+        <ProjectLanguageField
+          id="project-content-language"
+          value={project.contentLanguage ?? "es"}
+          disabled={update.isPending || !project.name}
+          onChange={(targetLanguage) => {
+            if (targetLanguage === (project.contentLanguage ?? "es")) return;
+            // Preserve the persisted selection until consent and translation succeed.
+            window.dispatchEvent(
+              new CustomEvent("kosmo:translate-project", {
+                detail: { projectId, targetLanguage, intent: "project-language" },
+              }),
+            );
+          }}
+          existingProject
+        />
       </Card>
 
       <div className="flex items-center justify-between">

@@ -15,6 +15,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
 from app.db.session import get_sync_session
+from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
@@ -58,7 +59,9 @@ def generate_phase_checklist(
         f"Genera entre 10 y 20 preguntas de calidad críticas para esta fase en formato JSON."
     )
 
-    resolved_model = _resolve_model(provider, model_name, api_key)
+    resolved_model = project_document_model(
+        _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
+    )
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
@@ -178,7 +181,7 @@ def get_latest_checklist(
         else:
             stmt = stmt.where(Checklist.spec_id.is_(None))
 
-        stmt = stmt.order_by(desc(Checklist.created_at)).limit(1)
+        stmt = stmt.order_by(desc(Checklist.updated_at)).limit(1)
         chk = session.execute(stmt).scalar_one_or_none()
         if not chk:
             return None
@@ -226,6 +229,8 @@ def update_checklist_items(
             if not proj or str(proj.owner_id) != str(user_id):
                 return None
 
+        if any(item.get("_translation_stale") for item in (chk.items or [])):
+            raise HTTPException(status_code=409, detail="translation_source_changed")
         chk.items = [it.model_dump() for it in items]
         chk.updated_at = datetime.now(UTC)
         session.flush()
@@ -270,11 +275,19 @@ def apply_checklist_remediations(
 
     # 1. Fetch current checklist
     with get_sync_session() as session:
-        chk = session.get(Checklist, c_uuid)
-        if not chk:
+        chk = session.scalar(
+            select(Checklist).where(
+                Checklist.id == c_uuid,
+                Checklist.project_id == p_uuid,
+                Checklist.doc_key == real_doc_key,
+            )
+        )
+        if not chk or chk.spec_id != s_uuid:
             raise HTTPException(status_code=404, detail=f"Checklist with ID {checklist_id} not found.")
 
         raw_items = chk.items or []
+        if any(item.get("_translation_stale") for item in raw_items):
+            raise HTTPException(status_code=409, detail="translation_source_changed")
         failed_items_to_remediate = []
         updated_items = []
 
@@ -309,8 +322,10 @@ def apply_checklist_remediations(
             stmt = stmt.where(Document.spec_id.is_(None))
         existing_doc = session.execute(stmt).scalar_one_or_none()
         current_content = existing_doc.content if existing_doc else ""
+        original_content = current_content
 
     # 3. Single LLM batch rewrite
+    ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
     remediations_summary = "\n\n".join(
         f"### Item Fallido {i} ({it.id} - Dimensión: {it.dimension} - Escenario: {it.scenario_type}):\n"
         f"- **Criterio / Pregunta de Calidad que NO se cumplía:** {it.question}\n"
@@ -329,7 +344,9 @@ def apply_checklist_remediations(
         f"ESTÁ ESTRICTAMENTE PROHIBIDO crear nuevas secciones '##'. Devuelve exactamente UNA copia completa del documento."
     )
 
-    resolved_model = _resolve_model(provider, model_name, api_key)
+    resolved_model = project_document_model(
+        _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
+    )
     res = resolved_model.invoke([
         SystemMessage(content=integration_system_prompt),
         HumanMessage(content=user_prompt),
@@ -363,6 +380,8 @@ def apply_checklist_remediations(
             else:
                 doc_stmt = doc_stmt.where(Document.spec_id.is_(None))
             target_doc = session.execute(doc_stmt).scalar_one_or_none()
+            if target_doc and target_doc.content != original_content:
+                raise HTTPException(status_code=409, detail="document_changed")
             if target_doc:
                 target_doc.content = updated_content
                 target_doc.generated = True
@@ -378,8 +397,14 @@ def apply_checklist_remediations(
                     )
                 )
 
-        target_chk = session.get(Checklist, c_uuid)
-        if target_chk:
+        target_chk = session.scalar(
+            select(Checklist).where(
+                Checklist.id == c_uuid,
+                Checklist.project_id == p_uuid,
+                Checklist.doc_key == real_doc_key,
+            )
+        )
+        if target_chk and target_chk.spec_id == s_uuid:
             target_chk.items = [it.model_dump() for it in updated_items]
             target_chk.updated_at = datetime.now(UTC)
             session.flush()

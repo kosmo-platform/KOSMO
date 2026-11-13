@@ -24,12 +24,17 @@ Este subdirectorio gestiona la infraestructura de persistencia relacional en Pos
 
 ---
 
-## Flujo de Migraciones con Alembic
+## Flujo de Migraciones
 
-Alembic es la **única fuente de verdad** para el esquema de la base de datos:
+El esquema tiene dos capas compatibles:
 
-1. **Configuración (`backend/alembic.ini`):** Configurado con plantilla de nombres con timestamp (`YYYYMMDD_HHMM_rev_slug.py`) y zona horaria UTC.
-2. **Runner (`backend/alembic/env.py`):** Importa `app.db.models` para cargar `target_metadata = Base.metadata` y resuelve dinámicamente la URL con `resolve_sync_database_url()`.
+- `backend/migrations/*.sql`: bootstrap histórico que aplica `scripts/apply_migrations.py` al crear una instalación Docker; no se edita una vez aplicado.
+- `backend/alembic/versions/*`: evolución incremental y fuente de verdad para cambios posteriores. `alembic/env.py` importa `app.db.models` para poblar `Base.metadata`.
+
+Nunca apliques SQL manual a una base existente; usa una revisión Alembic nueva.
+
+1. **Configuración (`backend/alembic.ini`):** Plantilla de nombres con timestamp (`YYYYMMDD_HHMM_rev_slug.py`) y zona horaria UTC.
+2. **Runner (`backend/alembic/env.py`):** Importa `app.db.models` para cargar `target_metadata = Base.metadata`; resuelve la URL con `resolve_sync_database_url()`. El head actual incluye `20261111_0001` (compatibilidad auth histórica) y `20261111_0002` (`users.token_version`).
 3. **Generación de Migraciones:**
    Tras modificar o agregar cualquier columna, relación o modelo en `app/modules/*/models.py`, ejecuta:
    ```bash
@@ -43,10 +48,11 @@ Alembic es la **única fuente de verdad** para el esquema de la base de datos:
    ```bash
    alembic downgrade -1
    ```
+6. **Migraciones de datos/auth:** `20261111_0001` hace backfill de usuarios de compatibilidad y elimina solo las FKs de tablas KOSMO hacia `auth.users`; `20261111_0002` añade `token_version` para revocar tokens.
 
 ---
 
-## Motor de Base de Datos (`DB_PROVIDER=postgres`)
+## Motor de Base de Datos (PostgreSQL)
 
 Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS) o bases de datos autohospedadas. Utiliza la caché de sentencias preparada de PostgreSQL para máximo rendimiento.
 
@@ -60,6 +66,6 @@ Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS
 2. **Prevención de SQL Injection y Sentencias Parametrizadas:**
    - *Amenaza:* Inyección de SQL arbitrario al concatenar cadenas en consultas o filtros.
    - *Prevención:* Se prohíbe terminantemente la interpolación de cadenas o f-strings en `session.execute(text(...))`. Todas las consultas textuales deben utilizar parámetros ligados (:param) y tipos nativos o constructores de sentencias `select()`, `update()` e `insert()` de SQLAlchemy 2.0.
-3. **Aislamiento en Transaction Pooler (`statement_cache_size=0`):**
-   - *Amenaza:* Colisión o fuga de estado de sentencias preparadas entre conexiones compartidas en transaction poolers (ej. PgBouncer).
-   - *Prevención:* En `session.py`, `get_async_engine()` detecta automáticamente conexiones al pooler (puerto 6543) y fuerza `statement_cache_size=0` para evitar referencias cruzadas entre sesiones.
+3. **Dimensionamiento y Prevención de Agotamiento de Conexiones (`session.py`):**
+   - *Amenaza:* Agotamiento de conexiones concurrentes (`QueuePool limit reached`) bajo tráfico simultáneo de múltiples usuarios o subagentes en ejecución paralela.
+   - *Prevención:* Ambos motores (`get_async_engine()` y `get_sync_engine()`) configuran `pool_size=20, max_overflow=20, pool_timeout=30, pool_pre_ping=True`, permitiendo hasta 40 conexiones simultáneas por motor con reciclado proactivo de conexiones muertas.

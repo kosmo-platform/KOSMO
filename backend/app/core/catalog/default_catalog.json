@@ -1,0 +1,42 @@
+{
+  "openai": {
+    "label": "OpenAI",
+    "models": [],
+    "default_model": "",
+    "small_model": "",
+    "key_url": "https://platform.openai.com/api-keys",
+    "key_prefix": "sk-"
+  },
+  "google": {
+    "label": "Google (Gemini)",
+    "models": [],
+    "default_model": "",
+    "small_model": "",
+    "key_url": "https://aistudio.google.com/apikey",
+    "key_prefix": "AIza"
+  },
+  "anthropic": {
+    "label": "Anthropic (Claude)",
+    "models": [],
+    "default_model": "",
+    "small_model": "",
+    "key_url": "https://console.anthropic.com/keys",
+    "key_prefix": "sk-ant-"
+  },
+  "deepseek": {
+    "label": "DeepSeek",
+    "models": [],
+    "default_model": "",
+    "small_model": "",
+    "key_url": "https://platform.deepseek.com/api_keys",
+    "key_prefix": "sk-"
+  },
+  "github": {
+    "label": "GitHub (OAuth)",
+    "models": [],
+    "default_model": "",
+    "small_model": "",
+    "key_url": "https://github.com",
+    "key_prefix": "gh"
+  }
+}

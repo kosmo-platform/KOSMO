@@ -62,7 +62,7 @@ export function VibeChat({
   currentContent: string;
   onClose: () => void;
   activeProposal: ProposalData | null;
-  setActiveProposal: (prop: ProposalData | null) => void;
+  setActiveProposal: import("react").Dispatch<import("react").SetStateAction<ProposalData | null>>;
   onOpenDiffModal: (prop: ProposalData) => void;
   onApplyProposal: (prop: ProposalData | string) => void;
   onOpenAuditModal?: (alert: ArchitectureAlertData) => void;
@@ -86,10 +86,13 @@ export function VibeChat({
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  const currentPhaseLabel = t(`workspace.${docKey}`, docMeta.label);
   const initialGreeting: Msg = {
     from: "agent",
-    agent: `Asistente de ${docMeta.label}`,
-    text: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${docMeta.label}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
+    text: t("chat.greetingMessage", {
+      phase: currentPhaseLabel,
+      defaultValue: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${currentPhaseLabel}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
+    }),
   };
 
   const [messages, setMessages] = useState<Msg[]>(() => {
@@ -112,6 +115,24 @@ export function VibeChat({
   const [liveLogs, setLiveLogs] = useState<string[]>([]);
   const streamAbortRef = useRef<AbortController | null>(null);
   const logBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+    };
+  }, []);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 160)}px`;
+    }
+    if (isAtBottomRef.current && feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
+  }, [input]);
 
   const isAtBottomRef = useRef(true);
   const prevMessagesLengthRef = useRef(messages.length);
@@ -159,13 +180,7 @@ export function VibeChat({
     } catch {}
 
     if (!localFound) {
-      setMessages([
-        {
-          from: "agent",
-          agent: `Asistente de ${docMeta.label}`,
-          text: `¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **${docMeta.label}**. ¿Qué cambios o ajustes deseas explorar en este documento?`,
-        },
-      ]);
+      setMessages([initialGreeting]);
     }
 
     // 2. Local-first active proposal restore or reset
@@ -231,7 +246,7 @@ export function VibeChat({
 
               return {
                 from: item.role === "user" ? "user" : "agent",
-                agent: item.agent_name || `Asistente de ${docMeta.label}`,
+                agent: item.agent_name || undefined,
                 text: item.message_text,
                 proposal: propObj,
                 architecture_alert: alertObj,
@@ -296,6 +311,11 @@ export function VibeChat({
   useEffect(() => {
     if (!proposalStatusUpdate) return;
     const { id, status } = proposalStatusUpdate;
+    if (status === "applied" || status === "discarded") {
+      setActiveProposal((current) =>
+        current && (current.id === id || current.messageId === id) ? null : current,
+      );
+    }
     setMessages((prev) => {
       let changed = false;
       const updated = prev.map((m) => {
@@ -313,7 +333,7 @@ export function VibeChat({
       });
       return changed ? updated : prev;
     });
-  }, [proposalStatusUpdate]);
+  }, [proposalStatusUpdate, setActiveProposal]);
 
   // Auto-scroll ONLY when new messages are added, preserving scroll position when reading history or updating proposal status
   useEffect(() => {
@@ -330,45 +350,9 @@ export function VibeChat({
     }
   }, [messages.length]);
 
-  const handleApplyMessageProposal = async (msgIndex: number, prop: ProposalData) => {
+  const handleApplyMessageProposal = async (_msgIndex: number, prop: ProposalData) => {
+    // Workspace clears the draft only after persistence confirms the proposal.
     onApplyProposal(prop);
-    setActiveProposal(null);
-    try {
-      localStorage.removeItem(proposalStorageKey);
-    } catch {}
-
-    setMessages((prev) => {
-      const next = [...prev];
-      if (next[msgIndex] && next[msgIndex].proposal) {
-        next[msgIndex] = {
-          ...next[msgIndex],
-          proposal: {
-            ...next[msgIndex].proposal!,
-            status: "applied",
-          },
-        };
-      }
-      return next;
-    });
-
-    const msgId = prop.messageId || prop.id;
-    if (msgId && token && !msgId.startsWith("prop_")) {
-      try {
-        const backendUrl =
-          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-          "http://localhost:8000";
-        await authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: "applied" }),
-        });
-      } catch (e) {
-        console.error("Error updating proposal status to applied:", e);
-      }
-    }
   };
 
   const handleDiscardMessageProposal = async (msgIndex: number, prop: ProposalData) => {
@@ -477,7 +461,8 @@ export function VibeChat({
         setLiveLogs([]);
         setBusy(false);
 
-        const replyText = data.reply_text || "Procesado correctamente.";
+        const replyText =
+          data.reply_text || t("chat.processedSuccessfully", "Procesado correctamente.");
         const hasProposal = Boolean(data.has_proposal && data.proposal);
         const archAlert = data.architecture_alert || undefined;
 
@@ -488,7 +473,12 @@ export function VibeChat({
           propObj = {
             id: data.proposal.id || data.proposal.messageId || `prop_${Date.now()}`,
             messageId: data.proposal.messageId || data.proposal.id,
-            summary: data.proposal.summary || `Propuesta de Cambios en ${docMeta.label}`,
+            summary:
+              data.proposal.summary ||
+              t("chat.proposalChangesForPhase", {
+                phase: currentPhaseLabel,
+                defaultValue: `Propuesta de Cambios en ${currentPhaseLabel}`,
+              }),
             doc_key: docKey || data.proposal.doc_key || "brief",
             spec_id: specId || data.proposal.spec_id || null,
             spec_name: specName || data.proposal.spec_name || undefined,
@@ -504,7 +494,7 @@ export function VibeChat({
           ...prev,
           {
             from: "agent",
-            agent: `Asistente de ${docMeta.label}`,
+            agent: undefined,
             text: replyText,
             proposal: propObj,
             architecture_alert: archAlert,
@@ -562,9 +552,9 @@ export function VibeChat({
   };
 
   return (
-    <aside className="relative flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors">
+    <aside className="relative flex w-[380px] shrink-0 flex-col bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl z-20 transition-colors h-full min-h-0 overflow-hidden">
       {/* Header */}
-      <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
         <div
           className={`grid h-8 w-8 place-items-center rounded-lg ${stageTheme.iconBg} shadow-xs`}
         >
@@ -600,13 +590,13 @@ export function VibeChat({
       <div
         ref={feedRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll relative"
+        className="flex-1 overflow-y-auto p-4 space-y-4 kosmo-scroll relative min-h-0"
       >
         {messages.map((m, i) => (
           <div key={i} className={m.from === "user" ? "flex justify-end" : "space-y-2"}>
             {/* Bubble */}
             <div
-              className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs ${
+              className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs break-words whitespace-pre-wrap overflow-hidden ${
                 m.from === "user"
                   ? "bg-indigo-600 dark:bg-indigo-600 text-white"
                   : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
@@ -617,11 +607,20 @@ export function VibeChat({
                   className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${stageTheme.iconBg}`}
                 >
                   <Bot className="h-3 w-3" />
-                  <span>{m.agent || `Asistente de ${docMeta.label}`}</span>
+                  <span>
+                    {m.agent && !/^(?:Asistente|Assistant)\b/i.test(m.agent)
+                      ? m.agent
+                      : t("chat.assistantForPhase", {
+                          phase: t(
+                            `workspace.${docKey === "brief" ? "discovery" : docKey}`,
+                            docMeta.label,
+                          ),
+                        })}
+                  </span>
                 </div>
               )}
               <div
-                className={`text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 ${
+                className={`text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 [&_table]:w-full [&_table]:overflow-x-auto [&_table]:block [&_pre]:overflow-x-auto [&_pre]:max-w-full [&_pre]:rounded-lg [&_pre]:p-2.5 [&_pre]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_code]:break-words ${
                   m.from === "user"
                     ? "text-white [&_strong]:text-white"
                     : "text-slate-800 dark:text-slate-100"
@@ -632,10 +631,13 @@ export function VibeChat({
 
             {/* Architecture Alert Card */}
             {m.architecture_alert && onOpenAuditModal && (
-              <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300">
+              <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 break-words overflow-hidden">
                 <div className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-200">
                   <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                  <span>{m.architecture_alert.title || "Conflicto Detectado en la Solicitud"}</span>
+                  <span>
+                    {m.architecture_alert.title ||
+                      t("chat.conflictDetected", "Conflicto Detectado en la Solicitud")}
+                  </span>
                 </div>
 
                 <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
@@ -646,7 +648,8 @@ export function VibeChat({
                   onClick={() => onOpenAuditModal(m.architecture_alert!)}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 dark:bg-amber-700 dark:hover:bg-amber-600 text-white py-1.5 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
                 >
-                  <ShieldAlert className="h-3.5 w-3.5" /> Revisar Auditoría de Arquitectura
+                  <ShieldAlert className="h-3.5 w-3.5" />{" "}
+                  {t("chat.reviewArchitectureAudit", "Revisar Auditoría de Arquitectura")}
                 </button>
               </div>
             )}
@@ -654,7 +657,7 @@ export function VibeChat({
             {/* Proposal Card Attached to Agent Message */}
             {m.proposal && (
               <div
-                className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 ${
+                className={`rounded-xl border p-3.5 shadow-xs space-y-2 text-xs animate-in fade-in duration-300 break-words overflow-hidden ${
                   m.proposal.status === "applied"
                     ? "bg-emerald-50/90 border-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-700/60"
                     : m.proposal.status === "discarded"
@@ -675,24 +678,25 @@ export function VibeChat({
                     />
                     <span>
                       {m.proposal.status === "applied"
-                        ? "Propuesta Aplicada"
+                        ? t("chat.proposalApplied", "Propuesta Aplicada")
                         : m.proposal.status === "discarded"
-                          ? "Propuesta Descartada"
-                          : "Propuesta de Cambios Lista"}
+                          ? t("chat.proposalDiscarded", "Propuesta Descartada")
+                          : t("chat.proposalReady", "Propuesta de Cambios Lista")}
                     </span>
                   </div>
 
                   {m.proposal.status === "applied" ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicada
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />{" "}
+                      {t("chat.applied", "Aplicada")}
                     </span>
                   ) : m.proposal.status === "discarded" ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                      <X className="h-3 w-3 text-slate-400" /> Descartada
+                      <X className="h-3 w-3 text-slate-400" /> {t("chat.discarded", "Descartada")}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                      Pendiente
+                      {t("chat.pending", "Pendiente")}
                     </span>
                   )}
                 </div>
@@ -714,10 +718,10 @@ export function VibeChat({
                   >
                     <FileDiff className="h-3.5 w-3.5" />{" "}
                     {m.proposal.status === "applied"
-                      ? "Ver Cambios Realizados (Split-View Diff)"
+                      ? t("chat.viewAppliedDiff", "Ver Cambios Realizados (Split-View Diff)")
                       : m.proposal.status === "discarded"
-                        ? "Revisar Propuesta Descartada"
-                        : "Ver Cambios (Split-View Diff)"}
+                        ? t("chat.reviewDiscardedProposal", "Revisar Propuesta Descartada")
+                        : t("chat.viewDiff", "Ver Cambios (Split-View Diff)")}
                   </button>
 
                   {(!m.proposal.status || m.proposal.status === "pending") && (
@@ -726,17 +730,23 @@ export function VibeChat({
                         onClick={() => handleApplyMessageProposal(i, m.proposal!)}
                         disabled={applyDisabled}
                         title={
-                          applyDisabled ? "Solo lectura durante la generación de código" : undefined
+                          applyDisabled
+                            ? t(
+                                "chat.readOnlyDuringCodeGen",
+                                "Solo lectura durante la generación de código",
+                              )
+                            : undefined
                         }
                         className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-700/60 dark:text-emerald-200 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> Aplicar
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />{" "}
+                        {t("chat.apply", "Aplicar")}
                       </button>
                       <button
                         onClick={() => handleDiscardMessageProposal(i, m.proposal!)}
                         className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                       >
-                        <X className="h-3 w-3 text-slate-400" /> Descartar
+                        <X className="h-3 w-3 text-slate-400" /> {t("chat.discard", "Descartar")}
                       </button>
                     </div>
                   )}
@@ -763,7 +773,7 @@ export function VibeChat({
               </div>
               {streamingText ? (
                 <div
-                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 text-slate-800 dark:text-slate-100 mb-2"
+                  className="text-xs leading-relaxed [&_p]:my-0.5 [&_p]:leading-relaxed [&_strong]:font-bold [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 [&_table]:w-full [&_table]:overflow-x-auto [&_table]:block [&_pre]:overflow-x-auto [&_pre]:max-w-full [&_pre]:rounded-lg [&_pre]:p-2.5 [&_pre]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_code]:break-words text-slate-800 dark:text-slate-100 mb-2"
                   dangerouslySetInnerHTML={{ __html: formatChatMessage(streamingText) }}
                 />
               ) : (
@@ -780,7 +790,9 @@ export function VibeChat({
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     {t("chat.liveStreaming")}
                   </span>
-                  <span className="text-slate-500 font-normal">output stream</span>
+                  <span className="text-slate-500 font-normal">
+                    {t("chat.outputStream", "output stream")}
+                  </span>
                 </div>
                 <div
                   ref={logBoxRef}
@@ -818,44 +830,55 @@ export function VibeChat({
         )}
 
         {/* Scroll End Anchor */}
-        <div ref={messagesEndRef} />
+        <div ref={messagesEndRef} className="h-px shrink-0" />
       </div>
 
-      {/* Floating Scroll to Bottom Button */}
-      {!isAtBottom && (
-        <button
-          onClick={() => scrollToBottom(true)}
-          title={t("chat.scrollToLatest")}
-          className={`absolute bottom-16 right-5 z-30 flex items-center gap-1.5 rounded-full ${stageTheme.btnBg} text-white px-3 py-1.5 text-[11px] font-semibold shadow-lg transition-all transform hover:scale-105 animate-in fade-in zoom-in duration-200`}
-        >
-          <ChevronDown className="h-3.5 w-3.5" />
-          <span>{t("chat.newMessages")}</span>
-          {unreadCount > 0 && (
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-          )}
-        </button>
-      )}
+      {/* Floating Scroll to Bottom Indicator Pin (Anchored relative to Input Form) */}
+      <div className="relative w-full">
+        {!isAtBottom && (
+          <button
+            onClick={() => scrollToBottom(true)}
+            title={t("chat.scrollToLatest")}
+            className={`absolute bottom-3 right-4 z-30 flex items-center gap-1.5 rounded-full ${stageTheme.btnBg} text-white px-3 py-1.5 text-[11px] font-semibold shadow-lg transition-all transform hover:scale-105 animate-in fade-in zoom-in duration-200 cursor-pointer`}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span>{t("chat.newMessages")}</span>
+            {unreadCount > 0 && (
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+            )}
+          </button>
+        )}
+      </div>
 
       {/* Input Form */}
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 focus-within:ring-2 focus-within:ring-indigo-500/30">
-          <input
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+        <div className="flex items-end gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-500/30">
+          <textarea
+            ref={textareaRef}
+            rows={1}
             value={input}
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                if (!busy && input.trim()) {
+                  send();
+                }
+              }
+            }}
             placeholder={t("chat.inputPlaceholder", {
               phase: t(`workspace.${docKey}`, docMeta.label),
             })}
-            className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-50"
+            className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-50 resize-none max-h-40 min-h-[22px] overflow-y-auto kosmo-scroll leading-relaxed py-0.5"
           />
           <button
             onClick={() => send()}
             disabled={busy || !input.trim()}
-            className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 shadow-xs transition"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 shadow-xs transition cursor-pointer"
           >
             <Send className="h-3.5 w-3.5" />
           </button>

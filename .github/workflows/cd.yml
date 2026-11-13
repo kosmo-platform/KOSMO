@@ -30,6 +30,16 @@ jobs:
         run: |
           python -m unittest discover -s docker/tests -v
           bash -n install/kosmo.sh
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest==9.1.1
+      - name: Backend lint and tests
+        working-directory: backend
+        run: |
+          ruff check app tests alembic
+          PYTHONPATH=. pytest tests/ -q
       - name: Install frontend dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
@@ -38,7 +48,7 @@ jobs:
         run: |
           bun run lint
           bun test
-          VITE_BACKEND_URL='' VITE_AUTH_PROVIDER=local bun test
+          VITE_BACKEND_URL='' bun test
 
   verify_macos:
     name: Verify installer with macOS Bash

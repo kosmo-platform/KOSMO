@@ -3,9 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchMe, updateMe } from "@/lib/api/api";
 import { useAuth } from "./use-auth";
 
-export type ProfileData = { name: string; email: string; role: string; bio: string };
+export type ProfileData = { name: string; email: string };
 
-const empty: ProfileData = { name: "", email: "", role: "", bio: "" };
+const empty: ProfileData = { name: "", email: "" };
 
 export function useProfile() {
   const qc = useQueryClient();
@@ -21,8 +21,6 @@ export function useProfile() {
       return {
         name: profile.display_name ?? user!.email?.split("@")[0] ?? "",
         email: profile.email ?? user!.email ?? "",
-        role: profile.role ?? "user",
-        bio: ((user!.user_metadata as Record<string, unknown>)?.bio as string) ?? "",
       };
     },
     initialData: empty,

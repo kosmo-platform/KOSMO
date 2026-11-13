@@ -28,3 +28,12 @@ Revisa las guías de `core/`, `db/` y el submódulo de `modules/` afectado. Para
 3. **Limitación de Tasa (Rate Limiting) Global:**
    - *Amenaza:* Ataques de denegación de servicio (DoS) o fuerza bruta contra la aplicación.
    - *Prevención:* Se aplica el decorador `@rate_limit` de `app.core.limiter` en todas las rutas públicas y sensibles con cuotas diferenciadas (10 req/min para autenticación, codegen y flujos LLM; 30-60 req/min para operaciones CRUD).
+
+---
+
+## Estado actual de seguridad y ejecución
+
+- Auth: access JWT en cliente, refresh rotativo en cookie `HttpOnly`, `users.token_version` y comprobación de `is_active`.
+- Rate limiting: hash completo del JWT, cuota por cuenta en login/register y `X-Forwarded-For` solo desde proxies configurados.
+- Codegen: runner DinD dedicado sin socket del host, caps limitadas, una sola clave LLM y verificación en sandbox fail-closed.
+- DB: bootstrap SQL + Alembic; head `20261111_0002` (`users.token_version`).

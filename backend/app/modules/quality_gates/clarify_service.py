@@ -11,8 +11,10 @@ from pathlib import Path
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
+from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_sync_session
+from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
@@ -115,7 +117,13 @@ def handle_clarify_turn(
                 current_question=None,
             )
             session.add(session_row)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError:
+                session.rollback()
+                session_row = session.execute(stmt).scalar_one_or_none()
+                if not session_row:
+                    raise
 
         session_id = str(session_row.id)
         history_data = session_row.history or []
@@ -191,7 +199,9 @@ def handle_clarify_turn(
         f"o 'questions': [] si el documento ya está claro y resuelto."
     )
 
-    resolved_model = _resolve_model(provider, model_name, api_key)
+    resolved_model = project_document_model(
+        _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
+    )
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
@@ -368,11 +378,19 @@ def apply_clarify_batch_proposals(
     sess_uuid = uuid.UUID(session_id)
 
     with get_sync_session() as session:
-        session_entity = session.get(ClarifySession, sess_uuid)
-        if not session_entity:
+        session_entity = session.scalar(
+            select(ClarifySession).where(
+                ClarifySession.id == sess_uuid,
+                ClarifySession.project_id == p_uuid,
+                ClarifySession.doc_key == real_doc_key,
+            )
+        )
+        if not session_entity or session_entity.spec_id != s_uuid:
             raise HTTPException(status_code=404, detail="Sesión de Clarify no encontrada")
 
         history_raw = session_entity.history or []
+        if session_entity.status == "cancelled":
+            raise HTTPException(status_code=409, detail="translation_source_changed")
         session_coverage_map = session_entity.coverage_map or {}
         session_created_at = str(session_entity.created_at)
 
@@ -388,6 +406,7 @@ def apply_clarify_batch_proposals(
 
         doc_obj = session.execute(stmt).scalar_one_or_none()
         current_content = doc_obj.content if doc_obj and doc_obj.content else ""
+        original_content = current_content
 
     allowed_ids = set(question_ids) if question_ids else None
     answers_map = answers or {}
@@ -434,7 +453,9 @@ def apply_clarify_batch_proposals(
         )
 
         try:
-            model = _resolve_model(provider, model_name, api_key)
+            model = project_document_model(
+                _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
+            )
             messages = [
                 SystemMessage(content=system_instruction),
                 HumanMessage(content=user_integration_prompt),
@@ -483,6 +504,8 @@ def apply_clarify_batch_proposals(
                 stmt = stmt.where(Document.spec_id.is_(None))
 
             doc_entity = session.execute(stmt).scalar_one_or_none()
+            if doc_entity and doc_entity.content != original_content:
+                raise HTTPException(status_code=409, detail="document_changed")
             if doc_entity:
                 doc_entity.content = current_content
                 doc_entity.generated = True
@@ -498,8 +521,14 @@ def apply_clarify_batch_proposals(
                 session.add(doc_entity)
 
         # Update session
-        session_entity = session.get(ClarifySession, sess_uuid)
-        if session_entity:
+        session_entity = session.scalar(
+            select(ClarifySession).where(
+                ClarifySession.id == sess_uuid,
+                ClarifySession.project_id == p_uuid,
+                ClarifySession.doc_key == real_doc_key,
+            )
+        )
+        if session_entity and session_entity.spec_id == s_uuid:
             session_entity.status = "completed"
             session_entity.history = updated_history
             session_entity.updated_at = datetime.now(UTC)

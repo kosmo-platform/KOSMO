@@ -31,6 +31,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
+import { docKey as storageDocKey } from "@/lib/storage";
 import {
   fetchDocuments,
   fetchSpecs,
@@ -380,6 +381,13 @@ export function GitPanelModal({
           { content: file.content, spec_id: target.specId },
           session!.access_token,
         );
+        try {
+          const key = storageDocKey(
+            target.specId,
+            target.docKey as Parameters<typeof storageDocKey>[1],
+          );
+          localStorage.removeItem(`kosmo.phase.${projectId}.${key}`);
+        } catch {}
         saved++;
       }
       setLogs((l) => [
@@ -884,7 +892,10 @@ export function GitPanelModal({
                         type="text"
                         value={commitMessage}
                         onChange={(e) => setCommitMessage(e.target.value)}
-                        placeholder="chore: sync project specifications"
+                        placeholder={t(
+                          "git.commitPlaceholder",
+                          "chore: sync project specifications",
+                        )}
                         className={inputCls}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" && commitMessage.trim()) doPush();

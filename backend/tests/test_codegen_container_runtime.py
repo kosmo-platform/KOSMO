@@ -80,10 +80,20 @@ class TestContainerRuntime(unittest.TestCase):
 
     def test_resolve_volume_binding_dood_named_volume(self) -> None:
         p = Path("/app/generated_projects/usr123/proj456")
-        with patch.dict(os.environ, {"KOSMO_IN_CONTAINER": "true", "CODEGEN_DOCKER_VOLUME": "kosmo_generated_projects", "GENERATED_CODE_ROOT": "/app/generated_projects"}):
+        with patch.dict(
+            os.environ,
+            {
+                "KOSMO_IN_CONTAINER": "true",
+                "GENERATED_CODE_ROOT": "/app/generated_projects",
+                "CODEGEN_HOST_WORKSPACE_ROOT": "/host/workspaces",
+            },
+        ):
             binding = resolve_volume_binding(p, is_dood=True)
-            self.assertIn("kosmo_generated_projects", binding)
-            self.assertEqual(binding["kosmo_generated_projects"], {"bind": "/app/generated_projects", "mode": "rw"})
+            self.assertIn("/host/workspaces/usr123/proj456", binding)
+            self.assertEqual(
+                binding["/host/workspaces/usr123/proj456"],
+                {"bind": "/workspace", "mode": "rw"},
+            )
 
         task = CodegenTask(
             user_id="usr_test",
@@ -124,6 +134,7 @@ class TestContainerRuntime(unittest.TestCase):
         self.assertNotIn("DATABASE_URL", env)
         self.assertNotIn("POSTGRES_PASSWORD", env)
         self.assertNotIn("JWT_SECRET_KEY", env)
+        self.assertEqual(env.get("PLAYWRIGHT_BROWSERS_PATH"), "/opt/playwright")
 
         self.assertEqual(config["image"], "kosmo-codegen-runner:latest")
         self.assertEqual(config["nano_cpus"], 2_500_000_000)
@@ -238,3 +249,91 @@ class TestContainerRuntime(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_dood_requires_host_workspace_root_with_actionable_message(self) -> None:
+        with (
+            patch.dict(os.environ, {"GENERATED_CODE_ROOT": "/workspaces"}),
+            self.assertRaisesRegex(ValueError, "CODEGEN_HOST_WORKSPACE_ROOT"),
+        ):
+            resolve_volume_binding(
+                Path("/workspaces/user/project"), is_dood=True
+            )
+
+    def test_dood_windows_host_root_uses_windows_separators(self) -> None:
+        with patch.dict(os.environ, {"GENERATED_CODE_ROOT": "/workspaces"}):
+            binding = resolve_volume_binding(
+                Path("/workspaces/user/project"),
+                is_dood=True,
+                host_workspace_root="C:/Kosmo/generated_projects",
+            )
+        self.assertIn("C:\\Kosmo\\generated_projects\\user\\project", binding)
+
+    def test_agent_container_has_writable_temp_and_package_caches(self) -> None:
+        task = CodegenTask(
+            user_id="user",
+            access_token="",
+            project_id="project",
+            project_name="Demo",
+            spec_id=None,
+            spec_name=None,
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="",
+            provider="",
+            model="",
+            api_keys={},
+            repo_name=None,
+            branch="main",
+            workspace_dir=Path("/tmp/kosmo-test-ws"),
+        )
+        config = build_container_config(
+            task=task,
+            image="image",
+            cpus=1,
+            memory="1g",
+            workspace_dir=Path("/tmp/kosmo-test-ws"),
+            is_dood=False,
+        )
+        env = config["environment"]
+        self.assertEqual(env["TMPDIR"], "/tmp")
+        self.assertEqual(env["BUN_INSTALL"], "/tmp/.bun")
+        self.assertEqual(env["UV_CACHE_DIR"], "/tmp/uv-cache")
+
+    def test_agent_config_persists_opencode_home_for_session_resume(self) -> None:
+        task = CodegenTask(
+            user_id="user",
+            access_token="",
+            project_id="project",
+            project_name="Demo",
+            spec_id=None,
+            spec_name=None,
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="",
+            provider="",
+            model="",
+            api_keys={},
+            repo_name=None,
+            branch="main",
+            workspace_dir=Path("/tmp/kosmo-session-test"),
+            session_id="ses_abc123",
+        )
+        config = build_container_config(
+            task=task,
+            image="image",
+            cpus=1,
+            memory="1g",
+            workspace_dir=Path("/tmp/kosmo-session-test"),
+            is_dood=False,
+            prompt_override="corrige esto",
+        )
+        self.assertIn("--session", config["command"])
+        self.assertIn("ses_abc123", config["command"])
+        self.assertEqual(
+            config["environment"]["HOME"],
+            "/workspace/.kosmo/opencode-home",
+        )

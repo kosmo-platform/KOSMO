@@ -5,26 +5,35 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+
 from app.core.errors import http_error
 from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser
-from app.modules.projects.models import Project
+from app.modules.projects.models import Project, Spec
 from app.modules.projects.schemas import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
 
 
-def _to_response(p: Project) -> ProjectResponse:
+def _to_response(p: Project, specs_count: int = 0) -> ProjectResponse:
     return ProjectResponse(
         id=str(p.id),
         owner_id=str(p.owner_id),
         name=p.name,
         description=p.description or "",
+        content_language=p.content_language or "es",
         status=p.status,
         tags=p.tags or [],
         cost=p.cost if p.cost is not None else Decimal("0"),
         tokens=p.tokens or 0,
+        specs_count=specs_count,
         created_at=p.created_at,
         updated_at=p.updated_at,
     )
+
+
+def _spec_count(session, project_id: uuid.UUID) -> int:
+    return int(session.query(func.count(Spec.id)).filter(Spec.project_id == project_id).scalar() or 0)
 
 
 class ProjectService:
@@ -40,7 +49,13 @@ class ProjectService:
                 .order_by(Project.updated_at.desc())
                 .all()
             )
-            return [_to_response(p) for p in projs]
+            counts = dict(
+                session.query(Spec.project_id, func.count(Spec.id))
+                .filter(Spec.project_id.in_([p.id for p in projs]))
+                .group_by(Spec.project_id)
+                .all()
+            ) if projs else {}
+            return [_to_response(p, int(counts.get(p.id, 0))) for p in projs]
 
     def get_project(self, project_id: str, current_user: CurrentUser) -> ProjectResponse:
         p_uuid = uuid.UUID(project_id)
@@ -56,22 +71,46 @@ class ProjectService:
                 .first()
             )
             if not p:
-                raise http_error("Project not found", status_code=404)
-            return _to_response(p)
+                raise http_error("project_not_found", status_code=404)
+            return _to_response(p, _spec_count(session, p_uuid))
 
     def create_project(
         self, payload: ProjectCreateRequest, current_user: CurrentUser
     ) -> ProjectResponse:
         user_uuid = uuid.UUID(current_user.id)
+        name_clean = payload.name.strip()
         with get_sync_session() as session:
+            existing = (
+                session.query(Project)
+                .filter(
+                    Project.owner_id == user_uuid,
+                    Project.deleted_at.is_(None),
+                    func.lower(func.trim(Project.name)) == name_clean.lower(),
+                )
+                .first()
+            )
+            if existing:
+                raise http_error(
+                    f"Ya tienes un proyecto activo con el nombre '{name_clean}'. Elige un nombre diferente.",
+                    status_code=409,
+                )
+
             p = Project(
                 owner_id=user_uuid,
-                name=payload.name.strip(),
+                name=name_clean,
                 description=payload.description.strip(),
+                content_language=payload.content_language,
                 tags=self._normalize_tags(payload.tags),
             )
             session.add(p)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError as err:
+                session.rollback()
+                raise http_error(
+                    f"Ya tienes un proyecto activo con el nombre '{name_clean}'. Elige un nombre diferente.",
+                    status_code=409,
+                ) from err
             session.refresh(p)
             return _to_response(p)
 
@@ -90,20 +129,50 @@ class ProjectService:
                 Project.deleted_at.is_(None),
             ).first()
             if not p:
-                raise http_error("Project not found", status_code=404)
+                raise http_error("project_not_found", status_code=404)
+
+            from app.modules.projects.translation_lock import assert_translation_idle
+            assert_translation_idle(project_id)
 
             patch = payload.model_dump(exclude_unset=True)
             if "name" in patch and patch["name"] is not None:
-                p.name = patch["name"].strip()
+                new_name = patch["name"].strip()
+                if new_name.lower() != p.name.strip().lower():
+                    existing = (
+                        session.query(Project)
+                        .filter(
+                            Project.owner_id == user_uuid,
+                            Project.deleted_at.is_(None),
+                            Project.id != p_uuid,
+                            func.lower(func.trim(Project.name)) == new_name.lower(),
+                        )
+                        .first()
+                    )
+                    if existing:
+                        raise http_error(
+                            f"Ya tienes un proyecto activo con el nombre '{new_name}'. Elige un nombre diferente.",
+                            status_code=409,
+                        )
+                p.name = new_name
             if "description" in patch and patch["description"] is not None:
                 p.description = patch["description"].strip()
             if "tags" in patch and patch["tags"] is not None:
                 p.tags = self._normalize_tags(patch["tags"])
+            if patch.get("content_language") is not None:
+                # Generation preference only. Existing documents are not translated here.
+                p.content_language = patch["content_language"]
 
             p.updated_at = datetime.now(UTC)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError as err:
+                session.rollback()
+                raise http_error(
+                    f"Ya tienes un proyecto activo con el nombre '{p.name}'. Elige un nombre diferente.",
+                    status_code=409,
+                ) from err
             session.refresh(p)
-            return _to_response(p)
+            return _to_response(p, _spec_count(session, p_uuid))
 
     def delete_project(self, project_id: str, current_user: CurrentUser) -> None:
         p_uuid = uuid.UUID(project_id)
@@ -114,7 +183,10 @@ class ProjectService:
                 Project.owner_id == user_uuid,
             ).first()
             if not p:
-                raise http_error("Project not found", status_code=404)
+                raise http_error("project_not_found", status_code=404)
+
+            from app.modules.projects.translation_lock import assert_translation_idle
+            assert_translation_idle(project_id)
             p.deleted_at = datetime.now(UTC)
             p.status = "archived"
             session.flush()
@@ -131,19 +203,21 @@ class ProjectService:
         """
         import contextlib
         import shutil
-        from pathlib import Path
 
-        from app.core.config import settings
+        from app.core.workspace import project_workspace
         from app.modules.codegen.service import CodegenService
 
-        # 1. Run de codegen activo → cancelar
+        # 1. Run de codegen activo → cancelar; el pipeline limpia su workspace.
         run = CodegenService.active_run(project_id)
         if run is not None:
             with contextlib.suppress(Exception):
                 CodegenService().cancel(run.run_id)
+            CodegenService.evict_project(project_id)
+            return
+        CodegenService.evict_project(project_id)
 
-        # 2. Workspace local del proyecto.
-        workspace = Path(settings.generated_code_root) / current_user.id / project_id
+        # 2. Sin run activo, purgar el workspace validado.
+        workspace = project_workspace(current_user.id, project_id)
         if workspace.exists():
             shutil.rmtree(workspace, ignore_errors=True)
 

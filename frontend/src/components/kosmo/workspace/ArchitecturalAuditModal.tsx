@@ -7,7 +7,7 @@ import {
   MessageSquare,
   ArrowRight,
 } from "lucide-react";
-import { mdToHtml } from "@/lib/markdown";
+import { escapeHtml, mdToHtml } from "@/lib/markdown";
 import { useTranslation } from "react-i18next";
 
 export type ArchitectureAlertData = {
@@ -20,11 +20,10 @@ export type ArchitectureAlertData = {
 function formatContent(text: string): string {
   if (!text) return "";
   const trimmed = text.trim();
-  if (trimmed.startsWith("<")) return trimmed;
   try {
     return mdToHtml(trimmed);
   } catch {
-    return trimmed;
+    return escapeHtml(trimmed);
   }
 }
 

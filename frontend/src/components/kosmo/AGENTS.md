@@ -22,8 +22,16 @@ Este árbol implementa la experiencia SDD-PIIF: vistas de aplicación, configura
 ## Directrices de Seguridad y Prevención de Vulnerabilidades
 
 1. **Protección en Modales y Diálogos de Ajustes (`settings/`, `modals/`):**
-   - *Amenaza:* Revelación accidental o no autorizada de claves secretas de API keys de LLM o credenciales Git.
-   - *Prevención:* Las interfaces de `Settings` muestran las claves permanentemente enmascaradas con puntos (`••••`). La visualización en texto plano (`/reveal`) exige confirmación manual explícita con advertencia al usuario y captura defensiva de cuotas de rate limiting (10 req/min).
+   - _Amenaza:_ Revelación accidental o no autorizada de claves secretas de API keys de LLM o credenciales Git.
+   - _Prevención:_ Las interfaces de `Settings` muestran las claves permanentemente enmascaradas con puntos (`••••`). La visualización en texto plano (`/reveal`) exige confirmación manual explícita con advertencia al usuario y captura defensiva de cuotas de rate limiting (10 req/min).
 2. **Sanitización de Visualizaciones y Diagramas:**
-   - *Amenaza:* Inyección de código script malicioso a través de etiquetas de nodos en diagramas Mermaid o descripciones de componentes.
-   - *Prevención:* Los textos y etiquetas inyectados en renderizadores Mermaid o componentes comunes son saneados previamente para prevenir vectores de inyección en el árbol SVG.
+   - _Amenaza:_ Inyección de código script malicioso a través de etiquetas de nodos en diagramas Mermaid o descripciones de componentes.
+   - _Prevención:_ Los textos y etiquetas inyectados en renderizadores Mermaid o componentes comunes son saneados previamente para prevenir vectores de inyección en el árbol SVG.
+
+---
+
+## Estado actual de producto
+
+- La Constitución Técnica (`steering`) es por proyecto y se edita en Project Settings → Constitution; no hay tab global.
+- Las etiquetas se editan en Project Settings → General. El filtro “Todas las etiquetas” del listado está oculto.
+- El refresh token vive en cookie HttpOnly; el access token sigue en `localStorage` para el flujo SPA.

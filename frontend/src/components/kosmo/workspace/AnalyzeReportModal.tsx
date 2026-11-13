@@ -428,11 +428,16 @@ export function AnalyzeReportModal({
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <Sparkles className="h-10 w-10 text-violet-500 animate-bounce mb-3" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Auditando coherencia y alineación cross-artifact...
+                {t(
+                  "qualityGates.analyze.auditingTitle",
+                  "Auditando coherencia y alineación cross-artifact...",
+                )}
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                Comparando la especificación actual contra la Constitución técnica y artefactos
-                upstream.
+                {t(
+                  "qualityGates.analyze.auditingDesc",
+                  "Comparando la especificación actual contra la Constitución técnica y artefactos upstream.",
+                )}
               </p>
             </div>
           ) : !report ? (
@@ -441,18 +446,20 @@ export function AnalyzeReportModal({
                 <BarChart3 className="h-6 w-6" />
               </div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Sin reporte de análisis previo
+                {t("qualityGates.analyze.noReportTitle", "Sin reporte de análisis previo")}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm">
-                Ejecuta Analyze para detectar brechas de cobertura, inconsistencias y
-                desalineaciones con la Constitución técnica.
+                {t(
+                  "qualityGates.analyze.noReportDesc",
+                  "Ejecuta Analyze para detectar brechas de cobertura, inconsistencias y desalineaciones con la Constitución técnica.",
+                )}
               </p>
               <button
                 onClick={handleRunAnalysis}
                 className="mt-4 inline-flex items-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2 text-xs font-semibold text-white shadow-sm transition cursor-pointer"
               >
                 <Sparkles className="h-4 w-4" />
-                Ejecutar Análisis Ahora
+                <span>{t("qualityGates.analyze.runNow", "Ejecutar Análisis Ahora")}</span>
               </button>
             </div>
           ) : openFindings.length === 0 ? (

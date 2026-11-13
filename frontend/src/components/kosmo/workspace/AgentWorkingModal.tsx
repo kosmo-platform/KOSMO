@@ -8,7 +8,6 @@ import {
   X,
   Check,
   AlertTriangle,
-  Terminal,
   Settings2,
   KeyRound,
   ExternalLink,
@@ -17,6 +16,82 @@ import { Badge } from "@/components/kosmo/common";
 import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
 import { formatLLMError, type FormattedLLMError } from "@/lib/error-formatter";
+
+function formatLiveStatus(status: string, isEn: boolean): string {
+  if (!status) return "";
+  if (!isEn) return status;
+  return status
+    .replace(
+      /^Agente Creador \(Iteración (\d+)\): Subsanando observaciones del Revisor\.\.\./i,
+      "Creator Agent (Iteration $1): Addressing reviewer feedback...",
+    )
+    .replace(
+      /^Agente Creador: Redactando propuesta inicial de (.+?)\.\.\./i,
+      "Creator Agent: Drafting initial proposal...",
+    )
+    .replace(
+      /^Agente Revisor: Evaluando entrega \(Iteración (\d+)\) contra la rúbrica oficial\.\.\./i,
+      "Reviewer Agent: Evaluating submission (Iteration $1) against rubric...",
+    )
+    .replace(
+      /^Agente Revisor: Se detectaron observaciones en la Iteración (\d+)\. Solicitando corrección al Creador\.\.\./i,
+      "Reviewer Agent: Observations found in Iteration $1. Requesting changes from Creator...",
+    )
+    .replace(
+      /^Agente Creador: Detectado límite de tokens\. Extendiendo borrador \(Bloque (\d+)\)\.\.\./i,
+      "Creator Agent: Token limit reached. Extending draft (Part $1)...",
+    )
+    .replace(
+      /^Agente Revisor: Rúbrica de calidad 100% satisfecha\. Especificación aprobada\./i,
+      "Reviewer Agent: Quality rubric 100% satisfied. Specification approved.",
+    )
+    .replace(
+      /^Límite máximo de iteraciones alcanzado\. Finalizando con la mejor propuesta disponible\./i,
+      "Maximum iterations reached. Finalizing with best available draft.",
+    )
+    .replace(/^Paso (\d+): Pre-cargando contexto.*$/i, "Step $1: Loading context...")
+    .replace(/^Paso (\d+): Guardando.*$/i, "Step $1: Saving artifacts...")
+    .replace(/Cargando roadmap y dependencias\.\.\./i, "Loading roadmap and dependencies...")
+    .replace(/Cargando brief de descubrimiento\.\.\./i, "Loading discovery brief...")
+    .replace(/Cargando contexto del proyecto\.\.\./i, "Loading project context...")
+    .replace(/Guardando brief\.\.\./i, "Saving brief...")
+    .replace(/Guardando roadmap\.\.\./i, "Saving roadmap...")
+    .replace(/Guardando requisitos\.\.\./i, "Saving requirements...")
+    .replace(/Guardando specs\.\.\./i, "Saving specs...")
+    .replace(/Descomponiendo specs\.\.\./i, "Decomposing specs...")
+    .replace(/\(Iteración (\d+)\)/gi, "(Iteration $1)")
+    .replace(/Iteración (\d+)/gi, "Iteration $1")
+    .replace(/Iteración/gi, "Iteration");
+}
+
+function formatExplanation(text: string | undefined, isEn: boolean): string {
+  if (!text) return "";
+  if (!isEn) return text;
+  return text
+    .replace(
+      /Especificación generada y verificada correctamente\./gi,
+      "Specification generated and verified successfully.",
+    )
+    .replace(/Rúbrica de calidad 100% satisfecha\./gi, "Quality rubric 100% satisfied.")
+    .replace(/Verificación estructural/gi, "Structural verification")
+    .replace(/\(Iteración (\d+)\)/gi, "(Iteration $1)")
+    .replace(/Iteración (\d+)/gi, "Iteration $1");
+}
+
+function formatToLabel(toLabel: string, isEn: boolean): string {
+  if (!toLabel || !isEn) return toLabel;
+  return toLabel
+    .replace(/Especificaciones del Producto/gi, "Product Specifications")
+    .replace(/Brief de Descubrimiento/gi, "Discovery Brief")
+    .replace(/Descubrimiento/gi, "Discovery")
+    .replace(/Hoja de Ruta/gi, "Roadmap")
+    .replace(/Visión General/gi, "Overview")
+    .replace(/Visión/gi, "Vision")
+    .replace(/Requerimientos/gi, "Requirements")
+    .replace(/Requisitos/gi, "Requirements")
+    .replace(/Generación de Código|Construir Solución/gi, "Code Generation")
+    .replace(/Código/gi, "Code");
+}
 
 export function AgentWorkingModal({
   mode,
@@ -57,7 +132,6 @@ export function AgentWorkingModal({
   const [sseError, setSseError] = useState<unknown>(null);
   const [liveStatus, setLiveStatus] = useState<string>(t("agentWorking.startingAgent"));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [thinkingLogs, setThinkingLogs] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -80,7 +154,6 @@ export function AgentWorkingModal({
     setSseFinished(false);
     setSseError(null);
     setSseEvaluations([]);
-    setThinkingLogs([]);
     setSseContent("");
     setElapsedSeconds(0);
     setLiveStatus(t("agentWorking.processingRequirements"));
@@ -98,7 +171,6 @@ export function AgentWorkingModal({
         (evaluation) => {
           setSseEvaluations((prev) => [...prev, evaluation]);
           setLiveStatus(t("agentWorking.evaluatingRubric"));
-          setThinkingLogs((prev) => [...prev, t("agentWorking.evaluatingRubric")]);
         },
         async (data) => {
           if (disposed) return;
@@ -133,7 +205,6 @@ export function AgentWorkingModal({
           }
           setSseFinished(true);
           setLiveStatus(t("agentWorking.generationCompleted"));
-          setThinkingLogs((prev) => [...prev, `✔ ${t("agentWorking.generationCompleted")}`]);
         },
         (error) => {
           setSseError(error);
@@ -142,7 +213,6 @@ export function AgentWorkingModal({
         sseSpecId,
         (msg) => {
           setLiveStatus(msg);
-          setThinkingLogs((prev) => [...prev.slice(-40), msg]);
         },
       );
       abortRef.current = ctrl;
@@ -157,7 +227,7 @@ export function AgentWorkingModal({
   // Auto scroll
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [sseEvaluations, thinkingLogs]);
+  }, [sseEvaluations, liveStatus]);
 
   const formattedError: FormattedLLMError | null = sseError
     ? formatLLMError(sseError, t, i18n.language)
@@ -207,7 +277,9 @@ export function AgentWorkingModal({
                 </span>
               )}
             </h3>
-            <p className="text-xs text-muted-foreground truncate">{toLabel}</p>
+            <p className="text-xs text-muted-foreground truncate">
+              {formatToLabel(toLabel, i18n.language.startsWith("en"))}
+            </p>
           </div>
           {!sseFinished && !sseError && !notConfigured && (
             <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
@@ -257,46 +329,7 @@ export function AgentWorkingModal({
             </div>
           ) : (
             <>
-              {/* Real-time Agent Stream Terminal View */}
-              {!sseFinished && !sseError && (
-                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2 my-2 shadow-inner font-mono text-xs animate-in fade-in slide-in-from-top-1 duration-200">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-[10px] uppercase font-bold tracking-wider text-emerald-400">
-                    <div className="flex items-center gap-1.5">
-                      <Terminal className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
-                      <span>{t("agentWorking.liveThought")}</span>
-                    </div>
-                    <span className="flex h-2 w-2 relative">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                    </span>
-                  </div>
-
-                  <div className="max-h-48 overflow-y-auto space-y-1 pr-1 text-slate-300 leading-relaxed text-[11px] kosmo-scroll">
-                    {thinkingLogs.length > 0 ? (
-                      thinkingLogs.map((log, idx) => (
-                        <div key={idx} className="flex items-start gap-1.5 whitespace-pre-wrap">
-                          <span className="text-emerald-500 shrink-0 font-bold">&gt;</span>
-                          <span
-                            className={
-                              log.includes("HERRAMIENTA")
-                                ? "text-violet-400 font-semibold"
-                                : "text-slate-200"
-                            }
-                          >
-                            {log}
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="flex items-center gap-2 text-slate-500 italic py-1">
-                        <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
-                        <span>{t("agentWorking.connectingStream")}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
+              {/* Evaluaciones ya registradas */}
               {sseEvaluations.map((ev, evIdx) => {
                 const passed = ev.criteria?.filter((c) => c.passed).length ?? 0;
                 const total = ev.criteria?.length ?? 0;
@@ -308,7 +341,9 @@ export function AgentWorkingModal({
                     <div className="flex items-center gap-2 pt-3 pb-2">
                       <div className="h-px flex-1 bg-slate-200" />
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        Iteración {ev.iteration + 1}
+                        {i18n.language.startsWith("en")
+                          ? `Iteration ${ev.iteration + 1}`
+                          : `Iteración ${ev.iteration + 1}`}
                       </span>
                       <div className="h-px flex-1 bg-slate-200" />
                     </div>
@@ -358,7 +393,9 @@ export function AgentWorkingModal({
                             }`}
                           >
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span>{ev.explanation}</span>
+                              <span>
+                                {formatExplanation(ev.explanation, i18n.language.startsWith("en"))}
+                              </span>
                               <Badge tone={ev.result === "satisfied" ? "green" : "amber"}>
                                 {ev.result === "satisfied" ? (
                                   <CheckCircle2 className="h-3 w-3 mr-0.5" />
@@ -391,6 +428,47 @@ export function AgentWorkingModal({
                 );
               })}
 
+              {/* Iteración activa en progreso (cuando aún no ha terminado) */}
+              {!sseFinished && !sseError && (
+                <div>
+                  <div className="flex items-center gap-2 pt-3 pb-2">
+                    <div className="h-px flex-1 bg-slate-200" />
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-500 font-medium">
+                      {i18n.language.startsWith("en")
+                        ? `Iteration ${sseEvaluations.length + 1}`
+                        : `Iteración ${sseEvaluations.length + 1}`}
+                    </span>
+                    <div className="h-px flex-1 bg-slate-200" />
+                  </div>
+
+                  <div className="flex items-start gap-2.5 py-1.5">
+                    <div className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-violet-100 text-violet-700">
+                      <Bot className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-600 mb-0.5">
+                        {t("agentWorking.creator")}
+                      </div>
+                      <div className="inline-block rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm border bg-card border-border text-slate-700">
+                        <p>
+                          {sseEvaluations.length === 0
+                            ? t("agentWorking.generatingInitialContent")
+                            : t("agentWorking.correctingFromReviewer")}
+                        </p>
+                        {liveStatus && (
+                          <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-100 rounded-md px-2 py-1 w-fit">
+                            <Loader2 className="h-3 w-3 animate-spin text-indigo-500 shrink-0" />
+                            <span className="truncate max-w-xs">
+                              {formatLiveStatus(liveStatus, i18n.language.startsWith("en"))}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {formattedError && (
                 <div className="mt-4 p-4 rounded-xl bg-red-50/90 border border-red-200/90 shadow-xs animate-in fade-in slide-in-from-bottom-2">
                   <div className="flex items-start gap-3">
@@ -417,19 +495,20 @@ export function AgentWorkingModal({
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-red-200/80">
-                        {formattedError.billingUrl && (
-                          <a
-                            href={formattedError.billingUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                            {t("workspace.viewBillingPortal", "Recargar saldo en {{provider}}", {
-                              provider: formattedError.providerLabel || "el proveedor",
-                            })}
-                          </a>
-                        )}
+                        {formattedError.billingUrl &&
+                          formattedError.code === "insufficient_balance" && (
+                            <a
+                              href={formattedError.billingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              {t("workspace.viewBillingPortal", "Recargar saldo en {{provider}}", {
+                                provider: formattedError.providerLabel || "el proveedor",
+                              })}
+                            </a>
+                          )}
                         {onOpenAgents && (
                           <button
                             type="button"

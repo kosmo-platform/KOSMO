@@ -75,7 +75,6 @@ import {
 } from "lucide-react";
 import type {
   AgentSlotKey,
-  AgentSpec,
   AgentsConfig,
   ApiKeys,
   DocKey,
@@ -86,7 +85,6 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { STAGES } from "@/lib/constants";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
@@ -119,7 +117,6 @@ import {
   ToolDiv,
   Section,
   Tree,
-  DiagramBox,
   Arrow,
   Dot,
   InnerSidebar,
@@ -127,7 +124,6 @@ import {
   TerminalLog,
   timeAgo,
   PField,
-  PlaceholderCard,
   StatusBadge,
   inputCls,
   SidebarProjectRow,
@@ -146,49 +142,6 @@ export type AgentUsage = {
   inputCost: number;
   outputCost: number;
 };
-
-export function buildUsage(agents: AgentsConfig, seed: number): AgentUsage[] {
-  // Deterministic pseudo-data driven by project seed so each project differs.
-  const rng = (i: number) => {
-    const x = Math.sin(seed * 9301 + i * 49297) * 233280;
-    return Math.abs(x - Math.floor(x));
-  };
-  const priceIn: Record<ProviderKey, number> = {
-    openai: 2.5,
-    google: 1.25,
-    deepseek: 0.27,
-    anthropic: 3.0,
-    github: 0,
-  }; // $ / 1M
-  const priceOut: Record<ProviderKey, number> = {
-    openai: 10,
-    google: 5,
-    deepseek: 1.1,
-    anthropic: 15,
-    github: 0,
-  };
-  const rows: AgentUsage[] = [];
-  const push = (role: string, stage: string, spec: AgentSpec, i: number) => {
-    const inT = Math.round(40000 + rng(i) * 220000);
-    const outT = Math.round(20000 + rng(i + 99) * 140000);
-    rows.push({
-      role,
-      stage,
-      provider: spec.provider,
-      model: spec.model,
-      inputTokens: inT,
-      outputTokens: outT,
-      inputCost: (inT / 1_000_000) * priceIn[spec.provider],
-      outputCost: (outT / 1_000_000) * priceOut[spec.provider],
-    });
-  };
-  push("Clarificador", "Transversal", agents.clarifier, 1);
-  STAGES.forEach((s, idx) => {
-    push("Creador", s.label, agents[s.key].creator, 10 + idx * 2);
-    push("Revisor", s.label, agents[s.key].reviewer, 11 + idx * 2);
-  });
-  return rows;
-}
 
 const STAGE_RANK: Record<string, number> = {
   Discovery: 1,

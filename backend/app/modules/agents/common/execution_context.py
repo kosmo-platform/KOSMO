@@ -18,6 +18,12 @@ class PhaseExecutionContext:
     spec_id: str | None = None
     cancelled: Any = None
     deadline: float | None = None
+    reviewer_provider: str | None = None
+    reviewer_model: str | None = None
+    reviewer_api_key: str | None = None
+    reviewer_rubric: str | None = None
+    max_iterations: int = 3
+    content_language: str = "es"
 
     @classmethod
     def create_or_resolve(
@@ -65,6 +71,12 @@ class PhaseExecutionContext:
             spec_id=spec_id,
             cancelled=resolved_cancelled,
             deadline=resolved_deadline,
+            reviewer_provider=kwargs.get("reviewer_provider"),
+            reviewer_model=kwargs.get("reviewer_model"),
+            reviewer_api_key=kwargs.get("reviewer_api_key"),
+            reviewer_rubric=kwargs.get("reviewer_rubric"),
+            max_iterations=kwargs.get("max_iterations", 3),
+            content_language=kwargs.get("content_language", "es"),
         )
 
 
@@ -73,13 +85,23 @@ def create_phase_token_tracker(
     stage: str,
     agent_role: str = "Creador",
 ) -> TokenUsageLoggerCallback:
+    prov = (
+        context.reviewer_provider
+        if agent_role == "Revisor" and context.reviewer_provider
+        else context.provider
+    )
+    mod = (
+        context.reviewer_model
+        if agent_role == "Revisor" and context.reviewer_model
+        else context.model_name
+    )
     return TokenUsageLoggerCallback(
         project_id=context.project_id,
         user_id=context.user_id,
         feature="phase_generation",
         stage=stage,
         agent_role=agent_role,
-        provider=context.provider,
-        model=context.model_name,
+        provider=prov,
+        model=mod,
         access_token=context.access_token,
     )

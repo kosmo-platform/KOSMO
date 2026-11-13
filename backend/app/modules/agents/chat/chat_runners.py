@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -23,7 +24,9 @@ from app.modules.agents.chat.chat_helpers import (
 from app.modules.agents.chat.chat_persistence import (
     save_chat_message_to_db as _raw_save_chat_message_to_db,
 )
+from app.modules.agents.chat.progress import progress_message
 from app.modules.agents.common.content_sanitizers import sanitize_brief_content
+from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.common.model_factory import get_chat_model as _raw_resolve_model
 from app.modules.agents.common.persistence_helpers import (
     read_brief_document as _raw_read_brief_from_db,
@@ -50,6 +53,7 @@ from app.modules.agents.common.persistence_helpers import (
     read_specs_list as _raw_read_specs_from_db,
 )
 from app.modules.agents.llm_errors import normalize_llm_error
+from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
 from app.modules.agents.tools import DEFAULT_STEERING
 from app.modules.agents.tools import _read_document as _raw_read_document
 
@@ -143,6 +147,9 @@ def run_discovery_chat_agent(
     current_brief = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'brief', language=proj_info.get("content_language", "es")
+    )
 
     system_prompt = _load_discovery_chat_system()
 
@@ -205,6 +212,13 @@ def run_discovery_chat_agent(
                         source_original_content=current_brief,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Cambio en Discovery Brief"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -239,6 +253,9 @@ def run_roadmap_chat_agent(
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'roadmap', language=proj_info.get("content_language", "es")
+    )
 
     system_prompt = _load_roadmap_chat_system()
 
@@ -291,6 +308,13 @@ def run_roadmap_chat_agent(
                         source_original_content=current_roadmap,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación del Roadmap Maestro"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -346,6 +370,9 @@ def run_specs_chat_agent(
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'specs', language=proj_info.get("content_language", "es")
+    )
     brief_content = _read_brief_from_db(access_token, project_id) or ""
     roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
 
@@ -407,6 +434,13 @@ def run_specs_chat_agent(
                         source_original_content=current_specs,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación en Especificaciones de Módulos"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -445,6 +479,9 @@ def run_overview_chat_agent(
     spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'overview', language=proj_info.get("content_language", "es")
+    )
     spec_name = spec_info.get("name", "Módulo Actual")
 
     system_prompt = _load_overview_chat_system()
@@ -501,6 +538,13 @@ def run_overview_chat_agent(
                         source_original_content=current_doc,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación del Overview"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -540,6 +584,9 @@ def run_requirements_chat_agent(
     overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, 'requirements', language=proj_info.get("content_language", "es")
+    )
     spec_name = spec_info.get("name", "Módulo Actual")
 
     system_prompt = _load_requirements_chat_system()
@@ -598,6 +645,13 @@ def run_requirements_chat_agent(
                         source_original_content=current_doc,
                         source_proposed_content=parsed["proposal"].get("proposed_content", ""),
                         change_summary=parsed["proposal"].get("summary", "Modificación de Requisitos"),
+                        usage_context={
+                            "project_id": project_id,
+                            "user_id": user_id,
+                            "provider": provider,
+                            "model": model_name,
+                            "access_token": access_token,
+                        },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
                 except Exception as prop_err:
@@ -813,6 +867,9 @@ async def stream_chat_agent(
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
+    resolved_model = project_document_model(
+        resolved_model, project_id, raw_doc_key, language=proj_info.get("content_language", "es")
+    )
 
     user_prompt = (
         f"PROYECTO: {proj_name}\n\n"
@@ -834,10 +891,21 @@ async def stream_chat_agent(
     logged_proposal_started = False
     logged_changes_started = False
 
-    yield {"event": "log", "data": {"text": f"Iniciando análisis de {doc_label} con {model_name}..."}}
+    yield {"event": "log", "data": progress_message("analysis", phase=raw_doc_key, model=model_name)}
+
+    token_tracker = TokenUsageLoggerCallback(
+        project_id=project_id,
+        user_id=user_id,
+        feature="chat_assistant",
+        stage=raw_doc_key,
+        agent_role="Chat Assistant",
+        provider=provider,
+        model=model_name,
+        access_token=access_token,
+    )
 
     try:
-        async for chunk in resolved_model.astream(messages):
+        async for chunk in resolved_model.astream(messages, config={"callbacks": [token_tracker]}):
             chunk_text = chunk.content if hasattr(chunk, "content") else str(chunk)
             if isinstance(chunk_text, list):
                 chunk_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in chunk_text)
@@ -861,22 +929,27 @@ async def stream_chat_agent(
 
             if not logged_proposal_started and ('"proposed_content"' in accumulated or '"proposal"' in accumulated):
                 logged_proposal_started = True
-                yield {"event": "log", "data": {"text": "Redactando contenido propuesto y reestructuración..."}}
+                yield {"event": "log", "data": progress_message("draft")}
 
             if not logged_changes_started and '"changes"' in accumulated:
                 logged_changes_started = True
-                yield {"event": "log", "data": {"text": "Mapeando acciones por sección (ADD / EDIT / DEL)..."}}
+                yield {"event": "log", "data": progress_message("sections")}
 
     except Exception as e:
         logger.error("[stream_chat_agent] Error during streaming: %s", e)
         norm = normalize_llm_error(e, provider=provider)
         yield {"event": "error", "data": norm}
+        return
 
-    yield {"event": "log", "data": {"text": "Validando estructura de la respuesta JSON..."}}
+    yield {"event": "log", "data": progress_message("validate")}
     parsed_result = parse_llm_json(accumulated)
     if not (parsed_result and isinstance(parsed_result, dict) and "reply_text" in parsed_result):
         parsed_result = {
-            "reply_text": f"He analizado tu mensaje. ¿Deseas hacer algún cambio específico en {doc_label}?",
+            "reply_text": (
+                "I could not prepare a complete proposal. Please try again."
+                if proj_info.get("content_language") == "en"
+                else "No pude preparar una propuesta completa. Inténtalo de nuevo."
+            ),
             "has_proposal": False,
         }
     else:
@@ -903,7 +976,7 @@ async def stream_chat_agent(
                     from app.modules.agents.propagation import propagate_cascade
                     log_queue = asyncio.Queue()
 
-                    def on_progress_sync(text: str):
+                    def on_progress_sync(text: dict):
                         log_queue.put_nowait(text)
 
                     cascade_task = asyncio.create_task(
@@ -916,28 +989,41 @@ async def stream_chat_agent(
                             source_original_content=current_doc,
                             source_proposed_content=parsed_result["proposal"].get("proposed_content", ""),
                             change_summary=parsed_result["proposal"].get("summary", "Modificación del documento"),
+                            usage_context={
+                                "project_id": project_id,
+                                "user_id": user_id,
+                                "provider": provider,
+                                "model": model_name,
+                                "access_token": access_token,
+                            },
                             on_progress=on_progress_sync,
                         )
                     )
 
-                    while not cascade_task.done():
-                        try:
-                            log_msg = await asyncio.wait_for(log_queue.get(), timeout=0.15)
-                            yield {"event": "log", "data": {"text": log_msg}}
-                        except TimeoutError:
-                            pass
+                    try:
+                        while not cascade_task.done():
+                            try:
+                                log_msg = await asyncio.wait_for(log_queue.get(), timeout=0.15)
+                                yield {"event": "log", "data": log_msg}
+                            except TimeoutError:
+                                pass
 
-                    while not log_queue.empty():
-                        log_msg = log_queue.get_nowait()
-                        yield {"event": "log", "data": {"text": log_msg}}
+                        while not log_queue.empty():
+                            log_msg = log_queue.get_nowait()
+                            yield {"event": "log", "data": log_msg}
 
-                    impacts = await cascade_task
-                    parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
+                        impacts = await cascade_task
+                        parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
+                    finally:
+                        if not cascade_task.done():
+                            cascade_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
+                                await cascade_task
                 except Exception as p_err:
                     logger.error("[stream_chat_agent] Propagation error: %s", p_err)
-                    yield {"event": "log", "data": {"text": f"Nota: Propagación completada con observaciones ({p_err})"}}
+                    yield {"event": "log", "data": progress_message("propagationWarning")}
 
-    yield {"event": "log", "data": {"text": "Guardando propuesta y finalizando respuesta..."}}
+    yield {"event": "log", "data": progress_message("save")}
     proposal_data = parsed_result.get("proposal") if parsed_result.get("has_proposal") else None
     if proposal_data and isinstance(proposal_data, dict):
         proposal_data["status"] = "pending"

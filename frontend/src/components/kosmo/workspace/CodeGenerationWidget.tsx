@@ -35,6 +35,11 @@ export function CodeGenerationWidget() {
     filesCount,
     durationMinutes,
     lastError,
+    runs,
+    activeCount,
+    selectedKey,
+    selectRun,
+    openWidget,
   } = useCodeGen();
 
   const isWidgetActive =
@@ -93,6 +98,11 @@ export function CodeGenerationWidget() {
                     : isError
                       ? t("codegen.failedTitle")
                       : t("codegen.generatingTitle")}
+                {activeCount > 1 && (
+                  <span className="ml-2 inline-flex items-center rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:bg-violet-950 dark:text-violet-300">
+                    {t("codegen.activeGenerations", { count: activeCount })}
+                  </span>
+                )}
               </h4>
               <p className="text-xs text-muted-foreground truncate">
                 {projectName} {specName ? `· ${specName}` : ""}
@@ -122,6 +132,33 @@ export function CodeGenerationWidget() {
             </button>
           </div>
         </div>
+
+        {runs.length > 1 && (
+          <div className="px-4 pb-2 flex flex-wrap gap-1.5 border-t border-border/50 pt-2">
+            {runs
+              .filter((run) => run.isGenerating || run.key === selectedKey)
+              .map((run) => (
+                <button
+                  key={run.key}
+                  onClick={() => {
+                    selectRun(run.key);
+                    openWidget();
+                  }}
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                    run.key === selectedKey
+                      ? "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-200"
+                      : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
+                  }`}
+                  title={run.projectName}
+                >
+                  <span className="truncate max-w-36">
+                    {run.projectName}
+                    {run.specName ? ` · ${run.specName}` : ""}
+                  </span>
+                </button>
+              ))}
+          </div>
+        )}
 
         {/* ── PROGRESS BAR & STATUS ── */}
         <div className="px-4 pb-3">
@@ -285,7 +322,7 @@ export function CodeGenerationWidget() {
 
               {!isDone && !isCancelled ? (
                 <button
-                  onClick={cancelGeneration}
+                  onClick={() => void cancelGeneration()}
                   className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 px-2 py-1.5 cursor-pointer transition-colors"
                 >
                   {t("common.cancel")}

@@ -42,7 +42,11 @@ async def stream_design_output(model, messages, callbacks, cancelled, deadline, 
                     last_status = time.monotonic()
             return result
         finally:
-            await stream.aclose()
+            if hasattr(stream, "aclose"):
+                await stream.aclose()
+            elif hasattr(stream, "close"):
+                stream.close()
+
 
     check_generation_active(cancelled, deadline)
     task = asyncio.create_task(collect())
@@ -64,8 +68,12 @@ def validate_design_artifacts(files: str, content: str) -> dict:
         raise ValueError("El modelo no devolvió un árbol de directorios válido. Se conserva el diseño anterior.")
     try:
         model = json.loads(content)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("El modelo devolvió un diagrama JSON incompleto o inválido. Se conserva el diseño anterior.") from exc
+    except (TypeError, ValueError):
+        try:
+            import json_repair
+            model = json_repair.loads(content)
+        except Exception as exc:
+            raise ValueError("El modelo devolvió un diagrama JSON incompleto o inválido. Se conserva el diseño anterior.") from exc
     if not isinstance(model, dict):
         raise ValueError("El diagrama debe ser un objeto JSON.")
     classes = model.get("classes")

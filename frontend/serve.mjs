@@ -9,7 +9,7 @@ const securityHeaders = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; font-src 'self' data:;",
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; font-src 'self' data:; frame-ancestors 'self';",
 };
 
 Bun.serve({
@@ -22,6 +22,9 @@ Bun.serve({
     let response;
     if (url.pathname === "/healthz") {
       response = Response.json({ status: "ok" });
+    } else if (url.pathname.startsWith("/_serverFn/")) {
+      // KOSMO does not expose TanStack server functions; deny the vulnerable surface.
+      response = new Response("Not Found", { status: 404 });
     } else if (url.pathname.startsWith("/api/")) {
       try {
         const headers = new Headers(request.headers);

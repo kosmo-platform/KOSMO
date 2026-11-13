@@ -12,13 +12,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import uuid
-from pathlib import Path
 
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.crypto import decrypt_keys
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
+from app.core.workspace import project_workspace
 from app.db.session import get_sync_session
 from app.modules.agents.models import AgentConfig
 from app.modules.api_keys.models import ApiKey
@@ -156,7 +156,7 @@ def main() -> None:
         api_keys=keys,
         repo_name=None,
         branch="main",
-        workspace_dir=Path(settings.generated_code_root) / args.user / args.project,
+        workspace_dir=project_workspace(args.user, args.project),
         documents=docs,
         specs=specs,
         implemented_spec_ids=implemented,

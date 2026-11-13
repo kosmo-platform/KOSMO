@@ -27,6 +27,27 @@ services:
     networks:
       - kosmo_network
 
+  # ── Daemon Docker dedicado para runners (sin socket del host) ───────────
+  codegen-daemon:
+    image: docker:29-dind
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_HOST: unix:///run/docker.sock
+    command: [dockerd, --host=unix:///run/docker.sock]
+    volumes:
+      - kosmo_runner_cache:/var/lib/docker
+      - kosmo_docker_socket:/run
+      - ./generated_projects:/generated_projects
+    healthcheck:
+      test: [CMD, docker, info]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    networks:
+      - kosmo_network
+
   # ── 2. Backend FastAPI + SQLAlchemy 2.0 ──────────────────────────────────
   backend:
     build:
@@ -43,6 +64,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      codegen-daemon:
+        condition: service_healthy
     environment:
       # Conexión directa al contenedor db en la red interna
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@db:5432/kosmo_db}
@@ -52,25 +75,24 @@ services:
       API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
       BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:80}
       UVICORN_RELOAD: ${UVICORN_RELOAD:-true}
-      AUTH_PROVIDER: ${AUTH_PROVIDER:-local}
-      DB_PROVIDER: ${DB_PROVIDER:-postgres}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-kosmo-super-secret-jwt-key-change-in-production-min-32-chars}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       GENERATED_CODE_ROOT: ${GENERATED_CODE_ROOT:-/workspaces}
-      CODEGEN_MAX_CONCURRENT: ${CODEGEN_MAX_CONCURRENT:-3}
+      CODEGEN_MAX_CONCURRENT: ${CODEGEN_MAX_CONCURRENT:-5}
       CODEGEN_TIMEOUT_MINUTES: ${CODEGEN_TIMEOUT_MINUTES:-45}
       OPENCODE_BINARY: ${OPENCODE_BINARY:-opencode}
       CODEGEN_STRATEGY: ${CODEGEN_STRATEGY:-container}
       CODEGEN_CONTAINER_IMAGE: ${CODEGEN_CONTAINER_IMAGE:-kosmo-codegen-runner:latest}
-      CODEGEN_CONTAINER_CPUS: ${CODEGEN_CONTAINER_CPUS:-2.0}
-      CODEGEN_CONTAINER_MEMORY: ${CODEGEN_CONTAINER_MEMORY:-4g}
+      CODEGEN_POSTGRES_IMAGE: ${CODEGEN_POSTGRES_IMAGE:-postgres:16-alpine}
+      CODEGEN_CONTAINER_CPUS: ${CODEGEN_CONTAINER_CPUS:-2.5}
+      CODEGEN_CONTAINER_MEMORY: ${CODEGEN_CONTAINER_MEMORY:-2.5g}
       KOSMO_IN_CONTAINER: "true"
-      CODEGEN_DOCKER_VOLUME: ${CODEGEN_DOCKER_VOLUME:-kosmo_generated_projects}
-      CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-}
-      CODEGEN_RETENTION: ${CODEGEN_RETENTION:-keep}
+      DOCKER_HOST: unix:///run/docker.sock
+      CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-/generated_projects}
+      CODEGEN_RETENTION: ${CODEGEN_RETENTION:-delete}
       CODEGEN_SYNC_GITHUB: ${CODEGEN_SYNC_GITHUB:-true}
       CODEGEN_LEVEL: ${CODEGEN_LEVEL:-full}
       CODEGEN_STACK: ${CODEGEN_STACK:-fastapi-react}
@@ -80,10 +102,9 @@ services:
     volumes:
       # Montaje para recarga en caliente del código en desarrollo
       - ./backend:/app
-      # Volumen persistente para los proyectos de código generados (aislado de /app para evitar reloads de uvicorn)
-      - kosmo_workspaces:/workspaces
-      # Socket de Docker para permitir que ContainerStrategy (ejecución con Docker) levante runners
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Workspace local visible por el daemon dedicado; nunca el socket del host.
+      - ./generated_projects:/workspaces
+      - kosmo_docker_socket:/run
     networks:
       - kosmo_network
 
@@ -143,8 +164,8 @@ services:
 volumes:
   postgres_data:
     name: kosmo_postgres_data
-  kosmo_workspaces:
-    name: kosmo_generated_projects
+  kosmo_docker_socket:
+  kosmo_runner_cache:
 
 networks:
   kosmo_network:
