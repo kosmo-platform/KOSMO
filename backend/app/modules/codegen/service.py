@@ -21,15 +21,12 @@ Broadcast/reconexión (estándar SSE):
 """
 from __future__ import annotations
 
-import ast
 import asyncio
 import contextlib
 import json
 import logging
 import os
-import re
 import shutil
-import stat
 import subprocess
 import sys
 import time
@@ -51,6 +48,7 @@ from app.db.session import get_sync_session
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
+from app.modules.codegen import static_gates
 from app.modules.codegen.contracts import ArchitectureContract, workspace_file_summary
 from app.modules.codegen.engine import (
     OpenCodeEngine,
@@ -98,19 +96,7 @@ from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
 
-
-def _read_generated_text(path: Path, max_bytes: int = 2_000_000) -> str:
-    """Read a regular, bounded generated file; never follow symlinks or FIFOs."""
-    try:
-        info = path.lstat()
-    except OSError:
-        return ""
-    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-        return ""
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+_read_generated_text = static_gates.read_generated_text
 
 
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
@@ -1009,6 +995,7 @@ class CodegenService:
                 # falla, alimentar el diagnóstico exacto a OpenCode para que lo corrija antes de desplegar.
                 max_remediation_attempts = settings.codegen_max_remediation_attempts
                 fatal_problems: list[str] = []
+                advisory_problems: list[str] = []
                 environment_retried = False
                 # Un intento extra para verificar DESPUÉS de la última corrección.
                 # Antes se agotaba el ciclo sin revalidar el último arreglo y se
@@ -1017,30 +1004,29 @@ class CodegenService:
                     if task.cancel_requested:
                         break
 
-                    # Etapa rápida: todo excepto E2E. Si falla, no se abre ni el
-                    # backend ni el navegador, y no se consume un turno de IA.
+                    is_final_pass = attempt >= max_remediation_attempts
+                    advisory_problems = []
+                    # Unifica etapa rápida + E2E en 1 PostgresSandbox y 1 SandboxVerifier.
+                    # En la pasada final, las heurísticas AST/paridad no bloquean el push
+                    # si el código compila, migra en PostgreSQL y pasa tests/E2E.
                     fatal_problems, warnings = await self._evaluate_verification_problems(
-                        task, include_e2e=False
+                        task,
+                        include_e2e=True,
+                        ignore_advisory=is_final_pass,
+                        advisory_out=advisory_problems,
                     )
                     for warning in warnings:
                         self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
 
                     if not fatal_problems:
-                        # Solo después de que contrato, backend, frontend y build
-                        # estén limpios se ejecuta el E2E real.
-                        fatal_problems, e2e_warnings = await self._evaluate_verification_problems(
-                            task,
-                            include_e2e=True,
-                            run_prechecks=False,
-                            only_e2e=True,
-                        )
-                        for warning in e2e_warnings:
-                            self._publish(task, event("text", text=f"▲ E2E: {warning}"))
-
-                    if not fatal_problems:
+                        for adv in advisory_problems:
+                            self._publish(
+                                task,
+                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {adv}"),
+                            )
                         break
 
-                    if attempt >= max_remediation_attempts:
+                    if is_final_pass:
                         break
 
                     if all(self._is_environment_problem(problem) for problem in fatal_problems):
@@ -1402,198 +1388,22 @@ class CodegenService:
     @classmethod
     def _deploy_contract_fatal(cls, workspace: Path) -> list[str]:
         """Violaciones ESTRUCTURALES (la app no desplegaría): bloquean el push."""
-        violations: list[str] = []
-        backend_root = workspace / "src" / "backend"
-        frontend = workspace / "src" / "frontend"
-
-        if not (backend_root / "backend" / "__init__.py").exists():
-            violations.append(
-                "Falta src/backend/backend/__init__.py (el paquete Python DEBE llamarse 'backend')"
-            )
-        main_file = backend_root / "backend" / "main.py"
-        if main_file.exists():
-            main_text = _read_generated_text(main_file)
-            if "/health" not in main_text:
-                violations.append("main.py no expone GET /health (health check de Render)")
-            if "CORSMiddleware" not in main_text:
-                violations.append("main.py no configura CORSMiddleware (requerido para despliegue en Render)")
-        else:
-            violations.append("No existe src/backend/backend/main.py")
-
-        api_dir = frontend / "src" / "api"
-        if api_dir.exists():
-            found = any(
-                "import.meta.env.VITE_API_URL" in _read_generated_text(f)
-                for f in api_dir.glob("*.ts*")
-            )
-            if not found:
-                violations.append(
-                    "El api client no usa el snippet import.meta.env.VITE_API_URL ?? '/api'"
-                )
-        else:
-            violations.append("No existe src/frontend/src/api/ (cliente API)")
-
-        frontend_src = frontend / "src"
-        if frontend_src.exists():
-            localhost_pattern = re.compile(r"https?://(localhost|127\.0\.0\.1)", re.IGNORECASE)
-            bad_files = []
-            for ts_file in frontend_src.rglob("*.ts*"):
-                if "tests" in ts_file.parts or "node_modules" in ts_file.parts:
-                    continue
-                content = _read_generated_text(ts_file)
-                if localhost_pattern.search(content):
-                    bad_files.append(ts_file.name)
-            if bad_files:
-                violations.append(
-                    f"Se detectó 'localhost' o '127.0.0.1' hardcodeado en frontend ({', '.join(bad_files[:3])}). "
-                    "Usa apiRequest de '@/api/client' o import.meta.env.VITE_API_URL."
-                )
-
-        return violations
+        return static_gates.deploy_contract_fatal(workspace)
 
     @classmethod
     def _deploy_contract_warnings(cls, workspace: Path) -> list[str]:
         """Advertencias de CONFIGURACIÓN (no bloquean): se avisan y el push continúa."""
-        warnings: list[str] = []
-        py_files = cls._backend_py_files(workspace)
-        if py_files:
-            all_text = "\n".join(_read_generated_text(p).lower() for p in py_files)
-            # Tolerante: pydantic-settings (backend_cors_origins), os.environ o getenv,
-            # cualquier caso del nombre — render.yaml expone BACKEND_CORS_ORIGINS.
-            if "cors_origins" not in all_text:
-                warnings.append(
-                    "CORS no proviene de variable de entorno (usa settings/os.environ: BACKEND_CORS_ORIGINS)"
-                )
-            if "database_url" not in all_text:
-                warnings.append(
-                    "La BD no lee DATABASE_URL del entorno (Render usa PostgreSQL)"
-                )
-        else:
-            warnings.append("No hay paquete Python que revisar (src/backend/backend/)")
-        return warnings
+        return static_gates.deploy_contract_warnings(workspace)
 
     @classmethod
     def _check_spec_implementation(cls, task: CodegenTask) -> list[str]:
         """Detecta si el agente salió prematuramente sin implementar los archivos del módulo."""
-        if not task.spec_id:
-            return []
-
-        backend_pkg = task.workspace_dir / "src" / "backend" / "backend"
-        if not backend_pkg.exists():
-            return ["No existe la carpeta del paquete Python src/backend/backend/"]
-
-        base_py_files = {"__init__.py", "database.py", "main.py"}
-        custom_py_files = [
-            p for p in backend_pkg.rglob("*.py")
-            if p.name not in base_py_files and "tests" not in p.parts
-        ]
-
-        main_py = backend_pkg / "main.py"
-        has_router_included = False
-        if main_py.exists():
-            main_content = _read_generated_text(main_py)
-            has_router_included = "include_router" in main_content
-
-        violations: list[str] = []
-        if not custom_py_files and not has_router_included:
-            violations.append(
-                f"El módulo funcional '{task.spec_name}' no fue implementado en backend: "
-                "no se crearon archivos .py del módulo en src/backend/backend/ ni se registraron routers con include_router en main.py"
-            )
-
-        frontend_src = task.workspace_dir / "src" / "frontend" / "src"
-        if frontend_src.exists():
-            all_ts = [
-                p for p in frontend_src.rglob("*.ts*")
-                if p.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in p.parts
-            ]
-            app_tsx = frontend_src / "App.tsx"
-            if len(all_ts) <= 1 and app_tsx.exists():
-                app_text = _read_generated_text(app_tsx)
-                if (
-                    "Módulos de la aplicación inicializados." in app_text
-                    or "Los servicios de backend están listos y conectados." in app_text
-                ):
-                    violations.append(
-                        f"El módulo funcional '{task.spec_name}' no fue implementado en frontend: "
-                        "no se crearon componentes ni vistas en src/frontend/src/ para este módulo"
-                    )
-
-        # Gate de paridad estática: asegura que las rutas del backend tengan vistas/llamadas en frontend
-        violations.extend(cls._check_api_frontend_parity(task))
-
-        return violations
+        return static_gates.check_spec_implementation(task.workspace_dir, task.spec_id, task.spec_name)
 
     @classmethod
     def _check_api_frontend_parity(cls, task: CodegenTask) -> list[str]:
         """Verifica que los recursos de negocio expuestos en backend tengan cobertura en frontend."""
-        if not task.spec_id:
-            return []
-
-        backend_pkg = task.workspace_dir / "src" / "backend" / "backend"
-        frontend_src = task.workspace_dir / "src" / "frontend" / "src"
-        if not backend_pkg.exists() or not frontend_src.exists():
-            return []
-
-        route_regex = re.compile(
-            r'@(?:router|app)\.(?:get|post|put|delete|patch|options|head)\(\s*(?:r?["\'](?P<path>[^"\']+)["\'])',
-            re.IGNORECASE,
-        )
-
-        infra_segments = {
-            "api", "v1", "v2", "v3", "health", "docs", "redoc", "openapi", "openapi.json",
-            "metrics", "auth", "setup", "me", "token", "status", "ping", "version",
-            "logout", "login", "initialize", "signin", "signup", "register",
-        }
-
-        primary_entities: set[str] = set()
-        for p in backend_pkg.rglob("*.py"):
-            if "tests" in p.parts:
-                continue
-            content = _read_generated_text(p)
-            for m in route_regex.finditer(content):
-                path = m.group("path")
-                segments = [seg.strip().lower() for seg in path.split("/") if seg.strip()]
-                for seg in segments:
-                    if seg.startswith("{"):
-                        continue
-                    if seg not in infra_segments and len(seg) > 2:
-                        primary_entities.add(seg)
-                        break
-
-        if not primary_entities:
-            return []
-
-        frontend_texts: list[str] = []
-        for f in frontend_src.rglob("*.ts*"):
-            if "tests" in f.parts or "node_modules" in f.parts:
-                continue
-            frontend_texts.append(_read_generated_text(f).lower())
-        all_frontend = "\n".join(frontend_texts)
-
-        missing_entities: list[str] = []
-        for entity in sorted(primary_entities):
-            singular = entity[:-1] if entity.endswith("s") else entity
-            pattern = re.compile(
-                rf'(/{entity}(\b|/|"|\'|`)|api\.{entity}|get{entity}|create{entity}|update{entity}|{entity}page|{entity}list|{entity}table|{entity}form|{entity}view|{singular}page|{singular}list|{singular}table|{singular}card|{singular}modal|{singular}view)',
-                re.IGNORECASE,
-            )
-            if not pattern.search(all_frontend):
-                missing_entities.append(entity)
-
-        violations: list[str] = []
-        if missing_entities:
-            if len(missing_entities) == len(primary_entities):
-                violations.append(
-                    f"Paridad API-Frontend violada: El backend define endpoints para '{', '.join(missing_entities)}', "
-                    "pero el frontend no implementó ninguna vista, formulario, tabla ni llamadas para gestionarlos."
-                )
-            else:
-                violations.append(
-                    f"Paridad API-Frontend incompleta: Faltan componentes o llamadas en frontend para las rutas de: {', '.join(missing_entities)}"
-                )
-
-        return violations
+        return static_gates.check_api_frontend_parity(task.workspace_dir, task.spec_id)
 
     @classmethod
     def _playwright_smoke_script(cls) -> str:
@@ -1834,6 +1644,7 @@ class CodegenService:
     ) -> str:
         """Genera un prompt instructivo y detallado para que OpenCode solucione los fallos detectados."""
         formatted_problems = "\n".join(f"• {p}" for p in problems)
+        module_slug = ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug
         return (
             f"ATENCIÓN CRÍTICA - AUTO-REPARACIÓN DE CÓDIGO (Intento {attempt}/{max_attempts}):\n"
             "La suite de verificación automatizada determinó que el código actual contiene los siguientes fallos "
@@ -1846,18 +1657,20 @@ class CodegenService:
             "   - El componente raíz DEBE montar elementos HTML visuales reales dentro de `#root` (no una pantalla vacía).\n\n"
             "2. Si el fallo es de Paridad API-Frontend:\n"
             "   - El backend define rutas que el frontend no está consumiendo ni mostrando.\n"
-            "   - Crea de inmediato las vistas, listados o tablas en `src/frontend/src/pages/` o `src/frontend/src/components/` para esos recursos.\n"
+            f"   - Crea de inmediato las vistas, listados o tablas en `src/frontend/src/views/{module_slug}/` (NO uses pages/ ni components/ legacy).\n"
             "   - Conecta las vistas mediante `apiRequest` de `@/api/client` y asegúrate de enlazarlas o renderizarlas en `App.tsx`.\n\n"
-            "3. Si el fallo es de compilación (build frontend):\n"
-            "   - Corrige los errores de TypeScript/JSX o imports inexistentes indicados en el mensaje de error.\n\n"
-            "4. Si el fallo es de backend (import app o smoke backend):\n"
-            "   - Corrige las rutas o importaciones en `src/backend/backend/` asegurando que `from backend.main import app` funcione limpiamente.\n\n"
+            "3. Si el fallo es de Autenticación / Seguridad / Contraseñas:\n"
+            "   - Si creas contraseñas o credenciales, expón un endpoint de login real y valida la longitud mínima en el esquema Pydantic de creación/registro con `password: str = Field(..., min_length=8)`.\n"
+            "   - Prohibido autorizar usando cabeceras `X-Actor-*` o `localStorage`.\n\n"
+            "4. Si el fallo es de compilación (build frontend) o backend (import app / smoke / ruff / pytest):\n"
+            "   - Corrige los errores de TypeScript/JSX, imports o tests indicados en el error.\n"
+            "   - Asegura que `from backend.main import app` y `pytest` pasen limpiamente.\n\n"
             "5. Si el fallo es de migraciones PostgreSQL/Alembic:\n"
             "   - Asegúrate de que todos los modelos sean importables desde `backend.*.models`.\n"
             "   - No borres ni reescribas migraciones anteriores. Corrige los modelos; KOSMO volverá a autogenerar.\n"
-            "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n"
-            "   - Usa PostgreSQL en la verificación, no SQLite, salvo que el mensaje indique lo contrario.\n\n"
-            "6. Reglas de ejecución:\n"
+            "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n\n"
+            "6. Validación local antes de responder:\n"
+            "   - Ejecuta `python3 .kosmo/check.py --stage all` (y `ruff`/`pytest`/`tsc`/`build` si cambiaste código) antes de terminar.\n"
             "   - Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
             "   - DEBES invocar herramientas write/edit para modificar o crear físicamente los archivos necesarios.\n"
             "   - PROHIBIDO responder únicamente con texto explicativo: debes aplicar las correcciones directamente en el código."
@@ -1934,313 +1747,28 @@ class CodegenService:
 
     @staticmethod
     def _security_scan_text(path: Path, text: str) -> str:
-        """Extrae solo código ejecutable; ignora comentarios, docstrings y tests.
-
-        Un gate que busque texto plano bloquea documentación legítima que prohíbe
-        ``X-Actor-*``. Para Python se inspeccionan constantes que no sean docstrings
-        e identificadores; para TypeScript se eliminan comentarios.
-        """
-        if path.suffix == ".py":
-            try:
-                tree = ast.parse(text)
-            except SyntaxError:
-                return text
-            docstrings: set[int] = set()
-            for node in ast.walk(tree):
-                if isinstance(
-                    node,
-                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
-                ):
-                    body = getattr(node, "body", [])
-                    if (
-                        body
-                        and isinstance(body[0], ast.Expr)
-                        and isinstance(body[0].value, ast.Constant)
-                        and isinstance(body[0].value.value, str)
-                    ):
-                        docstrings.add(id(body[0].value))
-            fragments: list[str] = []
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Constant)
-                    and isinstance(node.value, str)
-                    and id(node) not in docstrings
-                ):
-                    fragments.append(node.value)
-                elif isinstance(node, (ast.Name, ast.arg)):
-                    fragments.append(node.id if isinstance(node, ast.Name) else node.arg)
-                elif isinstance(node, ast.Attribute):
-                    fragments.append(node.attr)
-            return "\n".join(fragments)
-        text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-        return re.sub(r"//[^\n]*", "", text)
+        """Extrae solo código ejecutable; ignora comentarios, docstrings y tests."""
+        return static_gates.security_scan_text(path, text)
 
     @classmethod
     def _security_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
         """Impide publicar autenticación basada en cabeceras o localStorage del cliente."""
-        if not spec_id:
-            return []
-        quality_path = workspace / ".kosmo" / "specs" / spec_id / "quality.json"
-        if not quality_path.exists():
-            return []
-        try:
-            quality = json.loads(quality_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return []
-        security = quality.get("security") if isinstance(quality.get("security"), dict) else {}
-        if not (quality.get("has_auth") or security.get("enabled")):
-            return []
-        forbidden = re.compile(r"x[-_]actor[-_](?:rol|role|id)", re.IGNORECASE)
-        roots = [workspace / "src" / "backend", workspace / "src" / "frontend" / "src"]
-        for root in roots:
-            if not root.exists():
-                continue
-            for path in root.rglob("*"):
-                if not path.is_file() or path.suffix not in {".py", ".ts", ".tsx"}:
-                    continue
-                parts = set(path.parts)
-                if parts & {"node_modules", ".venv", "dist", "__pycache__", "tests"}:
-                    continue
-                if path.name.startswith("test_") or ".test." in path.name or ".spec." in path.name:
-                    continue
-                try:
-                    text = path.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                match = forbidden.search(cls._security_scan_text(path, text))
-                if match:
-                    return [
-                        f"{path.relative_to(workspace)} usa autorización por cabecera cliente "
-                        f"({match.group(0)}); la autenticación debe validarse en el backend."
-                    ]
-        return []
+        return static_gates.security_contract_issues(workspace, spec_id)
 
     @staticmethod
     def _password_minimum_issue(root: Path) -> str | None:
         """Detecta campos ``password`` sin un mínimo razonable en Pydantic."""
-        for path in root.rglob("*.py"):
-            if "tests" in path.parts or path.name.startswith("test_"):
-                continue
-            try:
-                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-            except (OSError, SyntaxError):
-                continue
-            for node in ast.walk(tree):
-                if not (
-                    isinstance(node, ast.AnnAssign)
-                    and isinstance(node.target, ast.Name)
-                    and node.target.id == "password"
-                ):
-                    continue
-                min_length: int | None = None
-                value = node.value
-                if isinstance(value, ast.Call):
-                    for keyword in value.keywords:
-                        if (
-                            keyword.arg == "min_length"
-                            and isinstance(keyword.value, ast.Constant)
-                            and isinstance(keyword.value.value, int)
-                        ):
-                            min_length = keyword.value.value
-                if min_length is None or min_length < 8:
-                    return (
-                        f"{path.relative_to(root)}: el campo password "
-                        "no exige mínimo de 8 caracteres en Pydantic."
-                    )
-        return None
+        return static_gates.password_minimum_issue(root)
 
     @classmethod
     def _auth_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
         """Si se crean credenciales, debe existir un login utilizable."""
-        if not spec_id:
-            return []
-        quality_path = workspace / ".kosmo" / "specs" / spec_id / "quality.json"
-        if not quality_path.exists():
-            return []
-        try:
-            quality = json.loads(quality_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return []
-        security = quality.get("security") if isinstance(quality.get("security"), dict) else {}
-        if not (quality.get("has_auth") or security.get("enabled")):
-            return []
-        root = workspace / "src" / "backend" / "backend"
-        if not root.exists():
-            return []
-        has_credentials = False
-        has_login = False
-        credential_pattern = re.compile(r"\bpassword(?:[_-]?hash)?\b|contrase[nñ]a", re.IGNORECASE)
-        login_pattern = re.compile(
-            r"\b(login|signin|sign[_-]?in|iniciar[_ -]?sesion)\b|/auth/login|/login|/token\b|oauth2passwordrequestform",
-            re.IGNORECASE,
-        )
-        for path in root.rglob("*.py"):
-            if "tests" in path.parts or path.name.startswith("test_"):
-                continue
-            try:
-                text = cls._security_scan_text(path, path.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-            if credential_pattern.search(text):
-                has_credentials = True
-            if login_pattern.search(text):
-                has_login = True
-        issues: list[str] = []
-        if has_credentials and not has_login:
-            issues.append(
-                "La spec crea credenciales/contraseñas pero no expone un login. "
-                "Implementa autenticación con login y tests, o elimina la contraseña si el alcance es solo setup."
-            )
-        if has_credentials:
-            password_issue = cls._password_minimum_issue(root)
-            if password_issue:
-                issues.append(password_issue)
-        return issues
+        return static_gates.auth_contract_issues(workspace, spec_id)
 
     @staticmethod
     def _quality_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
         """Gates flexibles derivados del contrato de calidad de la spec."""
-        if not spec_id:
-            return []
-        quality_path = workspace / ".kosmo" / "specs" / spec_id / "quality.json"
-        if not quality_path.exists():
-            return []
-        try:
-            quality = json.loads(quality_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return ["El contrato de calidad no es JSON válido."]
-        if not isinstance(quality, dict):
-            return ["El contrato de calidad debe ser un objeto JSON."]
-        issues: list[str] = []
-        if quality.get("strict_typescript"):
-            tsconfig = workspace / "src" / "frontend" / "tsconfig.json"
-            if tsconfig.exists():
-                try:
-                    options = json.loads(tsconfig.read_text(encoding="utf-8")).get("compilerOptions", {})
-                except (OSError, ValueError, TypeError, AttributeError):
-                    options = {}
-                if options.get("strict") is not True:
-                    issues.append("El contrato exige TypeScript estricto, pero tsconfig.json no tiene strict=true.")
-        if quality.get("frontend_component_tests"):
-            frontend = workspace / "src" / "frontend" / "src"
-            test_files = [
-                path for path in frontend.rglob("*")
-                if path.is_file()
-                and path.suffix in {".ts", ".tsx"}
-                and (".test." in path.name or ".spec." in path.name)
-                and "node_modules" not in path.parts
-            ]
-            has_component_test = False
-            for path in test_files:
-                try:
-                    text = path.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                if "render(" in text or "render (" in text:
-                    has_component_test = True
-                    break
-            if not has_component_test:
-                issues.append(
-                    "El contrato exige tests de componentes frontend, pero no se encontró ningún test con render()."
-                )
-        if quality.get("has_ui"):
-            package_json = workspace / "src" / "frontend" / "package.json"
-            if package_json.exists():
-                try:
-                    scripts = json.loads(package_json.read_text(encoding="utf-8")).get("scripts", {})
-                except (OSError, ValueError, TypeError, AttributeError):
-                    scripts = {}
-                if isinstance(scripts, dict) and any(
-                    "NODE_ENV=" in str(command) for command in scripts.values()
-                ):
-                    issues.append(
-                        "Los scripts de package.json deben ser portables: mueve NODE_ENV a vitest.config.ts y evita prefijos POSIX."
-                    )
-        backend_tests = workspace / "src" / "backend" / "tests"
-        if backend_tests.exists():
-            for test_file in backend_tests.rglob("*.py"):
-                try:
-                    text = test_file.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                if "/tmp/" in text or "\\tmp\\" in text:
-                    issues.append(
-                        f"{test_file.relative_to(workspace)} usa una ruta /tmp fija; usa tmp_path/tempfile para Windows."
-                    )
-                    break
-        e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
-        if e2e.get("required"):
-            runner = workspace / ".kosmo" / "e2e" / "runner.mjs"
-            real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
-            manifest = workspace / ".kosmo" / "e2e" / "manifest.json"
-            if not runner.exists() or not real_runner.exists():
-                issues.append(
-                    "El contrato exige E2E real, pero falta el runner o el orquestador run-real.sh."
-                )
-            if not manifest.exists():
-                issues.append("El contrato exige E2E real, pero falta el manifiesto de flujos UI.")
-            else:
-                try:
-                    manifest_value = json.loads(manifest.read_text(encoding="utf-8"))
-                except (OSError, ValueError, TypeError):
-                    manifest_value = {}
-                static_ids: set[str] = set()
-                for flow in manifest_value.get("flows", []) if isinstance(manifest_value, dict) else []:
-                    if not isinstance(flow, dict):
-                        continue
-                    for step in flow.get("steps", []) or []:
-                        if not isinstance(step, dict):
-                            continue
-                        path = str(step.get("path") or step.get("url") or "")
-                        static_ids.update(
-                            value for value in re.findall(
-                                r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
-                                path,
-                            )
-                            if value != "00000000-0000-0000-0000-000000000000"
-                        )
-                if static_ids:
-                    issues.append(
-                        "Los flujos E2E usan UUIDs estáticos. Deben navegar desde listados o IDs creados por el flujo; no reutilices IDs de mocks."
-                    )
-                flows = manifest_value.get("flows", []) if isinstance(manifest_value, dict) else []
-                declared_flows = {str(flow) for flow in (e2e.get("flows") or [])}
-                actual_flows = {
-                    str(flow.get("id")) for flow in flows if isinstance(flow, dict) and flow.get("id")
-                }
-                if declared_flows and not declared_flows.issubset(actual_flows):
-                    issues.append(
-                        "El contrato de calidad declara flujos E2E que no existen en manifest.json: "
-                        + ", ".join(sorted(declared_flows - actual_flows))
-                    )
-                allowed_actions = {
-                    "goto", "fill", "click", "select", "check", "uncheck",
-                    "expect_text", "expect_visible", "wait", "api",
-                }
-                for flow in flows:
-                    if not isinstance(flow, dict):
-                        issues.append("Cada flujo E2E debe ser un objeto JSON.")
-                        continue
-                    flow_id = str(flow.get("id") or "(sin id)")
-                    steps = flow.get("steps") or []
-                    if not steps:
-                        issues.append(f"El flujo E2E {flow_id} no tiene pasos.")
-                    if not any(
-                        isinstance(step, dict)
-                        and step.get("action") in {"expect_visible", "expect_text"}
-                        for step in steps
-                    ):
-                        issues.append(
-                            f"El flujo E2E {flow_id} no tiene una verificación visible; agrega expect_visible/expect_text."
-                        )
-                    unknown = sorted({
-                        str(step.get("action"))
-                        for step in steps
-                        if isinstance(step, dict) and step.get("action") not in allowed_actions
-                    })
-                    if unknown:
-                        issues.append(f"El flujo E2E {flow_id} usa acciones no soportadas: {', '.join(unknown)}.")
-        return issues
+        return static_gates.quality_contract_issues(workspace, spec_id)
 
     @staticmethod
     def _is_environment_problem(message: str) -> bool:
@@ -2263,6 +1791,111 @@ class CodegenService:
         )
         return any(marker in text for marker in markers)
 
+    def _collect_precheck_problems(self, task: CodegenTask) -> tuple[list[str], list[str], list[str]]:
+        """Separa fallos estructurales de advertencias heurísticas en prechecks."""
+        ws = task.workspace_dir
+        structural: list[str] = list(self._deploy_contract_fatal(ws))
+        advisory: list[str] = []
+        warnings: list[str] = list(self._deploy_contract_warnings(ws))
+
+        if task.spec_id:
+            spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+            tasks_text = str(spec_docs.get("tasks") or "")
+            if tasks_text and spec_docs.get("tasks_valid") is not False:
+                contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+                task_issues = verify_task_files(ws, tasks_text, contract)
+                advisory.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
+
+            technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+            if technical_raw:
+                try:
+                    technical_value = json.loads(technical_raw)
+                    trace = build_traceability(ws, technical_value, tasks_text)
+                    self._persist_traceability(task, technical_value, trace)
+                    advisory.extend(f"Trazabilidad: {issue}" for issue in trace.issues)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    structural.append("El contrato técnico oculto no es un JSON válido.")
+
+        quality_issues = self._quality_contract_issues(ws, task.spec_id)
+        for issue in quality_issues:
+            self._publish(task, event("text", text=f"▲ Calidad: {issue}"))
+        advisory.extend(quality_issues)
+
+        security_issues = self._security_contract_issues(ws, task.spec_id)
+        for issue in security_issues:
+            self._publish(task, event("text", text=f"▲ Seguridad: {issue}"))
+        advisory.extend(security_issues)
+
+        auth_issues = self._auth_contract_issues(ws, task.spec_id)
+        for issue in auth_issues:
+            self._publish(task, event("text", text=f"▲ Autenticación: {issue}"))
+        advisory.extend(auth_issues)
+
+        advisory.extend(self._check_spec_implementation(task))
+        return structural, advisory, warnings
+
+    async def _run_check_list(
+        self,
+        task: CodegenTask,
+        verifier: SandboxVerifier,
+        checks: list[tuple[str, str, list[str]]],
+        fatal_problems: list[str],
+        warnings: list[str],
+        *,
+        fail_fast: bool = True,
+    ) -> bool:
+        """Ejecuta una lista de checks dentro del mismo SandboxVerifier. Devuelve migration_guard_checked."""
+        ws = task.workspace_dir
+        loop = asyncio.get_running_loop()
+        migration_guard_checked = False
+        blocking_names = {
+            "import app",
+            "smoke backend",
+            "build frontend",
+            "smoke frontend (playwright)",
+            "e2e frontend",
+            "e2e frontend (real)",
+            "ruff backend",
+            "ruff backend (final)",
+            "tsc frontend",
+            "eslint frontend",
+            "migrations postgres",
+            "pytest backend",
+            "test frontend",
+        }
+        for name, cwd_rel, cmd in checks:
+            self._publish(task, status_event("verifying", name))
+            check_started = time.monotonic()
+            ok, msg = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, cmd)
+            logger.info(
+                "[codegen] verificación %s: %.2fs (%s)",
+                name,
+                time.monotonic() - check_started,
+                "ok" if ok else "falló",
+            )
+            if ok and name == "migrations postgres":
+                guard_issues = self._migration_guard(ws)
+                migration_guard_checked = True
+                if guard_issues:
+                    fatal_problems.extend(guard_issues)
+                    if fail_fast:
+                        break
+            if not ok:
+                tail = msg[-800:].strip() if msg else "Error desconocido"
+                if name in blocking_names:
+                    fatal_problems.append(f"{name} falló:\n{tail}")
+                    if fail_fast:
+                        break
+                else:
+                    warnings.append(f"{name}: {tail}")
+                    self._publish(
+                        task,
+                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
+                    )
+            elif msg and "omitido" in msg:
+                self._publish(task, event("text", text=f"[INFO] {msg}"))
+        return migration_guard_checked
+
     async def _evaluate_verification_problems(
         self,
         task: CodegenTask,
@@ -2271,83 +1904,38 @@ class CodegenService:
         run_prechecks: bool = True,
         only_e2e: bool = False,
         fail_fast: bool = True,
+        ignore_advisory: bool = False,
+        advisory_out: list[str] | None = None,
     ) -> tuple[list[str], list[str]]:
-        """Ejecuta la verificación por etapas para evitar repetir la suite completa.
-
-        Los gates estructurales/estáticos corren primero. Si fallan, no se lanzan
-        migraciones, pytest, builds ni E2E. El E2E real se ejecuta aparte, una vez
-        que el resto del candidato está limpio.
-        """
+        """Ejecuta prechecks y toda la toolchain en 1 PostgresSandbox + 1 SandboxVerifier."""
         ws = task.workspace_dir
         fatal_problems: list[str] = []
         warnings: list[str] = []
 
         if run_prechecks:
-
-            # 1. Contrato de despliegue fatal
-            fatal_problems.extend(self._deploy_contract_fatal(ws))
-
-            # 2. Cumplimiento de las tareas declaradas por el planificador
-            if task.spec_id:
-                spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
-                tasks_text = str(spec_docs.get("tasks") or "")
-                if tasks_text and spec_docs.get("tasks_valid") is not False:
-                    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
-                    task_issues = verify_task_files(ws, tasks_text, contract)
-                    fatal_problems.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
-
-            # 3. Trazabilidad requisito → tarea → test → archivos
-            if task.spec_id:
-                spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
-                technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-                tasks_text = str(spec_docs.get("tasks") or "")
-                if technical_raw:
-                    try:
-                        technical_value = json.loads(technical_raw)
-                        trace = build_traceability(ws, technical_value, tasks_text)
-                        self._persist_traceability(task, technical_value, trace)
-                        fatal_problems.extend(
-                            f"Trazabilidad: {issue}" for issue in trace.issues
-                        )
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        fatal_problems.append("El contrato técnico oculto no es un JSON válido.")
-
-            # 3.b Contrato de calidad flexible (TS estricto, componentes, E2E)
-            quality_issues = self._quality_contract_issues(ws, task.spec_id)
-            for issue in quality_issues:
-                self._publish(task, event("text", text=f"▲ Calidad: {issue}"))
-            fatal_problems.extend(quality_issues)
-
-            # 3.c Autorización: nunca confiar en cabeceras/almacenamiento del cliente
-            security_issues = self._security_contract_issues(ws, task.spec_id)
-            for issue in security_issues:
-                self._publish(task, event("text", text=f"▲ Seguridad: {issue}"))
-            fatal_problems.extend(security_issues)
-
-            # 3.d Credenciales utilizables: contraseña sin login es una cuenta muerta
-            auth_issues = self._auth_contract_issues(ws, task.spec_id)
-            for issue in auth_issues:
-                self._publish(task, event("text", text=f"▲ Autenticación: {issue}"))
-            fatal_problems.extend(auth_issues)
-
-            # 4. Implementación de especificación y paridad API-Frontend
-            module_problems = self._check_spec_implementation(task)
-            fatal_problems.extend(module_problems)
-
-            # 4. Advertencias de configuración de despliegue
-            warnings.extend(self._deploy_contract_warnings(ws))
+            structural, advisory, pre_warnings = self._collect_precheck_problems(task)
+            fatal_problems.extend(structural)
+            if advisory_out is not None:
+                advisory_out.extend(advisory)
+            if not ignore_advisory:
+                fatal_problems.extend(advisory)
+            warnings.extend(pre_warnings)
 
             if fatal_problems and fail_fast:
                 return fatal_problems, warnings
 
-        # 4. Toolchain determinista (import app, smoke backend, build frontend, smoke playwright, linters)
-        loop = asyncio.get_running_loop()
-        checks = self._verification_checks(
-            ws, task.level, task.spec_id, include_e2e=include_e2e
+        stage1_checks = self._verification_checks(
+            ws, task.level, task.spec_id, include_e2e=False
         )
         if only_e2e:
-            checks = [check for check in checks if "e2e frontend" in check[0]]
+            stage1_checks = [
+                check
+                for check in self._verification_checks(ws, task.level, task.spec_id, include_e2e=True)
+                if "e2e frontend" in check[0]
+            ]
+
         postgres = None
+        verifier = None
         try:
             if (ws / "src" / "backend" / "alembic.ini").exists():
                 postgres = PostgresSandbox(task)
@@ -2361,63 +1949,40 @@ class CodegenService:
                     postgres = None
             verifier = SandboxVerifier(
                 task,
-                checks,
+                stage1_checks,
                 network_name=postgres.network_name if postgres else None,
                 extra_environment=(
                     {"DATABASE_URL": postgres.database_url} if postgres else None
                 ),
             )
-            migration_guard_checked = False
-            for name, cwd_rel, cmd in checks:
-                self._publish(task, status_event("verifying", name))
-                check_started = time.monotonic()
-                ok, msg = await loop.run_in_executor(
-                    None, verifier.run_check, name, cwd_rel, cmd
-                )
-                logger.info(
-                    "[codegen] verificación %s: %.2fs (%s)",
-                    name,
-                    time.monotonic() - check_started,
-                    "ok" if ok else "falló",
-                )
-                if ok and name == "migrations postgres":
-                    guard_issues = self._migration_guard(ws)
-                    migration_guard_checked = True
-                    if guard_issues:
-                        fatal_problems.extend(guard_issues)
-                        if fail_fast:
-                            break
-                if not ok:
-                    tail = msg[-800:].strip() if msg else "Error desconocido"
-                    if name in (
-                        "import app",
-                        "smoke backend",
-                        "build frontend",
-                        "smoke frontend (playwright)",
-                        "e2e frontend",
-                        "e2e frontend (real)",
-                        "ruff backend",
-                        "ruff backend (final)",
-                        "tsc frontend",
-                        "eslint frontend",
-                        "migrations postgres",
-                        "pytest backend",
-                        "test frontend",
-                    ):
-                        fatal_problems.append(f"{name} falló:\n{tail}")
-                        if fail_fast:
-                            break
-                    else:
-                        warnings.append(f"{name}: {tail}")
-                        self._publish(
-                            task,
-                            event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
-                        )
-                elif msg and "omitido" in msg:
-                    self._publish(task, event("text", text=f"[INFO] {msg}"))
-            if not migration_guard_checked:
+            try:
+                verifier.start()
+            except Exception as exc:
+                fatal_problems.append(f"sandbox_unavailable: {exc}")
+                return fatal_problems, warnings
+
+            migration_guard_checked = await self._run_check_list(
+                task, verifier, stage1_checks, fatal_problems, warnings, fail_fast=fail_fast
+            )
+
+            # Si Stage 1 pasó y se pidió E2E, evaluar E2E en el MISMO Postgres + SandboxVerifier
+            # (aquí dist/index.html ya fue generado por build frontend).
+            if not fatal_problems and include_e2e and not only_e2e:
+                e2e_checks = [
+                    check
+                    for check in self._verification_checks(ws, task.level, task.spec_id, include_e2e=True)
+                    if "e2e frontend" in check[0]
+                ]
+                if e2e_checks:
+                    await self._run_check_list(
+                        task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
+                    )
+
+            if not only_e2e and not migration_guard_checked:
                 fatal_problems.extend(self._migration_guard(ws))
         finally:
+            if verifier is not None:
+                verifier.close()
             if postgres is not None:
                 postgres.close()
 

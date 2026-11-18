@@ -17,6 +17,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from app.core.config import settings
 from app.modules.codegen.schemas import CodegenTask
@@ -143,6 +144,56 @@ class SandboxVerifier:
             is_dood=RuntimeEnvironment.is_inside_docker(),
         )
         self.work_dir = str(self.config.get("working_dir") or "/workspace")
+        self._container: Any = None
+        self._client: Any = None
+
+    def __enter__(self) -> SandboxVerifier:
+        return self.start()
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def start(self) -> SandboxVerifier:
+        """Arranca 1 contenedor sandbox persistente para ejecutar todas las etapas de verificación."""
+        if self._container is not None:
+            return self
+        self._client = RuntimeEnvironment.get_docker_client()
+        self._container = self._client.containers.run(
+            image=settings.codegen_container_image,
+            command=[f"sleep {VERIFICATION_TIMEOUT_SECONDS * 2}"],
+            entrypoint=["/bin/sh", "-lc"],
+            detach=True,
+            remove=False,
+            working_dir=self.work_dir,
+            volumes=self.config.get("volumes") or {},
+            environment=self.container_environment(),
+            mem_limit=settings.codegen_container_memory,
+            shm_size="256m",
+            nano_cpus=int(settings.codegen_container_cpus * 1_000_000_000)
+            if settings.codegen_container_cpus > 0
+            else None,
+            network_mode=self.network_name or "none",
+            read_only=True,
+            tmpfs={"/tmp": "rw,exec,nosuid,nodev"},
+            cap_drop=["ALL"],
+            security_opt=["no-new-privileges"],
+            pids_limit=256,
+            user=self.config.get("user"),
+            labels={
+                "kosmo_managed": "true",
+                "kosmo_role": "verifier",
+                "run_id": self.task.run_id,
+                "project_id": self.task.project_id,
+            },
+        )
+        return self
+
+    def close(self) -> None:
+        if self._container is not None:
+            with contextlib.suppress(Exception):
+                self._container.stop(timeout=2)
+                self._container.remove(force=True)
+            self._container = None
 
     def _container_python(self) -> str:
         backend = self.workspace / "src" / "backend"
@@ -193,11 +244,6 @@ class SandboxVerifier:
     def run_check(self, name: str, cwd_rel: str, cmd: Sequence[str]) -> tuple[bool, str]:
         if not (self.workspace / cwd_rel).exists():
             return True, f"{name}: omitido (directorio {cwd_rel} no existe)"
-        try:
-            client = RuntimeEnvironment.get_docker_client()
-        except Exception as exc:
-            logger.warning("Verificación %s no disponible: Docker no disponible: %s", name, exc)
-            return False, f"{name}: sandbox_unavailable: {exc}"
 
         cwd = posixpath.join(self.work_dir, cwd_rel)
         translated = self._translate_command(cmd)
@@ -209,6 +255,33 @@ class SandboxVerifier:
             "fi; "
         )
         script = f"cd {shlex.quote(cwd)} && {repair}exec {shlex.join(translated)}"
+
+        if self._container is not None:
+            try:
+                exec_res = self._container.exec_run(
+                    ["/bin/sh", "-lc", f"timeout {VERIFICATION_TIMEOUT_SECONDS} /bin/sh -lc {shlex.quote(script)}"],
+                    environment=self.container_environment(),
+                    workdir=self.work_dir,
+                )
+                raw_code = getattr(exec_res, "exit_code", None)
+                status_code = 1 if raw_code is None else int(raw_code)
+                logs = getattr(exec_res, "output", b"")
+                text = logs.decode("utf-8", "replace") if isinstance(logs, bytes) else str(logs)
+                if status_code == 124:
+                    return False, f"{name}: timeout ({VERIFICATION_TIMEOUT_SECONDS}s)"
+                if status_code != 0:
+                    return False, text[-MAX_LOG_TAIL:].strip() or f"{name} falló (exit={status_code})"
+                return True, ""
+            except Exception as exc:
+                logger.warning("Verificación %s falló en el sandbox: %s", name, exc)
+                return False, f"{name}: sandbox_failed: {exc}"
+
+        try:
+            client = RuntimeEnvironment.get_docker_client()
+        except Exception as exc:
+            logger.warning("Verificación %s no disponible: Docker no disponible: %s", name, exc)
+            return False, f"{name}: sandbox_unavailable: {exc}"
+
         container = None
         try:
             container = client.containers.run(

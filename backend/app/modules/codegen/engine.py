@@ -148,7 +148,8 @@ def resolve_workspace_session_id(workspace: Path) -> str | None:
                 cur = conn.cursor()
                 folder_pattern = f"%{workspace.name}%"
                 cur.execute(
-                    "SELECT id FROM session WHERE directory LIKE ? ORDER BY time_updated DESC LIMIT 1",
+                    "SELECT id FROM session WHERE directory LIKE ? OR directory = '/workspace' "
+                    "ORDER BY time_updated DESC LIMIT 1",
                     (folder_pattern,),
                 )
                 row = cur.fetchone()
@@ -190,10 +191,17 @@ class OpenCodeEngine:
                 with sqlite3.connect(str(db_path)) as conn:
                     cur = conn.cursor()
                     folder_pattern = f"%{workspace.name}%"
-                    cur.execute(
-                        "SELECT id FROM session WHERE directory LIKE ? ORDER BY time_updated DESC LIMIT 1",
-                        (folder_pattern,),
-                    )
+                    if db_path.is_relative_to(home):
+                        cur.execute(
+                            "SELECT id FROM session WHERE directory LIKE ? OR directory = '/workspace' "
+                            "ORDER BY time_updated DESC LIMIT 1",
+                            (folder_pattern,),
+                        )
+                    else:
+                        cur.execute(
+                            "SELECT id FROM session WHERE directory LIKE ? ORDER BY time_updated DESC LIMIT 1",
+                            (folder_pattern,),
+                        )
                     row = cur.fetchone()
                     if row:
                         cur.execute(

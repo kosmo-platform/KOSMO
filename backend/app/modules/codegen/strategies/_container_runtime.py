@@ -185,6 +185,32 @@ def resolve_volume_binding(
     }
 
 
+def build_opencode_command(
+    task: CodegenTask,
+    work_dir: str,
+    prompt_override: str | None = None,
+) -> list[str]:
+    """Construye los argumentos CLI para `opencode` dentro del contenedor."""
+    command = [
+        "run",
+        "--format", "json",
+        "--dir", work_dir,
+        "--auto",
+        "--print-logs",
+    ]
+    if prompt_override and task.session_id:
+        command[1:1] = ["--session", task.session_id]
+    if task.provider and task.model:
+        model_flag = normalize_opencode_model(task.provider, task.model)
+        if model_flag:
+            command = ["--model", model_flag, *command]
+        else:
+            command = ["--model", f"{task.provider}/{task.model}", *command]
+
+    command.append(prompt_override or build_prompt(task))
+    return command
+
+
 def build_container_config(
     task: CodegenTask,
     image: str,
@@ -238,10 +264,6 @@ def build_container_config(
     env.setdefault("NPM_CONFIG_CACHE", "/tmp/npm-cache")
     env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
     env.setdefault("PIP_CACHE_DIR", "/tmp/pip-cache")
-    env.setdefault("XDG_DATA_HOME", "/tmp/.local/share")
-    env.setdefault("XDG_CONFIG_HOME", "/tmp/.config")
-    env.setdefault("XDG_CACHE_HOME", "/tmp/.cache")
-    env.setdefault("XDG_STATE_HOME", "/tmp/.local/state")
     env.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/opt/playwright")
     env.setdefault("PATH", "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
 
@@ -250,23 +272,7 @@ def build_container_config(
         import json
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})
 
-    command = [
-        "run",
-        "--format", "json",
-        "--dir", work_dir,
-        "--auto",
-        "--print-logs",
-    ]
-    if prompt_override and task.session_id:
-        command[1:1] = ["--session", task.session_id]
-    if task.provider and task.model:
-        model_flag = normalize_opencode_model(task.provider, task.model)
-        if model_flag:
-            command = ["--model", model_flag, *command]
-        else:
-            command = ["--model", f"{task.provider}/{task.model}", *command]
-
-    command.append(prompt_override or build_prompt(task))
+    command = build_opencode_command(task, work_dir, prompt_override=prompt_override)
 
     config: dict[str, Any] = {
         "image": image,
@@ -303,4 +309,34 @@ def build_container_config(
     if current_os == "linux" and not is_dood and hasattr(os, "getuid") and hasattr(os, "getgid"):
         config["user"] = f"{os.getuid()}:{os.getgid()}"
 
+    return config
+
+
+def build_persistent_container_config(
+    task: CodegenTask,
+    image: str,
+    cpus: float,
+    memory: str,
+    workspace_dir: Path,
+    is_dood: bool = False,
+    host_workspace_root: str | None = None,
+) -> dict[str, Any]:
+    """Configuración del contenedor persistente para una corrida completa de OpenCode.
+
+    Se mantiene vivo con `sleep <timeout>` mientras KOSMO invoca `docker exec`
+    para la generación inicial y eventuales remediaciones, conservando `/tmp`
+    y sin recrear el contenedor entre rondas.
+    """
+    config = build_container_config(
+        task=task,
+        image=image,
+        cpus=cpus,
+        memory=memory,
+        workspace_dir=workspace_dir,
+        is_dood=is_dood,
+        host_workspace_root=host_workspace_root,
+    )
+    max_sleep = max(300, int(task.timeout_minutes * 60) + 300)
+    config["entrypoint"] = ["/bin/sh", "-lc"]
+    config["command"] = [f"sleep {max_sleep}"]
     return config

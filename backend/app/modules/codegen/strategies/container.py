@@ -21,7 +21,8 @@ from app.modules.codegen.parsers import OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
 from app.modules.codegen.strategies._container_runtime import (
     RuntimeEnvironment,
-    build_container_config,
+    build_opencode_command,
+    build_persistent_container_config,
 )
 from app.modules.codegen.strategies.base import CodegenStrategy
 
@@ -65,6 +66,34 @@ class ContainerStrategy(CodegenStrategy):
                     logger.warning("No se pudo auto-construir la imagen %s: %s", image_name, build_err)
         return RuntimeHandle(workspace_dir=task.workspace_dir)
 
+    def _ensure_container(
+        self,
+        client: Any,
+        handle: RuntimeHandle,
+        task: CodegenTask,
+    ) -> tuple[Any, dict[str, Any]]:
+        """Reutiliza el contenedor vivo de la corrida o crea uno persistente nuevo."""
+        is_dood = RuntimeEnvironment.is_inside_docker()
+        config = build_persistent_container_config(
+            task=task,
+            image=settings.codegen_container_image,
+            cpus=settings.codegen_container_cpus,
+            memory=settings.codegen_container_memory,
+            workspace_dir=handle.workspace_dir,
+            is_dood=is_dood,
+        )
+        if handle.container_id:
+            try:
+                existing = client.containers.get(handle.container_id)
+                existing.reload()
+                if getattr(existing, "status", "") == "running":
+                    return existing, config
+            except Exception:
+                handle.container_id = None
+        container = client.containers.run(**config)
+        handle.container_id = container.id
+        return container, config
+
     async def execute(
         self,
         handle: RuntimeHandle,
@@ -80,34 +109,30 @@ class ContainerStrategy(CodegenStrategy):
             engine.prepare(handle.workspace_dir, task)
             yield status_event("running", "iniciando contenedor de ejecución...")
         else:
-            yield status_event("running", "iniciando contenedor para autocorrección...")
+            yield status_event("running", "reutilizando contenedor para autocorrección...")
 
         client = RuntimeEnvironment.get_docker_client()
+        reused = bool(handle.container_id)
         try:
-            config = build_container_config(
-                task=task,
-                image=settings.codegen_container_image,
-                cpus=settings.codegen_container_cpus,
-                memory=settings.codegen_container_memory,
-                workspace_dir=handle.workspace_dir,
-                is_dood=RuntimeEnvironment.is_inside_docker(),
-                prompt_override=prompt_override,
-            )
+            container, config = self._ensure_container(client, handle, task)
         except ValueError as exc:
             yield error_event("docker_config", str(exc))
             return
-
-        try:
-            container = client.containers.run(**config)
         except Exception as exc:
             yield error_event("container_start_failed", f"Error al iniciar el contenedor runner: {exc}")
             return
 
-        handle.container_id = container.id
         adapter = _ContainerProcessAdapter(container)
         task.process = adapter
+        work_dir = str(config.get("working_dir") or "/workspace")
+        opencode_cmd = [
+            "opencode",
+            *build_opencode_command(task, work_dir, prompt_override=prompt_override),
+        ]
+        exec_env = config.get("environment") or {}
 
-        yield status_event("running", f"contenedor {container.short_id} en ejecución")
+        action_label = "reutilizado" if (reused and handle.container_id == container.id) else "en ejecución"
+        yield status_event("running", f"contenedor {container.short_id} {action_label}")
 
         parser = getattr(engine, "parser", None) or OpenCodeEventParser()
 
@@ -116,8 +141,17 @@ class ContainerStrategy(CodegenStrategy):
 
         def runner() -> None:
             try:
+                exec_created = client.api.exec_create(
+                    container.id,
+                    opencode_cmd,
+                    stdout=True,
+                    stderr=True,
+                    workdir=work_dir,
+                    environment=exec_env,
+                )
+                exec_id = exec_created["Id"]
                 buffer = ""
-                for raw_chunk in container.logs(stream=True, follow=True, stdout=True, stderr=True):
+                for raw_chunk in client.api.exec_start(exec_id, stream=True, demux=False):
                     text = raw_chunk.decode("utf-8", "replace") if isinstance(raw_chunk, bytes) else str(raw_chunk)
                     buffer += text
                     lines = buffer.split("\n")
@@ -132,12 +166,8 @@ class ContainerStrategy(CodegenStrategy):
                     for ev in parser.parse_line(buffer.strip()):
                         emit(ev)
 
-                wait_res = container.wait()
-                status_code = (
-                    wait_res.get("StatusCode", 0)
-                    if isinstance(wait_res, dict)
-                    else int(wait_res)
-                )
+                inspect_info = client.api.exec_inspect(exec_id)
+                status_code = int(inspect_info.get("ExitCode") or 0)
                 if status_code == 137:
                     emit(
                         error_event(
@@ -157,6 +187,7 @@ class ContainerStrategy(CodegenStrategy):
                 loop.call_soon_threadsafe(done.set)
 
         future = loop.run_in_executor(None, runner)
+        timed_out = False
         try:
             async with asyncio.timeout(task.timeout_minutes * 60):
                 while True:
@@ -165,13 +196,17 @@ class ContainerStrategy(CodegenStrategy):
                         break
                     yield ev
         except TimeoutError:
+            timed_out = True
             adapter.kill()
+            handle.container_id = None
             yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
         finally:
             if not done.is_set():
                 drain_task = loop.create_task(self._drain(queue, future))
                 drain_task.add_done_callback(lambda t: None)
-            adapter.kill()
+            if timed_out or task.cancel_requested:
+                adapter.kill()
+                handle.container_id = None
             task.process = None
 
     @staticmethod

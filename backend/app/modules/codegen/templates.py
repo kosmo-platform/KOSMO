@@ -266,7 +266,12 @@ def verification_rules(level: str) -> str:
         )
 
     rules = [
-        "VERIFICACIÓN DE TU TRABAJO (sin levantar servidores):",
+        "VERIFICACIÓN INCREMENTAL DE TU TRABAJO (capa por capa, sin levantar servidores):",
+        "0. NO generes todos los archivos a ciegas ('al ojo') para verificar recién al final. Invoca la skill `kosmo-self-review` y verifica al cerrar CADA capa:",
+        "   - Capa 1 (models.py + schemas.py): `cd src/backend && uv sync && uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` y luego `python3 .kosmo/check.py --stage schemas` desde la raíz.",
+        "   - Capa 2 (services.py + routes.py + tests): `cd src/backend && uv run ruff check . && uv run python -c \"from backend.main import app\" && uv run pytest -q` y luego `python3 .kosmo/check.py --stage backend` desde la raíz.",
+        "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bunx eslint . && bun run test && bun run build` y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.",
+        "   - Capa 4 (cierre): `python3 .kosmo/check.py --stage all` antes de emitir tu respuesta final.",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
         "2. Verificación estática (siempre con el entorno del proyecto, no con el Python del sistema):",
         '   - backend: uv run python -m compileall backend && uv run python -c "from backend.main import app"',
@@ -285,6 +290,7 @@ def verification_rules(level: str) -> str:
             "   cuelgan la generación para siempre. Para validar endpoints usa el TestClient de"
             "   FastAPI/httpx DENTRO de pytest (sin abrir ningún puerto).",
             "6. SKILLS (cárgalas con la herramienta 'skill' cuando aplique):",
+            "   - Al iniciar el módulo, invoca 'kosmo-self-review' para aplicar el ciclo capa-por-capa.",
             "   - Antes de construir la UI, invoca 'minimalist-ui' o 'high-end-visual-design'"
             "     (elige UNA estética por proyecto y sé consistente).",
             "   - Tests contractuales primero: antes de cerrar la implementación, escribe los tests positivos y negativos"
@@ -293,7 +299,7 @@ def verification_rules(level: str) -> str:
             "     NO apliques su regla de borrar y reescribir módulos completos ya implementados."
             "     Aplica los principios de 'writing-good-tests': comportamiento real, sin mocks de la API propia.",
             "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
-            "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build,"
+            "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build + python3 .kosmo/check.py --stage all,"
             "     mostrando la evidencia real (N passed, 0 errores).",
             "   - Ante cualquier bug o test rojo, invoca 'systematic-debugging'.",
         ]
@@ -1255,6 +1261,27 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         runner_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(runner_src, runner_dir / "runner.mjs")
 
+    # CLI autocontenido de gates estáticos para que OpenCode valide capa por capa
+    gates_src = Path(__file__).parent / "static_gates.py"
+    if gates_src.exists():
+        kosmo_dir = workspace / ".kosmo"
+        kosmo_dir.mkdir(parents=True, exist_ok=True)
+        check_dst = kosmo_dir / "check.py"
+        shutil.copy2(gates_src, check_dst)
+        check_dst.chmod(0o755)
+        (kosmo_dir / "spec_meta.json").write_text(
+            json.dumps(
+                {
+                    "spec_id": task.spec_id,
+                    "spec_name": task.spec_name,
+                    "module_slug": ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(
         f"- {s.get('name')}: {s.get('dependencies') or '—'}" for s in task.specs
@@ -1275,14 +1302,17 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Persistencia: PostgreSQL en Render; SQLite solo para pruebas locales aisladas. No uses `Base.metadata.create_all` en producción.\n"
         "- Migraciones: no escribas migraciones manualmente; KOSMO usa `alembic revision --autogenerate` después del agente. No borres ni modifiques migraciones existentes.\n"
         "- No ejecutes migraciones contra SQLite ni crees `app.db` para verificar; KOSMO usa PostgreSQL efímero.\n\n"
-        "## Verificación (sin levantar servidores)\n"
-        "La verificación del agente NO levanta servidores de larga duración:\n"
-        "- Backend (con el entorno del proyecto, nunca el Python del sistema): uv run python -m compileall backend + uv run python -c \"from backend.main import app\" + uv run ruff check . + uv run pytest\n"
-        "- Frontend: bunx tsc --noEmit + bunx eslint . + bun run test + bun run build\n"
+        "## Verificación incremental por capas (sin levantar servidores)\n"
+        "Valida al terminar CADA capa (no esperes al final con todos los archivos sin probar):\n"
+        "- Capa 1 (models + schemas): `uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` + `python3 .kosmo/check.py --stage schemas`\n"
+        "- Capa 2 (backend + tests): `uv run python -m compileall backend` + `uv run python -c \"from backend.main import app\"` + `uv run ruff check .` + `uv run pytest` + `python3 .kosmo/check.py --stage backend`\n"
+        "- Capa 3 (frontend + build): `bunx tsc --noEmit` + `bunx eslint .` + `bun run test` + `bun run build` + `python3 .kosmo/check.py --stage frontend`\n"
+        "- Cierre final: `python3 .kosmo/check.py --stage all` antes de emitir el resumen.\n"
         "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto y prepara sus propios datos. Los flujos de solo lectura declaran `read_only: true`; el resto debe producir una mutación real. Nunca simules éxito ni conviertas 409/403/422 en éxito.\n"
         "- No agregues fallbacks caseros de JWT/hash/EmailStr para compensar un intérprete equivocado; corrige el entorno con uv.\n"
         "- PROHIBIDO levantar servidores (uvicorn/vite dev) incluso como smoke test: valida endpoints con el TestClient de FastAPI/httpx dentro de pytest (sin puertos).\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"
+        "- kosmo-self-review: protocolo obligatorio por micro-ciclos (schemas -> backend -> frontend -> all) con .kosmo/check.py.\n"
         "- frontend-design: directiva de diseño profesional adaptada al dominio con Tailwind CSS y Lucide Icons (evita monocromos y AI-slop).\n"
         "- test-driven-development: úsala para bugs y cambios pequeños; para el primer scaffold aplica tests contractuales positivos/negativos sin borrar código ya implementado.\n"
         "- backend-security: úsala si el contrato técnico tiene quality.has_auth=true; la autoridad debe ser el backend, nunca cabeceras X-Actor-* ni localStorage.\n"
