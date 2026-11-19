@@ -342,7 +342,7 @@ def build_persistent_container_config(
         for key, value in extra_env.items():
             if key not in FORBIDDEN_ENV_KEYS and value is not None:
                 env[key] = str(value)
-    max_sleep = max(300, int(task.timeout_minutes * 60) + 300)
+    max_sleep = max(600, int(task.timeout_minutes * 60) * 3 + 900)
     config["entrypoint"] = ["/bin/sh", "-lc"]
     config["command"] = [f"sleep {max_sleep}"]
     return config

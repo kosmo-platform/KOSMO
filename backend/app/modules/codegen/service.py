@@ -126,6 +126,7 @@ class CodegenService:
     _semaphore = asyncio.Semaphore(settings.codegen_max_concurrent)
     _project_locks: ClassVar[dict[str, asyncio.Lock]] = {}
     _runs: ClassVar[dict[str, CodegenTask]] = {}
+    _active_verifiers: ClassVar[dict[str, SandboxVerifier]] = {}
     _bg_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
 
     # ── Construcción del task ────────────────────────────────────────────
@@ -900,6 +901,52 @@ class CodegenService:
         self._bg_tasks.add(bg)
         bg.add_done_callback(self._bg_tasks.discard)
 
+    async def _consume_execution_stream(
+        self,
+        handle: Any,
+        engine: OpenCodeEngine,
+        task: CodegenTask,
+        strategy: Any,
+        *,
+        prompt_override: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Consume eventos de strategy.execute propagando SSE, usage y errores fatales."""
+        terminal_error: dict[str, Any] | None = None
+        async for ev in strategy.execute(handle, engine, task, prompt_override=prompt_override):
+            if ev.kind == "usage":
+                self._accumulate_usage(task, ev.payload)
+                continue
+            self._publish(task, ev)
+            if task.cancel_requested:
+                break
+            if (
+                ev.kind == "error"
+                and ev.payload.get("code") not in ("cancelled",)
+                and not task.cancel_requested
+            ):
+                terminal_error = {
+                    "code": ev.payload.get("code"),
+                    "message": ev.payload.get("message", ""),
+                }
+        return terminal_error
+
+    @staticmethod
+    def _baseline_migration_files(workspace: Path) -> set[str]:
+        versions = workspace / "src" / "backend" / "migrations" / "versions"
+        if not versions.exists():
+            return set()
+        return {p.name for p in versions.glob("*.py")}
+
+    @staticmethod
+    def _prune_draft_migrations(workspace: Path, baseline: set[str]) -> None:
+        versions = workspace / "src" / "backend" / "migrations" / "versions"
+        if not versions.exists():
+            return
+        for path in versions.glob("*.py"):
+            if path.name not in baseline:
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
+
     async def _pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
         if task.publish_only:
@@ -975,20 +1022,9 @@ class CodegenService:
                             shared_postgres.close()
                         shared_postgres = None
 
-                terminal_error: dict[str, Any] | None = None
-                async for ev in strategy.execute(handle, engine, task):
-                    if ev.kind == "usage":
-                        self._accumulate_usage(task, ev.payload)
-                        continue
-                    self._publish(task, ev)
-                    if task.cancel_requested:
-                        break
-                    if (
-                        ev.kind == "error"
-                        and ev.payload.get("code") not in ("cancelled",)
-                        and not task.cancel_requested
-                    ):
-                        terminal_error = {"code": ev.payload.get("code"), "message": ev.payload.get("message", "")}
+                terminal_error = await self._consume_execution_stream(
+                    handle, engine, task, strategy
+                )
                 if task.cancel_requested:
                     outcome = "cancelled"
                     self._safe_persist(
@@ -1008,6 +1044,7 @@ class CodegenService:
                 # Deploy config canónico y scaffold (se reescribe si el agente lo tocó)
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
+                baseline_migrations = self._baseline_migration_files(task.workspace_dir)
 
                 # Ciclo de auto-reparación determinista: si cualquier verificación
                 # falla, alimentar el diagnóstico exacto a OpenCode en el MISMO contenedor
@@ -1018,7 +1055,8 @@ class CodegenService:
                 advisory_problems: list[str] = []
                 warnings: list[str] = []
                 environment_retried = False
-                for attempt in range(max_remediation_attempts + 1):
+                attempt = 0
+                while attempt <= max_remediation_attempts:
                     if task.cancel_requested:
                         break
 
@@ -1099,16 +1137,29 @@ class CodegenService:
                         task, fatal_problems, attempt + 1, max_remediation_attempts
                     )
 
-                    async for ev in strategy.execute(handle, engine, task, prompt_override=remediation_prompt):
-                        if ev.kind == "usage":
-                            self._accumulate_usage(task, ev.payload)
-                            continue
-                        self._publish(task, ev)
-                        if task.cancel_requested:
-                            break
+                    remediation_error = await self._consume_execution_stream(
+                        handle, engine, task, strategy, prompt_override=remediation_prompt
+                    )
+                    if task.cancel_requested:
+                        break
+                    if not task.session_id:
+                        task.session_id = resolve_workspace_session_id(task.workspace_dir)
+                    if remediation_error:
+                        outcome = remediation_error["code"] or "error"
+                        self._safe_persist(
+                            task,
+                            artifacts,
+                            {},
+                            status=outcome,
+                            generated=False,
+                            error=remediation_error["message"],
+                        )
+                        return
 
                     write_deploy_files(task.workspace_dir, task)
                     write_base_scaffold(task.workspace_dir, task)
+                    self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
+                    attempt += 1
 
                 if task.cancel_requested:
                     outcome = "cancelled"
@@ -1293,8 +1344,14 @@ class CodegenService:
             if hasattr(task.process, "kill") and callable(task.process.kill):
                 with contextlib.suppress(Exception):
                     task.process.kill()
-            from app.modules.codegen.engine import kill_process_tree
-            kill_process_tree(task.process)
+            else:
+                from app.modules.codegen.engine import kill_process_tree
+
+                kill_process_tree(task.process)
+        verifier = self._active_verifiers.pop(run_id, None)
+        if verifier is not None:
+            with contextlib.suppress(Exception):
+                verifier.close()
 
         task.finished = True
         task.final_info = {"status": "cancelled", "error": "Cancelado por el usuario"}
@@ -1902,6 +1959,7 @@ class CodegenService:
             )
             try:
                 verifier.start()
+                self._active_verifiers[task.run_id] = verifier
             except Exception as exc:
                 fatal_problems.append(f"sandbox_unavailable: {exc}")
                 return fatal_problems, warnings
@@ -1926,6 +1984,7 @@ class CodegenService:
             if not only_e2e and not migration_guard_checked:
                 fatal_problems.extend(self._migration_guard(ws))
         finally:
+            self._active_verifiers.pop(task.run_id, None)
             if verifier is not None:
                 verifier.close()
             if owns_postgres and postgres is not None:
@@ -2035,59 +2094,57 @@ class CodegenService:
         import psutil
 
         root = Path(settings.generated_code_root)
-        if not root.exists():
-            return
-
-        for pid_file in root.glob("*/*/.run.pid"):
-            try:
-                pid = int(_read_generated_text(pid_file, max_bytes=128).strip())
-            except (OSError, ValueError):
-                pid_file.unlink(missing_ok=True)
-                continue
-            try:
-                proc = psutil.Process(pid)
-                cmdline = " ".join(proc.cmdline()).lower()
-                cwd = Path(proc.cwd()).resolve()
-                workspace = pid_file.parent.resolve()
-                if "opencode" not in cmdline or (cwd != workspace and workspace not in cwd.parents):
+        if root.exists():
+            for pid_file in root.glob("*/*/.run.pid"):
+                try:
+                    pid = int(_read_generated_text(pid_file, max_bytes=128).strip())
+                except (OSError, ValueError):
                     pid_file.unlink(missing_ok=True)
                     continue
-            except psutil.NoSuchProcess:
+                try:
+                    proc = psutil.Process(pid)
+                    cmdline = " ".join(proc.cmdline()).lower()
+                    cwd = Path(proc.cwd()).resolve()
+                    workspace = pid_file.parent.resolve()
+                    if "opencode" not in cmdline or (cwd != workspace and workspace not in cwd.parents):
+                        pid_file.unlink(missing_ok=True)
+                        continue
+                except psutil.NoSuchProcess:
+                    pid_file.unlink(missing_ok=True)
+                    continue
+                except Exception:
+                    pid_file.unlink(missing_ok=True)
+                    continue
+                try:
+                    children = proc.children(recursive=True)
+                    for child in reversed(children):
+                        child.kill()
+                    proc.kill()
+                    logger.warning("Reaper: matado huérfano %s (pid=%s)", pid_file.parent, pid)
+                except Exception:
+                    logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
                 pid_file.unlink(missing_ok=True)
-                continue
-            except Exception:
-                pid_file.unlink(missing_ok=True)
-                continue
-            try:
-                children = proc.children(recursive=True)
-                for child in reversed(children):
-                    child.kill()
-                proc.kill()
-                logger.warning("Reaper: matado huérfano %s (pid=%s)", pid_file.parent, pid)
-            except Exception:
-                logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
-            pid_file.unlink(missing_ok=True)
 
-        # Smoke servers huérfanos (python/uvicorn con el workspace en su CommandLine).
-        root_lower = str(root).lower()
-        for proc in psutil.process_iter(attrs=["pid", "name", "cmdline"]):
-            try:
-                name = (proc.info.get("name") or "").lower()
-                cmd = " ".join(proc.info.get("cmdline") or [])
-            except Exception:
-                continue
-            if not cmd or root_lower not in cmd.lower():
-                continue
-            if not (name.startswith("python") or name.startswith("uvicorn")):
-                continue
-            try:
-                children = proc.children(recursive=True)
-                for child in reversed(children):
-                    child.kill()
-                proc.kill()
-                logger.warning("Reaper: matado smoke server huérfano (pid=%s)", proc.info.get("pid"))
-            except Exception:
-                logger.warning("Reaper: no se pudo matar smoke pid=%s", proc.info.get("pid"), exc_info=True)
+            # Smoke servers huérfanos (python/uvicorn con el workspace en su CommandLine).
+            root_lower = str(root).lower()
+            for proc in psutil.process_iter(attrs=["pid", "name", "cmdline"]):
+                try:
+                    name = (proc.info.get("name") or "").lower()
+                    cmd = " ".join(proc.info.get("cmdline") or [])
+                except Exception:
+                    continue
+                if not cmd or root_lower not in cmd.lower():
+                    continue
+                if not (name.startswith("python") or name.startswith("uvicorn")):
+                    continue
+                try:
+                    children = proc.children(recursive=True)
+                    for child in reversed(children):
+                        child.kill()
+                    proc.kill()
+                    logger.warning("Reaper: matado smoke server huérfano (pid=%s)", proc.info.get("pid"))
+                except Exception:
+                    logger.warning("Reaper: no se pudo matar smoke pid=%s", proc.info.get("pid"), exc_info=True)
 
         try:
             client = RuntimeEnvironment.get_docker_client()
@@ -2097,6 +2154,10 @@ class CodegenService:
                 with contextlib.suppress(Exception):
                     container.remove(force=True)
                     logger.warning("Reaper: eliminado contenedor huérfano %s", container.id[:12])
+            for net in client.networks.list(filters={"label": "kosmo_managed=true"}):
+                with contextlib.suppress(Exception):
+                    net.remove()
+                    logger.warning("Reaper: eliminada red huérfana %s", getattr(net, "name", net.id[:12]))
         except Exception:
             logger.debug("Reaper: Docker no disponible para reconciliar contenedores", exc_info=True)
 

@@ -62,73 +62,76 @@ class PostgresSandbox:
         self.client = RuntimeEnvironment.get_docker_client()
         suffix = uuid.uuid4().hex[:10]
         self.network_name = f"kosmo-verify-{suffix}"
-        self.network = self.client.networks.create(
-            self.network_name,
-            driver="bridge",
-            internal=True,
-            labels={
-                "kosmo_managed": "true",
-                "kosmo_role": "postgres-verifier",
-                "run_id": self.task.run_id,
-                "project_id": self.task.project_id,
-            },
-        )
-        image = settings.codegen_postgres_image
         try:
-            self.client.images.get(image)
-        except Exception:
-            self.client.images.pull(image)
-        container_name = f"kosmo-pg-{suffix}"
-        self.container = self.client.containers.run(
-            image=image,
-            name=container_name,
-            detach=True,
-            remove=False,
-            network=self.network_name,
-            environment={
-                "POSTGRES_USER": "postgres",
-                "POSTGRES_PASSWORD": "postgres",
-                "POSTGRES_DB": "kosmo_verify",
-            },
-            tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=512m"},
-            mem_limit="512m",
-            pids_limit=128,
-            labels={
-                "kosmo_managed": "true",
-                "kosmo_role": "postgres-verifier",
-                "run_id": self.task.run_id,
-                "project_id": self.task.project_id,
-            },
-        )
-        for _ in range(60):
-            result = self.container.exec_run(
-                ["pg_isready", "-U", "postgres", "-d", "kosmo_verify"]
+            self.network = self.client.networks.create(
+                self.network_name,
+                driver="bridge",
+                internal=True,
+                labels={
+                    "kosmo_managed": "true",
+                    "kosmo_role": "postgres-verifier",
+                    "run_id": self.task.run_id,
+                    "project_id": self.task.project_id,
+                },
             )
-            if result.exit_code == 0:
-                self.container_name = container_name
-                self.database_url = (
-                    f"postgresql://postgres:postgres@{container_name}:5432/kosmo_verify"
+            image = settings.codegen_postgres_image
+            try:
+                self.client.images.get(image)
+            except Exception:
+                self.client.images.pull(image)
+            container_name = f"kosmo-pg-{suffix}"
+            self.container = self.client.containers.run(
+                image=image,
+                name=container_name,
+                detach=True,
+                remove=False,
+                network=self.network_name,
+                environment={
+                    "POSTGRES_USER": "postgres",
+                    "POSTGRES_PASSWORD": "postgres",
+                    "POSTGRES_DB": "kosmo_verify",
+                },
+                tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=512m"},
+                mem_limit="512m",
+                pids_limit=128,
+                labels={
+                    "kosmo_managed": "true",
+                    "kosmo_role": "postgres-verifier",
+                    "run_id": self.task.run_id,
+                    "project_id": self.task.project_id,
+                },
+            )
+            for _ in range(60):
+                result = self.container.exec_run(
+                    ["pg_isready", "-U", "postgres", "-d", "kosmo_verify"]
                 )
-                dev_res = self.container.exec_run(
-                    [
-                        "psql",
-                        "-U",
-                        "postgres",
-                        "-d",
-                        "postgres",
-                        "-c",
-                        "CREATE DATABASE kosmo_dev;",
-                    ]
-                )
-                if getattr(dev_res, "exit_code", 1) == 0:
+                if result.exit_code == 0:
+                    self.container_name = container_name
+                    self.database_url = (
+                        f"postgresql://postgres:postgres@{container_name}:5432/kosmo_verify"
+                    )
+                    dev_res = self.container.exec_run(
+                        [
+                            "psql",
+                            "-U",
+                            "postgres",
+                            "-d",
+                            "postgres",
+                            "-c",
+                            "CREATE DATABASE kosmo_dev;",
+                        ]
+                    )
+                    if getattr(dev_res, "exit_code", 1) != 0:
+                        raise RuntimeError("No se pudo crear la base de datos kosmo_dev en PostgresSandbox")
                     self.dev_database_url = (
                         f"postgresql://postgres:postgres@{container_name}:5432/kosmo_dev"
                     )
-                else:
-                    self.dev_database_url = self.database_url
-                return self
-            time.sleep(0.5)
-        raise RuntimeError("PostgreSQL de verificación no estuvo disponible")
+                    return self
+                time.sleep(0.5)
+            raise RuntimeError("PostgreSQL de verificación no estuvo disponible")
+        except Exception:
+            self.close()
+            raise
 
     def reset_verify_database(self) -> None:
         """Limpia el esquema público de kosmo_verify entre pasadas de verificación."""
@@ -204,7 +207,7 @@ class SandboxVerifier:
         self._client = RuntimeEnvironment.get_docker_client()
         self._container = self._client.containers.run(
             image=settings.codegen_container_image,
-            command=[f"sleep {VERIFICATION_TIMEOUT_SECONDS * 2}"],
+            command=[f"sleep {VERIFICATION_TIMEOUT_SECONDS * 6}"],
             entrypoint=["/bin/sh", "-lc"],
             detach=True,
             remove=False,
@@ -273,7 +276,7 @@ class SandboxVerifier:
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUNBUFFERED": "1",
             "BUN_INSTALL": "/tmp/bun",
-            "BUN_INSTALL_CACHE_DIR": "/tmp/bun-cache",
+            "BUN_INSTALL_CACHE_DIR": "/tmp/.bun/cache",
             "npm_config_cache": "/tmp/npm-cache",
             "RUFF_CACHE_DIR": "/tmp/ruff-cache",
             "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright",
@@ -300,11 +303,15 @@ class SandboxVerifier:
         )
         script = f"cd {shlex.quote(cwd)} && {repair}exec {shlex.join(translated)}"
 
+        check_env = self.container_environment()
+        if name == "build frontend":
+            check_env["NODE_ENV"] = "production"
+
         if self._container is not None:
             try:
                 exec_res = self._container.exec_run(
                     ["/bin/sh", "-lc", f"timeout {VERIFICATION_TIMEOUT_SECONDS} /bin/sh -lc {shlex.quote(script)}"],
-                    environment=self.container_environment(),
+                    environment=check_env,
                     workdir=self.work_dir,
                 )
                 raw_code = getattr(exec_res, "exit_code", None)

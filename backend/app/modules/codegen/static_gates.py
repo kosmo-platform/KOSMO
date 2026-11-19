@@ -37,6 +37,7 @@ LEGACY_FRONTEND_PATHS = (
     "src/frontend/src/components",
 )
 _LOGIN_CLASS_RE = re.compile(r"(login|signin|sign_in|auth|token|credential)", re.IGNORECASE)
+_CREATE_CLASS_RE = re.compile(r"(register|signup|sign_up|create)", re.IGNORECASE)
 _UPDATE_CLASS_RE = re.compile(r"(update|patch|edit)", re.IGNORECASE)
 
 
@@ -452,7 +453,7 @@ def password_minimum_issue(root: Path) -> str | None:
         for cls_node in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
             cls_name = cls_node.name
             has_validator = _class_has_password_length_validator(cls_node, module_constants)
-            is_login = bool(_LOGIN_CLASS_RE.search(cls_name))
+            is_login = bool(_LOGIN_CLASS_RE.search(cls_name) and not _CREATE_CLASS_RE.search(cls_name))
             is_update = bool(_UPDATE_CLASS_RE.search(cls_name))
             for stmt in cls_node.body:
                 if not (
@@ -484,9 +485,6 @@ def password_minimum_issue(root: Path) -> str | None:
         has_val or (min_len is not None and min_len >= 8)
         for _rel, _line, _cls, exempt, min_len, has_val in candidates
         if not exempt
-    ) or any(
-        has_val or (min_len is not None and min_len >= 8)
-        for _rel, _line, _cls, _exempt, min_len, has_val in candidates
     )
 
     for rel, lineno, cls_name, exempt, min_len, has_val in candidates:
@@ -844,16 +842,29 @@ def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list
 def backend_smoke_script() -> str:
     """Script inline cerrado para validar arranque de FastAPI + /health + CORS."""
     return (
-        "import os, socket, threading, time, urllib.request, uvicorn\n"
-        "os.environ['DATABASE_URL'] = os.environ.get('KOSMO_POSTGRES_DEV_URL') or 'sqlite:///:memory:'\n"
+        "import os, socket, threading, time, urllib.error, urllib.request, uvicorn\n"
+        "dev_url = (os.environ.get('KOSMO_POSTGRES_DEV_URL') or '').strip()\n"
+        "if dev_url.startswith('postgres://'):\n"
+        "    dev_url = 'postgresql+psycopg://' + dev_url[len('postgres://'):]\n"
+        "elif dev_url.startswith('postgresql://'):\n"
+        "    dev_url = 'postgresql+psycopg://' + dev_url[len('postgresql://'):]\n"
+        "os.environ['DATABASE_URL'] = dev_url or 'sqlite:///:memory:'\n"
         "from backend.main import app\n"
         "s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()\n"
         "server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error'))\n"
-        "t = threading.Thread(target=server.run, daemon=True)\n"
+        "thread_err = []\n"
+        "def _serve():\n"
+        "    try:\n"
+        "        server.run()\n"
+        "    except BaseException as exc:\n"
+        "        thread_err.append(exc)\n"
+        "t = threading.Thread(target=_serve, daemon=True)\n"
         "t.start()\n"
         "try:\n"
         "    last_err = None\n"
         "    for _ in range(50):\n"
+        "        if thread_err:\n"
+        "            raise thread_err[0]\n"
         "        try:\n"
         "            req = urllib.request.Request(\n"
         "                f'http://127.0.0.1:{port}/health',\n"
@@ -865,7 +876,7 @@ def backend_smoke_script() -> str:
         "                assert cors in ('https://app-web.onrender.com', '*'), f'cors={cors}'\n"
         "                last_err = None\n"
         "                break\n"
-        "        except AssertionError:\n"
+        "        except (AssertionError, urllib.error.HTTPError):\n"
         "            raise\n"
         "        except Exception as exc:\n"
         "            last_err = exc\n"
@@ -965,7 +976,7 @@ def playwright_smoke_script() -> str:
 def _smoke_python(backend_dir: Path) -> str:
     for rel in (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe"):
         candidate = backend_dir / rel
-        if candidate.is_file():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return sys.executable or "python3"
 

@@ -69,7 +69,15 @@ config = context.config
 if config.config_file_name:
     fileConfig(config.config_file_name)
 
-database_url = os.getenv("DATABASE_URL", "sqlite:///./app.db")
+def _normalize_sync_url(raw_url: str) -> str:
+    if raw_url.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw_url[len("postgres://") :]
+    if raw_url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + raw_url[len("postgresql://") :]
+    return raw_url
+
+
+database_url = _normalize_sync_url(os.getenv("DATABASE_URL", "sqlite:///./app.db"))
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
@@ -123,8 +131,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 ${imports if imports else ""}
 
 revision: str = ${repr(up_revision)}
@@ -147,7 +155,16 @@ DATABASE_PY = '''import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./app.db")
+
+def _normalize_sync_url(raw_url: str) -> str:
+    if raw_url.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw_url[len("postgres://") :]
+    if raw_url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + raw_url[len("postgresql://") :]
+    return raw_url
+
+
+DATABASE_URL = _normalize_sync_url(os.getenv("DATABASE_URL", "sqlite:///./app.db"))
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 

@@ -265,18 +265,27 @@ def verification_rules(level: str) -> str:
             "imports rotos y consistencia con los contratos de la spec."
         )
 
+    if level == "static-lint":
+        return (
+            "VERIFICACIÓN (static-lint):\n"
+            "1. Solo están permitidos linters/compilación estática en bash: `ruff check .`, `tsc --noEmit`, "
+            "`python -m py_compile ...` / `python -m compileall backend`.\n"
+            "2. NO ejecutes `uv sync`, `pytest`, `bun run build` ni levantes servidores.\n"
+            "3. Revisa contratos e imports y corrige cualquier error de lint o tipos."
+        )
+
     rules = [
-        "VERIFICACIÓN INCREMENTAL DE TU TRABAJO (capa por capa, sin levantar servidores):",
+        "VERIFICACIÓN INCREMENTAL DE TU TRABAJO (capa por capa, sin levantar servidores sueltos):",
         "0. NO generes todos los archivos a ciegas ('al ojo') para verificar recién al final. Invoca la skill `kosmo-self-review` y verifica al cerrar CADA capa:",
         "   - Capa 1 (models.py + schemas.py): `cd src/backend && uv sync && uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` y luego `python3 .kosmo/check.py --stage schemas` desde la raíz.",
         "   - Capa 2 (services.py + routes.py + tests): `cd src/backend && uv run ruff check . && uv run python -c \"from backend.main import app\" && uv run pytest -q` y luego `python3 .kosmo/check.py --stage backend` desde la raíz.",
-        "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bunx eslint . && bun run test && bun run build` y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.",
+        "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bun run test && bun run build` (y `bunx eslint .` si hay config de eslint en el proyecto) y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.",
         "   - Capa 4 (cierre + smoke): `python3 .kosmo/check.py --stage all && python3 .kosmo/check.py --stage smoke` antes de emitir tu respuesta final (ejecuta smoke backend + Chromium headless de forma cerrada sin dejar servidores abiertos).",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
         "2. Verificación estática (siempre con el entorno del proyecto, no con el Python del sistema):",
         '   - backend: uv run python -m compileall backend && uv run python -c "from backend.main import app"',
         "   - backend: uv run ruff check .",
-        "   - frontend: bunx tsc --noEmit && bunx eslint .",
+        "   - frontend: bunx tsc --noEmit (y bunx eslint . si eslint está instalado en devDependencies).",
     ]
     if level == "full":
         rules += [
@@ -290,15 +299,15 @@ def verification_rules(level: str) -> str:
             "   de arranque + Chromium usa únicamente `python3 .kosmo/check.py --stage smoke` (que cierra todo en finally).",
             "6. SKILLS (cárgalas con la herramienta 'skill' cuando aplique):",
             "   - Al iniciar el módulo, invoca 'kosmo-self-review' para aplicar el ciclo capa-por-capa.",
-            "   - Antes de construir la UI, invoca 'minimalist-ui' o 'high-end-visual-design'"
-            "     (elige UNA estética por proyecto y sé consistente).",
+            "   - Antes de construir la UI, invoca 'frontend-design' y mantén una estética coherente.",
+            "   - Si el contrato técnico tiene auth/contraseñas/roles, invoca 'backend-security'.",
             "   - Tests contractuales primero: antes de cerrar la implementación, escribe los tests positivos y negativos"
             "     requeridos por cada requisito y verifica persistencia/estado, no solo status HTTP."
             "     Usa 'test-driven-development' únicamente para corregir bugs o cambios pequeños;"
             "     NO apliques su regla de borrar y reescribir módulos completos ya implementados."
-            "     Aplica los principios de 'writing-good-tests': comportamiento real, sin mocks de la API propia.",
+            "     Aplica los principios de la guía 'writing-good-tests.md' de 'test-driven-development': comportamiento real, sin mocks de la API propia.",
             "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
-            "     y corre de nuevo: ruff + pytest + tsc --noEmit + eslint + bun run build + python3 .kosmo/check.py --stage all + python3 .kosmo/check.py --stage smoke,"
+            "     y corre de nuevo: ruff + pytest + tsc --noEmit + bun run build + python3 .kosmo/check.py --stage all + python3 .kosmo/check.py --stage smoke,"
             "     mostrando la evidencia real (N passed, 0 errores).",
             "   - Ante cualquier bug o test rojo, invoca 'systematic-debugging'.",
         ]
@@ -497,14 +506,14 @@ def build_prompt(task: CodegenTask) -> str:
         f"     * IDENTIDAD/OPERACIONES DESTRUCTIVAS: usa solo las claves de identidad declaradas (email, teléfono, ISBN, etc.). No uses aproximaciones como primer nombre. Toda consolidación/borrado/purga debe validar pertenencia al grupo detectado, conservar vínculos y tener tests de falsos positivos e IDs ajenos.\n"
         f"     * ENTORNO BACKEND: verifica siempre con `uv run ...` dentro de `src/backend`; no uses el Python del sistema ni agregues fallbacks caseros de JWT/hash/EmailStr. PROHIBIDO modificar pyproject/uv.lock para sortear red/caché, guardar wheels en vendor/, usar no-index o quitar ruff/pytest/httpx del grupo dev.\n"
         f"{files_section}\n"
-        f"5. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
-        f"6. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
-        "7. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
+        f"6. Cumple con máxima rigurosidad los requisitos EARS de specs/{task.spec_id}/requirements.md. Diseña el esquema relacional en SQLAlchemy y los endpoints en FastAPI que satisfagan exactamente todos los criterios de aceptación Dado/Cuando/Entonces.\n"
+        f"7. Dependencias upstream (interfaces que debes consumir, NO reimplementar):\n{dep_lines or '   (ninguna)'}\n"
+        "8. No modifiques archivos de otros módulos ya implementados del proyecto.\n"
         f"{planning_rule}"
-        f"9. {implemented_line}\n"
-        f"10. {verification_rules(task.level)}\n"
-        f"11. {deploy_rules_for(task.stack)}\n"
-        "12. AUTONOMÍA DE CONFIGURACIÓN Y BUILD:\n"
+        f"10. {implemented_line}\n"
+        f"11. {verification_rules(task.level)}\n"
+        f"12. {deploy_rules_for(task.stack)}\n"
+        "13. AUTONOMÍA DE CONFIGURACIÓN Y BUILD:\n"
         "Si para que los comandos de verificación (`bun run build`, `tsc --noEmit`, `ruff check .`, `pytest`) tengan éxito "
         "es necesario crear, ajustar o instalar dependencias en `src/frontend/package.json` o `src/backend/pyproject.toml`, "
         "TIENES AUTORIZACIÓN TOTAL para hacerlo. Asegúrate de que `package.json` contenga scripts válidos (`\"build\": \"vite build\"`, `\"dev\": \"vite\"`), "

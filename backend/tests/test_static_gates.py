@@ -10,14 +10,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.modules.codegen import static_gates
+from app.modules.codegen import alembic_templates, static_gates
 from app.modules.codegen.engine import resolve_workspace_session_id
-from app.modules.codegen.events import status_event
+from app.modules.codegen.events import error_event, status_event
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
 from app.modules.codegen.service import CodegenService
 from app.modules.codegen.strategies._container_runtime import build_persistent_container_config
 from app.modules.codegen.strategies.container import ContainerStrategy
-from app.modules.codegen.templates import write_workspace
+from app.modules.codegen.templates import verification_rules, write_workspace
 from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
 
 
@@ -172,7 +172,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             is_dood=False,
         )
         self.assertEqual(cfg["entrypoint"], ["/bin/sh", "-lc"])
-        self.assertEqual(cfg["command"], ["sleep 1500"])
+        self.assertEqual(cfg["command"], ["sleep 4500"])
         self.assertTrue(cfg["read_only"])
         self.assertEqual(cfg["cap_drop"], ["ALL"])
 
@@ -379,3 +379,207 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             self.assertIn("pytest backend: 1 failed", persist_mock.call_args.kwargs["warnings"])
 
         asyncio.run(_run())
+
+    def test_auth_register_without_min_length_not_masked_by_auth_login(self) -> None:
+        schemas_py = self.workspace / "auth_mod" / "schemas.py"
+        schemas_py.parent.mkdir(parents=True)
+        schemas_py.write_text(
+            "from pydantic import BaseModel, Field\n\n"
+            "class AuthLogin(BaseModel):\n"
+            "    password: str = Field(..., min_length=8)\n\n"
+            "class AuthRegister(BaseModel):\n"
+            "    password: str\n",
+            encoding="utf-8",
+        )
+        issue = static_gates.password_minimum_issue(self.workspace)
+        self.assertIsNotNone(issue)
+        self.assertIn("AuthRegister", issue or "")
+
+    def test_alembic_templates_normalize_psycopg_driver_and_sort_imports(self) -> None:
+        self.assertIn("postgresql+psycopg://", alembic_templates.DATABASE_PY)
+        self.assertIn("postgresql+psycopg://", alembic_templates.ALEMBIC_ENV)
+        self.assertLess(
+            alembic_templates.SCRIPT_PY_MAKO.index("import sqlalchemy as sa"),
+            alembic_templates.SCRIPT_PY_MAKO.index("from alembic import op"),
+        )
+        smoke = static_gates.backend_smoke_script()
+        self.assertIn("postgresql+psycopg://", smoke)
+        self.assertIn("urllib.error.HTTPError", smoke)
+
+    def test_postgres_sandbox_rolls_back_on_start_failure(self) -> None:
+        task = _make_task(self.workspace, spec_id=None)
+        pg = PostgresSandbox(task)
+        mock_network = MagicMock()
+        mock_container = MagicMock()
+        mock_client = MagicMock()
+        mock_client.networks.create.return_value = mock_network
+        mock_client.containers.run.return_value = mock_container
+        mock_container.exec_run.side_effect = RuntimeError("pg failed")
+
+        with (
+            patch(
+                "app.modules.codegen.verification.RuntimeEnvironment.get_docker_client",
+                return_value=mock_client,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            pg.start()
+
+        mock_container.remove.assert_called_once_with(force=True)
+        mock_network.remove.assert_called_once()
+        self.assertIsNone(pg.network)
+        self.assertIsNone(pg.container)
+
+    def test_reap_orphans_cleans_docker_containers_and_networks_without_workspace_root(self) -> None:
+        missing_root = self.workspace / "does_not_exist"
+        mock_container = MagicMock(id="cont-123456789012")
+        mock_network = MagicMock(id="net-123456789012", name="kosmo-verify-abc")
+        mock_client = MagicMock()
+        mock_client.containers.list.return_value = [mock_container]
+        mock_client.networks.list.return_value = [mock_network]
+
+        with (
+            patch("app.modules.codegen.service.settings.generated_code_root", str(missing_root)),
+            patch(
+                "app.modules.codegen.service.RuntimeEnvironment.get_docker_client",
+                return_value=mock_client,
+            ),
+        ):
+            CodegenService.reap_orphans()
+
+        mock_container.remove.assert_called_once_with(force=True)
+        mock_network.remove.assert_called_once()
+
+    def test_pipeline_stops_on_remediation_terminal_error_and_prunes_draft_migrations(self) -> None:
+        async def _run() -> None:
+            task = _make_task(self.workspace)
+            versions = self.workspace / "src" / "backend" / "migrations" / "versions"
+            versions.mkdir(parents=True)
+            baseline = versions / "0001_spec1.py"
+            baseline.write_text("# baseline\n", encoding="utf-8")
+            service = CodegenService()
+            handle = RuntimeHandle(workspace_dir=self.workspace)
+            call_count = {"exec": 0}
+
+            class _FakeStrategy:
+                def provision(self, _task: CodegenTask) -> RuntimeHandle:
+                    return handle
+
+                async def execute(self, *_args, prompt_override=None, **_kwargs):
+                    call_count["exec"] += 1
+                    if prompt_override is None:
+                        yield status_event("running", "initial")
+                    else:
+                        (versions / "0002_draft.py").write_text("# draft\n", encoding="utf-8")
+                        yield error_event("insufficient_balance", "Saldo insuficiente")
+
+                def collect(self, _handle: RuntimeHandle) -> CodegenArtifacts:
+                    return CodegenArtifacts()
+
+                def cleanup(self, *_args, **_kwargs) -> None:
+                    return None
+
+            with (
+                patch.object(CodegenService, "_runs", {}),
+                patch.object(CodegenService, "_project_locks", {}),
+                patch.object(CodegenService, "_semaphore", asyncio.Semaphore(1)),
+                patch.object(CodegenService, "_schedule_eviction"),
+                patch.object(CodegenService, "_guard_violation", return_value=None),
+                patch.object(CodegenService, "_preflight"),
+                patch.object(CodegenService, "_safe_persist") as persist_mock,
+                patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
+                patch("app.modules.codegen.service.write_deploy_files"),
+                patch("app.modules.codegen.service.write_base_scaffold"),
+                patch("app.modules.codegen.service.write_manifest") as manifest_mock,
+                patch.object(
+                    service,
+                    "_evaluate_verification_problems",
+                    new=AsyncMock(return_value=(["pytest failed"], [])),
+                ),
+            ):
+                await service._pipeline(task)
+
+            self.assertEqual(call_count["exec"], 2)
+            manifest_mock.assert_not_called()
+            self.assertEqual(task.final_info["status"], "insufficient_balance")
+            self.assertFalse(persist_mock.call_args.kwargs["generated"])
+            self.assertEqual(persist_mock.call_args.kwargs["status"], "insufficient_balance")
+            self.assertTrue(baseline.exists())
+
+        asyncio.run(_run())
+
+    def test_prune_draft_migrations_keeps_baseline_only(self) -> None:
+        versions = self.workspace / "src" / "backend" / "migrations" / "versions"
+        versions.mkdir(parents=True)
+        keep = versions / "0001_spec1.py"
+        draft = versions / "0002_draft.py"
+        keep.write_text("ok", encoding="utf-8")
+        draft.write_text("draft", encoding="utf-8")
+        CodegenService._prune_draft_migrations(self.workspace, {"0001_spec1.py"})
+        self.assertTrue(keep.exists())
+        self.assertFalse(draft.exists())
+
+    def test_cancel_closes_active_verifier_and_kills_process_once(self) -> None:
+        service = CodegenService()
+        task = _make_task(self.workspace)
+        mock_proc = MagicMock()
+        task.process = mock_proc
+        mock_verifier = MagicMock()
+        with (
+            patch.object(CodegenService, "_runs", {task.run_id: task}),
+            patch.object(CodegenService, "_active_verifiers", {task.run_id: mock_verifier}),
+            patch.object(CodegenService, "_safe_persist"),
+        ):
+            service.cancel(task.run_id)
+        mock_proc.kill.assert_called_once()
+        mock_verifier.close.assert_called_once()
+
+    def test_container_execute_captures_non_json_stderr_tail_for_diagnostics(self) -> None:
+        async def _run() -> None:
+            task = _make_task(self.workspace, spec_id=None)
+            strategy = ContainerStrategy()
+            handle = RuntimeHandle(workspace_dir=self.workspace, container_id="cid-1")
+            mock_container = MagicMock(id="cid-1", short_id="cid1")
+            mock_container.status = "running"
+            mock_client = MagicMock()
+            mock_client.containers.get.return_value = mock_container
+            mock_client.api.exec_create.return_value = {"Id": "exec-1"}
+            mock_client.api.exec_start.return_value = [b"Error: unauthorized api key\n"]
+            mock_client.api.exec_inspect.return_value = {"ExitCode": 1}
+            events = []
+            from app.modules.codegen.parsers import OpenCodeEventParser
+
+            mock_engine = MagicMock()
+            mock_engine.parser = OpenCodeEventParser()
+
+            with (
+                patch(
+                    "app.modules.codegen.strategies.container.RuntimeEnvironment.get_docker_client",
+                    return_value=mock_client,
+                ),
+                patch("app.modules.codegen.strategies.container.OpenCodeEngine.prepare"),
+                patch(
+                    "app.modules.codegen.strategies.container.OpenCodeEngine._inspect_opencode_diagnostic",
+                    return_value=("invalid_api_key", "bad key"),
+                ) as diag_mock,
+            ):
+                async for ev in strategy.execute(handle, mock_engine, task):
+                    events.append(ev)
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.args[2], ["Error: unauthorized api key"])
+            self.assertEqual(events[-1].kind, "error")
+            self.assertEqual(events[-1].payload["code"], "invalid_api_key")
+
+        asyncio.run(_run())
+
+    def test_verification_rules_use_valid_skills_and_static_lint_allowlist(self) -> None:
+        full_rules = verification_rules("full")
+        self.assertIn("frontend-design", full_rules)
+        self.assertIn("backend-security", full_rules)
+        self.assertNotIn("minimalist-ui", full_rules)
+        self.assertNotIn("high-end-visual-design", full_rules)
+        lint_rules = verification_rules("static-lint")
+        self.assertIn("Solo están permitidos linters", lint_rules)
+        self.assertIn("NO ejecutes `uv sync`", lint_rules)
+        self.assertIn("ruff check .", lint_rules)
+        self.assertNotIn(".kosmo/check.py --stage smoke", lint_rules)

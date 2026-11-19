@@ -86,7 +86,7 @@ class ContainerStrategy(CodegenStrategy):
             network.connect(container.id)
         except Exception as exc:
             if "already exists" not in str(exc).lower():
-                logger.warning("No se pudo conectar contenedor a red %s: %s", network_name, exc)
+                raise RuntimeError(f"No se pudo conectar contenedor a red {network_name}: {exc}") from exc
 
     def _ensure_container(
         self,
@@ -165,6 +165,18 @@ class ContainerStrategy(CodegenStrategy):
             loop.call_soon_threadsafe(queue.put_nowait, ev)
 
         def runner() -> None:
+            output_tail: list[str] = []
+
+            def handle_output_line(clean: str) -> None:
+                emitted = False
+                for ev in parser.parse_line(clean):
+                    emit(ev)
+                    emitted = True
+                if not emitted:
+                    output_tail.append(clean)
+                    if len(output_tail) > 40:
+                        output_tail.pop(0)
+
             try:
                 exec_created = client.api.exec_create(
                     container.id,
@@ -183,14 +195,13 @@ class ContainerStrategy(CodegenStrategy):
                     buffer = lines.pop()
                     for line in lines:
                         clean = line.strip()
-                        if not clean:
-                            continue
-                        for ev in parser.parse_line(clean):
-                            emit(ev)
+                        if clean:
+                            handle_output_line(clean)
                 if buffer.strip():
-                    for ev in parser.parse_line(buffer.strip()):
-                        emit(ev)
+                    handle_output_line(buffer.strip())
 
+                if task.cancel_requested:
+                    return
                 inspect_info = client.api.exec_inspect(exec_id)
                 status_code = int(inspect_info.get("ExitCode") or 0)
                 if status_code == 137:
@@ -202,10 +213,12 @@ class ContainerStrategy(CodegenStrategy):
                     )
                 elif status_code != 0:
                     err_code, err_msg = OpenCodeEngine._inspect_opencode_diagnostic(
-                        task.workspace_dir, status_code, []
+                        task.workspace_dir, status_code, output_tail[-25:]
                     )
                     emit(error_event(err_code, err_msg))
             except Exception as exc:
+                if task.cancel_requested:
+                    return
                 emit(error_event("internal", f"Error en runtime de contenedor: {type(exc).__name__}: {exc}"))
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
@@ -213,6 +226,7 @@ class ContainerStrategy(CodegenStrategy):
 
         future = loop.run_in_executor(None, runner)
         timed_out = False
+        aborted = False
         try:
             async with asyncio.timeout(task.timeout_minutes * 60):
                 while True:
@@ -222,14 +236,15 @@ class ContainerStrategy(CodegenStrategy):
                     yield ev
         except TimeoutError:
             timed_out = True
-            adapter.kill()
-            handle.container_id = None
             yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
+        except asyncio.CancelledError:
+            aborted = True
+            raise
         finally:
             if not done.is_set():
                 drain_task = loop.create_task(self._drain(queue, future))
                 drain_task.add_done_callback(lambda t: None)
-            if timed_out or task.cancel_requested:
+            if timed_out or aborted or task.cancel_requested:
                 adapter.kill()
                 handle.container_id = None
             task.process = None
@@ -251,11 +266,16 @@ class ContainerStrategy(CodegenStrategy):
 
     def cleanup(self, handle: RuntimeHandle, retain_files: bool = True) -> None:
         if handle.container_id:
-            with contextlib.suppress(Exception):
+            try:
                 client = RuntimeEnvironment.get_docker_client()
                 cont = client.containers.get(handle.container_id)
-                cont.stop(timeout=2)
-                cont.remove(force=True)
+                with contextlib.suppress(Exception):
+                    cont.stop(timeout=2)
+                with contextlib.suppress(Exception):
+                    cont.remove(force=True)
+            except Exception:
+                pass
+            handle.container_id = None
 
         if not retain_files:
             shutil.rmtree(handle.workspace_dir, ignore_errors=True)
