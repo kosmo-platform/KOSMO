@@ -1,6 +1,6 @@
 # `src/hooks` — estado remoto y sesión
 
-Los hooks encapsulan React Query, el sistema de autenticación local y el cliente API para proyectos, agentes, claves, perfil y monitoreo.
+Los 19 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-codegen-result`, `use-codegen-settings`, `use-project-lock`, `use-deployment`, `use-project-github`, `use-github-oauth`, `use-api-keys`, `use-agents`, `use-agent-configs`, `use-translator-config`, `use-provider-catalog`, `use-prompt-template`, `use-monitoring`, `use-local`, `use-profile`, `use-mobile`) encapsulan React Query, el sistema de autenticación local y el cliente API/SSE.
 
 ## Reglas
 
@@ -31,9 +31,10 @@ Los hooks encapsulan React Query, el sistema de autenticación local y el client
   `attachCodegenStream` (replay por `seq`), sin porcentaje de progreso. El snapshot incluye `userId`
   para aislar runs entre usuarios y se persiste como array en localStorage.
   Al cerrar sesión (`signOut`) o cambiar de cuenta en `useAuth`, se ejecuta `cleanupSession`: purga selectiva de
-  `localStorage` (`clearUserSessionStorage` preservando solo `kosmo_lang` y `kosmo_sidebar_collapsed`),
-  reseteo del registro de runs en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query
-  (`queryClient.clear()`).
+  `localStorage` (`clearUserSessionStorage` preservando solo `kosmo_lang`, `kosmo_theme`, `kosmo_sidebar_collapsed` y `sb-*`),
+  reseteo del registro de runs en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query (`queryClient.clear()`).
+- **Bloqueos y resultado durable:** `use-project-lock.ts` sincroniza bloqueos de generación y `use-codegen-result.ts` lee el resultado persistido en BD (incluyendo `push_failed` y `warnings`).
+- **Configuración de traducción:** `use-translator-config.ts` gestiona proveedor/modelo para `ProjectTranslationModal`.
   Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
   (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
   y backoff limitado a 5 intentos; `run_not_found` (404 HTTP o frame error) → fallback al documento

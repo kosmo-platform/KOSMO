@@ -10,12 +10,12 @@ Las migraciones SQL de este directorio son el **bootstrap histórico** para inst
 - `deployments`: tabla normalizada 1:1 con `projects(id)` para el ciclo de vida de despliegues.
 - `checklists`, `analysis_reports`, `clarify_sessions`: tablas de control de calidad, incluyendo índice único parcial en `clarify_sessions` para garantizar máximo 1 sesión activa por documento/módulo.
 - `api_keys`: almacén de credenciales cifradas por usuario.
-- `agent_configs`, `chat_messages`, `token_usage_logs`: persistencia de agentes, historial de chat y telemetría de tokens. El constraint de tokens incluye `translation` y `propagation`.
-- `users`: credenciales locales; `20261111_0002` añade `token_version`.
+- `agent_configs`, `chat_messages`, `token_usage_logs`: persistencia de agentes, historial de chat y telemetría de tokens (`translation` se habilita en la migración Alembic `20261103_2337_f7fde7313475_allow_translation_token_usage.py`).
+- `users`: credenciales locales; `20261111_0002` añade `token_version` y la cadena Alembic sigue hasta **`20261111_2030`** (`technical_requirements`, precedida por `f8d7007fb0cb` `admitir_specs_en_documentos`).
 
 ## Reglas no negociables
 
-- Nunca edites una migración que ya pudo haber sido aplicada. Crea otra migración con nombre de fecha/hora y propósito claro.
+- Nunca edites una migración ya aplicada. Para cualquier cambio nuevo de esquema crea una revisión Alembic (`alembic revision --autogenerate -m "proposito"` en `backend/alembic/versions/`), no nuevos `.sql` manuales aquí.
 - Para tablas de datos de usuario, define `owner_id`/`user_id` coherente, habilita RLS y crea políticas de select/insert/update/delete que correspondan al modelo de autorización.
 - Revisa en conjunto backend, frontend y contratos de modelos antes de renombrar columnas o contratos.
 - La migración debe ser segura ante reejecución cuando el patrón actual lo permita y debe preservar los datos existentes.

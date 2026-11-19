@@ -1,6 +1,11 @@
 # `kosmo/agents` — configuración y monitoreo de agentes
 
-Esta área edita preferencias de proveedor/modelo/prompt y muestra el monitoreo de proyecto. Usa hooks de API keys, configuración de agentes y monitoreo.
+Esta área edita preferencias de proveedor/modelo/prompt para fases SDD, traductor y código, además de mostrar monitoreo global/de proyecto. Usa hooks de API keys, configuración de agentes, traductor y monitoreo.
+
+## Archivos y Componentes Reales
+
+- **Flujo y Configuración:** `FlowCanvas.tsx` (grafo de 6 tarjetas activas: `discovery`, `roadmap`, `specs`, `overview`, `requirements`, `code` — el flujo Citizen Developer oculta `design`/`tasks`), `PhaseNodeCard.tsx`, `PhaseConfigModal.tsx`, `PromptEditorModal.tsx`, `CodingAgentsTab.tsx` (incluye `PhaseInspector.tsx` heredado en export), `AgentConfigCard.tsx`, `AgentPicker.tsx`, `AgentRow.tsx`, `AgentArchitectureModal.tsx`, `TranslatorConfigCard.tsx`, `ProviderIcons.tsx` (consume `src/icons/*`).
+- **Selector y Monitoreo:** `ModelSelector.tsx`, `GlobalMonitoringTab.tsx`, `ProjectMonitoringTab.tsx`, `PricingNotice.tsx` (enlaces oficiales de precios por proveedor y fecha `verified_at`).
 
 ## Reglas
 
@@ -12,13 +17,13 @@ Esta área edita preferencias de proveedor/modelo/prompt y muestra el monitoreo 
   - Solo los proveedores con una API Key configurada (`hasKey === true`) pueden seleccionarse en los desplegables de agentes.
   - Si un proveedor carece de API Key, se renderiza con el sufijo `(sin API Key)` y la propiedad `disabled`.
   - `ModelSelector` recibe `disabled={!hasKey}`, lo que bloquea completamente el botón disparador, impidiendo abrir el popover o elegir modelos huérfanos.
-- **`ModelSelector` (Combobox Moderno con Búsqueda y Scroll Acotado)**:
-  - Disparador estilizado que muestra el modelo seleccionado y badge de capacidad (básico, equilibrado, avanzado).
+- **`ModelSelector` (Combobox con Búsqueda y Scroll Acotado)**:
+  - Disparador estilizado que muestra el modelo seleccionado, badge de razonamiento cuando `is_reasoning=true` y `(alias)` si aplica (no renderiza badge de tier/capacidad en la UI actual aunque `ModelDetails.tier` exista en el tipo).
   - Popover flotante con campo de búsqueda reactiva en tiempo real y autofocus.
-  - Contenedor con desplazamiento vertical estricto (`max-h-60 overflow-y-auto`) para evitar desbordar modales o contenedores con scroll (`PhaseConfigModal`, `PhaseInspector`).
+  - Contenedor con desplazamiento vertical (`max-h-52 overflow-y-auto`) para evitar desbordar modales (`PhaseConfigModal`, `PhaseInspector`, `TranslatorConfigCard`).
   - Admite selección de modelos oficiales descubiertos por el backend y también modelos libres o experimentales recién lanzados mediante la opción interactiva `➕ Usar modelo personalizado: "[query]"` o el botón toggle de modo directo (`Personalizado` / `Custom`).
   - Incluye un `<select className="sr-only">` semántico para garantizar accesibilidad de formularios y compatibilidad con renderizado SSR y pruebas unitarias.
-  - No muestra precios ni estimaciones monetarias aproximadas; se enfoca en identificadores reales, contexto y roles.
+  - `ModelSelector` no muestra precios en el desplegable; los avisos y enlaces de precios por millón de tokens viven en `PricingNotice.tsx` dentro de las pestañas de monitoreo.
   - Todos los textos visibles están internacionalizados con `useTranslation` (soporte completo en español e inglés).
 - **Invalidación Reactiva de Caché**:
   - Al guardar o verificar una clave en `useApiKeys` (`saveKey`, `testKey`), se invalida la query `provider_catalog`, actualizando los modelos del Combobox de forma instantánea sin recargar la página.

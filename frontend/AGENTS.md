@@ -7,7 +7,7 @@ El directorio `frontend/` aloja la interfaz de usuario interactiva de KOSMO (SDD
 - **Framework y Runtime:** React 19 + TanStack Start, TypeScript y Bun.
 - **Enrutamiento:** TanStack Router basado en archivos en `src/routes/`; `routeTree.gen.ts` es generado.
 - **Gestión de Estado y Servidor:** TanStack Query (`@tanstack/react-query`) para caché de servidor y estados asíncronos.
-- **Estilos:** Vanilla CSS / Tailwind CSS con componentes UI accesibles tipo Radix UI / Lucide Icons.
+- **Estilos:** Tailwind CSS v4 (`@tailwindcss/vite`) y Lucide Icons (sin `@radix-ui/*`).
 - **Herramienta de Build:** Vite con recarga de módulos en caliente (HMR).
 
 ---
@@ -23,15 +23,13 @@ frontend/
 │   │   ├── index.tsx             # Dashboard, workspace y settings por vista
 │   │   └── auth.tsx              # Login y registro
 │   ├── components/               # Componentes UI reutilizables
-│   │   ├── kosmo/                # Vistas de workspace, editores de fase, chat IA y diagramas
-│   │   └── ui/                   # Primitivas accesibles (botones, modales, formularios)
-│   ├── hooks/                    # Hooks personalizados de lógica y estado
-│   │   ├── use-auth.tsx          # Hook y contexto de autenticación agnóstica
-│   │   ├── use-project.ts        # Operaciones CRUD sobre proyectos y specs
-│   │   └── use-codegen.ts        # Estado de generación de código y streaming
-│   └── lib/
-│       ├── api/client.ts         # Cliente HTTP centralizado (apiClient)
-│       └── storage.ts            # Utilidades de almacenamiento local
+│   │   ├── kosmo/                # Vistas de workspace, editores de fase, chat IA, traducción y generación
+│   │   └── ui/                   # Wrapper de Toaster (sonner.tsx)
+│   ├── hooks/                    # 18 hooks de lógica y estado (use-auth, use-project, use-codegen, use-project-lock, etc.)
+│   ├── icons/                    # Iconos locales de proveedores LLM
+│   ├── i18n/                     # Internacionalización (es/en)
+│   └── lib/                      # Clientes HTTP/SSE, traducción, estructura documental, markdown y storage
+├── tests/                        # 16 archivos de prueba (.test.ts/tsx) + fixtures (ejecución vía `bun test`)
 ├── Dockerfile                    # Target dev (Bun) y prod (serve.mjs; Nginx alternativo)
 ├── serve.mjs                     # Servidor SSR/estático y proxy /api en producción
 ├── nginx.conf                    # Alternativa Nginx para el target prod
@@ -58,9 +56,9 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
    - El diálogo presenta un flujo conversacional unificado entre Creador y Revisor en tarjetas de diseño consistentes con la estética de KOSMO.
    - El estado en vivo (`liveStatus`) se integra directamente en la tarjeta activa con indicador animado, sin emplear consolas o terminales negras incrustadas para evitar saltos de interfaz (_layout shifts_).
    - En el paradigma *Citizen Developer*, la UI presenta 3 fases a nivel proyecto (`brief`, `roadmap`, `specs`) y 3 fases a nivel especificación (`overview`, `requirements`, `code`). Las tareas técnicas se generan de forma *headless* en el backend antes de la fase de código.
-2. **Fase de Generación de Código (Fase 8 — Código):**
-   - Utiliza exclusivamente `CodeGenDetailModal` (`src/components/kosmo/workspace/CodeGenDetailModal.tsx`) y `CodeGenerationWidget`.
-   - La terminal negra/consola técnica es de uso exclusivo y reservado para esta fase, donde se ejecutan contenedores Docker reales, comandos CLI (`uv`, `pytest`, `bun`, `git`, `ruff`) y salida de procesos del sistema.
+2. **Fase de Generación de Código (Código):**
+   - Utiliza exclusivamente `CodeGenDetailModal` (`src/components/kosmo/workspace/CodeGenDetailModal.tsx`), `CodeGenView` y `CodeGenerationWidget`.
+   - La consola técnica y el panel de advertencias/remediaciones corresponden a esta fase, donde KOSMO ejecuta OpenCode persistente (`PostgresSandbox` + `SandboxVerifier`) y entrega con advertencias (`warnings`) o estado `push_failed`.
 
 ---
 

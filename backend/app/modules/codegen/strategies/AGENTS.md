@@ -9,7 +9,7 @@ provision()  ──>  execute(engine)  ──>  collect()  ──>  cleanup()
 ```
 
 1. **`provision(task)`**: Prepara el espacio de trabajo en disco, valida la disponibilidad del runtime (ej. conectividad con Docker) y retorna un `RuntimeHandle`.
-2. **`execute(handle, engine, task)`**: Orquesta la ejecución del motor streameando eventos NDJSON asíncronos (`CodegenEvent`) al frontend.
+2. **`execute(handle, engine, task, prompt_override=None)`**: Orquesta la ejecución del motor streameando eventos NDJSON asíncronos (`CodegenEvent`) al frontend, reutilizando la sesión en remediaciones cuando `prompt_override` está presente.
 3. **`collect(handle)`**: Inspecciona y recopila los archivos fuente generados en el workspace (`CodegenArtifacts`).
 4. **`cleanup(handle, retain_files)`**: Garantiza la liberación estricta de recursos (destrucción de contenedores, terminación de procesos y eliminación de archivos si la retención está configurada como `delete`).
 
@@ -18,7 +18,7 @@ provision()  ──>  execute(engine)  ──>  collect()  ──>  cleanup()
 | Estrategia | Clase | Alias / Identificador | Descripción |
 |:---|:---|:---|:---|
 | **Local** | `LocalStrategy` | `local` | Subproceso directo en el host; solo desarrollo y **prohibido en producción** porque ejecuta código no confiable sin sandbox. |
-| **Contenedor** | `ContainerStrategy` | `container`, `docker` | OpenCode en contenedor efímero (`kosmo-codegen-runner`) con workspace bind, caps limitadas, `no-new-privileges`, `pids_limit`, `read_only`, `cap_drop=ALL` y una sola clave LLM. Soporta DooD con host root explícito. |
+| **Contenedor** | `ContainerStrategy` | `container`, `docker` | OpenCode en **1 contenedor persistente por corrida** (`kosmo-codegen-runner`, `sleep` + `exec_create`/`exec_start`) con `/workspace` bind, red opcional de `PostgresSandbox`, caps limitadas, `no-new-privileges`, `pids_limit`, `read_only`, `cap_drop=ALL` y una sola clave LLM. Soporta DooD con host root explícito. |
 | **Cloud Sandbox** | `CloudSandboxStrategy` | `cloud` | Placeholder de integración para sandboxes remotos; no implementado end-to-end. |
 
 ## Selección y Configuración Dinámica
@@ -43,7 +43,8 @@ CODEGEN_STRATEGY=container
 CODEGEN_CONTAINER_IMAGE=kosmo-codegen-runner:latest
 CODEGEN_CONTAINER_CPUS=2.5
 CODEGEN_CONTAINER_MEMORY=2.5g
-CODEGEN_MAX_CONCURRENT=1
+CODEGEN_MAX_CONCURRENT=5
+CODEGEN_MAX_REMEDIATION_ATTEMPTS=2
 
 # En Docker-out-of-Docker es obligatorio; el runner solo ve el subdirectorio del proyecto.
 KOSMO_IN_CONTAINER=true
@@ -55,5 +56,5 @@ CODEGEN_HOST_WORKSPACE_ROOT=/ruta/en/el/host/a/generated_projects
 - `base.py`: Clase base abstracta `CodegenStrategy`.
 - `local.py`: Implementación de ejecución local en host.
 - `container.py`: Implementación de ejecución en contenedor Docker.
-- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
+- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, `build_persistent_container_config`, `build_opencode_command`, `FORBIDDEN_ENV_KEYS`, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
 - `cloud.py`: Contrato placeholder; no usar como estrategia de producción hasta implementarlo.

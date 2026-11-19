@@ -13,7 +13,8 @@ públicos conocidos, con formato compatible (frontmatter `name` + `description`)
 | `verification-before-completion` | https://github.com/obra/superpowers | MIT |
 | `systematic-debugging` | https://github.com/obra/superpowers | MIT |
 | `backend-security` | Instrucciones propias de KOSMO | Uso interno |
+| `kosmo-self-review` | Instrucciones propias de KOSMO (micro-ciclos con `.kosmo/check.py`) | Uso interno |
 
 Los archivos siguen el formato estándar exigido por OpenCode. Las restricciones específicas de KOSMO
-(PROHIBIDO levantar servidores de desarrollo interactivos, comandos del proyecto: pytest/ruff/tsc/eslint/bun) viven
+(PROHIBIDO levantar servidores de desarrollo sueltos, uso de `.kosmo/check.py --stage ...` y comandos del proyecto) viven
 en el prompt (`verification_rules`) y en el AGENTS.md del workspace.

@@ -1,8 +1,11 @@
 # `kosmo/settings` — preferencias y proveedores
 
-Esta área reúne los ajustes del workspace/proyecto, estándares y administración visual de claves de proveedores.
+Esta área reúne los 7 componentes de ajustes globales y por proyecto (`WorkspaceGeneralTab.tsx`, `ProjectGeneralTab.tsx`, `StandardsTab.tsx`, `ApiKeysTab.tsx`, `ProviderKeyCard.tsx`, `GitHubOAuthCard.tsx`, `GitHubDevicePrompt.tsx`).
 
 ## Reglas
+
+- `WorkspaceGeneralTab` administra únicamente idioma de la UI (`es`/`en`) y tema claro/oscuro (`kosmo_lang`, `kosmo_theme`).
+- `ProjectGeneralTab` integra `<ProjectLanguageField>` y dispara el evento `kosmo:translate-project` cuando cambia el idioma base del proyecto.
 
 - El cliente nunca es autoridad sobre valores de claves: usa `useApiKeys` y las rutas enmascaradas del backend.
 - Conserva el modelo de configuración global más override por proyecto.

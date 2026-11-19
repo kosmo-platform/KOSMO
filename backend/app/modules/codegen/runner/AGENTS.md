@@ -10,8 +10,8 @@ La imagen se basa en `python:3.12-slim-bookworm` e incorpora todos los ecosistem
 2. **Node.js 22 LTS + npm**: Soporte para frameworks frontend (React, Next.js, Vite, Vue).
 3. **Bun**: Runtime de JavaScript/TypeScript para compilaciones ultrarrápidas y scripts de automatización.
 4. **Git & Build Essentials**: Control de versiones y herramientas de compilación para paquetes nativos C/C++.
-5. **OpenCode AI CLI**: Agente generador instalado globalmente; el entrypoint por defecto es `opencode`.
-6. **Ruff y Playwright/Chromium**: Linter Python y navegador para checks deterministas; navegadores en `/opt/playwright`.
+5. **OpenCode AI CLI (`v1.18.34`)**: Agente generador instalado globalmente; el entrypoint por defecto es `opencode`.
+6. **Ruff, pytest, httpx, FastAPI, Starlette, Uvicorn, SQLAlchemy, Pydantic, Playwright/Chromium**: Stack preinstalado para linting, testing in-process, smoke y E2E; navegadores en `/opt/playwright`.
 7. **Alembic y psycopg**: Herramientas para generar/validar migraciones y conectar PostgreSQL en los checks.
 
 ## Construcción de la Imagen
@@ -31,10 +31,10 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   backend/app/modules/codegen/runner/ --load
 ```
 
-## Relación con `ContainerStrategy`
+## Relación con `ContainerStrategy` y `SandboxVerifier`
 Cuando `CODEGEN_STRATEGY=container` o `docker` está activo en el backend:
-1. `ContainerStrategy` monta el directorio temporal del proyecto en `/workspace`.
-2. El contenedor arranca ejecutando `opencode run --format json --dir /workspace --auto <prompt>`.
-3. Los logs NDJSON se capturan con buffer de líneas (los chunks partidos no se descartan) y se reenvían por SSE.
-4. El runner no recibe socket Docker, secretos del backend ni todas las claves LLM: solo la del proveedor activo.
-5. El contenedor corre con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y `tmpfs`; al finalizar/cancelar se destruye de forma determinista y el arranque reconcilia huérfanos.
+1. `ContainerStrategy` monta el directorio del proyecto en `/workspace`, sobreescribe el entrypoint con `/bin/sh -lc "sleep ..."` para mantener **1 contenedor persistente por run**, y ejecuta `opencode` vía `docker exec` (`--format json --dir /workspace --auto --print-logs`, añadiendo `--session` en remediaciones).
+2. Si existe `PostgresSandbox`, se adjunta también su red interna y `KOSMO_POSTGRES_DEV_URL`/`TEST_DATABASE_URL` (`kosmo_dev`).
+3. Los logs NDJSON se capturan con buffer de líneas y se reenvían por SSE.
+4. El runner no recibe socket Docker, secretos del backend ni todas las claves LLM: solo la del proveedor activo. `SandboxVerifier` reutiliza la misma imagen en otro contenedor persistente sin red externa ni claves LLM.
+5. Corre con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y `tmpfs`; al finalizar/cancelar se destruye de forma determinista y el arranque reconcilia huérfanos.

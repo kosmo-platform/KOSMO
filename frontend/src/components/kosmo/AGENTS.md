@@ -4,12 +4,22 @@ Este árbol implementa la experiencia SDD-PIIF: vistas de aplicación, configura
 
 ## Subáreas
 
+```mermaid
+flowchart TD
+    K["kosmo/ + barrels {agents,common,views,workspace}.tsx"] --> V["views/ (Home, MyWorkspace, NewProject, Settings, Profile, About)"]
+    K --> W["workspace/ (Workspace, SpecsOverview, PhaseEditor, CodeGenView, VibeChat, Modales)"]
+    K --> A["agents/ (FlowCanvas, CodingAgentsTab, ModelSelector, Monitoring)"]
+    K --> S["settings/ (WorkspaceGeneral, ProjectGeneral, Standards, ApiKeys, GitHub)"]
+    K --> M["modals/ (GitPanelModal, ProjectTranslationModal, TranslationDialogView, ProjectDangerZone)"]
+    K --> C["common/ (LanguageFlag, ProjectLanguageField) + common.tsx"]
+```
+
 - `views/`: pantallas de alto nivel.
-- `workspace/`: flujo por proyecto/spec, documentos, chat, diseño y generación.
-- `agents/`: configuración de roles, prompts y monitoreo.
-- `settings/`: claves de proveedor y ajustes globales/de proyecto.
-- `modals/`: operaciones modales de GitHub y riesgo del proyecto.
-- `common/` y `common.tsx`: piezas compartidas, incluido Mermaid.
+- `workspace/`: flujo por proyecto/spec, documentos, chat, diseño Apollon (`@tumaet/apollon`) y generación de código.
+- `agents/`: configuración de fases, traductor, prompts y monitoreo.
+- `settings/`: claves de proveedor, idioma/tema de UI, constitución (`StandardsTab`) y ajustes del proyecto.
+- `modals/`: operaciones modales de GitHub (`GitPanelModal`), zona de peligro (`ProjectDangerZone`) y traducción de proyecto (`ProjectTranslationModal`, `TranslationDialogView`).
+- `common/` y `common.tsx`: piezas compartidas (`ProjectTree`, toasts, confirmaciones y selector de idioma/banderas). No existe `MermaidRenderer`.
 
 ## Reglas
 
@@ -24,9 +34,9 @@ Este árbol implementa la experiencia SDD-PIIF: vistas de aplicación, configura
 1. **Protección en Modales y Diálogos de Ajustes (`settings/`, `modals/`):**
    - _Amenaza:_ Revelación accidental o no autorizada de claves secretas de API keys de LLM o credenciales Git.
    - _Prevención:_ Las interfaces de `Settings` muestran las claves permanentemente enmascaradas con puntos (`••••`). La visualización en texto plano (`/reveal`) exige confirmación manual explícita con advertencia al usuario y captura defensiva de cuotas de rate limiting (10 req/min).
-2. **Sanitización de Visualizaciones y Diagramas:**
-   - _Amenaza:_ Inyección de código script malicioso a través de etiquetas de nodos en diagramas Mermaid o descripciones de componentes.
-   - _Prevención:_ Los textos y etiquetas inyectados en renderizadores Mermaid o componentes comunes son saneados previamente para prevenir vectores de inyección en el árbol SVG.
+2. **Sanitización de Markdown y Diagramas UML:**
+   - _Amenaza:_ Inyección de código script malicioso a través de contenido generado por LLMs.
+   - _Prevención:_ Todo HTML derivado de Markdown usa `mdToHtml()`/`DOMPurify` (`src/lib/markdown.ts`), y el diseño de clases usa el editor UML estructurado `@tumaet/apollon` (`ApollonDesignEditor.tsx`).
 
 ---
 

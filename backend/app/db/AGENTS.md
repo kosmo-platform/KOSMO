@@ -11,7 +11,7 @@ Este subdirectorio gestiona la infraestructura de persistencia relacional en Pos
 - `base.py`:
   Declara `Base = declarative_base()`, la clase base de la cual heredan todos los modelos ORM de la aplicación.
 - `models.py`:
-  Registro central de modelos (`Central ORM Registry`). Re-exporta todos los modelos de los módulos (`User`, `Profile`, `Project`, `Spec`, `Document`, etc.) para asegurar que `Base.metadata` esté 100% poblado antes de inicializar la aplicación o ejecutar migraciones con Alembic.
+  Registro central de modelos (`Central ORM Registry`). Re-exporta los 15 modelos ORM (`User`, `Profile`, `ProviderModel`, `Project`, `Spec`, `SpecDependency`, `Document`, `AgentConfig`, `ChatMessage`, `TokenUsageLog`, `ClarifySession`, `AnalysisReport`, `Checklist`, `ApiKey`, `Deployment`) para asegurar que `Base.metadata` esté 100% poblado antes de inicializar la aplicación o ejecutar migraciones con Alembic.
 - `session.py`:
   Gestiona los motores y el ciclo de vida de las sesiones de SQLAlchemy:
   - `resolve_database_url()`: Traduce la URL de conexión al driver asíncrono (`postgresql+asyncpg://`).
@@ -34,7 +34,7 @@ El esquema tiene dos capas compatibles:
 Nunca apliques SQL manual a una base existente; usa una revisión Alembic nueva.
 
 1. **Configuración (`backend/alembic.ini`):** Plantilla de nombres con timestamp (`YYYYMMDD_HHMM_rev_slug.py`) y zona horaria UTC.
-2. **Runner (`backend/alembic/env.py`):** Importa `app.db.models` para cargar `target_metadata = Base.metadata`; resuelve la URL con `resolve_sync_database_url()`. El head actual incluye `20261111_0001` (compatibilidad auth histórica) y `20261111_0002` (`users.token_version`).
+2. **Runner (`backend/alembic/env.py`):** Importa `app.db.models` para cargar `target_metadata = Base.metadata`; resuelve la URL con `resolve_sync_database_url()`. La cadena actual tras `20261111_0001` y `20261111_0002` (`users.token_version`) llega hasta **`20261111_2030`** (`technical_requirements`, precedida por `f8d7007fb0cb` `admitir_specs_en_documentos`).
 3. **Generación de Migraciones:**
    Tras modificar o agregar cualquier columna, relación o modelo en `app/modules/*/models.py`, ejecuta:
    ```bash

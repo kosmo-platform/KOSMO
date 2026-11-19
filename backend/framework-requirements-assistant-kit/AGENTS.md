@@ -1,6 +1,6 @@
 # Kit de asistente de requirements
 
-Contiene los prompts de chat y propagación de requisitos y el esquema que describe propuestas de cambio.
+Contiene `prompts/requirements-chat-system.md`, `prompts/requirements-propagation-system.md` y `schemas/requirements-proposal.schema.json`, consumidos por `agents/chat/chat_helpers.py` y `agents/propagation/downstream_analyzer.py`.
 
 ## Reglas
 

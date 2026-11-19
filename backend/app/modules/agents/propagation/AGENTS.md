@@ -27,24 +27,28 @@ app/modules/agents/propagation/
 - **Detección y Prevención de Ciclos**: Valida la aciclicidad del grafo para evitar bucles infinitos de propagación.
 
 ### 2. `downstream_analyzer.py` (Evaluación de Impacto con LLM)
-- **Comparación Semántica**: Compara el contenido modificado (antiguo vs. nuevo) de la fase afectada contra los documentos de las especificaciones downstream.
-- **Clasificación de Severidad**: Clasifica el impacto en tres niveles:
-  - `NO_IMPACT`: La modificación no altera contratos ni dependencias del módulo downstream.
-  - `MINOR_UPDATE`: Ajustes menores de nomenclatura o parámetros que pueden conciliarse sin alterar la arquitectura.
-  - `BREAKING_CHANGE`: Ruptura de interfaces, eliminación de entidades o cambios de flujo que requieren regeneración o revisión manual.
-- **Generación de Propuestas Estructuradas**: Retorna objetos Pydantic validados con justificación, fragmentos afectados y propuesta. El callback de uso registra `feature="propagation"` y el `ContextVar` de uso se copia a los hilos para no perder telemetría.
+- **Comparación Semántica**: Compara el contenido modificado (antiguo vs. nuevo) contra documentos downstream (cargando prompts de `framework-*-assistant-kit/prompts/*-propagation-system.md`, usando `document_language.py` y reportando progreso vía `chat/progress.py::progress_message`).
+- **Clasificación de Severidad**: Clasifica `impact_level` en tres valores literales exactos (`schemas.py:15`):
+  - `sin_cambio`: La modificación no altera contratos ni dependencias del módulo downstream.
+  - `cambio_menor`: Ajustes menores de nomenclatura o parámetros conciliables sin rehacer la arquitectura.
+  - `cambio_mayor`: Ruptura de interfaces, eliminación de entidades o cambios de flujo relevantes.
+- **Generación de Propuestas Estructuradas**: Retorna instancias validadas de `DownstreamImpact` con justificación, fragmentos afectados y propuesta. Registra `feature="propagation"` copiando `ContextVar` entre hilos.
 - **Aislamiento**: `read_spec_info` y `read_upstream_*` filtran por `project_id`; un `spec_id` ajeno no debe leerse desde agentes.
 
 ### 3. `parallel_propagation.py` (Coordinación y Aplicación)
-- **Orquestación de la Cascada**: Recibe las decisiones del usuario o del sistema sobre las propuestas de impacto y coordina la actualización en los documentos downstream (`overview`, `requirements`, etc.).
-- **Control de Concurrencia**: Limita el número de llamadas simultáneas a los proveedores LLM para evitar bloqueos por límites de tasa (*rate limits*) o consumo excesivo de tokens.
-- **Smart Cutoff**: Si un análisis downstream concluye que no hay impacto en un módulo intermedio, detiene la propagación por esa rama del DAG para ahorrar cómputo innecesario.
+```mermaid
+flowchart TD
+    SRC["Cambio en brief/roadmap/spec"] --> FET["downstream_fetcher (DAG topológico)"]
+    FET --> ANA["downstream_analyzer (impact_level)"]
+    ANA -->|"sin_cambio (Smart Cutoff)"| STOP["Poda rama downstream"]
+    ANA -->|"cambio_menor / cambio_mayor"| WAVE["Oleadas DAG controladas (ThreadPool)"]
+```
+- **Orquestación de la Cascada**: Coordina actualizaciones en documentos downstream (`brief`, `roadmap`, `specs`, `overview`, `requirements`).
+- **Control de Concurrencia**: Limita llamadas simultáneas a los LLM para evitar rate limits y exceso de tokens.
+- **Smart Cutoff**: Si un nodo downstream resulta `sin_cambio`, detiene la propagación por esa rama del DAG.
 
 ### 4. `schemas.py` (Contratos de Datos)
-- Define los modelos Pydantic del flujo de propagación:
-  - `DownstreamImpactRequest`: Parámetros de inicio de análisis.
-  - `ImpactAnalysisReport`: Reporte consolidado de impacto con severidad, lista de propuestas y resumen ejecutivo.
-  - `ProposedChange`: Detalle atómico de cambio propuesto (documento, sección, texto propuesto, justificación).
+- Define el modelo Pydantic `DownstreamImpact` (`impact_level: Literal["sin_cambio", "cambio_menor", "cambio_mayor"]`, resumen y detalle de propuesta). No existen `DownstreamImpactRequest`, `ImpactAnalysisReport` ni `ProposedChange`.
 
 ---
 

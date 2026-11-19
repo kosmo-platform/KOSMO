@@ -19,38 +19,37 @@ Adicionalmente, el módulo proporciona el asistente conversacional interactivo p
 
 ```
 app/modules/agents/
-├── router.py                    # Endpoints FastAPI y streaming de Server-Sent Events (SSE)
-├── service.py                   # Lógica central del pipeline 1-Turn con pre-carga y persistencia determinista
-├── system_prompts.py            # Prompts de sistema de alta calidad para cada fase (sin tool-calling)
-├── prompts.py                   # Plantillas de usuario por defecto, rúbricas de evaluación y prompts auxiliares
-├── tools.py                     # Herramientas síncronas de LangChain (lectura/escritura DB para chat/compatibilidad)
+├── router.py                    # Endpoints FastAPI y streaming SSE
+├── service.py                   # Fachada de re-exportación (delega en runners/ y chat/)
+├── schemas.py                   # Contratos Pydantic de peticiones y propuestas de fases
+├── system_prompts.py            # Prompts de sistema por fase (sin tool-calling)
+├── llm_errors.py                # Normalización de errores de proveedores IA
+├── design_generation.py         # Generación/extracción estructurada de design + design_files
+├── translation_engine.py        # Motor LLM de traducción de documentos por idioma de proyecto
+├── translation_diagnostics.py   # Métricas y trazas de traducción
+├── tools.py                     # Herramientas LangChain síncronas (chat y utilidades)
 ├── models.py                    # Entidades SQLAlchemy (AgentConfig, ChatMessage, TokenUsageLog)
-├── repository.py                # Repositorios de acceso a datos para configuración, chat y telemetría
-├── token_tracking_service.py    # Servicio de cálculo y registro asíncrono de consumo y costes de tokens
-├── config_service.py            # Jerarquía y resolución de configuraciones de agentes por proyecto y usuario
-└── propagation/                 # Submódulo para análisis y propagación de impactos downstream
-    ├── AGENTS.md                # Guía de orquestación de propagación
-    ├── downstream_fetcher.py    # Recolección del Grafo Dirigido Acíclico (DAG) y artefactos downstream
-    ├── downstream_analyzer.py   # Evaluación estructurada de impacto asistida por LLM
-    ├── parallel_propagation.py  # Orquestador de flujos de actualización y paralelización
-    └── schemas.py               # Contratos Pydantic de propuestas de impacto y trazabilidad
+├── repository.py                # Repositorios CRUD de config, chat y telemetría
+├── token_tracking_service.py    # Cálculo y registro de consumo/costos de tokens
+├── config_service.py            # Jerarquía y resolución de configuraciones por proyecto/usuario
+├── prompts/                     # Plantillas de usuario y rúbricas por fase (8 archivos + __init__)
+├── common/                      # LangGraph (phase_graph.py), contexto, sanitización, fast-path, idioma
+├── runners/                     # Orquestación por fase (7 runners *_runner.py)
+├── chat/                        # Asistente conversacional SSE y progreso (5 archivos)
+└── propagation/                 # Análisis y propagación de impacto downstream en el DAG
 ```
 
 ---
 
 ## Descripción Detallada por Archivo
 
-### 1. `service.py` (Núcleo de Ejecución del Pipeline)
-- **Patrón de Ejecución Directa de 1 Turno (Single-Turn)**:
-  - Todas las fases (`run_discovery_agent`, `run_roadmap_agent`, `run_specs_agent`, `run_overview_agent`, `run_requirements_agent`, `run_design_agent`, `run_tasks_agent`) siguen el patrón optimizado de invocación en un solo turno.
-  - **Pre-carga en Python**: En lugar de depender de que el LLM invoque herramientas de lectura (`read_brief()`, `read_roadmap()`, etc.) con posibles fallos de parsing o bucles de llamadas, todo el contexto previo necesario (documentos upstream, arquitectura acumulada, steering) se recupera de PostgreSQL en Python antes de construir el prompt.
-  - **Invocación Estructurada**: Se envía el prompt enriquecido al modelo mediante `resolved_model.invoke(messages)`.
-  - **Extracción Determinista**: Se extraen los artefactos limpios de cercas Markdown usando funciones utilitarias (`_clean_markdown_fences`, `_extract_design_artifacts`, `parse_specs_json`).
-  - **Persistencia Determinista**: Los documentos y especificaciones se persisten directamente en PostgreSQL mediante SQLAlchemy antes de emitir `complete` (`save_phase_document`/`sync_specs_to_db`); los errores de persistencia se propagan al stream. No depende de que el LLM decida llamar a una herramienta.
-  - **Evaluación Fast-Path (0ms)**: Validadores estructurales mecánicos (`_eval_roadmap_mechanically`, `_eval_specs_mechanically`, `_eval_overview_mechanically`, `_eval_requirements_mechanically`, `_eval_design_mechanically`, `_eval_tasks_mechanically`) verifican la presencia de secciones obligatorias y emiten el resultado de rúbrica satisfecho de inmediato sin consumir tiempo ni tokens en llamadas de LLM de evaluación.
-- **Preservación del Grafo de Dependencias (DAG)**:
-  - `_sync_specs_to_db` recibe el array estructurado de specs generado desde el Roadmap, asigna el orden `position = i` en la entidad `Spec`, y registra las dependencias upstream en la tabla de asociación `spec_dependencies` (`SpecDependency(spec_id, depends_on_spec_id)`).
-  - `_read_upstream_requirements_from_db` consulta las dependencias registradas en `spec_dependencies` para inyectar los requisitos de módulos previos en la generación de requisitos de la spec actual.
+### 1. `service.py` y `runners/` (Orquestación de Fases)
+- **`service.py`** es una fachada de re-exportación; la lógica real vive en `runners/*_runner.py`, `prompts/*_prompts.py` y `common/`.
+- **Dos modos de ejecución según fase:**
+  - **LangGraph Creador ↔ Extensor ↔ Revisor (`common/phase_graph.py`, `max_iterations=3`):** usado por 5 fases (**`discovery`**, **`roadmap`**, **`overview`**, **`requirements`**, **`tasks`**) con recuperación automática de truncamiento (`draft_extender`) y auditoría estructurada LLM (`quality_auditor`).
+  - **1-Turno + Evaluación Mecánica Fast-Path:** usado por **`specs_runner.py`** (detectando truncamiento antes de parsear JSON) y **`design_runner.py`** (`design_generation.py` + `fast_path_evaluators.py`).
+- **Pre-carga y Persistencia Determinista:** Python carga en memoria el contexto previo (Roadmap, Overview, Upstream Specs, Steering) y persiste directamente en PostgreSQL (`save_phase_document` / `sync_specs_to_db`) antes de emitir `complete`.
+- **Preservación del Grafo de Dependencias (DAG):** `sync_specs_to_db` asigna `position = i` y registra `SpecDependency(spec_id, depends_on_spec_id)` para inyección upstream posterior.
 
 ### 2. `router.py` (Transporte HTTP y Streaming SSE)
 - Expone el endpoint de streaming:
@@ -74,9 +73,8 @@ app/modules/agents/
   - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación. El planificador recibe el contrato canónico de arquitectura y no puede inventar rutas de compatibilidad.
 - **Eliminación Total de Directivas de Herramientas**: No contiene instrucciones que induzcan al LLM a emitir llamadas sintácticas o bloques de herramientas (`<｜DSML｜>`, `read_...()`, `save_...()`).
 
-### 4. `prompts.py` (Plantillas y Rúbricas)
-- Contiene plantillas de usuario personalizables y rubricas de evaluación (`ROADMAP_RUBRIC`, `SPECS_RUBRIC`, `OVERVIEW_RUBRIC`, `REQUIREMENTS_RUBRIC`, `DESIGN_RUBRIC`, `TASKS_RUBRIC`).
-- Actualizado para asegurar que ninguna rúbrica exija llamadas a herramientas de guardado como criterio de aprobación.
+### 4. `prompts/` (Paquete de Plantillas y Rúbricas)
+Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`discovery_prompts.py`, `roadmap_prompts.py`, `specs_prompts.py`, `overview_prompts.py`, `requirements_prompts.py`, `design_prompts.py`, `tasks_prompts.py`) con plantillas de usuario y rúbricas por fase. Ver [prompts/AGENTS.md](prompts/AGENTS.md).
 
 ### 5. `tools.py` (Herramientas LangChain Síncronas)
 - Contiene herramientas decoradas con `@tool` para lectura y persistencia (`read_full_brief`, `read_full_roadmap`, `save_roadmap`, etc.).
@@ -105,51 +103,28 @@ app/modules/agents/
 
 ## Flujo de Datos del Pipeline SDD
 
-```
-[Cliente Web (SSE)] 
-        │ POST /generate/stream
-        ▼
-[router.py] ──> Valida Codegen Lock y Carga API Keys
-        │
-        ├──> Despacha a ThreadPoolExecutor
-        │       │
-        │       ▼
-        │   [service.py: run_*_agent]
-        │       │
-        │       ├── 1. Pre-carga contexto de PostgreSQL en memoria
-        │       │      (Brief, Roadmap, Overview, Upstream Specs, Steering)
-        │       │
-        │       ├── 2. Construye Prompt estructurado (system + context + human)
-        │       │
-        │       ├── 3. Invoca LLM (1 Solo Turno: res = model.invoke(messages))
-        │       │
-        │       ├── 4. Limpia cercas Markdown y extrae artefactos estructurados
-        │       │
-        │       ├── 5. Persistencia determinista antes de `complete`
-        │       │      (`save_phase_document`/`sync_specs_to_db`)
-        │       │
-        │       └── 6. Ejecuta validador mecánico Fast-Path (0ms)
-        │
-        ├──< Emite eventos SSE en tiempo real:
-        │      - "thinking" (Paso 1..4)
-        │      - "rubric_evaluation" (Satisfecho)
-        │      - "complete" (Contenido final persistido)
-        │
-        ▼
-[Frontend UI] ──> Actualiza vista reactiva sin recarga
+```mermaid
+flowchart TD
+    UI["Cliente Web (POST /agents/projects/{id}/generate/stream)"] --> RT["router.py (Valida CodegenLock + API Keys)"]
+    RT --> RUN["runners/*_runner.py en ThreadPoolExecutor"]
+    RUN -->|"discovery, roadmap, overview, requirements, tasks"| LG["common/phase_graph.py (LangGraph: Creador <-> Extensor <-> Auditor)"]
+    RUN -->|"specs, design"| OT["1-Turn + fast_path_evaluators.py / design_generation.py"]
+    LG --> SAVE["save_phase_document() / sync_specs_to_db()"]
+    OT --> SAVE
+    SAVE -->|"Eventos SSE: thinking, rubric_evaluation, complete"| UI
 ```
 
 ---
 
 ## Reglas de Implementación y Mantenimiento
 
-1. **Nunca Reintroducir Tool-Calls en Fases de Generación**: Las fases generativas del pipeline SDD operan bajo el patrón de 1 turno directo con pre-carga de contexto en Python. No agregues instrucciones al LLM de invocar funciones `save_...` o `read_...`.
-2. **Preservar el DAG de Specs**: Toda modificación a `_sync_specs_to_db` o al Roadmap debe garantizar que las dependencias entre specs queden registradas en `spec_dependencies` y el orden de specs en la columna `position`.
-3. **Persistencia Determinista Obligatoria**: La persistencia de documentos debe realizarse siempre en Python mediante SQLAlchemy. Nunca asumas que el LLM invocará una herramienta de guardado.
-4. **Validaciones Fast-Path de 0ms**: Mantén los validadores mecánicos (`_eval_*_mechanically`) actualizados ante cambios en las secciones o sintaxis requerida por los prompts de sistema.
-5. **Aislamiento Multi-Inquilino**: Toda lectura y persistencia de documentos o specs debe estar acotada a `project_id` y `spec_id`.
-6. **Resolución Unificada de Modelos (`init_chat_model`)**: Todos los modelos LLM (OpenAI, Anthropic, Google Gemini, DeepSeek) se instancian a través de `_resolve_model()` utilizando la fábrica canónica `init_chat_model()` de LangChain.
-7. **Arquitectura limpia**: El módulo opera con LangChain estándar, FastAPI y SQLAlchemy 2.0 ORM; las fases generativas no usan tool-calling.
+1. **Nunca Reintroducir Tool-Calls en Fases de Generación**: Las fases generativas pre-cargan el contexto y persisten determinísticamente desde Python (tanto LangGraph en `phase_graph.py` como 1-Turn). No pidas al LLM llamar `save_...` o `read_...`.
+2. **Preservar el DAG de Specs**: Toda modificación a `sync_specs_to_db` o al Roadmap debe garantizar que las dependencias queden registradas en `spec_dependencies` y el orden en `position`.
+3. **Persistencia Determinista Obligatoria**: La persistencia se realiza siempre en Python vía `common/persistence_helpers.py`.
+4. **Validadores y Rúbricas Sincronizados**: Mantén alineados los prompts en `prompts/`, los evaluadores en `common/fast_path_evaluators.py` y la auditoría de `phase_graph.py`.
+5. **Aislamiento Multi-Inquilino**: Toda lectura y persistencia debe estar acotada a `project_id` y `spec_id`.
+6. **Resolución Unificada de Modelos**: Todos los modelos LLM (OpenAI, Anthropic, Google Gemini, DeepSeek) se instancian a través de `common/model_factory.py` (`init_chat_model`).
+7. **Chat separado de Fases**: El asistente interactivo (`chat/`) y la propagación (`propagation/`) pueden generar propuestas JSON o diffs sin mutar documentos sin confirmación.
 
 ---
 

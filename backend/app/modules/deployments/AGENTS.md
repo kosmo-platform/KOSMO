@@ -14,16 +14,17 @@ lee el `render.yaml` del repo y provisiona los servicios. Por eso este módulo e
 
 ## Flujo
 
-```
-codegen: genera render.yaml + Dockerfile deterministas → push a GitHub (ya existente)
-   ↓
-usuario pulsa "Desplegar" → front abre render.com/deploy?repo=… (PUT estado awaiting_blueprint)
-   ↓
-wizard de Render (una vez por repo): conectar GitHub → elegir Free → Create
-   ↓
-usuario confirma/pega la URL de la app → PUT /deployment {status: live, urls}
-   ↓
-pushes siguientes: Render re-despliega solo (autoDeployTrigger: commit). KOSMO no hace poll.
+```mermaid
+sequenceDiagram
+    participant CG as "codegen -> GitHub"
+    participant FE as "Frontend (CodeGenView)"
+    participant BE as "deployments (GET/PUT)"
+    participant RN as "Render Blueprint (1-Click)"
+    CG->>CG: "render.yaml + Dockerfile deterministas -> push"
+    FE->>BE: "PUT /deployment {status: awaiting_blueprint}"
+    FE->>RN: "Abre render.com/deploy?repo=..."
+    RN-->>FE: "Crea servicios Free + autoDeploy"
+    FE->>BE: "PUT /deployment {status: live, urls}"
 ```
 
 - Las URLs son **deterministas** desde el slug del repo: `{slug}-api.onrender.com` /
@@ -44,7 +45,7 @@ pushes siguientes: Render re-despliega solo (autoDeployTrigger: commit). KOSMO n
   mediante `fromDatabase`. La base persiste, pero Render Free la elimina a los 30 días.
   El contenedor ejecuta `alembic upgrade head` al arrancar; no hay `preDeployCommand`
   en Free. Para producción real se requiere plan pago o PostgreSQL externo.
-- **Errores tipados**: `project_not_found` (404), `github_repo_missing` (400),
+- **Errores tipados**: `project_not_found` (404), `repo_not_linked` (400 en `mark_awaiting_blueprint`),
   `deployment_storage_error` (500). El resto del manejo de errores de Render es del
   usuario dentro del wizard (KOSMO no puede verlos sin API: por eso existe el estado
   `awaiting_blueprint` y el campo para pegar la URL).

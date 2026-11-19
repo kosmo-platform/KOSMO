@@ -16,7 +16,7 @@ Este módulo almacena por usuario un conjunto cifrado de API keys, permite proba
 
 ## Integración
 
-Los clientes usan `/auth/me/api-keys`; si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
+Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `POST /{provider}/test`, `POST /{provider}/reveal`, `POST /{provider}/sync-models`); si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
 
 - La lista de proveedores y el modelo de auto-asignación provienen de
   `app/core/provider_catalog.py` (`default_model_for`); no dupliques listas de modelos aquí.
@@ -38,7 +38,7 @@ Los clientes usan `/auth/me/api-keys`; si cambias payloads o nombres de proveedo
    - *Prevención:* El endpoint `/reveal` exige autenticación JWT válida mediante `get_current_user`, requiere obligatoriamente el parámetro `confirm=true` para prevenir revelaciones accidentales, filtra estrictamente por el `current_user.id` del token (impidiendo consultar claves ajenas) y está protegido con una cuota estricta de rate limiting de **10 peticiones por minuto**.
 3. **Prevención de SSRF en Pruebas de Conectividad (`_test_provider_key`):**
    - *Amenaza:* Ataques de Server-Side Request Forgery (SSRF) engañando al servidor para que envíe peticiones HTTP a direcciones IP internas (127.0.0.1, 169.254.169.254, AWS metadata).
-   - *Prevención:* La función `_test_provider_key` solo conecta con URLs hardcodeadas e inmutables definidas en `PROVIDER_TEST_CONFIG` para dominios oficiales de OpenAI, Anthropic, DeepSeek y GitHub. Se rechaza cualquier proveedor que no figure en `VALID_PROVIDERS`.
+   - *Prevención:* `_test_provider_key` solo conecta con URLs hardcodeadas en `PROVIDER_TEST_CONFIG` para OpenAI, Anthropic, DeepSeek, Google y GitHub (usando además `get_model_adapter(provider)` para sincronizar modelos). Se rechaza cualquier proveedor que no figure en `VALID_PROVIDERS`.
 4. **Protección contra Fuerza Bruta en Pruebas de Claves (`/test`):**
    - *Amenaza:* Agotamiento de cuotas y ataques de denegación de servicio contra proveedores externos.
    - *Prevención:* El endpoint de prueba de claves cuenta con rate limiting de **10 peticiones por minuto** por usuario. Las mutaciones (`PUT`, `DELETE`) están limitadas a **15 peticiones por minuto**.

@@ -1,6 +1,6 @@
 # Kit de asistente de specs
 
-Contiene prompts de chat/propagación y el esquema de propuestas para la fase de especificaciones.
+Contiene `prompts/specs-chat-system.md`, `prompts/specs-propagation-system.md` y `schemas/specs-proposal.schema.json`, consumidos por `agents/chat/chat_helpers.py` y `agents/propagation/downstream_analyzer.py`.
 
 ## Reglas
 

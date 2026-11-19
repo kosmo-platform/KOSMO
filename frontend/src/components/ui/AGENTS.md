@@ -1,10 +1,8 @@
-# `components/ui` — primitivas reutilizables
+# `components/ui` — notificaciones globales (`sonner.tsx`)
 
-Estos archivos son bloques genéricos de interfaz (Radix, Tailwind y utilidades de variantes), usados transversalmente por la aplicación.
+Tras la limpieza del frontend, este directorio contiene **únicamente** `sonner.tsx` (wrapper de `Toaster` usando `sonner` y el tema activo de KOSMO). No mantiene primitivas Radix UI ni shadcn.
 
 ## Reglas
 
-- Conserva API pública, accesibilidad, `ref` forwarding y variantes existentes; un cambio aquí tiene radio de impacto amplio.
-- No introduzcas llamadas API, estado de proyecto ni textos específicos de SDD-PIIF.
-- Antes de modificar una primitiva, localiza sus consumidores y prueba los estados visuales afectados.
-- Prefiere extender una variante o composición estable antes que duplicar componentes similares.
+- Conserva la integración con `ThemeContext` y las notificaciones globales montadas desde `routes/__root.tsx`.
+- No introduzcas llamadas API, estado de proyecto ni lógica de negocio aquí.

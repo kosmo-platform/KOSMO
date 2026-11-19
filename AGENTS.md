@@ -2,7 +2,16 @@
 
 ## Propósito
 
-KOSMO (SDD-PIIF-24-01) es una plataforma web integral para la construcción de software guiado por especificaciones (Spec-Driven Development o SDD). La plataforma asiste al usuario a lo largo de todas las fases del ciclo de vida del software: descubrimiento de producto, roadmap estratégico, especificaciones formales, visión general (overview), requisitos funcionales, diseño de arquitectura y desglose de tareas, culminando en la generación autónoma de código mediante agentes de Inteligencia Artificial.
+KOSMO es una plataforma web para la construcción de software guiada por especificaciones (Spec-Driven Development o SDD) orientada a Citizen Developers. La interfaz expone 3 fases de proyecto (**Brief / Descubrimiento**, **Roadmap** y **Specs**) y 3 vistas activas por especificación (**Visión / Overview**, **Requisitos** y **Código**), mientras que el diseño de arquitectura (`design`/`design_files`), las tareas (`tasks`) y el contrato técnico (`technical_requirements`) se generan de forma *headless* detrás de escena para alimentar la generación autónoma de código.
+
+```mermaid
+flowchart LR
+    FE["Frontend (React + TanStack Router)"] -->|"REST / SSE"| BE["Backend FastAPI"]
+    BE -->|"SQLAlchemy 2.0 + Alembic (head 20261111_2030)"| DB["PostgreSQL 16"]
+    BE -->|"LangGraph / 1-Turn"| LLM["Proveedores IA (OpenAI, Anthropic, Google, DeepSeek)"]
+    BE -->|"ContainerStrategy (DinD / Docker)"| CG["OpenCode Persistente + PostgresSandbox dual + SandboxVerifier"]
+    BE -->|"Git + Device Flow"| GH["GitHub -> Render"]
+```
 
 El sistema está arquitectónicamente desacoplado en:
 - `backend/`: API REST construida con FastAPI, persistencia relacional con SQLAlchemy 2.0 ORM sobre PostgreSQL, control de versiones de esquema con Alembic, autenticación local nativa (JWT + Bcrypt) y orquestación de agentes IA.
@@ -16,32 +25,31 @@ El sistema está arquitectónicamente desacoplado en:
 Cada subárbol relevante del proyecto contiene su propio `AGENTS.md` especializado. Las instrucciones del archivo más cercano complementan y rigen su subdirectorio:
 
 ```
-SDD-PIIF-24-01/
+KOSMO/
 ├── AGENTS.md                     # [Raíz] Guía macro, arquitectura global y estándares
-├── docker-compose.yml            # Orquestador multi-contenedor (db, backend, frontend)
-├── .env.docker                   # Variables de entorno activas para Docker (no versionado)
-├── .env.docker.example           # Plantilla documentada de variables de entorno
+├── docker-compose.yml            # Stack dev (db, codegen-daemon, backend, frontend, perfiles prod/codegen)
+├── prepare.py                    # Asistente de configuración (.env.docker, backend/.env, frontend/.env)
+├── .env.example / .env.docker.example # Plantillas de variables de entorno (ENVIRONMENT.md)
 ├── docker/
 │   └── AGENTS.md                 # Topología de contenedores, redes, volúmenes y entrypoints
 ├── backend/
-│   ├── AGENTS.md                 # Arquitectura de FastAPI, módulos, capas y convenciones
-│   ├── alembic.ini               # Configuración de Alembic
-│   ├── alembic/                  # Entorno y versiones de migración de base de datos
+│   ├── AGENTS.md                 # Arquitectura FastAPI, capas y pruebas
+│   ├── alembic.ini / alembic/    # Control de esquema (head actual: 20261111_2030)
+│   ├── framework-*-kit/          # Prompts y esquemas de asistentes SDD, diseño y quality gates
 │   ├── app/
-│   │   ├── core/                 # Configuración Pydantic, errores HTTP, catálogo de modelos
-│   │   ├── db/
-│   │   │   └── AGENTS.md         # Persistencia SQLAlchemy 2.0, sesiones y migraciones Alembic
+│   │   ├── core/                 # Config Pydantic, crypto BYOK, limiter, workspace, catálogo de modelos
+│   │   ├── db/AGENTS.md          # SQLAlchemy 2.0 ORM (15 modelos), sesiones y Alembic
 │   │   └── modules/
-│   │       ├── auth/
-│   │       │   └── AGENTS.md     # Autenticación local con PostgreSQL, JWT y usuarios
-│   │       ├── projects/         # Proyectos, specs, dependencias y documentos
-│   │       ├── agents/           # Configuración de agentes, chat y logs de tokens
-│   │       ├── codegen/          # Generación de código autónoma (opencode)
-│   │       ├── quality_gates/    # Análisis de calidad, checklists y sesiones de clarificación
-│   │       ├── deployments/      # Gestión de despliegues
-│   │       └── api_keys/         # Cifrado y gestión de API keys de proveedores LLM
+│   │       ├── auth/AGENTS.md    # Autenticación local PostgreSQL, JWT HS256 y refresh rotativo
+│   │       ├── api_keys/         # Cifrado PBKDF2HMAC y pruebas/sync de claves LLM
+│   │       ├── projects/         # Proyectos, specs, dependencias, traducción y documentos
+│   │       ├── agents/           # Fases SDD (LangGraph 5 fases / 1-Turn 2 fases), chat y propagación
+│   │       ├── quality_gates/    # Clarify, Analyze y Checklist
+│   │       ├── codegen/          # OpenCode persistente, static_gates (.kosmo/check.py), PostgresSandbox dual, SandboxVerifier
+│   │       ├── deployments/      # Blueprint 1-Click hacia Render
+│   │       └── github/           # OAuth Device Flow + clone/commit/push nativos
 └── frontend/
-    └── AGENTS.md                 # Arquitectura de React, TanStack Router, estado y cliente HTTP
+    └── AGENTS.md                 # React 19, TanStack Router, Tailwind v4, Query y cliente HTTP/SSE
 ```
 
 ---
@@ -50,7 +58,7 @@ SDD-PIIF-24-01/
 
 1. **Consulta contextual:** Lee siempre el `AGENTS.md` del subdirectorio correspondiente antes de modificar o crear código.
 2. **Rebanada vertical:** Cualquier nueva funcionalidad de negocio suele involucrar contratos FastAPI (esquemas Pydantic), servicios de dominio, persistencia SQLAlchemy/Alembic y componentes de interfaz en frontend. Mantén la coherencia entre capas.
-3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`). Las migraciones SQL de `backend/migrations/` son el bootstrap histórico que consume Docker; no se editan una vez aplicadas.
+3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`, head `20261111_2030`). En una base de datos vacía, debe ejecutarse antes `docker/postgres/init-auth.sql` y `python scripts/apply_migrations.py` porque Alembic parte alterando tablas del bootstrap SQL (`backend/migrations/`).
 4. **Seguridad y Secretos:** Nunca expongas claves privadas, contraseñas, secretos JWT ni variables sensibles en código, documentación o logs. Usa siempre variables de entorno.
 5. **No tocar archivos generados:** No edites archivos autogenerados o cachés: `frontend/src/routeTree.gen.ts`, `.tanstack/`, `.vite/`, `__pycache__/`, `node_modules/`, `.venv/` ni `generated_projects/`.
 
@@ -80,14 +88,16 @@ Para detener los servicios conservando los datos:
 docker compose --env-file .env.docker down
 ```
 
-### Opción 2: Desarrollo Manual Local (Sin Docker)
+### Opción 2: Desarrollo Manual Local (Sin Docker para backend/frontend)
 
-Requiere una instancia de PostgreSQL en ejecución en el puerto 5432:
+Requiere PostgreSQL 16 en `localhost:5432` y ejecutar antes `python prepare.py`. Si usas `CODEGEN_STRATEGY=container` (default) necesitas Docker activo para Codegen (o configura `CODEGEN_STRATEGY=local` con `opencode` en `PATH`):
 
-```powershell
-# Terminal 1: Backend
+```bash
+# Terminal 1: Backend (en Windows activar .\.venv\Scripts\Activate.ps1)
 cd backend
-.\.venv\Scripts\Activate.ps1
+source .venv/bin/activate
+psql "$DATABASE_URL_SYNC" -f ../docker/postgres/init-auth.sql   # solo BD nueva
+python scripts/apply_migrations.py
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 
@@ -138,7 +148,9 @@ La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para
 
 ---
 
-## Producto actual: Constitución y etiquetas
+## Producto actual: Citizen Developer, Constitución y Codegen
 
+- **Fases visibles vs headless:** Proyectos muestran `Brief`, `Roadmap`, `Specs`; cada Spec muestra `Visión (overview)`, `Requisitos` y `Código`. `design`/`design_files`, `tasks` y `technical_requirements` se generan en segundo plano (headless) para Codegen.
+- **Codegen (estrategia contenedor):** `ContainerStrategy` reutiliza 1 contenedor persistente conectado a un `PostgresSandbox` dual (`kosmo_dev` para OpenCode y `kosmo_verify` para KOSMO), valida en sesión vía `.kosmo/check.py` (`schemas|backend|frontend|smoke|all`) y `kosmo-self-review`, intenta hasta `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` remediaciones y realiza entrega **no-bloqueante** con advertencias (`warnings`) tras agotar intentos.
 - La **Constitución Técnica (steering)** es un documento por proyecto en `Project Settings → Constitution`; no existe una pestaña global. Se usa en Quality Gates y en el contexto de agentes.
 - Las etiquetas de proyecto se editan en `Project Settings → General` y se guardan en `projects.tags`. El filtro “Todas las etiquetas” del listado está oculto por decisión de producto; no se debe reactivar sin una revisión de UX.

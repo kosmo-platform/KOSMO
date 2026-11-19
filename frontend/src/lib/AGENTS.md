@@ -1,13 +1,13 @@
 # `src/lib` — contratos y utilidades de cliente
 
-Aquí viven tipos, constantes, cliente API, parsers, almacenamiento local, Markdown, configuración y utilidades sin representación visual.
+Aquí viven tipos (`types.ts`), constantes (`constants.ts`), transporte API (`api/`), almacenamiento (`storage.ts`), Markdown (`markdown.ts`), parser Apollon (`apollon-parser.ts`), traducción/idioma (`translation.ts`, `spec-labels.ts`), estructura y contexto documental (`document-structure.ts`, `project-documents.ts`, `specs-markdown.ts`, `generated-design.ts`, `assistant-progress.ts`), formateo y reporte de errores (`error-formatter.ts`, `error-capture.ts`, `error-page.ts`, `lovable-error-reporting.ts`) y utilidades (`utils.ts`).
 
 ## Reglas
 
 - La URL base, headers, serialización y tratamiento de errores HTTP se centralizan en `lib/api/`.
 - Mantén tipos compartidos congruentes con los esquemas Pydantic y respuestas reales; no uses `any` para ocultar desalineamientos.
 - Sanitiza/renderiza Markdown de forma segura y no conviertas contenido de usuario/agente en HTML ejecutable.
-- Distingue datos de ejemplo/mock de datos de producción y evita que los mock se filtren en flujos reales.
+- Cero datos mock en flujos reales (el antiguo `mock-data.ts` fue eliminado; solo persisten nombres de clave `kosmo.mock.*` legacy para migración en `storage.ts`).
 
 ---
 

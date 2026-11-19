@@ -4,7 +4,21 @@
 
 # KOSMO — Plataforma de Desarrollo Guiada por Especificaciones (SDD)
 
-KOSMO es una plataforma web para diseñar software modular (Visión, Requisitos, Construir Solución) y generar código fuente funcional con asistencia de Inteligencia Artificial (OpenAI, Anthropic, Google Gemini, DeepSeek).
+KOSMO es una plataforma web para diseñar software modular (**Proyecto:** Brief, Roadmap, Specs; **Por Spec:** Visión, Requisitos, Código — con diseño arquitectónico, tareas y contrato técnico generados en segundo plano) y construir aplicaciones full-stack funcionales con asistencia de Inteligencia Artificial (OpenAI, Anthropic, Google Gemini, DeepSeek).
+
+```mermaid
+flowchart LR
+    subgraph SDD["Flujo SDD (Citizen Developer)"]
+        P["Proyecto: Brief -> Roadmap -> Specs"] --> S["Por Spec: Vision -> Requisitos"]
+        S --> H["Headless: Technical Contract + Tasks + Context"]
+    end
+    subgraph CG["Codegen (Contenedor Persistente + Dual Postgres)"]
+        H --> OC["OpenCode Runner (estatico + pytest en kosmo_dev + build + --stage smoke)"]
+        OC --> K["KOSMO Sella (render.yaml, Dockerfile) + Alembic (kosmo_verify) + E2E"]
+        K -->|"Hasta 2 remediaciones en caliente"| OC
+        K -->|"Entrega sin bloqueo (+ warnings)"| GH["GitHub -> Render"]
+    end
+```
 
 ---
 
@@ -12,17 +26,25 @@ KOSMO es una plataforma web para diseñar software modular (Visión, Requisitos,
 
 | Método | ¿Qué necesitas tener instalado? | Ideal para |
 | :--- | :--- | :--- |
-| **Opción 1: Con Docker** | Docker Desktop (o Docker Engine + Compose) | Inicio rápido. Todo el sistema corre dentro de contenedores. |
-| **Opción 2: Instalación Local** | Python 3.12+, PostgreSQL 16+, Bun (o Node 20+), Git y Docker | Para desarrollar y editar código directamente en tu sistema. Requiere Docker para aislar la generación de código. |
+| **Opción 1: Con Docker Compose** | Docker Desktop (o Docker Engine + Compose) | Inicio rápido. Todo el stack y el daemon de codegen corren en contenedores. |
+| **Opción 2: Instalación Local** | Python 3.11+ (rec. 3.12), PostgreSQL 16+, Bun (o Node 20+), Git y Docker | Para desarrollar y editar código directamente en tu equipo. |
 
 ---
 
-## Opción 1: Instalación con Docker
+## Opción 1: Instalación con Docker Compose
 
-Levanta toda la aplicación (Base de Datos, Backend y Frontend) con dos comandos:
+```mermaid
+flowchart TB
+    FE["frontend (:5173 dev / :3000 prod)"] --> BE["backend FastAPI (:8000)"]
+    BE --> DB["db PostgreSQL 16 (:5432)"]
+    BE -->|"/run/docker.sock"| DD["codegen-daemon (docker:29-dind)"]
+    DD --> CR["kosmo-codegen-runner (OpenCode + Chromium)"]
+    DD --> PGV["PostgresSandbox dual (kosmo_dev / kosmo_verify)"]
+    DD --> SV["SandboxVerifier (alembic, pytest, build, E2E)"]
+```
 
 ### 1. Requisitos
-* **Docker Desktop** (en Windows o macOS) o **Docker Engine + Docker Compose** (en Linux) instalado y en ejecución.
+* **Docker Desktop** (Windows/macOS) o **Docker Engine + Docker Compose v2.24+** (Linux) en ejecución.
 
 ### 2. Preparar configuración
 Abre tu terminal en la raíz del proyecto y ejecuta:
@@ -30,38 +52,38 @@ Abre tu terminal en la raíz del proyecto y ejecuta:
 ```bash
 python prepare.py
 ```
-> *Este comando genera automáticamente el archivo `.env.docker` con contraseñas y claves de seguridad únicas.*
+> *Genera automáticamente `.env.docker` con `POSTGRES_PASSWORD`, `JWT_SECRET_KEY` y `ENCRYPTION_KEY` únicos.*
 
 ### 3. Iniciar servicios
 ```bash
-docker compose up -d --build
+docker compose --env-file .env.docker up -d --build
 ```
+*(Es importante pasar `--env-file .env.docker` para que Docker Compose cargue `ENCRYPTION_KEY` y las credenciales generadas.)*
 
-### 4. Puntos de Acceso
-* **Frontend Web:** [http://localhost:5173](http://localhost:5173)
+### 4. Puntos de Acceso y Servicios
+* **Frontend Web (Vite):** [http://localhost:5173](http://localhost:5173) *(perfil alternativo prod: `--profile prod` en `:3000`)*
 * **Documentación API (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
 * **Salud del Sistema:** [http://localhost:8000/health](http://localhost:8000/health)
+* **PostgreSQL 16:** `localhost:5432` (base `kosmo_db`)
+* **`codegen-daemon` (`docker:29-dind`):** daemon aislado sin puertos expuestos; la imagen `kosmo-codegen-runner:latest` (perfil `codegen`) se auto-construye en el primer run si no existe.
 
-Para apagar la aplicación cuando termines:
+Para detener conservando los datos:
 ```bash
-docker compose down
+docker compose --env-file .env.docker down
 ```
 
-En Windows, Docker Desktop debe usar contenedores Linux/WSL 2. Si la generación falla con `CODEGEN_HOST_WORKSPACE_ROOT must be configured`, el backend quedó con una configuración anterior: ejecuta de nuevo `docker compose up -d --build` y, si persiste, recrea el backend con `docker compose up -d --force-recreate backend`. No es un error del modelo ni del código generado.
+En Windows, Docker Desktop debe usar contenedores Linux/WSL 2. Si la generación falla con `CODEGEN_HOST_WORKSPACE_ROOT must be configured`, ejecuta de nuevo `docker compose --env-file .env.docker up -d --build` y, si persiste, recrea el backend con `docker compose --env-file .env.docker up -d --force-recreate backend`.
 
 ---
 
 ## Opción 2: Instalación Local
 
-Ejecuta KOSMO de forma directa en tu sistema operativo:
-
 ### 1. Requisitos previos en tu equipo
-Debes tener instaladas las siguientes herramientas:
-* **Git:** Para clonar y gestionar el repositorio.
-* **Python 3.12 o superior:** Para el backend con FastAPI y Uvicorn (debe incluir `pip` y `venv`).
-* **PostgreSQL 16 o superior:** Servidor de base de datos instalado y corriendo en tu equipo (puerto 5432).
-* **Bun** (recomendado, `bun.sh`) o **Node.js 20+**: Para el frontend en React y Vite.
-* **Docker:** Necesario para aislar la generación de código en contenedores seguros.
+* **Git**
+* **Python 3.11 o superior** (recomendado 3.12, con `pip` y `venv`)
+* **PostgreSQL 16 o superior** corriendo en `localhost:5432`
+* **Bun** (recomendado) o **Node.js 20+**
+* **Docker:** requerido si mantienes el valor por defecto `CODEGEN_STRATEGY=container` (si prefieres correr OpenCode directo en el host, configura `CODEGEN_STRATEGY=local` en `backend/.env` con `opencode` en `PATH`)
 
 ### 2. Preparar archivos de entorno
 En la raíz del proyecto ejecuta:
@@ -69,11 +91,9 @@ En la raíz del proyecto ejecuta:
 ```bash
 python prepare.py
 ```
-> *Detecta tu sistema operativo, crea los archivos `backend/.env` y `frontend/.env` con claves criptográficas seguras y verifica o crea la base de datos `kosmo_db` si tienes PostgreSQL activo.*
+> *Crea `backend/.env` y `frontend/.env` con claves criptográficas válidas (`JWT_SECRET_KEY` y `ENCRYPTION_KEY` Fernet) e intenta crear `kosmo_db` si PostgreSQL está activo.*
 
-### 3. Iniciar el Backend (FastAPI)
-En tu primera terminal:
-
+### 3. Inicializar base de datos y arrancar Backend (FastAPI)
 ```bash
 cd backend
 
@@ -85,8 +105,10 @@ source .venv/bin/activate       # En Windows: .\.venv\Scripts\Activate.ps1
 pip install --upgrade pip
 pip install -r requirements.txt
 
-# 3. Aplicar migraciones a la base de datos
+# 3. Bootstrap SQL + Auth schema (en BD nueva) y migraciones Alembic
+psql "$DATABASE_URL_SYNC" -f ../docker/postgres/init-auth.sql
 python scripts/apply_migrations.py
+alembic upgrade head
 
 # 4. Iniciar el servidor
 uvicorn app.main:app --reload --port 8000
@@ -97,22 +119,19 @@ En una segunda terminal:
 
 ```bash
 cd frontend
-
-# Instalar librerías e iniciar servidor de desarrollo
 bun install
 bun run dev
 ```
-*(Si usas Node.js, ejecuta `npm install` y luego `npm run dev`).*
-
-Abre tu navegador en [http://localhost:5173](http://localhost:5173).
+*(Si usas Node.js, ejecuta `npm install` y `npm run dev`).* Abre [http://localhost:5173](http://localhost:5173).
 
 ---
 
 ## Primeros Pasos tras la Instalación
 
-1. **Crear tu cuenta:** En [http://localhost:5173](http://localhost:5173), haz clic en **Registrarse** para crear tu primer usuario local.
-2. **Configurar tu API Key de IA:** Inicia sesión, entra a **Ajustes → API Keys** y registra tu clave de OpenAI, Gemini, Anthropic o DeepSeek.
-3. **Crear tu Proyecto:** Haz clic en **Nuevo Proyecto** y comienza a generar especificaciones y código guiado por agentes.
+1. **Crear tu cuenta:** En [http://localhost:5173](http://localhost:5173), regístrate e inicia sesión.
+2. **Configurar API Keys:** En **Ajustes → API Keys**, registra tu clave de OpenAI, Anthropic, Google Gemini o DeepSeek.
+3. **GitHub (requerido si `CODEGEN_SYNC_GITHUB=true`):** En Docker Compose viene activo por defecto. Conecta tu cuenta en **Ajustes → Integraciones** (Device Flow) y vincula un repositorio en los ajustes del proyecto, o cambia `CODEGEN_SYNC_GITHUB=false` y `CODEGEN_RETENTION=keep` en `.env.docker` para trabajar solo en local.
+4. **Generar tu proyecto:** Crea un proyecto y avanza por **Brief → Roadmap → Specs** y **Visión → Requisitos → Código**.
 
 ---
 
@@ -122,6 +141,5 @@ Abre tu navegador en [http://localhost:5173](http://localhost:5173).
 | :--- | :--- |
 | **Verificar archivos de configuración** | `python prepare.py --check` |
 | **Regenerar claves y archivos .env** | `python prepare.py --force` |
-| **Pruebas automáticas del backend** | `cd backend && pytest` |
-| **Revisión de código del frontend** | `cd frontend && bun run lint` |
-| **Guía del paquete ZIP para evaluadores** | Consulta [install/README.md](install/README.md) |
+| **Pruebas y lint del backend** | `cd backend && ruff check app tests alembic && pytest -q` |
+| **Pruebas, lint y build del frontend** | `cd frontend && bun test && bun run lint && bun run build` |

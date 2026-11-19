@@ -7,6 +7,17 @@ Este paquete centraliza las utilidades de ejecución, sanitización y orquestaci
 ### 1. Orquestador de Fases (`phase_graph.py`)
 Implementa el patrón **Creador-Revisor con Prevención Determinista de Truncamiento** mediante una máquina de estados `StateGraph` de LangGraph:
 
+```mermaid
+stateDiagram-v2
+    [*] --> draft_creator
+    draft_creator --> draft_extender : "is_truncated && continuation < 4"
+    draft_extender --> draft_extender : "still truncated"
+    draft_extender --> quality_auditor : "completed or max_continuations"
+    draft_creator --> quality_auditor : "finish_reason stop"
+    quality_auditor --> [*] : "satisfied or max_iterations (3)"
+    quality_auditor --> draft_creator : "needs_revision"
+```
+
 - **`draft_creator` (`generate_draft_node`)**:
   Genera la propuesta inicial o el borrador corregido según las observaciones de la rúbrica. Inspecciona `response_metadata` mediante `is_model_output_truncated`.
 - **`draft_extender` (`extend_truncated_draft_node`)**:
@@ -30,11 +41,14 @@ Implementa el patrón **Creador-Revisor con Prevención Determinista de Truncami
 - **`extract_response_text(model_response)`**:
   Extrae el contenido textual unificado de objetos `AIMessage` o listas de bloques multimodales.
 
-### 3. Contexto de Ejecución (`execution_context.py`)
-Estructura `PhaseExecutionContext` con credenciales, proveedores, modelos, rúbricas, listeners SSE, `cancelled` (Event) y `deadline` (timestamp monotónico). Los nodos deben comprobar ambos antes y después de cada invocación LLM.
+- **`compact_design_classes_for_prompt(raw)`**: compacta diagramas Apollon eliminando coordenadas visuales y dejando solo clases, atributos, métodos y relaciones.
 
-### 3.1 Persistencia y token tracking
-`save_phase_document` persiste de forma síncrona/awaitable antes de `complete`; `TokenUsageLoggerCallback` registra tokens de creador/revisor y propagación sin duplicar el uso. El `timeout` del modelo se calcula como `deadline - monotonic()`, nunca como timestamp absoluto.
+### 3. Contexto, Persistencia, Idioma y Fast-Path
+- **`execution_context.py`**: `PhaseExecutionContext` con credenciales, proveedor/modelo, listeners SSE, `cancelled` (`threading.Event`) y `deadline` monotónico (importa `TokenUsageLoggerCallback` desde `agents/token_tracking_service.py`).
+- **`persistence_helpers.py`**: `save_phase_document` (persistencia síncrona/awaitable antes de `complete`) y sincronización determinista de specs/dependencias.
+- **`document_language.py`**: `project_document_model`, `DOCUMENT_PHASES`, `phase_prompt_messages` y utilidades de idioma del proyecto (`es`/`en`).
+- **`fast_path_evaluators.py`**: evaluadores estructurales mecánicos de 0 ms para fases 1-Turn (`specs`, `design`).
+- **`notification_helpers.py` & `phase_messages.py`**: helpers para emisión de progreso/eventos SSE y construcción de mensajes por iteración sin duplicar borradores previos.
 
 ### 4. Fábrica de Modelos (`model_factory.py`)
 Resuelve e instancia dinámicamente modelos de chat LangChain (`ChatOpenAI`, `ChatAnthropic`, `ChatGoogleGenAI`, `ChatDeepSeek`) mapeando configuraciones de `max_tokens` y temperaturas adecuadas para razonamiento o redacción formal.

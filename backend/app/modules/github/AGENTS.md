@@ -20,10 +20,27 @@ validar accesos y enviar o recuperar archivos mediante la API REST v3 de GitHub 
   `modules/projects/router.py` — al vincular validan contra GitHub con `GitHubService.validate_repo`.
 - **No** se usa localStorage para repo/branch; el frontend consume `useProjectGithub`.
 
+## Archivos
+
+`router.py` (Device Flow y gestión de repos), `device_flow.py` (`GitHubDeviceFlowManager`), `schemas.py` y `service.py` (`GitHubService`: REST v3 + Git nativo).
+
+```mermaid
+sequenceDiagram
+    participant FE as "Frontend (Settings / GitPanel)"
+    participant BE as "github/router.py + device_flow.py"
+    participant AK as "ApiKeysService (PBKDF2HMAC)"
+    participant GH as "GitHub API / Git"
+    FE->>BE: "POST /github/oauth/device/start"
+    BE->>GH: "Solicita device_code + user_code (Client ID público)"
+    FE->>BE: "POST /github/oauth/device/poll"
+    BE->>AK: "Guarda token cifrado sin devolverlo al navegador"
+    BE->>GH: "Codegen: prepare_workspace_repo / commit_and_push_workspace"
+```
+
 ## Layout unificado del repositorio
 
 `specs/project/{brief,roadmap,steering}.md`, `specs/project/manifest.json`,
-`specs/{spec_id}/{overview,requirements,design,design_files,tasks,...}` (design como `design.json`).
+`specs/{spec_id}/{overview,requirements,design,design_files,tasks,technical_requirements,design_doc,design_research,design_review}` (`.kosmo/` queda excluido vía `.gitignore`).
 Es el mismo layout del workspace futuro del codegen; no introduzcas rutas nuevas sin actualizar
 el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
 
@@ -31,7 +48,7 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
 
 - Obtén el token únicamente desde `ApiKeysService`; jamás del request, logs o variables no cifradas.
 - `get_status` solo reporta `connected=true` con respuesta 200 real; errores tipados
-  (`not_configured`, `token_invalid`, `network_error`).
+  (`not_configured`, `unknown`; si GitHub responde 401 borra la clave y retorna `not_configured`).
 - `push_files`: sin auto-create de repos, branch URL-encoded, retry en conflicto de ref (409/422)
   y soporte de borrados vía `deleted_paths` (entries con `sha: None`).
 - `pull_files` baja todo `specs/**` (árbol recursivo + contents); el backend es quien hace el

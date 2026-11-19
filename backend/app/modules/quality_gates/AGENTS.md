@@ -5,8 +5,9 @@
 Endpoints de control de calidad asistidos por LLM: sesiones de clarificación, checklists por
 fase y análisis cruzado de artefactos, con sus "apply" que reescriben documentos.
 
-## Arquitectura de Datos (`models.py` y `repository.py`)
+## Arquitectura y Archivos (`models.py`, `repository.py`, servicios y router)
 
+- **Archivos del módulo:** `models.py`, `repository.py`, `schemas.py`, `router.py`, `utils.py`, `context_builder.py`, `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
 - **`models.py`**:
   - `Checklist`: entidad ORM (`checklists`) para resultados de listas de comprobación y remediaciones sugeridas.
   - `AnalysisReport`: entidad ORM (`analysis_reports`) para informes de consistencia entre artefactos upstream y downstream.
@@ -18,10 +19,7 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 
 - Los applies (`/checklist/remediate`, `/clarify/apply`, `/analyze/apply`) reescriben documentos:
   **siempre pasan por el guard de integridad** `app/modules/codegen/lock.py`
-  (`_assert_apply_writable`): con un run de codegen activo en el proyecto se rechazan con 409
-  (globales + specs implementadas/en curso/upstream). Además, `assert_phase_order`
-  (CODEGEN_STRICT_SPEC_ORDER, default true) bloquea applies sobre docs de specs cuyas
-  predecesoras no están terminadas (orden spec-por-spec). No agregues applies nuevos sin el guard.
+  (`_assert_apply_writable`, que rechaza con `409` en `quality_gates/router.py` si hay un run de codegen activo sobre globales o specs implementadas/en curso/upstream, aun cuando `CODEGEN_LOCK_MODE=blocking` en `projects` devuelve `423`). Además, `assert_phase_order` (`CODEGEN_STRICT_SPEC_ORDER`, default true) bloquea applies sobre specs cuyas predecesoras no estén terminadas. No agregues applies nuevos sin el guard.
 - Los applies cargan checklist/report/clarify por `id + project_id + doc_key (+ spec_id)`; un ID ajeno responde 404. No basta con validar el `project_id` de la URL.
 - Antes de reescribir un documento, el apply compara el contenido con el leído antes del LLM; si cambió, responde `409 document_changed` para evitar lost updates.
 - Los endpoints de Quality Gates son síncronos (`def`) para que FastAPI los ejecute en threadpool y no bloqueen el event loop con el LLM.

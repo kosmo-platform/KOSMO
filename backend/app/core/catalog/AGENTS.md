@@ -4,12 +4,20 @@ Este paquete implementa el **Patrón Adapter / Strategy** para mantener los mode
 
 ## Arquitectura y Componentes
 
-1. **`base_adapter.py` (`BaseModelAdapter`)**:
-   Interfaz abstracta que define el contrato común para todos los proveedores:
-   - `build_request(api_key)`: Genera la configuración agnóstica (`RequestConfig`: URL, cabeceras y parámetros).
-   - `parse_models(payload)`: Filtra y normaliza la respuesta JSON real del proveedor retornando instancias de `DiscoveredModel`.
+```mermaid
+flowchart LR
+    AK["api_keys._test_provider_key / sync-models"] --> REG["registry.get_model_adapter(provider)"]
+    REG --> ADP["adapters/{openai,google,anthropic,deepseek}.py"]
+    ADP -->|"DiscoveredModel[]"| SVC["ProviderCatalogService (service.py)"]
+    SVC --> DB["provider_models (models.py)"]
+    SVC --> API["GET /api/v1/providers/catalog"]
+```
 
-2. **`adapters/`**:
+1. **`schemas.py` (`RequestConfig`, `DiscoveredModel`)**:
+   DTOs comunes independientes de proveedor para construir peticiones y normalizar modelos descubiertos.
+2. **`base_adapter.py` (`BaseModelAdapter`)**:
+   Interfaz abstracta que define `build_request(api_key) -> RequestConfig` y `parse_models(payload) -> list[DiscoveredModel]`.
+3. **`adapters/`**:
    Implementaciones concretas que consumen los endpoints oficiales:
    - `openai.py`: Consulta `https://api.openai.com/v1/models` y filtra familias de inferencia activa (`gpt-4*`, `gpt-5*`, `o1*`, `o3*`, `chatgpt-*`), descartando embeddings, audio (`transcribe`, `diarize`), imagen (`image`), búsquedas en vista previa (`preview-search`) y snapshots cerrados (`0314`).
    - `google.py`: Consulta `v1beta/models`, valida el método `generateContent`, limpia el prefijo `models/` y excluye modelos discontinuados (`gemini-1.0*`, `imagen-*`) y snapshots fijos (`*-001`).
@@ -24,8 +32,8 @@ Este paquete implementa el **Patrón Adapter / Strategy** para mantener los mode
 
 5. **`service.py` (`ProviderCatalogService`)**:
    Servicio unificado que actúa como **Sola Fuente de Verdad (Single Source of Truth)**:
-   - `default_catalog.json`: Contiene únicamente la estructura de proveedores con `models: []`. No contiene ningún modelo quemado ni simulado.
-   - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales.
+   - `default_catalog.json`: Contiene la estructura base de proveedores (`openai`, `google`, `anthropic`, `deepseek`, más `github`) con `models: []` (cero modelos quemados).
+   - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`).
    - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models()`.
    - Provee resolución resiliente (`resolve_model`) para evitar fallos de ejecución ante modelos deprecados o selecciones personalizadas.
 

@@ -12,8 +12,8 @@ El directorio `app/modules/` organiza todas las funcionalidades de negocio del b
 app/modules/
 ├── auth/                 # Gestión de identidad, perfiles de usuario y validación de tokens JWT
 ├── projects/             # Gestión de proyectos, especificaciones (specs), matriz DAG de dependencias y documentos
-├── agents/               # Orquestación de fases SDD (1-Turn), agentes asistidos por LLM, chat y propagación
-├── codegen/              # Pipeline de generación autónoma de código mediante opencode, contenedores y runners
+├── agents/               # Fases SDD (LangGraph 5 fases / 1-Turn 2 fases), chat, traducción y propagación
+├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), PostgresSandbox dual, SandboxVerifier
 ├── quality_gates/        # Control de calidad previo al código: checklists, análisis cruzado y clarificación interactiva
 ├── deployments/          # Automatización de despliegues 1-Click a plataformas Cloud (Render Blueprint)
 ├── api_keys/             # Almacenamiento seguro cifrado (Fernet) y resolución de claves API de proveedores LLM
@@ -25,24 +25,25 @@ app/modules/
 ## Descripción Detallada por Módulo
 
 ### 1. `agents/` — Orquestación de Fases SDD y LLMs
-- **Responsabilidad**: Ejecución de las fases Discovery, Roadmap, Specs, Overview, Requirements, Design y Tasks, más chat y propagación.
-- **Flujo**: Pre-carga de contexto desde PostgreSQL, sin tool-calling en generación, persistencia determinista antes de `complete` (`save_phase_document`, `sync_specs_to_db`), token tracking y evaluaciones Fast-Path.
+- **Responsabilidad**: Ejecución de las fases Discovery, Roadmap, Specs, Overview, Requirements, Design y Tasks (`runners/`, `prompts/`, `common/`), además de chat (`chat/`), traducción (`translation_engine.py`) y propagación (`propagation/`).
+- **Flujo**: 5 fases (`discovery`, `roadmap`, `overview`, `requirements`, `tasks`) ejecutan LangGraph Creador ↔ Extensor ↔ Revisor (`phase_graph.py`), mientras `specs` y `design` corren en 1-Turn con evaluación mecánica (`fast_path_evaluators.py`); `service.py` actúa como fachada de re-exportación.
 - **Subpaquete `propagation/`**: Análisis de impacto asistido por LLM y propagación de cambios en cascada downstream a lo largo del DAG de dependencias.
 
 ### 2. `projects/` — Núcleo de Proyectos, Especificaciones y Documentos
-- **Responsabilidad**: Modela y persiste los artefactos centrales de la aplicación.
+- **Responsabilidad**: Modela y persiste proyectos, specs (`position`, `localized_names`), dependencias, documentos y traducción multi-idioma (`translation_router.py`, `translation_service.py`, `language.py`, `spec_sync.py`).
 - **Entidades Principales**:
-  - `Project`: Entidad raíz del proyecto con propiedad por usuario (`owner_id`), repositorio Git vinculado y estado global.
-  - `Spec`: Módulo funcional individual con nombre, descripción y orden de ejecución secuencial (`position`).
-  - `SpecDependency`: Tabla de asociación relacional N:M que define el Grafo Dirigido Acíclico (DAG) de precedencias (`spec_id` ➔ `depends_on_spec_id`).
-  - `Document`: Contenido Markdown de cada fase generado o editado (`brief`, `roadmap`, `overview`, `requirements`, `design_files`, `design`, `tasks`).
+  - `Project`: Entidad raíz con `owner_id`, `content_language` (`'es'|'en'`), `repo_name` y `tags`.
+  - `Spec`: Módulo funcional con `position` y `localized_names`.
+  - `SpecDependency`: Tabla de asociación N:M que define el DAG (`spec_id` ➔ `depends_on_spec_id`).
+  - `Document`: Contenido por `doc_key` (`brief`, `roadmap`, `specs`, `overview`, `requirements`, `design_files`, `design`, `tasks`, `technical_requirements`, `design_doc`, `design_research`, `design_review`, etc.).
 
 ### 3. `codegen/` — Motor de Generación Autónoma de Código
-- **Responsabilidad**: Transforma especificaciones aprobadas en código ejecutable mediante `opencode`.
+- **Responsabilidad**: Transforma especificaciones aprobadas en código ejecutable mediante `opencode` y contratos ocultos (`technical_requirements.py`, `tasks_contract.py`, `project_context.py`, `contracts.py`, `traceability.py`).
 - **Componentes**:
-  - `runner/`: Imagen Docker con Node 22, Bun, Ruff, Playwright y OpenCode; no recibe socket Docker ni secretos del backend.
-  - `strategies/`: Local (solo desarrollo), contenedor Docker con caps/read-only y cloud placeholder.
-  - `verification.py`: Sandbox de verificación sin red/secretos; falla cerrado si Docker no está disponible.
+  - `runner/`: Imagen Docker `kosmo-codegen-runner` (`OPENCODE_VERSION=1.18.34`) con Node 22, Bun, uv, Ruff, Playwright/Chromium y OpenCode.
+  - `strategies/`: Local (desarrollo), `ContainerStrategy` persistente (`sleep` + `docker exec` conectado a `PostgresSandbox`) y cloud placeholder.
+  - `static_gates.py`: Reglas estáticas compartidas entre KOSMO y `.kosmo/check.py` (incluye `--stage smoke` cerrado).
+  - `verification.py`: `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente; `_pipeline` entrega con `delivery_warnings` tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` (solo `publish_only` valida estricto).
   - `lock.py`: `CodegenLock` para integridad durante runs y orden spec-por-spec.
 
 ### 4. `quality_gates/` — Puertas de Calidad y Validación Cruzada
@@ -60,8 +61,8 @@ app/modules/
 - **Entidades**: `Deployment`; escritura mediante `DeploymentService._save`/`update_status`.
 
 ### 7. `api_keys/` — Bóveda Cifrada de Credenciales LLM
-- **Responsabilidad**: Permite a los usuarios registrar sus propias API keys de OpenAI, Anthropic, DeepSeek, Google y Groq.
-- **Seguridad**: Todas las claves se almacenan cifradas en reposo utilizando `Fernet` simétrico con la clave maestra del servidor (`ENCRYPTION_KEY`).
+- **Responsabilidad**: Permite registrar claves de OpenAI, Anthropic, DeepSeek, Google y token de GitHub.
+- **Seguridad**: Todas las claves se almacenan cifradas en reposo con `Fernet` derivado por inquilino mediante `PBKDF2HMAC` con `user_id` como sal (`app.core.crypto`).
 
 ### 8. `github/` — Integración con Repositorios Git
 - **Responsabilidad**: Flujo de autorización OAuth 2.0 con GitHub, creación de repositorios, clonación, ramas y apertura de Pull Requests con el código generado.

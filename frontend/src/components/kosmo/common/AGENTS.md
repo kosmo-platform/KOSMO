@@ -1,9 +1,8 @@
 # `kosmo/common` — utilidades visuales compartidas
 
-Contiene piezas compartidas de interfaz de producto, incluido el renderizado de Mermaid.
+Contiene piezas compartidas de idioma de producto: `LanguageFlag.tsx` y `ProjectLanguageField.tsx` (selector de idioma base `es`/`en` con detección de cambios para traducción). Otras utilidades transversales (`ProjectTree`, toasts, diálogos de confirmación) viven en `../common.tsx`. No existe `MermaidRenderer`.
 
 ## Reglas
 
 - Mantén estas piezas independientes de una fase o endpoint particular.
-- Trata Markdown/diagramas externos como contenido no confiable: usa la ruta de sanitización/render existente y no habilites ejecución de HTML o scripts.
-- Un cambio visual aquí debe comprobarse en las vistas que consumen la pieza, especialmente temas, tamaños y estado vacío/error.
+- Un cambio visual aquí debe comprobarse en `NewProjectView`, `ProjectGeneralTab` y `ProjectTranslationModal`, respetando tema claro/oscuro.

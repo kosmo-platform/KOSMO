@@ -20,25 +20,29 @@ backend/
 ├── alembic/                      # Entorno y revisiones versionadas de la base de datos
 │   ├── env.py                    # Runner de migraciones conectado a Base.metadata
 │   ├── script.py.mako            # Plantilla para generación de scripts de migración
-│   └── versions/                 # Revisiones secuenciales (0001_baseline_schema.py, ...)
+│   └── versions/                 # Revisiones secuenciales (20260914_0302_cf06e128b2e6_baseline_schema.py ... 20261111_2030_technical_requirements.py)
 ├── app/
-│   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS y montaje de rutas
-│   ├── core/                     # Configuración, errores, catálogo de LLMs, rate limiting y workspace seguro
-│   ├── db/                       # Base declarativa, sesiones SQLAlchemy (async/sync) y conexión de base de datos
+│   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS y montaje de rutas (incl. translation_router)
+│   ├── core/                     # Config, crypto, errors, limiter, workspace, model_metadata y catálogo dinámico de LLMs
+│   ├── db/                       # Base declarativa, sesiones SQLAlchemy (async/sync) y registro central de 15 modelos ORM
 │   └── modules/                  # Rebanadas verticales de negocio (Package-by-Feature):
 │       ├── auth/                 # Identidad, perfiles de usuario y hashing de credenciales
-│       ├── projects/             # Proyectos, specs, dependencias (DAG) y documentos generados
-│       ├── agents/               # Pipeline SDD 1-Turn, orquestación LLM, chat y propagación de impacto
-│       ├── codegen/              # Generación de código, runner Docker, verificación sandbox y publicación
+│       ├── projects/             # Proyectos, specs, DAG, traducción multi-idioma y documentos
+│       ├── agents/               # Fases SDD (LangGraph 5 fases / 1-Turn 2 fases), chat, traducción y propagación
+│       ├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), PostgresSandbox dual, SandboxVerifier
 │       ├── quality_gates/        # Checklists, análisis de consistencia de arquitectura y clarificación
 │       ├── deployments/          # Automatización de despliegues a infraestructura Cloud (Render)
-│       ├── api_keys/             # Bóveda cifrada (Fernet) de claves API de LLMs por usuario
-│       └── github/               # Integración OAuth 2.0 y gestión de repositorios Git
+│       ├── api_keys/             # Bóveda cifrada (Fernet + PBKDF2HMAC) de claves API por usuario
+│       └── github/               # Integración OAuth Device Flow y operaciones Git nativas
+├── framework-*-kit/              # Prompts y esquemas de asistentes SDD, diseño y quality gates
+├── migrations/                   # Bootstrap SQL histórico (ejecutar vía scripts/apply_migrations.py antes de Alembic)
+├── scripts/                      # init_db.py y apply_migrations.py
 ├── Dockerfile                    # Imagen de producción basada en Python 3.12-slim
-├── entrypoint.sh                 # Inicializador en contenedor (espera DB + alembic upgrade + uvicorn)
-├── pyproject.toml                # Configuración de herramientas (Ruff, Pytest) y empaquetado
+├── entrypoint.sh                 # Inicializador en contenedor (espera DB + apply_migrations.py + alembic upgrade + uvicorn)
+├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
+├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
-└── tests/                        # Suite automatizada de pruebas unitarias y de integración
+└── tests/                        # Suite automatizada (37 archivos, 321 passed / 25 skipped en BD descartable)
 ```
 
 ---
@@ -46,24 +50,15 @@ backend/
 ## Patrones Arquitectónicos y Convenciones Clave
 
 ### 1. Flujo de Peticiones por Capas
-```
-Cliente HTTP / SSE ──> Router (FastAPI + Pydantic)
-                             │
-                             ▼
-                        Service (Lógica de Dominio)
-                             │
-                             ▼
-                        Repository (Consultas SQLAlchemy)
-                             │
-                             ▼
-                        Models (Entidades ORM relacionales)
+```mermaid
+flowchart LR
+    C["Cliente HTTP / SSE"] --> R["Router (FastAPI + Pydantic)"] --> S["Service (Dominio)"] --> RE["Repository (SQLAlchemy)"] --> M["Models (ORM)"]
 ```
 
-### 2. Pipeline SDD: 1-Turno y Persistencia Determinista
-- **Pre-carga de Contexto**: Python consulta previamente en memoria todos los documentos de contexto requeridos (Roadmap, Overview, Requisitos Upstream, Steering de tecnología) y construye el prompt completo antes de invocar al LLM.
-- **Sin Tool-Calling Estocástico**: Se eliminaron las directivas que instruían al LLM a llamar funciones de lectura o guardado (`read_...()`, `save_...()`), evitando llamadas fallidas, truncamientos o bloqueos sintácticos (`<｜DSML｜>`).
-- **Persistencia Determinista**: Tras la respuesta del LLM, Python limpia cercas Markdown y persiste los documentos con SQLAlchemy antes de emitir `complete`; los errores de persistencia se propagan al stream.
-- **Validación Fast-Path (0ms)**: Los evaluadores mecánicos (`_eval_*_mechanically`) verifican la estructura y reglas sintácticas del contenido, aprobando la rúbrica al instante sin invocar evaluadores LLM lentos y costosos.
+### 2. Pipeline SDD: LangGraph Multi-Turno vs 1-Turno y Persistencia Determinista
+- **Pre-carga de Contexto**: Python consulta previamente en memoria los documentos requeridos (Roadmap, Overview, Requisitos Upstream, Steering) antes de invocar al LLM.
+- **Ejecución por Fases (`agents/runners/`):** 5 de 7 fases (`discovery`, `roadmap`, `overview`, `requirements`, `tasks`) ejecutan el grafo **LangGraph Creador ↔ Extensor ↔ Revisor** (`agents/common/phase_graph.py`, `max_iterations=3`) con auditor LLM; solo `specs_runner.py` y `design_runner.py` operan en **1-Turn** con evaluación mecánica (`fast_path_evaluators.py`).
+- **Sin Tool-Calling Estocástico en Fases:** Python limpia cercas Markdown y persiste determinísticamente antes de emitir `complete`, propagando errores al stream.
 
 ### 3. Preservación del Grafo de Dependencias (DAG)
 - La jerarquía y dependencias de módulos definidas en el Roadmap se guardan en la tabla relacional `spec_dependencies` y el campo `position` de la tabla `specs`.
@@ -76,20 +71,18 @@ Toda consulta o escritura en base de datos debe filtrar estrictamente por el `ow
 
 ## Comandos de Verificación y Desarrollo
 
-```powershell
-# Compilar y verificar sintaxis de archivos modificados
-.venv\Scripts\python.exe -m py_compile app/modules/agents/service.py app/modules/agents/router.py
+```bash
+# Compilar y verificar sintaxis (Linux/macOS; en Windows usar .venv\Scripts\python.exe)
+PYTHONPATH=. python3 -m py_compile app/modules/agents/service.py app/modules/agents/router.py
 
-# Ejecutar la suite de pruebas automatizadas
-.venv\Scripts\python.exe -m pytest tests/ -q
+# Ejecutar la suite de pruebas automatizadas y filtros específicos
+PYTHONPATH=. pytest tests/ -q
+PYTHONPATH=. pytest tests/ -k "agent or propagation or static_gates" -v
 
 # Lint del backend (incluye migraciones)
 ruff check app tests alembic
 
-# Ejecutar pruebas específicas de agentes o propagación
-.venv\Scripts\python.exe -m pytest tests/ -k "agent or propagation" -v
-
-# Gestionar migraciones de base de datos con Alembic
+# Migraciones (en BD nueva ejecutar antes init-auth.sql + python scripts/apply_migrations.py)
 alembic current
 alembic upgrade head
 alembic revision --autogenerate -m "descripcion_cambio"
@@ -116,4 +109,4 @@ alembic revision --autogenerate -m "descripcion_cambio"
    - *Prevención:* `app.core.config.validate_production_secrets()` se invoca al construir la app y aborta el inicio si `APP_ENV=production` y `JWT_SECRET_KEY` o `ENCRYPTION_KEY` son inseguras.
 6. **Aislamiento de Codegen y Verificación:**
    - El runner Docker usa socket Unix dedicado, sin acceso al socket del host, con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una sola clave LLM.
-   - La verificación se ejecuta en un contenedor sin red ni secretos (`app/modules/codegen/verification.py`); si Docker no está disponible, el pipeline falla cerrado.
+   - `PostgresSandbox` dual (`kosmo_dev`/`kosmo_verify`) y `SandboxVerifier` persistente ejecutan en contenedor aislado; tras `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `_pipeline` entrega con `delivery_warnings` (salvo `publish_only`, que valida contrato estricto).

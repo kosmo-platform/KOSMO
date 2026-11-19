@@ -2,13 +2,14 @@
 
 ## Responsabilidades
 
-- `config.py`: configuración tipada cargada de variables de entorno.
+- `config.py`: configuración tipada cargada de variables de entorno (incl. `codegen_max_remediation_attempts=2`, `codegen_postgres_image`, `codegen_strict_spec_order`, `codegen_lock_mode`, `codegen_max_concurrent=5`, `codegen_max_concurrent_per_user=2`, `codegen_stack="fastapi-react"`).
 - `crypto.py`: cifrado, descifrado y enmascarado de claves de proveedores.
-- `errors.py`: construcción uniforme de errores HTTP.
-- `catalog/`: subpaquete que implementa el **Patrón Adapter / Strategy** para el catálogo dinámico de modelos (`base_adapter.py`, `adapters/`, `registry.py`, `models.py`, `service.py`).
-- `provider_catalog.py`: fachada liviana que delega dinámicamente en `ProviderCatalogService` manteniendo retrocompatibilidad. (label, lista de modelos,
-  `default_model`, `small_model`, `key_url`, `key_prefix`) y helpers
-  (`default_model_for`, `small_model_for`, `models_for`, `catalog_public`, `LLM_PROVIDERS`).
+- `errors.py`: construcción uniforme de errores HTTP (`http_error()`).
+- `limiter.py`: limitación de tasa en memoria por ventana deslizante (`SlidingWindowLimiter`).
+- `model_metadata.py`: precios USD de referencia, caché, contexto y fecha de verificación por modelo.
+- `workspace.py`: resolución segura de rutas locales por proyecto (`project_workspace`) evitando path traversal.
+- `catalog/`: subpaquete que implementa el **Patrón Adapter / Strategy** para el catálogo dinámico de modelos (`base_adapter.py`, `schemas.py`, `adapters/`, `registry.py`, `models.py`, `service.py`).
+- `provider_catalog.py`: fachada liviana que delega dinámicamente en `ProviderCatalogService` (`LLM_PROVIDERS = ("openai", "google", "anthropic", "deepseek")`, `default_model_for`, `small_model_for`, `models_for`, `catalog_public`).
 
 ## Reglas críticas
 

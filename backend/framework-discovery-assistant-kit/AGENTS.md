@@ -1,6 +1,6 @@
 # Kit de asistente de discovery
 
-Contiene el prompt de conversación de discovery, el prompt de propagación y el esquema de propuestas que impactan fases posteriores.
+Contiene `prompts/discovery-chat-system.md`, `prompts/discovery-propagation-system.md` y `schemas/discovery-proposal.schema.json`, consumidos por `agents/chat/chat_helpers.py` y `agents/propagation/downstream_analyzer.py`.
 
 ## Reglas
 

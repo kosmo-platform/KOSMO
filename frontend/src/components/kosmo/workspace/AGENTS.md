@@ -2,7 +2,15 @@
 
 ## Responsabilidad
 
-`Workspace.tsx` y sus colaboradores muestran specs y fases, edición de documentos, chat, propuestas, diseño y diálogos de trabajo de agentes. Esta es la pieza que conecta el usuario con endpoints de generación SSE y datos del proyecto.
+`Workspace.tsx` y sus colaboradores (`SpecsOverview.tsx`, `PhaseEditor.tsx`, `DesignPhaseView.tsx`, `ApollonDesignEditor.tsx`, `CodeGenView.tsx`, `VibeChat.tsx`, `AgentWorkingModal.tsx`, `ClarifyModal.tsx`, `AnalyzeReportModal.tsx`, `ChecklistPanel.tsx`, `DocumentStructureModal.tsx`, `DiffViewerModal.tsx`, `ApplyingProposalModal.tsx`, `DocOutline.tsx`, `CodeGenerationWidget.tsx`, `CodeGenDetailModal.tsx`) conectan al usuario con los endpoints SSE y datos del proyecto.
+
+```mermaid
+flowchart TD
+    WS["Workspace.tsx"] --> GL["Fases Proyecto: brief, roadmap, specs (SpecsOverview)"]
+    WS --> SP["Fases Spec activas: overview, requirements, code (CodeGenView)"]
+    WS --> CH["VibeChat -> ClarifyModal / AnalyzeReportModal / ChecklistPanel / DiffViewerModal / ApplyingProposalModal"]
+    SP -->|"useCodeGen SSE"| CW["CodeGenerationWidget + CodeGenDetailModal (en __root.tsx)"]
+```
 
 ## Reglas de flujo
 
@@ -37,7 +45,7 @@
     la reanudación automática (`resumeFromServer`) y el guard de ruta lo expulsan inmediatamente a
     "Mis Proyectos", y el backend rechaza cualquier lectura o escritura de documentos con **HTTP 423 Locked**.
   - Con `CODEGEN_LOCK_MODE=read-only`: Workspace muestra banner "Solo lectura", deshabilita
-    botones de fase (Descubrimiento, Hoja de Ruta, Especificaciones, Visión, Requerimientos, Diseño, Tareas, Código), save de PhaseEditor/Apollon/Standards (prop `readOnly`), applies de
+    botones de fase activos (Descubrimiento, Hoja de Ruta, Especificaciones, Visión, Requerimientos, Código; Diseño y Tareas quedan ocultos en el flujo Citizen Developer), save de PhaseEditor/Apollon/Standards (prop `readOnly`), applies de
     VibeChat/Clarify/Analyze/Checklist (prop `applyDisabled`), "Regenerar specs" y el Pull del panel Git.
     Reglas (espejo de `codegen/lock.py`, autoridad = backend): globales bloqueados; spec bloqueada si es la del run,
     upstream, o implementada; specs no generadas → crear/editar permitido.
@@ -85,7 +93,9 @@
   que los agentes de fases.
 - Conserva el feedback SSE, estados de espera y cancelación/reintento; no bloquees la interfaz durante generación.
 - Una propuesta solo se marca aplicada cuando el backend/persistencia lo confirma.
-- Para contenido Mermaid/Markdown, utiliza los parsers/renderers existentes y conserva estados de error.
+- Para contenido Markdown/UML, usa `mdToHtml()`/`DOMPurify` y `ApollonDesignEditor.tsx` (no existe renderer Mermaid).
+- `DocumentStructureModal.tsx` apoya la validación de estructura documental al importar/editar documentos.
+- En `CodeGenView.tsx`, `"Generar de nuevo"` ejecuta `resetCodegen` y `"Publicar código en GitHub"` usa `publishOnly`; además maneja estado `push_failed`, errores de saldo insuficiente (`402`) y advertencias de entrega (`warnings`).
 - El filtro de etiquetas del listado de proyectos está oculto por producto; las etiquetas siguen editándose en Project Settings → General.
 - El stream de codegen limita reconexiones (máximo 5) y trata 4xx/auth como terminal; el chat aborta al desmontar y un EOF sin `complete`/`error` se reporta como error.
 
@@ -100,12 +110,12 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 1. **Sanitización Estricta de Chat y Propuestas (`VibeChat.tsx`):**
    - _Amenaza:_ Ejecución de scripts maliciosos (XSS reflejado o almacenado) a través de respuestas generadas por agentes o payloads inyectados en propuestas (`ProposalData`). Históricamente existía un bypass que retornaba texto crudo si comenzaba con `<`.
    - _Prevención:_ Se eliminó cualquier excepción de texto crudo en `formatChatMessage`. Todo mensaje se formatea con `mdToHtml()` y se pasa por `DOMPurify.sanitize()`. Si el parser falla, se ejecuta `escapeHtml()` transformando caracteres reservados en entidades HTML seguras (`&lt;`, `&gt;`).
-2. **Aislamiento de Estado ante Respuestas 404 (Anti-IDOR):**
-   - _Amenaza:_ Retención de datos confidenciales o artefactos de un proyecto en memoria al intentar navegar hacia un proyecto no autorizado.
-   - _Prevención:_ Si el backend responde 404 al consultar un documento o spec, `Workspace` limpia el estado local de propuestas, cierra modales de auditoría y redirige a la vista de proyectos.
+2. **Aislamiento ante 404 / 423 (Anti-IDOR / Bloqueo Codegen):**
+   - _Amenaza:_ Acceso a proyectos ajenos (`404`) o edición concurrente durante generación activa (`423`).
+   - _Prevención:_ `Workspace`/`MyWorkspaceView` consumen `useProjectLock` y el guard de `routes/index.tsx` expulsa al listado de proyectos cuando hay generación bloqueante; `Workspace.tsx` no implementa redirección automática genérica con toast ante 404 en subconsultas.
 3. **Respeto a Cuotas de Rate Limiting en la UI:**
-   - _Amenaza:_ Reintentos automáticos continuos en bucle cuando un endpoint devuelve 429.
-   - _Prevención:_ Los disparadores de generación por SSE y chat capturan el código 429 y deshabilitan temporalmente el botón de envío indicando el tiempo de espera retornado por el servidor (`Retry-After`).
+   - _Amenaza:_ Reintentos automáticos en bucle ante `429`.
+   - _Prevención:_ `transport.ts` y `use-github-oauth.ts` leen `Retry-After`; `VibeChat.tsx` y `AgentWorkingModal.tsx` no deshabilitan automáticamente botones con cuenta regresiva global `Retry-After` ante `429` y propagan el error estándar.
 4. **Sanitización Total sin Bypass en Diffs y Auditorías (`DiffViewerModal.tsx`, `ArchitecturalAuditModal.tsx`):**
    - _Prevención XSS:_ El HTML de documentos se sanea con DOMPurify antes de insertarse. En `DiffViewerModal` la barra de acciones y los textos de `section/detail` se construyen con APIs DOM (`createElement`, `textContent`, `title`), no con `innerHTML` interpolando datos del LLM. Nunca devuelvas HTML crudo sin sanear.
 5. **Aplicación de propuestas y errores:**

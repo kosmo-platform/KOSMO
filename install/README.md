@@ -23,7 +23,7 @@ dentro de otra VM, revisar también los recursos y permisos de esa VM.
 Como presupuesto inicial, recomendamos 16 GB de RAM en la laptop, al menos 6 GB
 asignados a Docker, 2 CPU disponibles y 15 GB libres. Son recomendaciones para
 pruebas, no una garantía para cualquier proyecto generado. El runner tiene un
-límite inicial de 3 GB y permite una generación simultánea. Puedes ajustar sus
+límite inicial de 2.5 GB y admite hasta 2 generaciones simultáneas por defecto. Puedes ajustar sus
 recursos en `.env.docker` y volver a ejecutar el inicio.
 
 Instalación oficial:
@@ -116,8 +116,8 @@ libre, por ejemplo `3100`, y vuelve a iniciar. Usa entonces `http://localhost:31
 2. Crea un proyecto y vuelve a abrirlo.
 3. En Ajustes → API Keys, configura tu clave de un proveedor de IA.
 4. Selecciona proveedor/modelo para los agentes de las fases y para el agente de código.
-5. Genera las fases en orden. La generación de código necesita sus documentos previos.
-6. Ejecuta la generación de código. El código se conserva en el volumen `workspaces`.
+5. Completa las fases de proyecto (**Brief → Roadmap → Specs**) y avanza en cada spec (**Visión → Requisitos → Código**); diseño y tareas técnicas se sintetizan automáticamente antes de generar código.
+6. Ejecuta la generación de código. El código se conserva en el volumen `workspaces` (y tras los intentos de autocorrección entrega igualmente a GitHub mostrando advertencias si quedara alguna observación).
 
 Las llamadas de IA usan la cuota de tu proveedor. El paquete no incluye claves de IA.
 La configuración inicial sincroniza el código con GitHub (`CODEGEN_SYNC_GITHUB=true`)
@@ -196,8 +196,7 @@ No compartas `.env.docker`, `.env.docker.previous` ni el directorio `backups`.
 - **`password authentication failed for user "postgres"`:** la contraseña de `.env.docker` no coincide con la que conserva el volumen de PostgreSQL. Esto puede ocurrir si se regeneró el archivo o se reutilizó el mismo `KOSMO_PROJECT` en otra carpeta. Recupera la configuración original o solicita ayuda para sincronizar la contraseña conservando los datos. Reiniciar PostgreSQL no cambia la contraseña almacenada.
 - **Fallo del daemon en Linux rootless / entornos restringidos:** usar un Engine que permita el daemon dedicado privilegiado.
 
-La aplicación se publica únicamente en la interfaz local de tu equipo. El backend,
-PostgreSQL y la API del daemon Docker no se exponen como puertos del host. El daemon
+Tanto el frontend (`127.0.0.1:3000`) como la API backend (`127.0.0.1:8000`) se publican únicamente en la interfaz local de tu equipo (`127.0.0.1`). PostgreSQL y el daemon Docker de generación no exponen puertos hacia el host. El daemon
 de generación es un contenedor privilegiado independiente; no utiliza el socket del
 Docker del equipo. Esta arquitectura está destinada a una instalación local de
 evaluación, no a alojar un servicio abierto a Internet sin una configuración adicional.

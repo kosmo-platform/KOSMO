@@ -2,7 +2,7 @@
 
 ## Punto de entrada y flujo
 
-`main.py` construye `FastAPI`, configura CORS, expone `GET /health`, `GET /providers/catalog` y registra los routers de autenticación, proyectos, claves API, agentes, GitHub, quality gates, codegen, despliegues y monitoreo. `core/` contiene configuración/criptografía/errores/catálogo de proveedores, `db/` provee infraestructura SQLAlchemy 2.0 ORM sobre PostgreSQL, y `modules/` contiene las rebanadas de negocio estructuradas por funcionalidad (Package-by-Feature).
+`main.py` construye `FastAPI`, configura CORS, expone `GET /health`, `GET /providers/catalog` y registra los routers de autenticación, proyectos (incl. `translation_router`), claves API, agentes, GitHub, quality gates, codegen, despliegues y monitoreo. `core/` contiene configuración/criptografía/errores/workspace/catálogo de proveedores, `db/` provee infraestructura SQLAlchemy 2.0 ORM sobre PostgreSQL, y `modules/` contiene las rebanadas de negocio estructuradas por funcionalidad (Package-by-Feature).
 
 ## Reglas de diseño
 
@@ -35,5 +35,5 @@ Revisa las guías de `core/`, `db/` y el submódulo de `modules/` afectado. Para
 
 - Auth: access JWT en cliente, refresh rotativo en cookie `HttpOnly`, `users.token_version` y comprobación de `is_active`.
 - Rate limiting: hash completo del JWT, cuota por cuenta en login/register y `X-Forwarded-For` solo desde proxies configurados.
-- Codegen: runner DinD dedicado sin socket del host, caps limitadas, una sola clave LLM y verificación en sandbox fail-closed.
-- DB: bootstrap SQL + Alembic; head `20261111_0002` (`users.token_version`).
+- Codegen: runner DinD dedicado con contenedor persistente, PostgresSandbox dual (`kosmo_dev` + `kosmo_verify`), `SandboxVerifier` sin secretos y entrega con advertencias tras agotar remediaciones.
+- DB: bootstrap SQL + Alembic; head actual **`20261111_2030`** (`technical_requirements`, precedida por `f8d7007fb0cb` y `20261111_0002`).

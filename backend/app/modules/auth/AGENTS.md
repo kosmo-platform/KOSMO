@@ -13,8 +13,10 @@ El sistema funciona de forma 100% autónoma en servidores locales, contenedores 
 ```
 backend/app/modules/auth/
 ├── AGENTS.md             # Esta guía técnica
+├── __init__.py
 ├── dependencies.py       # Dependencia get_current_user y CurrentUser dataclass
 ├── models.py             # Modelos ORM: User (credenciales locales) y Profile (metadatos)
+├── repository.py         # ProfileRepository (lectura y upsert de perfiles)
 ├── router.py             # Endpoints FastAPI: /register, /login, /refresh, /logout, /me
 ├── schemas.py            # Esquemas Pydantic: RegisterRequest, LoginRequest, AuthSessionResponse, etc.
 ├── service.py            # AuthService: orquesta la lógica delegando en el proveedor activo
@@ -23,6 +25,20 @@ backend/app/modules/auth/
     ├── base.py           # Interfaz abstracta BaseAuthProvider
     ├── local.py          # LocalAuthProvider (Bcrypt + PyJWT + PostgreSQL)
     └── factory.py        # Factoría get_auth_provider()
+```
+
+```mermaid
+sequenceDiagram
+    participant C as "Cliente / SPA"
+    participant R as "auth/router.py"
+    participant P as "LocalAuthProvider"
+    participant DB as "users + profiles"
+    C->>R: "POST /login"
+    R->>P: "valida bcrypt"
+    P->>DB: "lee User (is_active, token_version)"
+    P-->>C: "Access JWT (HS256, 60m) + Cookie HttpOnly kosmo_refresh (7d)"
+    C->>R: "POST /refresh (cookie)"
+    R->>P: "incrementa token_version y rota refresh"
 ```
 
 ---
