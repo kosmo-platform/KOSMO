@@ -9,9 +9,10 @@ Este documento centraliza la especificación técnica, reglas de arquitectura, p
 El proyecto utiliza variables desacopladas por servicio para garantizar el principio de menor privilegio y evitar fugas de secretos:
 
 ```text
-SDD-PIIF-24-01/
-├── .env.docker               # Variables consolidadas para Docker Compose
+KOSMO/
+├── .env.docker               # Variables consolidadas para Docker Compose (generado por prepare.py)
 ├── .env.docker.example       # Plantilla base para Docker Compose
+├── prepare.py                # Asistente que crea .env.docker, backend/.env y frontend/.env con secretos válidos
 ├── ENVIRONMENT.md            # Esta guía de referencia
 ├── backend/
 │   ├── .env                  # Variables del servidor FastAPI + SQLAlchemy (IGNORADO EN GIT)
@@ -31,8 +32,8 @@ SDD-PIIF-24-01/
 
 ## 2. Perfiles Canónicos de Despliegue (Recetas Rápidas)
 
-### Perfil A: 100% Local y Autónomo (Sin Docker)
-Ideal para desarrollo ágil en tu máquina sin dependencias externas:
+### Perfil A: 100% Local y Autónomo (Backend/Frontend en Host)
+Ejecuta primero `python prepare.py` en la raíz (crea `backend/.env` y `frontend/.env` con claves seguras). Si lo configuras manualmente:
 
 * **`backend/.env`**:
   ```ini
@@ -40,7 +41,7 @@ Ideal para desarrollo ágil en tu máquina sin dependencias externas:
   DATABASE_URL_SYNC=postgresql://postgres:postgres@localhost:5432/kosmo_db
   JWT_SECRET_KEY=tu-clave-secreta-jwt-de-al-menos-32-caracteres
   ENCRYPTION_KEY=tu-clave-fernet-generada
-  CODEGEN_STRATEGY=local
+  CODEGEN_STRATEGY=local   # o "container" si tienes Docker corriendo en el equipo
   ```
 * **`frontend/.env`**:
   ```ini
@@ -50,16 +51,17 @@ Ideal para desarrollo ágil en tu máquina sin dependencias externas:
 ---
 
 ### Perfil B: Contenedores con Docker Compose
-Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestados en Docker:
+Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-dind`) corren orquestados en Docker:
 
-* Copiar plantilla en la raíz:
+* Generar `.env.docker` en la raíz con secretos seguros mediante:
   ```bash
-  cp .env.docker.example .env.docker
+  python prepare.py
+  docker compose --env-file .env.docker up -d --build
   ```
-* Dentro de la red de Docker:
+* Dentro de la red `kosmo_network` de Docker:
   * El host de la base de datos es el servicio `db:5432`.
-  * `DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/kosmo_db`
-  * `DATABASE_URL_SYNC=postgresql://postgres:postgres@db:5432/kosmo_db`
+  * `DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/kosmo_db`
+  * `DATABASE_URL_SYNC=postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/kosmo_db`
   * El puerto `5432` queda expuesto hacia tu máquina local (`localhost:5432`).
 
 ---
@@ -75,6 +77,7 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `API_V1_PREFIX` | String | No | `/api/v1` | Prefijo global para las rutas REST de la API. |
 | `BACKEND_CORS_ORIGINS` | String | Sí | `http://localhost:3000,...` | URLs permitidas separadas por coma para peticiones de navegadores. |
 | `UVICORN_RELOAD` | Bool | No | `true` | Habilita recarga automática al modificar código Python. |
+| `TRUSTED_PROXY_IPS` | String | No | `""` | IPs/CIDRs de proxies confiables para leer `X-Forwarded-For` en rate limiting. |
 | `DATABASE_URL` | String | Sí | `postgresql+asyncpg://...` | Cadena **asíncrona** utilizada por FastAPI y SQLAlchemy AsyncEngine. |
 | `DATABASE_URL_SYNC` | String | Sí | `postgresql://...` | Cadena **síncrona** requerida por Alembic, migraciones y subprocesos. |
 | `JWT_SECRET_KEY` | Secret | Sí | `""` | Llave secreta HMAC para firmar y validar tokens (mínimo 32 caracteres). |
@@ -97,16 +100,19 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |
 | `CODEGEN_MAX_CONCURRENT` | Int | No | `5` | Límite de tareas de generación de código simultáneas en el servidor. |
 | `CODEGEN_MAX_CONCURRENT_PER_USER` | Int | No | `2` | Límite de generaciones simultáneas por usuario; cada proyecto sigue limitado a una. |
+| `CODEGEN_MAX_REMEDIATION_ATTEMPTS` | Int | No | `2` | Máximo de rondas de autocorrección en caliente sobre el contenedor persistente antes de entregar con advertencias. |
 | `CODEGEN_TIMEOUT_MINUTES` | Int | No | `45` | Tiempo límite antes de abortar una generación por timeout. |
 | `OPENCODE_BINARY` | String | No | `opencode` | Binario o ruta de OpenCode CLI. |
 | `CODEGEN_SKILLS_PATH` | Path | No | `""` | Ruta opcional de skills compartidas para OpenCode. |
-| `CODEGEN_RETENTION` | String | No | `keep` | Retención del workspace generado: `keep` o `delete`. |
-| `CODEGEN_SYNC_GITHUB` | Bool | No | `true` | Exige commit y push a GitHub al terminar la generación. |
+| `CODEGEN_RETENTION` | String | No | `delete` | Retención del workspace (`delete` en config/Docker tras push; `keep` recomendado en local). |
+| `CODEGEN_SYNC_GITHUB` | Bool | No | `true` | Exige commit y push a GitHub al terminar la generación (`false` en `backend/.env.example` local). |
 | `CODEGEN_LEVEL` | String | No | `full` | Nivel de verificación: `static-pure`, `static-lint` o `full`. |
 | `CODEGEN_STACK` | String | No | `fastapi-react` | Stack canónico del código generado. |
 | `CODEGEN_COMMIT_MESSAGE_TEMPLATE` | String | No | Plantilla por defecto | Plantilla del mensaje de commit automático. |
 | `CODEGEN_STRICT_SPEC_ORDER` | Bool | No | `true` | Exige completar las specs anteriores antes de avanzar. |
 | `CODEGEN_LOCK_MODE` | String | No | `blocking` | Bloqueo de proyecto durante generación: `'blocking'`, `'read-only'`, `'free'`. |
+| `KOSMO_IN_CONTAINER` | Bool | No | `false` | Activar (`true`) cuando el backend corre dentro de Docker (DooD). |
+| `CODEGEN_HOST_WORKSPACE_ROOT` | Path | Solo DooD | `""` | Ruta en el host/DinD donde viven los workspaces; obligatorio en DooD. |
 
 ---
 
@@ -123,7 +129,7 @@ Tanto la base de datos PostgreSQL como el backend y el frontend corren orquestad
 | Variable | Tipo | Valor Común | Propósito |
 | :--- | :---: | :---: | :--- |
 | `BENCHMARK_PROVIDER` | String | `deepseek` | Proveedor del modelo para la evaluación de estrés. |
-| `BENCHMARK_MODEL` | String | `deepseek-v4-flash` | Modelo de lenguaje de alta velocidad para benchmarks. |
+| `BENCHMARK_MODEL` | String | `deepseek-chat` | Modelo de lenguaje para benchmarks (`benchmarks/.env.example`). |
 | `DEEPSEEK_API_KEY` | Secret | `sk-...` | Llave de API activa para invocar el LLM durante el benchmark. |
 | `DOCKER_CONTAINER_CPUS` | Float | `2.0` | Cuota de CPU asignada a cada runner en el benchmark. |
 | `DOCKER_CONTAINER_MEMORY` | String | `1g` | Límite estricto de RAM por runner (crucial para ejecutar 10 a 15 a la vez). |

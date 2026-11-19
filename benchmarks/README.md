@@ -1,6 +1,6 @@
 # KOSMO SDD — Suite de Benchmarks de Concurrencia en Docker
 
-Esta suite automatiza las pruebas de estrés y rendimiento de generación de código mediante **contenedores Docker aislados (`kosmo-codegen-runner:latest`)** utilizando la arquitectura canónica de KOSMO (`ContainerStrategy`).
+Esta suite automatiza las pruebas de estrés y rendimiento de generación de código mediante **contenedores Docker persistentes por corrida (`kosmo-codegen-runner:latest`)** utilizando la arquitectura canónica de KOSMO (`ContainerStrategy` + `exec_create`, sin acceso a PostgreSQL vía `FORBIDDEN_ENV_KEYS`).
 
 Permite evaluar la capacidad de carga concurrente para **5, 10 y 11 ejecuciones simultáneas**, midiendo el impacto en CPU, memoria RAM (host y contenedores), I/O de disco y tasa de éxito con tests y build completo.
 
