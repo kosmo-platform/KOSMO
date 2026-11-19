@@ -9,8 +9,11 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
+import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -838,6 +841,198 @@ def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list
     return issues
 
 
+def backend_smoke_script() -> str:
+    """Script inline cerrado para validar arranque de FastAPI + /health + CORS."""
+    return (
+        "import os, socket, threading, time, urllib.request, uvicorn\n"
+        "os.environ['DATABASE_URL'] = os.environ.get('KOSMO_POSTGRES_DEV_URL') or 'sqlite:///:memory:'\n"
+        "from backend.main import app\n"
+        "s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()\n"
+        "server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error'))\n"
+        "t = threading.Thread(target=server.run, daemon=True)\n"
+        "t.start()\n"
+        "try:\n"
+        "    last_err = None\n"
+        "    for _ in range(50):\n"
+        "        try:\n"
+        "            req = urllib.request.Request(\n"
+        "                f'http://127.0.0.1:{port}/health',\n"
+        "                headers={'Origin': 'https://app-web.onrender.com'},\n"
+        "            )\n"
+        "            with urllib.request.urlopen(req, timeout=3) as resp:\n"
+        "                assert resp.status == 200, f'status={resp.status}'\n"
+        "                cors = resp.headers.get('Access-Control-Allow-Origin')\n"
+        "                assert cors in ('https://app-web.onrender.com', '*'), f'cors={cors}'\n"
+        "                last_err = None\n"
+        "                break\n"
+        "        except AssertionError:\n"
+        "            raise\n"
+        "        except Exception as exc:\n"
+        "            last_err = exc\n"
+        "            time.sleep(0.1)\n"
+        "    if last_err is not None:\n"
+        "        raise last_err\n"
+        "finally:\n"
+        "    server.should_exit = True\n"
+        "    t.join(timeout=1.5)\n"
+        "print('Backend smoke & CORS probe passed!')\n"
+    )
+
+
+def playwright_smoke_script() -> str:
+    """Script inline para ejecutar un smoke test con Playwright y Chromium sobre ./dist."""
+    return (
+        "let chromium;\n"
+        "try {\n"
+        "  ({ chromium } = require('playwright'));\n"
+        "} catch (e) {\n"
+        "  try {\n"
+        "    ({ chromium } = require('/usr/lib/node_modules/playwright'));\n"
+        "  } catch (e2) {\n"
+        "    console.log('[INFO] Playwright omitido: paquete no disponible (' + e2.message + ')');\n"
+        "    process.exit(0);\n"
+        "  }\n"
+        "}\n"
+        "const fs = require('fs');\n"
+        "if (!fs.existsSync('./dist/index.html')) {\n"
+        "  console.log('[INFO] Playwright omitido: dist/index.html no existe');\n"
+        "  process.exit(0);\n"
+        "}\n"
+        "let server;\n"
+        "try {\n"
+        "  server = Bun.serve({\n"
+        "    port: 0,\n"
+        "    fetch(req) {\n"
+        "      const url = new URL(req.url);\n"
+        "      let p = './dist' + url.pathname;\n"
+        "      if (url.pathname === '/' || !fs.existsSync(p)) p = './dist/index.html';\n"
+        "      return new Response(Bun.file(p));\n"
+        "    }\n"
+        "  });\n"
+        "} catch (e) {\n"
+        "  console.log('[INFO] Playwright omitido: servidor Bun no pudo iniciar:', e.message);\n"
+        "  process.exit(0);\n"
+        "}\n"
+        "(async () => {\n"
+        "  let browser;\n"
+        "  try {\n"
+        "    browser = await chromium.launch({\n"
+        "      headless: true,\n"
+        "      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']\n"
+        "    });\n"
+        "  } catch (err) {\n"
+        "    server.stop();\n"
+        "    console.log('[INFO] Playwright omitido: chromium no disponible en entorno (' + err.message + ')');\n"
+        "    process.exit(0);\n"
+        "  }\n"
+        "  try {\n"
+        "    const page = await browser.newPage();\n"
+        "    const errors = [];\n"
+        "    page.on('pageerror', (err) => errors.push(err.message));\n"
+        "    page.on('console', (msg) => {\n"
+        "      if (msg.type() === 'error') {\n"
+        "        const text = msg.text();\n"
+        "        if (!text.includes('Failed to load resource') && !text.includes('ERR_CONNECTION_REFUSED') && !text.includes('fetch')) {\n"
+        "          errors.push(text);\n"
+        "        }\n"
+        "      }\n"
+        "    });\n"
+        "    await page.goto('http://127.0.0.1:' + server.port, { waitUntil: 'domcontentloaded', timeout: 10000 });\n"
+        "    await new Promise(r => setTimeout(r, 800));\n"
+        "    const rootHtml = await page.$eval('#root', el => el.innerHTML).catch(() => '');\n"
+        "    const bodyText = await page.$eval('body', el => el.innerText).catch(() => '');\n"
+        "    if (errors.length > 0) {\n"
+        "      console.error('Errores en ejecución de frontend capturados por Playwright:\\n' + errors.join('\\n'));\n"
+        "      process.exit(1);\n"
+        "    }\n"
+        "    if (!rootHtml.trim() && !bodyText.trim()) {\n"
+        "      console.error('Pantalla en blanco detectada por Playwright: el frontend no renderizó contenido en el navegador.');\n"
+        "      process.exit(1);\n"
+        "    }\n"
+        "    console.log('Playwright smoke passed: Frontend montó en Chromium sin errores de ejecución en consola.');\n"
+        "    process.exit(0);\n"
+        "  } catch (err) {\n"
+        "    console.error('Fallo en prueba Playwright:', err.message);\n"
+        "    process.exit(1);\n"
+        "  } finally {\n"
+        "    if (browser) await browser.close();\n"
+        "    server.stop();\n"
+        "  }\n"
+        "})();\n"
+    )
+
+
+def _smoke_python(backend_dir: Path) -> str:
+    for rel in (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe"):
+        candidate = backend_dir / rel
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable or "python3"
+
+
+def run_smoke(workspace: Path) -> dict[str, list[str]]:
+    """Ejecuta smoke backend y smoke frontend (Playwright) de forma cerrada y determinista."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    backend_dir = workspace / "src" / "backend"
+    if (backend_dir / "backend" / "main.py").exists():
+        py = _smoke_python(backend_dir)
+        try:
+            proc = subprocess.run(
+                [py, "-c", backend_smoke_script()],
+                cwd=backend_dir,
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode != 0:
+                tail = (proc.stderr or proc.stdout or "").strip()[-800:]
+                errors.append(f"smoke backend falló: {tail or f'exit={proc.returncode}'}")
+        except subprocess.TimeoutExpired:
+            errors.append("smoke backend: timeout tras 30s")
+        except OSError as exc:
+            errors.append(f"smoke backend no pudo ejecutarse: {exc}")
+
+    frontend_dir = workspace / "src" / "frontend"
+    if (frontend_dir / "package.json").exists():
+        if not (frontend_dir / "dist" / "index.html").exists():
+            errors.append(
+                "src/frontend/dist/index.html no existe; ejecuta `bun run build` antes de `--stage smoke`."
+            )
+        else:
+            bun_bin = shutil.which("bun")
+            if not bun_bin:
+                warnings.append("Bun no disponible en PATH; smoke frontend (playwright) omitido.")
+            else:
+                env = os.environ.copy()
+                if "PLAYWRIGHT_BROWSERS_PATH" not in env and Path("/opt/playwright").exists():
+                    env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/playwright"
+                try:
+                    proc = subprocess.run(
+                        [bun_bin, "-e", playwright_smoke_script()],
+                        cwd=frontend_dir,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    output = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
+                    if proc.returncode != 0:
+                        errors.append(f"smoke frontend (playwright) falló: {output[-800:] or f'exit={proc.returncode}'}")
+                    elif "[INFO] Playwright omitido:" in output:
+                        warnings.append(output.splitlines()[-1])
+                except subprocess.TimeoutExpired:
+                    errors.append("smoke frontend (playwright): timeout tras 30s")
+                except OSError as exc:
+                    warnings.append(f"smoke frontend (playwright) omitido: {exc}")
+
+    return {"errors": errors, "warnings": warnings}
+
+
 def run_stage(
     workspace: Path,
     spec_id: str | None = None,
@@ -845,7 +1040,9 @@ def run_stage(
     *,
     stage: str = "all",
 ) -> dict[str, list[str]]:
-    """Ejecuta las validaciones estáticas para una etapa concreta del flujo."""
+    """Ejecuta las validaciones estáticas (y smoke opcional) para una etapa del flujo."""
+    if stage == "smoke":
+        return run_smoke(workspace)
     if spec_id is None or spec_name is None:
         meta_path = workspace / ".kosmo" / "spec_meta.json"
         if meta_path.exists():
@@ -897,7 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validador estático de reglas KOSMO en el workspace.")
     parser.add_argument(
         "--stage",
-        choices=("schemas", "backend", "frontend", "all"),
+        choices=("schemas", "backend", "frontend", "smoke", "all"),
         default="all",
         help="Etapa de validación incremental a ejecutar.",
     )

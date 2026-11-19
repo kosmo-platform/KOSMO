@@ -39,6 +39,8 @@ class RuntimeHandle:
     workspace_dir: Path
     process: Any = None
     container_id: str | None = None
+    network_name: str | None = None
+    extra_env: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

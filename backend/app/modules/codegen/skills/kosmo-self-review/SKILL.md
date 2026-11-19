@@ -51,6 +51,7 @@ Verify each layer immediately after writing it so errors are caught in seconds i
    - Stable `data-testid` attributes exist on key pages, lists, forms, submit buttons, and feedback banners.
 
 ### Layer 4 — Final Gate Before Response
-1. Run `python3 .kosmo/check.py --stage all` from the workspace root.
+1. Run `python3 .kosmo/check.py --stage all && python3 .kosmo/check.py --stage smoke` from the workspace root.
 2. Fix EVERY reported error before concluding.
-3. Never run background servers (`uvicorn`, `vite dev`, `bun run dev`); KOSMO runs PostgreSQL migrations and real Playwright E2E in an isolated verification sandbox after your session.
+3. If `KOSMO_POSTGRES_DEV_URL` / `TEST_DATABASE_URL` is present in the environment, you can point `pytest` tests at that temporary `kosmo_dev` database to validate PostgreSQL constraints/FKs; never create or run `alembic` migrations manually.
+4. Never launch manual background servers (`uvicorn &`, `vite dev`, `bun run dev`); `--stage smoke` runs a bounded `/health` + CORS + Chromium check cleanly and KOSMO runs Alembic + full PostgreSQL E2E after your session.

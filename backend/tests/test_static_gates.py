@@ -4,18 +4,21 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.modules.codegen import static_gates
 from app.modules.codegen.engine import resolve_workspace_session_id
-from app.modules.codegen.schemas import CodegenTask
+from app.modules.codegen.events import status_event
+from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
 from app.modules.codegen.service import CodegenService
 from app.modules.codegen.strategies._container_runtime import build_persistent_container_config
+from app.modules.codegen.strategies.container import ContainerStrategy
 from app.modules.codegen.templates import write_workspace
-from app.modules.codegen.verification import SandboxVerifier
+from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
 
 
 def _make_task(workspace: Path, *, spec_id: str | None = "spec-1") -> CodegenTask:
@@ -235,3 +238,144 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             )
         self.assertEqual(fatal, [])
         self.assertTrue(len(advisory_out) >= 1)
+
+    def test_postgres_sandbox_creates_dev_and_verify_databases_and_resets_verify(self) -> None:
+        task = _make_task(self.workspace, spec_id=None)
+        pg = PostgresSandbox(task)
+        mock_network = MagicMock()
+        mock_container = MagicMock()
+        mock_container.exec_run.return_value = MagicMock(exit_code=0, output=b"ok")
+        mock_client = MagicMock()
+        mock_client.networks.create.return_value = mock_network
+        mock_client.containers.run.return_value = mock_container
+
+        with patch(
+            "app.modules.codegen.verification.RuntimeEnvironment.get_docker_client",
+            return_value=mock_client,
+        ):
+            pg.start()
+            self.assertIn("/kosmo_verify", pg.database_url)
+            self.assertIn("/kosmo_dev", pg.dev_database_url)
+            pg.reset_verify_database()
+            pg.attach_container("runner-1")
+            pg.close()
+
+        mock_network.connect.assert_called_once_with("runner-1")
+        exec_cmds = [call.args[0] for call in mock_container.exec_run.call_args_list]
+        self.assertTrue(any("CREATE DATABASE kosmo_dev;" in " ".join(cmd) for cmd in exec_cmds))
+        self.assertTrue(any("DROP SCHEMA IF EXISTS public CASCADE;" in " ".join(cmd) for cmd in exec_cmds))
+
+    def test_persistent_container_config_injects_extra_env_and_filters_forbidden(self) -> None:
+        task = _make_task(self.workspace, spec_id=None)
+        cfg = build_persistent_container_config(
+            task=task,
+            image="kosmo-codegen-runner:latest",
+            cpus=2.0,
+            memory="2.5g",
+            workspace_dir=self.workspace,
+            is_dood=False,
+            extra_env={
+                "KOSMO_POSTGRES_DEV_URL": "postgresql://postgres:postgres@pg:5432/kosmo_dev",
+                "DATABASE_URL": "secret-should-be-filtered",
+            },
+        )
+        self.assertEqual(
+            cfg["environment"]["KOSMO_POSTGRES_DEV_URL"],
+            "postgresql://postgres:postgres@pg:5432/kosmo_dev",
+        )
+        self.assertNotIn("DATABASE_URL", cfg["environment"])
+
+    def test_container_strategy_attaches_shared_network_on_ensure(self) -> None:
+        task = _make_task(self.workspace, spec_id=None)
+        strategy = ContainerStrategy()
+        handle = RuntimeHandle(workspace_dir=self.workspace, network_name="kosmo-verify-abc")
+        mock_container = MagicMock(id="cid-1", short_id="cid1", attrs={})
+        mock_network = MagicMock()
+        mock_client = MagicMock()
+        mock_client.containers.run.return_value = mock_container
+        mock_client.networks.get.return_value = mock_network
+
+        strategy._ensure_container(mock_client, handle, task)
+
+        mock_client.networks.get.assert_called_once_with("kosmo-verify-abc")
+        mock_network.connect.assert_called_once_with("cid-1")
+
+    def test_run_stage_smoke_validates_dist_and_closed_commands(self) -> None:
+        (self.workspace / "src" / "backend" / "backend").mkdir(parents=True)
+        (self.workspace / "src" / "backend" / "backend" / "main.py").write_text("app = object()\n", encoding="utf-8")
+        (self.workspace / "src" / "frontend").mkdir(parents=True)
+        (self.workspace / "src" / "frontend" / "package.json").write_text('{"name":"demo"}\n', encoding="utf-8")
+
+        missing_dist = static_gates.run_stage(self.workspace, stage="smoke")
+        self.assertTrue(any("dist/index.html" in err for err in missing_dist["errors"]))
+
+        dist = self.workspace / "src" / "frontend" / "dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").write_text("<div id='root'></div>", encoding="utf-8")
+        with (
+            patch("app.modules.codegen.static_gates.shutil.which", return_value="/usr/local/bin/bun"),
+            patch(
+                "app.modules.codegen.static_gates.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, "ok", ""),
+            ) as run_mock,
+        ):
+            ok_smoke = static_gates.run_stage(self.workspace, stage="smoke")
+
+        self.assertEqual(ok_smoke["errors"], [])
+        self.assertEqual(run_mock.call_count, 2)
+
+    def test_pipeline_never_blocks_delivery_after_exhausting_remediations(self) -> None:
+        async def _run() -> None:
+            task = _make_task(self.workspace)
+            task.sync_github = True
+            task.repo_name = "owner/repo"
+            task.retention = "keep"
+            task.access_token = "tok"
+            service = CodegenService()
+            handle = RuntimeHandle(workspace_dir=self.workspace)
+
+            class _FakeStrategy:
+                def provision(self, _task: CodegenTask) -> RuntimeHandle:
+                    return handle
+
+                async def execute(self, *_args, **_kwargs):
+                    yield status_event("running", "ok")
+
+                def collect(self, _handle: RuntimeHandle) -> CodegenArtifacts:
+                    return CodegenArtifacts(files=["src/backend/backend/main.py"])
+
+                def cleanup(self, *_args, **_kwargs) -> None:
+                    return None
+
+            with (
+                patch.object(CodegenService, "_runs", {}),
+                patch.object(CodegenService, "_project_locks", {}),
+                patch.object(CodegenService, "_semaphore", asyncio.Semaphore(1)),
+                patch.object(CodegenService, "_schedule_eviction"),
+                patch.object(CodegenService, "_guard_violation", return_value=None),
+                patch.object(CodegenService, "_preflight"),
+                patch.object(CodegenService, "_safe_persist") as persist_mock,
+                patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
+                patch("app.modules.codegen.service.GitHubService") as gh_cls,
+                patch("app.modules.codegen.service.write_deploy_files"),
+                patch("app.modules.codegen.service.write_base_scaffold"),
+                patch("app.modules.codegen.service.write_manifest") as manifest_mock,
+                patch.object(
+                    service,
+                    "_evaluate_verification_problems",
+                    new=AsyncMock(return_value=(["pytest backend: 1 failed"], ["warn-1"])),
+                ),
+            ):
+                gh_cls.return_value.prepare_workspace_repo.return_value = False
+                gh_cls.return_value.commit_and_push_workspace.return_value = {"commit_sha": "abc999"}
+                await service._pipeline(task)
+
+            manifest_mock.assert_called_once()
+            gh_cls.return_value.commit_and_push_workspace.assert_called_once()
+            self.assertEqual(task.final_info["status"], "completed")
+            self.assertIn("pytest backend: 1 failed", task.final_info["warnings"])
+            self.assertEqual(task.event_log[-1]["kind"], "done")
+            self.assertTrue(persist_mock.call_args.kwargs["generated"])
+            self.assertIn("pytest backend: 1 failed", persist_mock.call_args.kwargs["warnings"])
+
+        asyncio.run(_run())

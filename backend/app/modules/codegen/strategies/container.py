@@ -66,6 +66,28 @@ class ContainerStrategy(CodegenStrategy):
                     logger.warning("No se pudo auto-construir la imagen %s: %s", image_name, build_err)
         return RuntimeHandle(workspace_dir=task.workspace_dir)
 
+    def _attach_network(self, client: Any, container: Any, network_name: str | None) -> None:
+        """Conecta el contenedor runner a una red interna adicional (ej. PostgresSandbox)."""
+        if not network_name:
+            return
+        networks_api = getattr(client, "networks", None)
+        if networks_api is None:
+            return
+        try:
+            network = networks_api.get(network_name)
+            attrs = getattr(container, "attrs", None)
+            attached = (
+                attrs.get("NetworkSettings", {}).get("Networks", {})
+                if isinstance(attrs, dict)
+                else {}
+            )
+            if isinstance(attached, dict) and network_name in attached:
+                return
+            network.connect(container.id)
+        except Exception as exc:
+            if "already exists" not in str(exc).lower():
+                logger.warning("No se pudo conectar contenedor a red %s: %s", network_name, exc)
+
     def _ensure_container(
         self,
         client: Any,
@@ -81,17 +103,20 @@ class ContainerStrategy(CodegenStrategy):
             memory=settings.codegen_container_memory,
             workspace_dir=handle.workspace_dir,
             is_dood=is_dood,
+            extra_env=handle.extra_env or None,
         )
         if handle.container_id:
             try:
                 existing = client.containers.get(handle.container_id)
                 existing.reload()
                 if getattr(existing, "status", "") == "running":
+                    self._attach_network(client, existing, handle.network_name)
                     return existing, config
             except Exception:
                 handle.container_id = None
         container = client.containers.run(**config)
         handle.container_id = container.id
+        self._attach_network(client, container, handle.network_name)
         return container, config
 
     async def execute(

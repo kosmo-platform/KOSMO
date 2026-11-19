@@ -54,7 +54,9 @@ class PostgresSandbox:
         self.network = None
         self.container = None
         self.network_name = ""
+        self.container_name = ""
         self.database_url = ""
+        self.dev_database_url = ""
 
     def start(self) -> PostgresSandbox:
         self.client = RuntimeEnvironment.get_docker_client()
@@ -103,12 +105,54 @@ class PostgresSandbox:
                 ["pg_isready", "-U", "postgres", "-d", "kosmo_verify"]
             )
             if result.exit_code == 0:
+                self.container_name = container_name
                 self.database_url = (
                     f"postgresql://postgres:postgres@{container_name}:5432/kosmo_verify"
                 )
+                dev_res = self.container.exec_run(
+                    [
+                        "psql",
+                        "-U",
+                        "postgres",
+                        "-d",
+                        "postgres",
+                        "-c",
+                        "CREATE DATABASE kosmo_dev;",
+                    ]
+                )
+                if getattr(dev_res, "exit_code", 1) == 0:
+                    self.dev_database_url = (
+                        f"postgresql://postgres:postgres@{container_name}:5432/kosmo_dev"
+                    )
+                else:
+                    self.dev_database_url = self.database_url
                 return self
             time.sleep(0.5)
         raise RuntimeError("PostgreSQL de verificación no estuvo disponible")
+
+    def reset_verify_database(self) -> None:
+        """Limpia el esquema público de kosmo_verify entre pasadas de verificación."""
+        if self.container is None:
+            return
+        with contextlib.suppress(Exception):
+            self.container.exec_run(
+                [
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "kosmo_verify",
+                    "-c",
+                    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+                ]
+            )
+
+    def attach_container(self, container: Any) -> None:
+        """Conecta un contenedor existente a la red interna de PostgresSandbox."""
+        if self.network is None or container is None:
+            return
+        with contextlib.suppress(Exception):
+            self.network.connect(container)
 
     def close(self) -> None:
         if self.container is not None:

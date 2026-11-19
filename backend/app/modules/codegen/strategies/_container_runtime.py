@@ -320,6 +320,7 @@ def build_persistent_container_config(
     workspace_dir: Path,
     is_dood: bool = False,
     host_workspace_root: str | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Configuración del contenedor persistente para una corrida completa de OpenCode.
 
@@ -336,6 +337,11 @@ def build_persistent_container_config(
         is_dood=is_dood,
         host_workspace_root=host_workspace_root,
     )
+    if extra_env:
+        env = config.setdefault("environment", {})
+        for key, value in extra_env.items():
+            if key not in FORBIDDEN_ENV_KEYS and value is not None:
+                env[key] = str(value)
     max_sleep = max(300, int(task.timeout_minutes * 60) + 300)
     config["entrypoint"] = ["/bin/sh", "-lc"]
     config["command"] = [f"sleep {max_sleep}"]

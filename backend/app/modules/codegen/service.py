@@ -64,7 +64,7 @@ from app.modules.codegen.events import (
 )
 from app.modules.codegen.project_context import build_project_context_from_docs
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenRequest, CodegenTask
-from app.modules.codegen.strategies import strategy_for
+from app.modules.codegen.strategies import ContainerStrategy, strategy_for
 from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
 from app.modules.codegen.tasks_contract import (
     normalize_task_plan,
@@ -916,10 +916,12 @@ class CodegenService:
             self._schedule_eviction(task)
             return
         handle = None
+        shared_postgres: PostgresSandbox | None = None
         push_ok = False
         commit_info: dict[str, Any] = {}
         artifacts = CodegenArtifacts()
         outcome = "internal"
+        delivery_warnings: list[str] = []
 
         # Guarda de integridad: rechazo inmediato (proyecto ocupado / orden de specs).
         # Se emite como evento SSE tipado — el frontend muestra el mensaje/CTA.
@@ -956,6 +958,23 @@ class CodegenService:
                     if was_cloned:
                         self._publish(task, status_event("cloning", "restaurando código desde GitHub"))
 
+                if isinstance(strategy, ContainerStrategy) and task.level == "full":
+                    try:
+                        shared_postgres = await asyncio.to_thread(PostgresSandbox(task).start)
+                        handle.network_name = shared_postgres.network_name
+                        if shared_postgres.dev_database_url:
+                            handle.extra_env.update(
+                                {
+                                    "KOSMO_POSTGRES_DEV_URL": shared_postgres.dev_database_url,
+                                    "TEST_DATABASE_URL": shared_postgres.dev_database_url,
+                                }
+                            )
+                    except Exception as exc:
+                        logger.warning("No se pudo pre-iniciar PostgresSandbox para OpenCode: %s", exc)
+                        if shared_postgres is not None:
+                            shared_postgres.close()
+                        shared_postgres = None
+
                 terminal_error: dict[str, Any] | None = None
                 async for ev in strategy.execute(handle, engine, task):
                     if ev.kind == "usage":
@@ -990,30 +1009,27 @@ class CodegenService:
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
 
-                # Ciclo de auto-reparación determinista: si cualquier verificación fatal
-                # (contrato estructural, paridad API-Frontend, build frontend, Playwright, import app, etc.)
-                # falla, alimentar el diagnóstico exacto a OpenCode para que lo corrija antes de desplegar.
+                # Ciclo de auto-reparación determinista: si cualquier verificación
+                # falla, alimentar el diagnóstico exacto a OpenCode en el MISMO contenedor
+                # persistente hasta max_remediation_attempts; al agotar intentos, entregar
+                # siempre con advertencias (nunca bloquear Render/GitHub por verificación).
                 max_remediation_attempts = settings.codegen_max_remediation_attempts
                 fatal_problems: list[str] = []
                 advisory_problems: list[str] = []
+                warnings: list[str] = []
                 environment_retried = False
-                # Un intento extra para verificar DESPUÉS de la última corrección.
-                # Antes se agotaba el ciclo sin revalidar el último arreglo y se
-                # reportaba como fallo un problema que el agente ya había resuelto.
                 for attempt in range(max_remediation_attempts + 1):
                     if task.cancel_requested:
                         break
 
                     is_final_pass = attempt >= max_remediation_attempts
                     advisory_problems = []
-                    # Unifica etapa rápida + E2E en 1 PostgresSandbox y 1 SandboxVerifier.
-                    # En la pasada final, las heurísticas AST/paridad no bloquean el push
-                    # si el código compila, migra en PostgreSQL y pasa tests/E2E.
                     fatal_problems, warnings = await self._evaluate_verification_problems(
                         task,
                         include_e2e=True,
                         ignore_advisory=is_final_pass,
                         advisory_out=advisory_problems,
+                        postgres=shared_postgres,
                     )
                     for warning in warnings:
                         self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
@@ -1027,24 +1043,41 @@ class CodegenService:
                         break
 
                     if is_final_pass:
+                        for adv in advisory_problems:
+                            self._publish(
+                                task,
+                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {adv}"),
+                            )
+                        for prob in fatal_problems:
+                            self._publish(
+                                task,
+                                event(
+                                    "text",
+                                    text=f"▲ Advertencia de verificación (se entrega sin bloqueo): {prob}",
+                                ),
+                            )
                         break
 
                     if all(self._is_environment_problem(problem) for problem in fatal_problems):
-                        if environment_retried or attempt >= max_remediation_attempts - 1:
-                            raise CodegenError(
-                                "environment_error",
-                                "La verificación falló por un problema de entorno reproducible, no por el código generado: "
-                                + " | ".join(fatal_problems[:3]),
+                        if not environment_retried:
+                            environment_retried = True
+                            self._publish(
+                                task,
+                                status_event(
+                                    "verifying",
+                                    "Fallo de entorno detectado; reintentando verificación sin consumir un intento de IA",
+                                ),
                             )
-                        environment_retried = True
-                        self._publish(
-                            task,
-                            status_event(
-                                "verifying",
-                                "Fallo de entorno detectado; reintentando verificación sin consumir un intento de IA",
-                            ),
-                        )
-                        continue
+                            continue
+                        for prob in fatal_problems:
+                            self._publish(
+                                task,
+                                event(
+                                    "text",
+                                    text=f"▲ Advertencia de entorno (se entrega sin bloqueo): {prob}",
+                                ),
+                            )
+                        break
 
                     self._publish(
                         task,
@@ -1075,6 +1108,7 @@ class CodegenService:
                             break
 
                     write_deploy_files(task.workspace_dir, task)
+                    write_base_scaffold(task.workspace_dir, task)
 
                 if task.cancel_requested:
                     outcome = "cancelled"
@@ -1084,14 +1118,7 @@ class CodegenService:
                     self._publish(task, error_event("cancelled", "Generación cancelada"))
                     return
 
-                # Si tras agotar todos los intentos de remediación aún persisten fallos fatales,
-                # solo entonces se bloquea la publicación en GitHub con el diagnóstico detallado.
-                if fatal_problems:
-                    raise CodegenError(
-                        "verification_failed",
-                        "No se pudieron resolver las observaciones tras los intentos de autocorrección: "
-                        + " | ".join(fatal_problems[:4]),
-                    )
+                delivery_warnings = list(dict.fromkeys([*warnings, *advisory_problems, *fatal_problems]))
 
                 # La spec actual ya está verificada: el manifiesto debe reflejarlo
                 # antes de crear el commit (no al inicio del run).
@@ -1141,17 +1168,20 @@ class CodegenService:
                 self._safe_persist(
                     task, artifacts, commit_info, status="completed", generated=True,
                     duration_minutes=duration_minutes,
+                    warnings=delivery_warnings or None,
                 )
+                done_payload: dict[str, Any] = {
+                    "files_count": len(artifacts.files),
+                    "summary": "",
+                    "commit_sha": commit_info.get("commit_sha"),
+                    "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
+                    "duration_minutes": duration_minutes,
+                }
+                if delivery_warnings:
+                    done_payload["warnings"] = delivery_warnings
                 self._publish(
                     task,
-                    done_event(
-                        "ok",
-                        files_count=len(artifacts.files),
-                        summary="",
-                        commit_sha=commit_info.get("commit_sha"),
-                        repo_url=f"https://github.com/{task.repo_name}" if task.repo_name else None,
-                        duration_minutes=duration_minutes,
-                    ),
+                    done_event("ok", **done_payload),
                 )
         except CodegenError as exc:
             outcome = exc.code if exc.code in ("timeout", "deploy_check_failed", "verification_failed") else "error"
@@ -1184,6 +1214,9 @@ class CodegenService:
                     with contextlib.suppress(Exception):
                         if handle.workspace_dir.exists():
                             shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+            if shared_postgres is not None:
+                with contextlib.suppress(Exception):
+                    shared_postgres.close()
             if should_purge:
                 # Cancelar no deja artefactos de código reutilizables: se purga el workspace
                 # del proyecto y todos los documentos doc_key="code" (specs/tareas se conservan).
@@ -1194,12 +1227,15 @@ class CodegenService:
                 # los entornos y builds ocupan cientos de MB y se recrean.
                 self._cleanup_ephemeral_artifacts(handle.workspace_dir)
             duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
-            self._finish(task, outcome, {
+            finish_extra: dict[str, Any] = {
                 "files_count": len(artifacts.files),
                 "commit_sha": commit_info.get("commit_sha"),
                 "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
                 "duration_minutes": duration_minutes,
-            })
+            }
+            if delivery_warnings:
+                finish_extra["warnings"] = delivery_warnings
+            self._finish(task, outcome, finish_extra)
             # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
             self._schedule_eviction(task)
 
@@ -1408,85 +1444,7 @@ class CodegenService:
     @classmethod
     def _playwright_smoke_script(cls) -> str:
         """Script inline para ejecutar un smoke test con Playwright y Chromium sobre el build de Vite."""
-        return (
-            "let chromium;\n"
-            "try {\n"
-            "  ({ chromium } = require('playwright'));\n"
-            "} catch (e) {\n"
-            "  try {\n"
-            "    ({ chromium } = require('/usr/lib/node_modules/playwright'));\n"
-            "  } catch (e2) {\n"
-            "    console.log('[INFO] Playwright omitido: paquete no disponible (' + e2.message + ')');\n"
-            "    process.exit(0);\n"
-            "  }\n"
-            "}\n"
-            "const fs = require('fs');\n"
-            "if (!fs.existsSync('./dist/index.html')) {\n"
-            "  console.log('[INFO] Playwright omitido: dist/index.html no existe');\n"
-            "  process.exit(0);\n"
-            "}\n"
-            "let server;\n"
-            "try {\n"
-            "  server = Bun.serve({\n"
-            "    port: 0,\n"
-            "    fetch(req) {\n"
-            "      const url = new URL(req.url);\n"
-            "      let p = './dist' + url.pathname;\n"
-            "      if (url.pathname === '/' || !fs.existsSync(p)) p = './dist/index.html';\n"
-            "      return new Response(Bun.file(p));\n"
-            "    }\n"
-            "  });\n"
-            "} catch (e) {\n"
-            "  console.log('[INFO] Playwright omitido: servidor Bun no pudo iniciar:', e.message);\n"
-            "  process.exit(0);\n"
-            "}\n"
-            "(async () => {\n"
-            "  let browser;\n"
-            "  try {\n"
-            "    browser = await chromium.launch({\n"
-            "      headless: true,\n"
-            "      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']\n"
-            "    });\n"
-            "  } catch (err) {\n"
-            "    server.stop();\n"
-            "    console.log('[INFO] Playwright omitido: chromium no disponible en entorno (' + err.message + ')');\n"
-            "    process.exit(0);\n"
-            "  }\n"
-            "  try {\n"
-            "    const page = await browser.newPage();\n"
-            "    const errors = [];\n"
-            "    page.on('pageerror', (err) => errors.push(err.message));\n"
-            "    page.on('console', (msg) => {\n"
-            "      if (msg.type() === 'error') {\n"
-            "        const text = msg.text();\n"
-            "        if (!text.includes('Failed to load resource') && !text.includes('ERR_CONNECTION_REFUSED') && !text.includes('fetch')) {\n"
-            "          errors.push(text);\n"
-            "        }\n"
-            "      }\n"
-            "    });\n"
-            "    await page.goto('http://127.0.0.1:' + server.port, { waitUntil: 'domcontentloaded', timeout: 10000 });\n"
-            "    await new Promise(r => setTimeout(r, 800));\n"
-            "    const rootHtml = await page.$eval('#root', el => el.innerHTML).catch(() => '');\n"
-            "    const bodyText = await page.$eval('body', el => el.innerText).catch(() => '');\n"
-            "    if (errors.length > 0) {\n"
-            "      console.error('Errores en ejecución de frontend capturados por Playwright:\\n' + errors.join('\\n'));\n"
-            "      process.exit(1);\n"
-            "    }\n"
-            "    if (!rootHtml.trim() && !bodyText.trim()) {\n"
-            "      console.error('Pantalla en blanco detectada por Playwright: el frontend no renderizó contenido en el navegador.');\n"
-            "      process.exit(1);\n"
-            "    }\n"
-            "    console.log('Playwright smoke passed: Frontend montó en Chromium sin errores de ejecución en consola.');\n"
-            "    process.exit(0);\n"
-            "  } catch (err) {\n"
-            "    console.error('Fallo en prueba Playwright:', err.message);\n"
-            "    process.exit(1);\n"
-            "  } finally {\n"
-            "    if (browser) await browser.close();\n"
-            "    server.stop();\n"
-            "  }\n"
-            "})();\n"
-        )
+        return static_gates.playwright_smoke_script()
 
     @staticmethod
     def _migration_guard(workspace: Path) -> list[str]:
@@ -1548,25 +1506,7 @@ class CodegenService:
             ("ruff backend", "src/backend", ruff_cmd),
             ("import app", "src/backend", [*py, "-c", "from backend.main import app"]),
         ]
-        smoke_script = (
-            "import os, socket, sys, threading, time, urllib.request, uvicorn\n"
-            "os.environ['DATABASE_URL'] = 'sqlite:///:memory:'\n"
-            "from backend.main import app\n"
-            "s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()\n"
-            "server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error'))\n"
-            "t = threading.Thread(target=server.run, daemon=True)\n"
-            "t.start()\n"
-            "time.sleep(0.3)\n"
-            "req = urllib.request.Request(f'http://127.0.0.1:{port}/health', headers={'Origin': 'https://app-web.onrender.com'})\n"
-            "with urllib.request.urlopen(req, timeout=3) as resp:\n"
-            "    assert resp.status == 200\n"
-            "    cors = resp.headers.get('Access-Control-Allow-Origin')\n"
-            "    assert cors in ('https://app-web.onrender.com', '*')\n"
-            "server.should_exit = True\n"
-            "t.join(timeout=1.0)\n"
-            "print('Backend smoke & CORS probe passed!')\n"
-        )
-        checks.append(("smoke backend", "src/backend", [*py, "-c", smoke_script]))
+        checks.append(("smoke backend", "src/backend", [*py, "-c", static_gates.backend_smoke_script()]))
         if (workspace / "src" / "backend" / "alembic.ini").exists():
             checks.append(
                 (
@@ -1906,6 +1846,7 @@ class CodegenService:
         fail_fast: bool = True,
         ignore_advisory: bool = False,
         advisory_out: list[str] | None = None,
+        postgres: PostgresSandbox | None = None,
     ) -> tuple[list[str], list[str]]:
         """Ejecuta prechecks y toda la toolchain en 1 PostgresSandbox + 1 SandboxVerifier."""
         ws = task.workspace_dir
@@ -1934,19 +1875,23 @@ class CodegenService:
                 if "e2e frontend" in check[0]
             ]
 
-        postgres = None
+        owns_postgres = False
         verifier = None
         try:
             if (ws / "src" / "backend" / "alembic.ini").exists():
-                postgres = PostgresSandbox(task)
-                try:
-                    postgres.start()
-                except Exception as exc:
-                    fatal_problems.append(
-                        f"PostgreSQL de verificación no disponible: {exc}"
-                    )
-                    postgres.close()
-                    postgres = None
+                if postgres is not None:
+                    postgres.reset_verify_database()
+                else:
+                    postgres = PostgresSandbox(task)
+                    owns_postgres = True
+                    try:
+                        postgres.start()
+                    except Exception as exc:
+                        fatal_problems.append(
+                            f"PostgreSQL de verificación no disponible: {exc}"
+                        )
+                        postgres.close()
+                        postgres = None
             verifier = SandboxVerifier(
                 task,
                 stage1_checks,
@@ -1983,7 +1928,7 @@ class CodegenService:
         finally:
             if verifier is not None:
                 verifier.close()
-            if postgres is not None:
+            if owns_postgres and postgres is not None:
                 postgres.close()
 
         return fatal_problems, warnings
@@ -2176,12 +2121,13 @@ class CodegenService:
         generated: bool,
         error: str | None = None,
         duration_minutes: float | None = None,
+        warnings: list[str] | None = None,
     ) -> None:
         """La persistencia nunca debe tumbar la generación: fallo → warning y seguir."""
         try:
             CodegenService._persist_code_doc(
                 task, artifacts, commit_info, status=status, generated=generated,
-                error=error, duration_minutes=duration_minutes,
+                error=error, duration_minutes=duration_minutes, warnings=warnings,
             )
         except Exception:
             logger.warning("No se pudo persistir doc_key=code del run %s", task.run_id, exc_info=True)
@@ -2195,20 +2141,24 @@ class CodegenService:
         generated: bool,
         error: str | None = None,
         duration_minutes: float | None = None,
+        warnings: list[str] | None = None,
     ) -> None:
+        payload: dict[str, Any] = {
+            "status": status,
+            "spec_id": task.spec_id,
+            "run_id": task.run_id,
+            "commit_sha": commit_info.get("commit_sha"),
+            "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
+            "files_count": len(artifacts.files),
+            "summary": artifacts.summary,
+            "error": error,
+            "duration_minutes": duration_minutes,
+            "generated_at": datetime.now(UTC).isoformat(),
+        }
+        if warnings:
+            payload["warnings"] = warnings
         content = json.dumps(
-            {
-                "status": status,
-                "spec_id": task.spec_id,
-                "run_id": task.run_id,
-                "commit_sha": commit_info.get("commit_sha"),
-                "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
-                "files_count": len(artifacts.files),
-                "summary": artifacts.summary,
-                "error": error,
-                "duration_minutes": duration_minutes,
-                "generated_at": datetime.now(UTC).isoformat(),
-            },
+            payload,
             ensure_ascii=False,
         )
         try:
