@@ -74,6 +74,7 @@ class CodegenTask:
     seq_counter: int = 0
     finished: bool = False
     _cleanup_pending: bool = False
+    _loop: Any = field(default=None, repr=False)
     final_info: dict[str, Any] = field(default_factory=dict)
     subscribers: set[Any] = field(default_factory=set, repr=False)
     publish_only: bool = False

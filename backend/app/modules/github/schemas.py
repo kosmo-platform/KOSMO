@@ -1,6 +1,18 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+_REPO_PATTERN = r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"
+_BRANCH_PATTERN = r"^[A-Za-z0-9._][A-Za-z0-9._/-]*$"
+
+
+def validate_safe_branch(value: str | None) -> str | None:
+    """Rejects git option-like names and traversal/lock-file sequences."""
+    if value is None:
+        return None
+    if value.startswith("-") or ".." in value or "//" in value or value.endswith("/") or value.endswith(".lock"):
+        raise ValueError("Invalid branch name")
+    return value
 
 
 class GitRepoCreateRequest(BaseModel):
@@ -15,16 +27,20 @@ class GitFile(BaseModel):
 
 
 class GitPushRequest(BaseModel):
-    repo_name: str
-    branch: str = "main"
+    repo_name: str = Field(..., pattern=_REPO_PATTERN, max_length=200)
+    branch: str = Field(default="main", pattern=_BRANCH_PATTERN, max_length=120)
     message: str
     files: list[GitFile] = Field(default_factory=list, max_length=500)
     deleted_paths: list[str] = Field(default_factory=list, max_length=500)
 
+    _check_branch = field_validator("branch")(validate_safe_branch)
+
 
 class GitPullRequest(BaseModel):
-    repo_name: str
-    branch: str = "main"
+    repo_name: str = Field(..., pattern=_REPO_PATTERN, max_length=200)
+    branch: str = Field(default="main", pattern=_BRANCH_PATTERN, max_length=120)
+
+    _check_branch = field_validator("branch")(validate_safe_branch)
 
 
 class GitRepoInfo(BaseModel):

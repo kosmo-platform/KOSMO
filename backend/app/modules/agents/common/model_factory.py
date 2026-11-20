@@ -142,6 +142,8 @@ except Exception:
 
 @lru_cache(maxsize=32)
 def get_chat_model(provider: str, model_name: str, api_key: str, timeout: float | None = None, max_retries: int | None = None, **kwargs):
+    if not api_key or not str(api_key).strip():
+        raise ValueError("API key explícita del usuario requerida; el fallback de entorno está prohibido.")
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
     mn = (model_name or "").lower()
 

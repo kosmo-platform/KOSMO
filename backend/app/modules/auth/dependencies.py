@@ -1,3 +1,5 @@
+import base64
+import json
 import time
 from dataclasses import dataclass
 
@@ -10,6 +12,19 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 # In-memory cache for user tokens: token -> (user_id, email, expire_time)
 _TOKEN_CACHE: dict[str, tuple[str, str | None, float]] = {}
+
+
+def _jwt_exp_timestamp(token: str) -> float | None:
+    try:
+        parts = token.split(".")
+        if len(parts) < 2:
+            return None
+        payload_b64 = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64).decode("utf-8"))
+        exp = payload.get("exp")
+        return float(exp) if isinstance(exp, (int, float)) else None
+    except Exception:
+        return None
 
 
 @dataclass(frozen=True)
@@ -38,8 +53,11 @@ def get_current_user(
 
         user = get_auth_provider().get_user_from_token(token)
 
-        # Cache for 60 seconds
-        _TOKEN_CACHE[token] = (user.id, user.email, now + 60)
+        # Cache for 60 seconds, bounded by JWT exp claim when present
+        token_exp = _jwt_exp_timestamp(token)
+        cache_until = min(now + 60, token_exp) if token_exp is not None else now + 60
+        if cache_until > now:
+            _TOKEN_CACHE[token] = (user.id, user.email, cache_until)
 
         # Cleanup stale cache entries if cache grows
         if len(_TOKEN_CACHE) > 500:

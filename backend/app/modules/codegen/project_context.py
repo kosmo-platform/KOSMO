@@ -114,7 +114,7 @@ def _code_summary(workspace: Path | None) -> str:
     )
     if backend.exists():
         for path in backend.rglob("*.py"):
-            if "tests" in path.parts or "__pycache__" in path.parts:
+            if path.is_symlink() or "tests" in path.parts or "__pycache__" in path.parts:
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
@@ -127,7 +127,7 @@ def _code_summary(workspace: Path | None) -> str:
 
     if frontend.exists():
         for path in frontend.rglob("*.tsx"):
-            if "tests" in path.parts or ".test." in path.name:
+            if path.is_symlink() or "tests" in path.parts or ".test." in path.name:
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")

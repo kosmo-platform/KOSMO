@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
     environment:
       DOCKER_HOST: unix:///run/docker.sock
-    command: [dockerd, --host=unix:///run/docker.sock]
+    command: [dockerd, --host=unix:///run/docker.sock, --icc=false]
     volumes:
       - kosmo_runner_cache:/var/lib/docker
       - kosmo_docker_socket:/run

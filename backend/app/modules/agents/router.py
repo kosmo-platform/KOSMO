@@ -202,9 +202,15 @@ async def generate_discovery_stream(
 
         stage_key = doc_key if doc_key != "brief" else "discovery"
         reviewer_slot_config = configs.get(f"{stage_key}.reviewer", {})
-        rev_provider = reviewer_slot_config.get("provider") or provider
-        rev_model = reviewer_slot_config.get("model") or model_name
-        rev_api_key = keys.get(rev_provider) or api_key
+        configured_rev_provider = (reviewer_slot_config.get("provider") or "").strip()
+        if configured_rev_provider and keys.get(configured_rev_provider):
+            rev_provider = configured_rev_provider
+            rev_model = reviewer_slot_config.get("model") or model_name
+            rev_api_key = keys[configured_rev_provider]
+        else:
+            rev_provider = provider
+            rev_model = model_name
+            rev_api_key = api_key
         rev_rubric = reviewer_slot_config.get("system_prompt")
 
         deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS

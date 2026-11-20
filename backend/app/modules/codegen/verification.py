@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import posixpath
+import secrets
 import shlex
 import time
 import uuid
@@ -81,6 +82,9 @@ class PostgresSandbox:
             except Exception:
                 self.client.images.pull(image)
             container_name = f"kosmo-pg-{suffix}"
+            verify_password = secrets.token_hex(12)
+            dev_password = secrets.token_hex(12)
+            self._admin_password = verify_password
             self.container = self.client.containers.run(
                 image=image,
                 name=container_name,
@@ -89,11 +93,12 @@ class PostgresSandbox:
                 network=self.network_name,
                 environment={
                     "POSTGRES_USER": "postgres",
-                    "POSTGRES_PASSWORD": "postgres",
+                    "POSTGRES_PASSWORD": verify_password,
                     "POSTGRES_DB": "kosmo_verify",
                 },
                 tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=512m"},
                 mem_limit="512m",
+                nano_cpus=1_000_000_000,
                 pids_limit=128,
                 labels={
                     "kosmo_managed": "true",
@@ -109,23 +114,31 @@ class PostgresSandbox:
                 if result.exit_code == 0:
                     self.container_name = container_name
                     self.database_url = (
-                        f"postgresql://postgres:postgres@{container_name}:5432/kosmo_verify"
+                        f"postgresql://postgres:{verify_password}@{container_name}:5432/kosmo_verify"
+                    )
+                    dev_sql = (
+                        f"CREATE USER kosmo_dev WITH PASSWORD '{dev_password}' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
+                        "CREATE DATABASE kosmo_dev OWNER kosmo_dev;"
+                        "REVOKE ALL ON DATABASE kosmo_verify FROM PUBLIC;"
                     )
                     dev_res = self.container.exec_run(
                         [
                             "psql",
+                            "-v",
+                            "ON_ERROR_STOP=1",
                             "-U",
                             "postgres",
                             "-d",
                             "postgres",
                             "-c",
-                            "CREATE DATABASE kosmo_dev;",
-                        ]
+                            dev_sql,
+                        ],
+                        environment={"PGPASSWORD": verify_password},
                     )
                     if getattr(dev_res, "exit_code", 1) != 0:
                         raise RuntimeError("No se pudo crear la base de datos kosmo_dev en PostgresSandbox")
                     self.dev_database_url = (
-                        f"postgresql://postgres:postgres@{container_name}:5432/kosmo_dev"
+                        f"postgresql://kosmo_dev:{dev_password}@{container_name}:5432/kosmo_dev"
                     )
                     return self
                 time.sleep(0.5)
@@ -134,9 +147,14 @@ class PostgresSandbox:
             self.close()
             raise
 
-    def _reset_database(self, database: str) -> None:
+    def _reset_database(self, database: str, *, owner: str | None = None) -> None:
         if self.container is None:
             return
+        sql = (
+            f"DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public AUTHORIZATION {owner};"
+            if owner
+            else "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"
+        )
         with contextlib.suppress(Exception):
             self.container.exec_run(
                 [
@@ -146,8 +164,9 @@ class PostgresSandbox:
                     "-d",
                     database,
                     "-c",
-                    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
-                ]
+                    sql,
+                ],
+                environment={"PGPASSWORD": getattr(self, "_admin_password", "")},
             )
 
     def reset_verify_database(self) -> None:
@@ -156,7 +175,7 @@ class PostgresSandbox:
 
     def reset_dev_database(self) -> None:
         """Limpia el esquema público de kosmo_dev antes de reintentos de OpenCode."""
-        self._reset_database("kosmo_dev")
+        self._reset_database("kosmo_dev", owner="kosmo_dev")
 
     def attach_container(self, container: Any) -> None:
         """Conecta un contenedor existente a la red interna de PostgresSandbox."""

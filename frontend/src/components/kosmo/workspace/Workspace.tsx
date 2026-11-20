@@ -1085,22 +1085,24 @@ export function Workspace({
         toast.error(t("codegen.generationAlreadyRunning"));
         return;
       }
-      if (target.specId) {
-        if (lock.implementedSpecIds.has(target.specId)) {
-          toast.info(t("codegen.specAlreadyGenerated"));
-          return;
-        }
-        if (firstPending && firstPending.id !== target.specId) {
-          toast.error(t("codegen.generatePendingSpecFirst", { name: firstPending.name }));
-          return;
-        }
-      } else if (lock.implementedSpecIds.size > 0) {
-        toast.error(t("codegen.generateNextSpecInstead"));
+      if (target.specId && lock.implementedSpecIds.has(target.specId)) {
+        toast.info(t("codegen.specAlreadyGenerated"));
         return;
       }
+      if (settings.strict_spec_order) {
+        if (target.specId) {
+          if (firstPending && firstPending.id !== target.specId) {
+            toast.error(t("codegen.generatePendingSpecFirst", { name: firstPending.name }));
+            return;
+          }
+        } else if (lock.implementedSpecIds.size > 0) {
+          toast.error(t("codegen.generateNextSpecInstead"));
+          return;
+        }
+      }
 
-      // Política del sistema: si sync_github=true, es obligatorio tener cuenta y repo vinculados
-      if (settings.sync_github && !gitLoading) {
+      // Política del sistema: si sync_github=true o retention=delete, es obligatorio tener cuenta y repo vinculados
+      if ((settings.sync_github || settings.retention === "delete") && !gitLoading) {
         if (!githubConnected && !patConfigured) {
           toast.error(t("codegen.connectGithubBeforeGenerating"));
           if (onToggleGit) onToggleGit();
@@ -1114,7 +1116,7 @@ export function Workspace({
       }
 
       // La fase Code usa el flujo real de codegen (opencode + SSE), no el pipeline de fases.
-      codeGen.startGeneration({
+      const started = codeGen.startGeneration({
         projectId,
         projectName: project.name,
         userId: session?.user?.id ?? null,
@@ -1123,6 +1125,7 @@ export function Workspace({
         token,
         onDone: () => setGenerated((prev) => ({ ...prev, [docKey(target.specId, "code")]: true })),
       });
+      if (!started) return;
       const isBlocking = settings.lock_mode !== "read-only" && settings.lock_mode !== "free";
       if (isBlocking) {
         toast.info(t("codegen.generationStartedLocked"));

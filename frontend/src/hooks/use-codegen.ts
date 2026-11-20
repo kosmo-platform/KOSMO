@@ -467,6 +467,11 @@ function applyEvent(key: string, kind: string, data: Record<string, unknown>) {
       const callback = onDoneCallbacks.get(key);
       onDoneCallbacks.delete(key);
       callback?.();
+      if (run.projectId) {
+        window.dispatchEvent(
+          new CustomEvent("kosmo:refresh-generated", { detail: { projectId: run.projectId } }),
+        );
+      }
       return;
     }
     case "error": {
@@ -540,13 +545,13 @@ export function resumeFromServer(projectId?: string): Promise<boolean> {
     if (!token) return false;
     try {
       const remote = await listCodegenRuns(token);
-      if (remote.length === 0) return false;
       lastToken = token;
 
-      // Reconciliar runs locales que seguían "generating" pero ya terminaron en el servidor.
+      // Reconciliar runs locales que seguían "generating" pero ya terminaron en el servidor
+      // (o desaparecieron tras un reinicio / expiración en el servidor).
       for (const localRun of [...runs.values()]) {
-        if (localRun.status !== "generating" || !localRun.runId) continue;
-        const match = remote.find((r) => r.run_id === localRun.runId);
+        if (localRun.status !== "generating") continue;
+        const match = localRun.runId ? remote.find((r) => r.run_id === localRun.runId) : undefined;
         if (match && !match.active) {
           if (match.status === "completed") {
             applyEvent(localRun.key, "done", {
@@ -567,8 +572,19 @@ export function resumeFromServer(projectId?: string): Promise<boolean> {
               message: match.error || i18n.t("codegen.endedWithoutResult"),
             });
           }
+        } else if (!match && !localRun.initialStreamOpen) {
+          if (localRun.runId) {
+            void fallbackToDocument(localRun.key);
+          } else if (Date.now() - (localRun.startedAt ?? 0) > 10_000) {
+            applyEvent(localRun.key, "error", {
+              code: "connection_lost",
+              message: i18n.t("codegen.serverRestarted"),
+            });
+          }
         }
       }
+
+      if (remote.length === 0) return false;
 
       const active = remote.filter((run) => run.active);
       if (active.length === 0) return false;
@@ -977,7 +993,7 @@ export function useCodeGen() {
     }) => {
       if (activeRunCount() >= 2) {
         toast.error(i18n.t("codegen.maxConcurrentRuns"));
-        return;
+        return false;
       }
       const key = newKey();
       const initialSteps: CodeGenStep[] = DEFAULT_STEPS.map((step, index) => ({
@@ -1011,7 +1027,7 @@ export function useCodeGen() {
       if (!opts.token) {
         persist();
         emit();
-        return;
+        return false;
       }
       lastToken = opts.token;
       run.initialStreamOpen = true;
@@ -1049,6 +1065,7 @@ export function useCodeGen() {
         },
       );
       controllers.set(key, controller);
+      return true;
     },
     [],
   );

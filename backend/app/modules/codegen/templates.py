@@ -1075,13 +1075,14 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
 
     app_tsx = frontend_src / "App.tsx"
     if not app_tsx.exists():
+        app_title = html.escape(task.project_name).replace("{", "&#123;").replace("}", "&#125;")
         app_tsx.write_text(
             "import React from 'react';\n\n"
             "export default function App() {\n"
             "  return (\n"
             "    <div className=\"min-h-screen bg-slate-50 text-slate-900 p-8\">\n"
             "      <div className=\"max-w-4xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6\">\n"
-            f"        <h1 className=\"text-2xl font-bold text-slate-800\">{html.escape(task.project_name)}</h1>\n"
+            f"        <h1 className=\"text-2xl font-bold text-slate-800\">{app_title}</h1>\n"
             "        <p className=\"text-slate-500 mt-2\">Módulos de la aplicación inicializados.</p>\n"
             "      </div>\n"
             "    </div>\n"
@@ -1106,7 +1107,7 @@ def _write_real_e2e_script(workspace: Path) -> None:
         'FRONTEND="$ROOT/src/frontend"\n'
         'py() {\n'
         '  if [ ! -x "$BACKEND/.venv/bin/python" ] && [ -f "$BACKEND/pyproject.toml" ]; then\n'
-        '    (cd "$BACKEND" && uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1) || true\n'
+        '    (cd "$BACKEND" && uv venv --allow-existing --system-site-packages --python /usr/local/bin/python >/dev/null 2>&1) || true\n'
         '  fi\n'
         '  if [ ! -x "$BACKEND/.venv/bin/python" ]; then\n'
         '    echo "ERROR: el .venv del backend no tiene intérprete Python"; exit 1\n'
@@ -1149,16 +1150,127 @@ def _write_real_e2e_script(workspace: Path) -> None:
     script.chmod(0o755)
 
 
-def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
+def write_workspace_gitignore(workspace: Path) -> None:
+    """Escribe el .gitignore canónico para evitar filtrar entornos, caché, .env o estado interno."""
     _remove_symlinks(workspace)
-    (workspace / "src").mkdir(parents=True, exist_ok=True)
-    (workspace / ".kosmo" / "opencode-home").mkdir(parents=True, exist_ok=True)
+    (workspace / ".gitignore").write_text(
+        "\n".join(
+            [
+                "node_modules/",
+                ".venv/",
+                "__pycache__/",
+                "*.pyc",
+                ".env",
+                ".env.*",
+                "*.env",
+                "!.env.example",
+                ".git/",
+                "opencode.json",
+                ".run.pid",
+                ".pytest_cache/",
+                ".ruff_cache/",
+                ".mypy_cache/",
+                "dist/",
+                "build/",
+                "*.db",
+                "*.sqlite",
+                "*.sqlite3",
+                ".opencode/",
+                ".kosmo/",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def write_kosmo_verification_assets(workspace: Path, task: CodegenTask, docs: dict[str, Any] | None = None) -> None:
+    """Reescribe de forma determinista los contratos y gates en `.kosmo/` antes de verificar."""
+    docs_map = docs if docs is not None else task.documents
     for stale_e2e in (
         workspace / ".kosmo" / "e2e" / "run-real.sh",
         workspace / ".kosmo" / "e2e" / "manifest.json",
     ):
-        if stale_e2e.exists():
+        if stale_e2e.exists() or stale_e2e.is_symlink():
             stale_e2e.unlink(missing_ok=True)
+
+    for spec in task.specs:
+        spec_id = str(spec.get("id"))
+        technical_raw = docs_map.get("specs", {}).get(spec_id, {}).get("technical_requirements")
+        if not technical_raw:
+            continue
+        hidden_dir = workspace / ".kosmo" / "specs" / spec_id
+        hidden_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(technical_raw, (dict, list)):
+            technical_raw = json.dumps(technical_raw, indent=2, ensure_ascii=False)
+        (hidden_dir / "technical_requirements.json").write_text(
+            str(technical_raw), encoding="utf-8"
+        )
+        with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
+            technical_value = json.loads(str(technical_raw))
+            rendered_technical = render_technical_requirements(technical_value)
+            (hidden_dir / "technical_requirements.md").write_text(
+                rendered_technical,
+                encoding="utf-8",
+            )
+            traceability = technical_value.get("traceability")
+            if isinstance(traceability, dict):
+                (hidden_dir / "traceability.json").write_text(
+                    json.dumps(traceability, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+            quality = technical_value.get("quality")
+            if isinstance(quality, dict):
+                (hidden_dir / "quality.json").write_text(
+                    json.dumps(quality, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+                if (
+                    spec_id == str(task.spec_id or "")
+                    and e2e.get("required")
+                    and (workspace / "src" / "frontend" / "package.json").exists()
+                ):
+                    _write_real_e2e_script(workspace)
+            ui = technical_value.get("ui") if isinstance(technical_value, dict) else None
+            if spec_id == str(task.spec_id or "") and isinstance(ui, dict):
+                e2e_dir = workspace / ".kosmo" / "e2e"
+                e2e_dir.mkdir(parents=True, exist_ok=True)
+                (e2e_dir / "manifest.json").write_text(
+                    json.dumps(ui, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+
+    runner_src = Path(__file__).parent / "e2e_runner.mjs"
+    if runner_src.exists():
+        runner_dir = workspace / ".kosmo" / "e2e"
+        runner_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(runner_src, runner_dir / "runner.mjs")
+
+    gates_src = Path(__file__).parent / "static_gates.py"
+    if gates_src.exists():
+        kosmo_dir = workspace / ".kosmo"
+        kosmo_dir.mkdir(parents=True, exist_ok=True)
+        check_dst = kosmo_dir / "check.py"
+        shutil.copy2(gates_src, check_dst)
+        check_dst.chmod(0o755)
+        (kosmo_dir / "spec_meta.json").write_text(
+            json.dumps(
+                {
+                    "spec_id": task.spec_id,
+                    "spec_name": task.spec_name,
+                    "module_slug": ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+
+def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
+    _remove_symlinks(workspace)
+    (workspace / "src").mkdir(parents=True, exist_ok=True)
+    (workspace / ".kosmo" / "opencode-home").mkdir(parents=True, exist_ok=True)
 
     # Limpieza preventiva de subentornos y cachés efímeros residuales:
     # NUNCA se tocan archivos de código fuente (src/backend/backend, src/frontend/src, etc.),
@@ -1184,32 +1296,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
     )
 
     # .gitignore — excluye artefactos para que el push git nativo no suba basura
-    (workspace / ".gitignore").write_text(
-        "\n".join(
-            [
-                "node_modules/",
-                ".venv/",
-                "__pycache__/",
-                "*.pyc",
-                ".env",
-                ".git/",
-                "opencode.json",
-                ".run.pid",
-                ".pytest_cache/",
-                ".ruff_cache/",
-                ".mypy_cache/",
-                "dist/",
-                "build/",
-                "*.db",
-                "*.sqlite",
-                "*.sqlite3",
-                ".opencode/",
-                ".kosmo/",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
+    write_workspace_gitignore(workspace)
 
     # Skills vendored (frontend/design/testing) → opencode las descubre desde el cwd.
     # Cada run regenera la copia (determinista; fuente: skills/NOTICE.md).
@@ -1267,89 +1354,25 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                     content = json.dumps(content, indent=2, ensure_ascii=False)
                 (spec_dir / filename).write_text(str(content), encoding="utf-8")
 
-    # Contrato técnico: copia legible en specs/ para GitHub y copia interna en .kosmo para runtime.
+    # Contrato técnico legible en specs/ para GitHub; artefactos internos en .kosmo/ via helper determinista.
     for spec in task.specs:
         spec_id = str(spec.get("id"))
         technical_raw = docs.get("specs", {}).get(spec_id, {}).get("technical_requirements")
         if not technical_raw:
             continue
-        hidden_dir = workspace / ".kosmo" / "specs" / spec_id
-        hidden_dir.mkdir(parents=True, exist_ok=True)
         if isinstance(technical_raw, (dict, list)):
             technical_raw = json.dumps(technical_raw, indent=2, ensure_ascii=False)
-        (hidden_dir / "technical_requirements.json").write_text(
-            str(technical_raw), encoding="utf-8"
-        )
         with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
             technical_value = json.loads(str(technical_raw))
             rendered_technical = render_technical_requirements(technical_value)
-            (hidden_dir / "technical_requirements.md").write_text(
-                rendered_technical,
-                encoding="utf-8",
-            )
             visible_spec_dir = workspace / "specs" / spec_id
             visible_spec_dir.mkdir(parents=True, exist_ok=True)
             (visible_spec_dir / "technical_requirements.md").write_text(
                 rendered_technical,
                 encoding="utf-8",
             )
-            traceability = technical_value.get("traceability")
-            if isinstance(traceability, dict):
-                (hidden_dir / "traceability.json").write_text(
-                    json.dumps(traceability, indent=2, ensure_ascii=False),
-                    encoding="utf-8",
-                )
-            quality = technical_value.get("quality")
-            if isinstance(quality, dict):
-                (hidden_dir / "quality.json").write_text(
-                    json.dumps(quality, indent=2, ensure_ascii=False),
-                    encoding="utf-8",
-                )
-                e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
-                if (
-                    spec_id == str(task.spec_id or "")
-                    and e2e.get("required")
-                    and (workspace / "src" / "frontend" / "package.json").exists()
-                ):
-                    _write_real_e2e_script(workspace)
-        try:
-            technical_value = json.loads(str(technical_raw))
-            ui = technical_value.get("ui") if isinstance(technical_value, dict) else None
-            if spec_id == str(task.spec_id or "") and isinstance(ui, dict):
-                e2e_dir = workspace / ".kosmo" / "e2e"
-                e2e_dir.mkdir(parents=True, exist_ok=True)
-                (e2e_dir / "manifest.json").write_text(
-                    json.dumps(ui, indent=2, ensure_ascii=False), encoding="utf-8"
-                )
-        except (TypeError, ValueError, json.JSONDecodeError):
-            pass
 
-    runner_src = Path(__file__).parent / "e2e_runner.mjs"
-    if runner_src.exists():
-        runner_dir = workspace / ".kosmo" / "e2e"
-        runner_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(runner_src, runner_dir / "runner.mjs")
-
-    # CLI autocontenido de gates estáticos para que OpenCode valide capa por capa
-    gates_src = Path(__file__).parent / "static_gates.py"
-    if gates_src.exists():
-        kosmo_dir = workspace / ".kosmo"
-        kosmo_dir.mkdir(parents=True, exist_ok=True)
-        check_dst = kosmo_dir / "check.py"
-        shutil.copy2(gates_src, check_dst)
-        check_dst.chmod(0o755)
-        (kosmo_dir / "spec_meta.json").write_text(
-            json.dumps(
-                {
-                    "spec_id": task.spec_id,
-                    "spec_name": task.spec_name,
-                    "module_slug": ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug,
-                },
-                indent=2,
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+    write_kosmo_verification_assets(workspace, task, docs)
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(

@@ -351,7 +351,7 @@ class GitHubService:
                 _run_git(["rev-parse", "--verify", "HEAD"], cwd=ws)
                 if pull_if_present and not _run_git(["status", "--porcelain"], cwd=ws):
                     with contextlib.suppress(HTTPException):
-                        _run_git(["fetch", "--depth", "1", "origin", branch], cwd=ws, token=gh_token)
+                        _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
                         _run_git(["merge", "--ff-only", "FETCH_HEAD"], cwd=ws)
                 return False
             except HTTPException:
@@ -361,20 +361,20 @@ class GitHubService:
 
         if not any(ws.iterdir()):
             try:
-                _run_git(["clone", "--depth", "1", "--branch", branch, url, "."], cwd=ws, token=gh_token)
+                _run_git(["clone", "--depth", "1", "--branch", branch, "--", url, "."], cwd=ws, token=gh_token)
                 return True
             except HTTPException:
                 pass  # repo vacío (sin commits) → init + primer commit
 
         # Consultar antes de crear .git: una credencial inválida no deja un repo parcial.
-        remote_head = _run_git(["ls-remote", "--heads", url, f"refs/heads/{branch}"], cwd=ws, token=gh_token)
+        remote_head = _run_git(["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], cwd=ws, token=gh_token)
         if not initialized:
             _run_git(["init", "-b", branch], cwd=ws)
             _run_git(["remote", "add", "origin", url], cwd=ws)
         # Vinculación tardía: conservar archivos locales y basar el primer commit
         # en la rama remota existente (por ejemplo, el push previo de specs).
         if remote_head:
-            _run_git(["fetch", "--depth", "1", "origin", branch], cwd=ws, token=gh_token)
+            _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
             _run_git(["reset", "--mixed", "FETCH_HEAD"], cwd=ws)
         return True
 
@@ -465,21 +465,24 @@ def _git_environment() -> dict[str, str]:
 
 
 def _sanitize_git_workspace(cwd: Path) -> None:
-    """Remove hooks/config vectors before backend-side Git operations.
+    """Remove hooks/config/symlink vectors before backend-side Git operations.
 
-    Generated workspaces are untrusted. Hooks, fsmonitor, external worktrees and
-    filters can execute code in the backend process when Git runs.
+    Generated workspaces are untrusted. Hooks, fsmonitor, include, pushurl,
+    url.*.insteadOf, external worktrees and filters can execute code or leak
+    credentials in the backend process when Git runs.
     """
     git_dir = cwd / ".git"
-    if not git_dir.exists():
-        return
     if git_dir.is_symlink():
         git_dir.unlink()
         return
-    if not git_dir.is_dir():
+    if not git_dir.exists() or not git_dir.is_dir():
         return
-    if (git_dir / "config").is_symlink():
-        raise ValueError("workspace .git/config must not be a symlink")
+    for candidate_rel in ("config", "HEAD", "info", "info/attributes", "objects", "refs"):
+        candidate = git_dir / candidate_rel
+        if candidate.is_symlink():
+            if candidate_rel == "config":
+                raise ValueError("workspace .git/config must not be a symlink")
+            candidate.unlink(missing_ok=True)
 
     hooks = git_dir / "hooks"
     if hooks.is_symlink():
@@ -489,27 +492,65 @@ def _sanitize_git_workspace(cwd: Path) -> None:
     hooks.mkdir(parents=True, exist_ok=True)
 
     quiet_env = _git_environment()
-    for args in (
-        ["config", "--local", "--unset-all", "core.hooksPath"],
-        ["config", "--local", "--unset-all", "core.fsmonitor"],
-        ["config", "--local", "--unset-all", "core.sshCommand"],
-        ["config", "--local", "--unset-all", "core.worktree"],
-        ["config", "--local", "--unset-all", "core.attributesFile"],
-        ["config", "--local", "--unset-all", "credential.helper"],
-        ["config", "--local", "--unset-all", "core.pager"],
-        ["config", "--local", "--unset-all", "core.editor"],
-        ["config", "--local", "--remove-section", "filter"],
-        ["config", "--local", "core.fsmonitor", "false"],
-        ["config", "--local", "core.hooksPath", str(hooks)],
-    ):
-        subprocess.run(
-            ["git", *args],
+    cfg_file = git_dir / "config"
+    if cfg_file.is_file():
+        listed = subprocess.run(
+            ["git", "config", "--file", str(cfg_file), "--no-includes", "--name-only", "--list"],
             cwd=str(cwd),
             capture_output=True,
             text=True,
             env=quiet_env,
             timeout=30,
         )
+        dynamic_keys: list[str] = []
+        if listed.returncode == 0 and listed.stdout:
+            for line in listed.stdout.splitlines():
+                key = line.strip()
+                low = key.lower()
+                if (
+                    low.startswith(("include.", "includeif.", "filter.", "url.", "credential."))
+                    or low in {"http.proxy", "http.extraheader", "remote.origin.pushurl"}
+                    or (low.startswith("remote.") and low.endswith(".pushurl"))
+                ):
+                    dynamic_keys.append(key)
+
+        unset_keys = [
+            "core.hooksPath",
+            "core.fsmonitor",
+            "core.sshCommand",
+            "core.worktree",
+            "core.attributesFile",
+            "credential.helper",
+            "core.pager",
+            "core.editor",
+            "http.proxy",
+            "http.extraHeader",
+            "remote.origin.pushurl",
+            *dict.fromkeys(dynamic_keys),
+        ]
+        for key in unset_keys:
+            subprocess.run(
+                ["git", "config", "--file", str(cfg_file), "--unset-all", key],
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+                env=quiet_env,
+                timeout=30,
+            )
+    if cfg_file.is_file() or (git_dir / "HEAD").is_file():
+        for args in (
+            ["config", "--file", str(cfg_file), "--remove-section", "filter"],
+            ["config", "--file", str(cfg_file), "core.fsmonitor", "false"],
+            ["config", "--file", str(cfg_file), "core.hooksPath", str(hooks)],
+        ):
+            subprocess.run(
+                ["git", *args],
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+                env=quiet_env,
+                timeout=30,
+            )
 
 
 def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:

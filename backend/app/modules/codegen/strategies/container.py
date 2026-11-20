@@ -212,6 +212,7 @@ class ContainerStrategy(CodegenStrategy):
                         output_tail[-25:],
                         session_id=task.session_id,
                         since_ms=run_started_ms,
+                        extra_secrets=task.api_keys.values(),
                     )
                     emit(error_event(err_code, err_msg))
             except Exception as exc:

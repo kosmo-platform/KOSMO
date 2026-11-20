@@ -18,13 +18,14 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
 import psutil
 
 from app.core.config import settings
+from app.core.crypto import redact_secrets
 from app.modules.codegen.events import CodegenEvent, error_event
 from app.modules.codegen.parsers import EngineEventParser, OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask
@@ -170,18 +171,34 @@ def _classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str
     return None
 
 
+def _has_symlink(path: Path, stop_at: Path | None = None) -> bool:
+    """True si ``path`` o alguno de sus ancestros (hasta ``stop_at``) es symlink."""
+    cur = path
+    while True:
+        if cur.is_symlink():
+            return True
+        if stop_at is not None and cur == stop_at:
+            return False
+        parent = cur.parent
+        if parent == cur:
+            return False
+        cur = parent
+
+
 def resolve_workspace_session_id(workspace: Path, *, since_ms: int | None = None) -> str | None:
     """Obtiene la última sesión de OpenCode persistida dentro del workspace."""
     import sqlite3
 
     home = workspace / ".kosmo" / "opencode-home"
+    if _has_symlink(home, workspace):
+        return None
     candidates = (
         home / ".local" / "share" / "opencode" / "opencode.db",
         home / ".config" / "opencode" / "opencode.db",
     )
     resolved_ws = str(workspace.resolve())
     for db_path in candidates:
-        if not db_path.exists():
+        if _has_symlink(db_path, workspace) or not db_path.exists():
             continue
         try:
             with sqlite3.connect(str(db_path)) as conn:
@@ -226,10 +243,11 @@ class OpenCodeEngine:
         *,
         session_id: str | None = None,
         since_ms: int | None = None,
+        extra_secrets: Iterable[str] | None = None,
     ) -> tuple[str, str]:
         """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
         tail_lines = stderr_tail[-25:]
-        err_text = "; ".join(tail_lines[-20:]).strip()
+        err_text = redact_secrets("; ".join(tail_lines[-20:]).strip(), extra_secrets)
         for raw_line in reversed(tail_lines):
             try:
                 parsed = json.loads(raw_line)
@@ -239,14 +257,20 @@ class OpenCodeEngine:
                 continue
             err_obj = parsed.get("error") or (parsed.get("properties") or {}).get("error")
             if isinstance(err_obj, dict):
-                err_data = err_obj.get("data") if isinstance(err_obj.get("data"), dict) else {}
-                raw_msg = str(err_data.get("message") or err_obj.get("message") or "")
+                raw_data = err_obj.get("data")
+                err_data = raw_data if isinstance(raw_data, dict) else {}
+                raw_msg = str(
+                    err_data.get("message")
+                    or err_obj.get("message")
+                    or (raw_data if isinstance(raw_data, str) else "")
+                    or ""
+                )
                 status_code = err_data.get("statusCode") or err_obj.get("statusCode")
                 classified = _classify_provider_error(raw_msg, status_code)
                 if classified:
                     return classified
                 if raw_msg:
-                    return ("provider_error", f"Proveedor de IA: {raw_msg}")
+                    return ("provider_error", redact_secrets(f"Proveedor de IA: {raw_msg}", extra_secrets))
 
         home = workspace / ".kosmo" / "opencode-home"
         db_paths = (
@@ -256,7 +280,7 @@ class OpenCodeEngine:
         resolved_ws = str(workspace.resolve())
         for db_path in db_paths:
             try:
-                if not db_path.exists():
+                if _has_symlink(db_path, workspace if db_path.is_relative_to(home) else None) or not db_path.exists():
                     continue
                 import sqlite3
 
@@ -292,14 +316,20 @@ class OpenCodeEngine:
                             msg_data = json.loads(msg_row[0])
                             err_obj = msg_data.get("error")
                             if isinstance(err_obj, dict):
-                                err_data = err_obj.get("data") or {}
-                                raw_msg = str(err_data.get("message") or err_obj.get("message") or "")
+                                raw_data = err_obj.get("data")
+                                err_data = raw_data if isinstance(raw_data, dict) else {}
+                                raw_msg = str(
+                                    err_data.get("message")
+                                    or err_obj.get("message")
+                                    or (raw_data if isinstance(raw_data, str) else "")
+                                    or ""
+                                )
                                 status_code = err_data.get("statusCode") or err_obj.get("statusCode")
                                 classified = _classify_provider_error(raw_msg, status_code)
                                 if classified:
                                     return classified
                                 if raw_msg:
-                                    return ("provider_error", f"Proveedor de IA: {raw_msg}")
+                                    return ("provider_error", redact_secrets(f"Proveedor de IA: {raw_msg}", extra_secrets))
             except Exception:
                 continue
 
@@ -310,7 +340,7 @@ class OpenCodeEngine:
         if classified:
             return classified
         fallback_msg = f"opencode terminó con código {returncode}." + (f" {err_text}" if err_text else "")
-        return ("agent_error", fallback_msg)
+        return ("agent_error", redact_secrets(fallback_msg, extra_secrets))
 
     def run(self, task: CodegenTask, emit: EmitFn, prompt_override: str | None = None) -> None:
         args = [
@@ -385,10 +415,13 @@ class OpenCodeEngine:
                 if not line:
                     continue
                 emitted = False
+                saw_error = False
                 for ev in self.parser.parse_line(line):
+                    if ev.kind == "error":
+                        saw_error = True
                     emit(ev)
                     emitted = True
-                if not emitted:
+                if not emitted or saw_error:
                     stderr_tail.append(line)
                     if len(stderr_tail) > 25:
                         stderr_tail.pop(0)
@@ -401,6 +434,7 @@ class OpenCodeEngine:
                     stderr_tail,
                     session_id=task.session_id,
                     since_ms=run_started_ms,
+                    extra_secrets=task.api_keys.values(),
                 )
                 emit(error_event(err_code, err_msg))
         finally:
@@ -415,7 +449,7 @@ class OpenCodeEngine:
         if not src.exists():
             return CodegenArtifacts(files=files)
         for path in sorted(src.rglob("*")):
-            if not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
+            if path.is_symlink() or not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
                 continue
             try:
                 if path.stat().st_size > MAX_FILE_BYTES:

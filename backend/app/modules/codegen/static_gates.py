@@ -158,7 +158,7 @@ def _spec_has_ui(workspace: Path, spec_id: str | None) -> bool:
     quality_path = workspace / ".kosmo" / "specs" / spec_id / "quality.json"
     if quality_path.exists():
         try:
-            data = json.loads(quality_path.read_text(encoding="utf-8"))
+            data = json.loads(read_generated_text(quality_path))
             if isinstance(data, dict) and data.get("has_ui") is False:
                 return False
         except (OSError, ValueError, TypeError):
@@ -193,7 +193,7 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
     scoped_dir: Path | None = None
     if meta_path.exists():
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = json.loads(read_generated_text(meta_path))
             if isinstance(meta, dict) and str(meta.get("spec_id") or "") == str(spec_id):
                 slug = str(meta.get("module_slug") or "").strip()
                 if slug and (backend_pkg / slug).is_dir():
@@ -603,7 +603,7 @@ def quality_contract_issues(
     if not quality_path.exists():
         return []
     try:
-        quality = json.loads(quality_path.read_text(encoding="utf-8"))
+        quality = json.loads(read_generated_text(quality_path))
     except (OSError, ValueError, TypeError):
         return ["El contrato de calidad no es JSON válido."]
     if not isinstance(quality, dict):
@@ -615,7 +615,7 @@ def quality_contract_issues(
             tsconfig = workspace / "src" / "frontend" / "tsconfig.json"
             if tsconfig.exists():
                 try:
-                    options = json.loads(tsconfig.read_text(encoding="utf-8")).get("compilerOptions", {})
+                    options = json.loads(read_generated_text(tsconfig)).get("compilerOptions", {})
                 except (OSError, ValueError, TypeError, AttributeError):
                     options = {}
                 if options.get("strict") is not True:
@@ -645,7 +645,7 @@ def quality_contract_issues(
             package_json = workspace / "src" / "frontend" / "package.json"
             if package_json.exists():
                 try:
-                    scripts = json.loads(package_json.read_text(encoding="utf-8")).get("scripts", {})
+                    scripts = json.loads(read_generated_text(package_json)).get("scripts", {})
                 except (OSError, ValueError, TypeError, AttributeError):
                     scripts = {}
                 if isinstance(scripts, dict) and any(
@@ -680,7 +680,7 @@ def quality_contract_issues(
                 issues.append("El contrato exige E2E real, pero falta el manifiesto de flujos UI.")
             else:
                 try:
-                    manifest_value = json.loads(manifest.read_text(encoding="utf-8"))
+                    manifest_value = json.loads(read_generated_text(manifest))
                 except (OSError, ValueError, TypeError):
                     manifest_value = {}
                 static_ids: set[str] = set()
@@ -863,7 +863,7 @@ def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list
     if not tech_path.exists():
         return []
     try:
-        tech = json.loads(tech_path.read_text(encoding="utf-8"))
+        tech = json.loads(read_generated_text(tech_path))
     except (OSError, ValueError, TypeError):
         return ["El contrato técnico oculto no es un JSON válido."]
 

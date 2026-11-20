@@ -360,6 +360,10 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
     # Si clean_msg sigue pareciendo un diccionario crudo, descartarlo para no ensuciar la UI
     if clean_msg.startswith("{") and clean_msg.endswith("}"):
         clean_msg = ""
+    if clean_msg:
+        from app.core.crypto import redact_secrets
+
+        clean_msg = redact_secrets(clean_msg)
 
     return {
         "code": code,

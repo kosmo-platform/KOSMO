@@ -68,9 +68,10 @@ export function CodeGenView({
   // El registro es multi-run. Al ENTRAR a otro proyecto/spec seleccionamos su run;
   // no reaccionamos a cambios de `runs` para no anular el selector global del widget.
   useEffect(() => {
-    const match = runs.find(
+    const matches = runs.filter(
       (run) => run.projectId === projectId && (specId ? run.specId === specId : !run.specId),
     );
+    const match = matches.find((run) => run.isGenerating) ?? matches[matches.length - 1];
     if (match && match.key !== selectedKey) selectRun(match.key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, specId]);
@@ -123,10 +124,10 @@ export function CodeGenView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expectedUrls.web]);
 
-  // GitHub es obligatorio según la política del sistema (CODEGEN_SYNC_GITHUB=true).
+  // GitHub es obligatorio según la política del sistema (CODEGEN_SYNC_GITHUB=true o retention=delete).
   // El banner SOLO se muestra cuando el vínculo y las keys ya se cargaron:
   // evita el flash de "no vinculado" mientras el front re-hidrata tras recargar.
-  const githubRequired = settings.sync_github;
+  const githubRequired = settings.sync_github || settings.retention === "delete";
   const githubChecked = !githubLoading && !keysLoading;
   const githubMissing = githubRequired && githubChecked && (!patConfigured || !linked);
 
@@ -491,7 +492,7 @@ export function CodeGenView({
           lastError &&
           !isPushFailed &&
           !(
-            !settings.sync_github &&
+            !githubRequired &&
             (lastErrorCode === "github_repo_missing" || lastErrorCode === "github_not_linked")
           ) && (
             <div className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
@@ -583,7 +584,7 @@ export function CodeGenView({
           <p className="text-xs text-slate-700">
             Al terminar: los archivos{" "}
             <span className="font-semibold">
-              {!settings.sync_github
+              {!settings.sync_github && settings.retention !== "delete"
                 ? t("codegen.localRetention")
                 : settings.retention === "delete"
                   ? t("codegen.deleteRetention")

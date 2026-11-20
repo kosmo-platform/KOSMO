@@ -13,7 +13,10 @@ from pathlib import Path
 def module_slug(name: str) -> str:
     """Convierte el nombre visible de una spec en el slug canónico del módulo."""
     raw = re.sub(r"[^a-z0-9]+", "-", (name or "modulo").strip().lower()).strip("-")
-    return (raw.replace("-", "_") or "modulo")[:60]
+    slug = raw.replace("-", "_") or "modulo"
+    if slug[0].isdigit():
+        slug = f"m_{slug}"
+    return slug[:60]
 
 
 @dataclass(frozen=True)
@@ -164,7 +167,7 @@ def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limi
         if not base.exists():
             continue
         for path in sorted(base.rglob("*")):
-            if not path.is_file() or len(files) >= limit:
+            if path.is_symlink() or not path.is_file() or len(files) >= limit:
                 continue
             rel = path.relative_to(workspace).as_posix()
             if any(part in {".venv", "node_modules", "__pycache__", "dist", ".git"} for part in path.parts):

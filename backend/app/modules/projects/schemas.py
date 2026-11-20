@@ -2,7 +2,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.modules.github.schemas import _BRANCH_PATTERN, _REPO_PATTERN, validate_safe_branch
 
 
 class ProjectCreateRequest(BaseModel):
@@ -50,5 +52,7 @@ class ProjectGithubConfigResponse(BaseModel):
 
 
 class ProjectGithubConfigUpdateRequest(BaseModel):
-    repo_name: str | None = None
-    branch: str | None = None
+    repo_name: str | None = Field(default=None, pattern=_REPO_PATTERN, max_length=200)
+    branch: str | None = Field(default=None, pattern=_BRANCH_PATTERN, max_length=120)
+
+    _check_branch = field_validator("branch")(validate_safe_branch)

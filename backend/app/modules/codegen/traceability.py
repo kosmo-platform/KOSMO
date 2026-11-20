@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.modules.codegen.static_gates import _find_test
+from app.modules.codegen.static_gates import _find_test, read_generated_text
 from app.modules.codegen.tasks_contract import parse_task_plan
 from app.modules.codegen.technical_requirements import TEST_NAME_RE
 
@@ -65,10 +65,9 @@ def _test_texts(workspace: Path | None) -> dict[str, str]:
                 continue
             if any(part in {"node_modules", ".venv", "dist"} for part in path.parts):
                 continue
-            try:
-                texts[path.as_posix()] = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
+            content = read_generated_text(path)
+            if content:
+                texts[path.as_posix()] = content
     return texts
 
 

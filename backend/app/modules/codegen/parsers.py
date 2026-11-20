@@ -17,6 +17,7 @@ import json
 from collections.abc import Iterator
 from typing import Any, Protocol
 
+from app.core.crypto import redact_secrets
 from app.modules.codegen.events import CodegenEvent, error_event, event, status_event
 
 FILE_TOOLS = ("write", "edit", "apply_patch")
@@ -33,11 +34,11 @@ def _stringify(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
-        return value[:MAX_TEXT]
+        return redact_secrets(value)[:MAX_TEXT]
     try:
-        return json.dumps(value, ensure_ascii=False)[:MAX_TEXT]
+        return redact_secrets(json.dumps(value, ensure_ascii=False))[:MAX_TEXT]
     except Exception:
-        return str(value)[:MAX_TEXT]
+        return redact_secrets(str(value))[:MAX_TEXT]
 
 
 def _as_int(value: Any) -> int:
@@ -141,7 +142,7 @@ class OpenCodeEventParser:
         if etype == "text":
             text = part.get("text")
             if isinstance(text, str) and text.strip():
-                yield event("text", text=text.strip()[:MAX_TEXT])
+                yield event("text", text=redact_secrets(text.strip())[:MAX_TEXT])
             return
 
         if etype in ("step_finish", "step-finish") or part.get("type") in (
@@ -163,7 +164,7 @@ class OpenCodeEventParser:
         if etype == "message.part.delta":
             delta = props.get("delta")
             if isinstance(delta, str) and delta.strip():
-                yield event("text", text=delta.strip()[:MAX_TEXT])
+                yield event("text", text=redact_secrets(delta.strip())[:MAX_TEXT])
             return
 
         if etype == "message.part.updated":
@@ -227,7 +228,7 @@ class OpenCodeEventParser:
         if ptype == "text":
             text = part.get("text")
             if isinstance(text, str) and text.strip():
-                yield event("text", text=text.strip()[:MAX_TEXT])
+                yield event("text", text=redact_secrets(text.strip())[:MAX_TEXT])
             return
 
         if ptype == "tool":

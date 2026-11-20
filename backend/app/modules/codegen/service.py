@@ -90,7 +90,14 @@ from app.modules.codegen.technical_requirements import (
 from app.modules.codegen.technical_requirements import (
     with_generation_state,
 )
-from app.modules.codegen.templates import write_base_scaffold, write_deploy_files, write_manifest
+from app.modules.codegen.templates import (
+    _remove_symlinks,
+    write_base_scaffold,
+    write_deploy_files,
+    write_kosmo_verification_assets,
+    write_manifest,
+    write_workspace_gitignore,
+)
 from app.modules.codegen.traceability import build_traceability
 from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
 from app.modules.github.service import GitHubService
@@ -776,17 +783,36 @@ class CodegenService:
             if session_id and not task.session_id:
                 task.session_id = session_id
             return ev
+        if ev.kind in ("error", "text") and task.api_keys:
+            from app.core.crypto import redact_secrets
+
+            secrets_vals = task.api_keys.values()
+            if "message" in ev.payload and isinstance(ev.payload["message"], str):
+                ev.payload["message"] = redact_secrets(ev.payload["message"], secrets_vals)
+            if "text" in ev.payload and isinstance(ev.payload["text"], str):
+                ev.payload["text"] = redact_secrets(ev.payload["text"], secrets_vals)
         task.seq_counter += 1
         ev.seq = task.seq_counter
         task.event_log.append({"kind": ev.kind, "payload": dict(ev.payload), "seq": ev.seq})
         if len(task.event_log) > EVENT_LOG_MAX:
             task.event_log.pop(0)
 
-        for queue in list(task.subscribers):
-            try:
-                queue.put_nowait(ev)
-            except asyncio.QueueFull:
-                task.subscribers.discard(queue)  # consumidor lento: se reconecta con after=seq
+        def _fanout() -> None:
+            for queue in list(task.subscribers):
+                try:
+                    queue.put_nowait(ev)
+                except asyncio.QueueFull:
+                    task.subscribers.discard(queue)  # consumidor lento: se reconecta con after=seq
+
+        loop = getattr(task, "_loop", None)
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if loop is not None and loop is not running_loop and getattr(loop, "is_running", lambda: False)():
+            loop.call_soon_threadsafe(_fanout)
+        else:
+            _fanout()
         return ev
 
     @staticmethod
@@ -929,6 +955,7 @@ class CodegenService:
         strategy: Any,
         *,
         prompt_override: str | None = None,
+        allow_session_fallback: bool = False,
     ) -> dict[str, Any] | None:
         """Consume eventos de strategy.execute propagando SSE, usage y errores fatales."""
         from app.modules.codegen.engine import _classify_provider_error
@@ -955,6 +982,14 @@ class CodegenService:
                     if msg:
                         self._publish(task, event("text", text=f"▲ Aviso de ejecución del agente: {msg[:500]}"))
                     continue
+                if allow_session_fallback and code == "agent_error":
+                    terminal_error = {
+                        "code": code,
+                        "message": ev.payload.get("message", ""),
+                        "_unpublished_event": ev,
+                    }
+                    last_transient = None
+                    continue
                 self._publish(task, ev)
                 terminal_error = {
                     "code": code,
@@ -963,10 +998,14 @@ class CodegenService:
                 last_transient = None
                 continue
 
-            if ev.kind in ("tool_call", "file_written", "text"):
+            is_failed_tool = ev.kind == "tool_call" and ev.payload.get("status") == "error"
+            if ev.kind in ("file_written", "text") or (ev.kind == "tool_call" and not is_failed_tool):
                 progress_after_transient = True
-                if last_transient is not None and last_transient.payload.get("status_code") not in (401, 402):
-                    last_transient = None
+                if last_transient is not None:
+                    lt_code = last_transient.payload.get("status_code")
+                    lt_msg = str(last_transient.payload.get("message") or "")
+                    if lt_code not in (401, 402) and _classify_provider_error(lt_msg, lt_code) is None:
+                        last_transient = None
             self._publish(task, ev)
 
         if terminal_error is None and last_transient is not None and not task.cancel_requested:
@@ -975,8 +1014,12 @@ class CodegenService:
             classified = _classify_provider_error(raw_msg, status_code)
             if classified is not None or not progress_after_transient:
                 err_code, err_msg = classified or ("agent_error", raw_msg or "Error durante la ejecución del agente")
-                self._publish(task, error_event(err_code, err_msg))
-                terminal_error = {"code": err_code, "message": err_msg}
+                ev = error_event(err_code, err_msg)
+                if allow_session_fallback and err_code == "agent_error":
+                    terminal_error = {"code": err_code, "message": err_msg, "_unpublished_event": ev}
+                else:
+                    self._publish(task, ev)
+                    terminal_error = {"code": err_code, "message": err_msg}
         return terminal_error
 
     @staticmethod
@@ -998,6 +1041,7 @@ class CodegenService:
 
     async def _pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
+        task._loop = asyncio.get_running_loop()
         if task.publish_only:
             await self._publish_existing(task)
             return
@@ -1102,9 +1146,11 @@ class CodegenService:
                     )
                     return
 
-                # Deploy config canónico y scaffold (se reescribe si el agente lo tocó)
+                # Deploy config canónico, gates .kosmo/, .gitignore y scaffold (se reescribe si el agente lo tocó)
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
+                write_kosmo_verification_assets(task.workspace_dir, task)
+                write_workspace_gitignore(task.workspace_dir)
                 baseline_migrations = self._baseline_migration_files(task.workspace_dir)
 
                 # Ciclo de auto-reparación determinista: si cualquier verificación
@@ -1204,7 +1250,12 @@ class CodegenService:
                     remediation_started_ms = int(time.time() * 1000)
                     had_session = bool(task.session_id)
                     remediation_error = await self._consume_execution_stream(
-                        handle, engine, task, strategy, prompt_override=remediation_prompt
+                        handle,
+                        engine,
+                        task,
+                        strategy,
+                        prompt_override=remediation_prompt,
+                        allow_session_fallback=had_session,
                     )
                     if (
                         not task.cancel_requested
@@ -1229,6 +1280,9 @@ class CodegenService:
                             task.workspace_dir, since_ms=remediation_started_ms
                         )
                     if remediation_error:
+                        unpublished = remediation_error.get("_unpublished_event")
+                        if unpublished is not None:
+                            self._publish(task, unpublished)
                         outcome = remediation_error["code"] or "error"
                         self._safe_persist(
                             task,
@@ -1242,6 +1296,8 @@ class CodegenService:
 
                     write_deploy_files(task.workspace_dir, task)
                     write_base_scaffold(task.workspace_dir, task)
+                    write_kosmo_verification_assets(task.workspace_dir, task)
+                    write_workspace_gitignore(task.workspace_dir)
                     self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
                     attempt += 1
 
@@ -1255,8 +1311,9 @@ class CodegenService:
 
                 delivery_warnings = list(dict.fromkeys([*warnings, *advisory_problems, *fatal_problems]))
 
-                # La spec actual ya está verificada: el manifiesto debe reflejarlo
-                # antes de crear el commit (no al inicio del run).
+                # La spec actual ya está verificada: refrescar manifest, .gitignore y limpiar symlinks antes del commit.
+                _remove_symlinks(task.workspace_dir)
+                write_workspace_gitignore(task.workspace_dir)
                 if task.spec_id:
                     write_manifest(
                         task.workspace_dir,
@@ -1356,15 +1413,24 @@ class CodegenService:
                         shared_postgres.close()
                 if should_purge:
                     with contextlib.suppress(Exception):
-                        self.reset_project_code(task.user_id, task.project_id, spec_id=task.spec_id)
+                        self.reset_project_code(
+                            task.user_id,
+                            task.project_id,
+                            spec_id=task.spec_id,
+                            _ignore_active_run_id=task.run_id,
+                        )
                     if preserve_prior_specs and handle is not None:
                         with contextlib.suppress(Exception):
+                            _remove_symlinks(handle.workspace_dir)
                             self._cleanup_ephemeral_artifacts(handle.workspace_dir)
                 elif handle is not None and retain:
                     # El código fuente puede conservarse para la siguiente spec, pero
                     # los entornos y builds ocupan cientos de MB y se recrean.
                     with contextlib.suppress(Exception):
+                        _remove_symlinks(handle.workspace_dir)
                         self._cleanup_ephemeral_artifacts(handle.workspace_dir)
+                if task.cancel_requested:
+                    outcome = "cancelled"
                 duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
                 finish_extra: dict[str, Any] = {
                     "files_count": len(artifacts.files),
@@ -1395,12 +1461,16 @@ class CodegenService:
                 self._preflight(task)
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
+                write_kosmo_verification_assets(task.workspace_dir, task)
+                write_workspace_gitignore(task.workspace_dir)
                 artifacts = OpenCodeEngine().collect(task.workspace_dir)
                 if not artifacts.files:
                     raise CodegenError("workspace_missing", "No hay archivos de código local para publicar", 409)
                 await self._verify_artifact_contract(task)
                 if task.cancel_requested:
                     raise CodegenError("cancelled", "Publicación cancelada; el código local se conserva")
+                _remove_symlinks(task.workspace_dir)
+                write_workspace_gitignore(task.workspace_dir)
                 self._publish(task, status_event("pushing", "publicando código existente en GitHub"))
                 info = await asyncio.to_thread(
                     GitHubService().commit_and_push_workspace,
@@ -1444,12 +1514,24 @@ class CodegenService:
                 verifier.close()
 
         self._publish(task, error_event("cancelled", "Cancelado por el usuario"))
-        for queue in list(task.subscribers or ()):
-            with contextlib.suppress(Exception):
-                queue.put_nowait(None)
-        if hasattr(task.subscribers, "clear"):
-            with contextlib.suppress(Exception):
-                task.subscribers.clear()
+
+        def _notify_close() -> None:
+            for queue in list(task.subscribers or ()):
+                with contextlib.suppress(Exception):
+                    queue.put_nowait(None)
+            if hasattr(task.subscribers, "clear"):
+                with contextlib.suppress(Exception):
+                    task.subscribers.clear()
+
+        loop = getattr(task, "_loop", None)
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if loop is not None and loop is not running_loop and getattr(loop, "is_running", lambda: False)():
+            loop.call_soon_threadsafe(_notify_close)
+        else:
+            _notify_close()
         task.finished = True
         task.final_info = {"status": "cancelled", "error": "Cancelado por el usuario"}
         if getattr(task, "publish_only", False) is not True:
@@ -1626,7 +1708,7 @@ class CodegenService:
             "set -eu\n"
             'if [ -z "${DATABASE_URL:-}" ]; then echo "DATABASE_URL no configurada"; exit 1; fi\n'
             'if [ ! -x .venv/bin/python ] && [ -f pyproject.toml ]; then\n'
-            '  uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1 || true\n'
+            '  uv venv --allow-existing --system-site-packages --python /usr/local/bin/python >/dev/null 2>&1 || true\n'
             'fi\n'
             'PY=.venv/bin/python\n'
             'if [ ! -x "$PY" ]; then echo "El .venv del proyecto no tiene Python"; exit 1; fi\n'
@@ -1683,6 +1765,7 @@ class CodegenService:
         spec_id: str | None = None,
         *,
         include_e2e: bool = True,
+        allow_missing_frontend_deps: bool = False,
     ) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
         py = cls._workspace_python(workspace)
@@ -1692,8 +1775,13 @@ class CodegenService:
             ("ruff backend", "src/backend", ruff_cmd),
         ]
         frontend_dir = workspace / "src" / "frontend"
+        has_fe_deps = (
+            (frontend_dir / "node_modules").exists()
+            or (workspace / ".kosmo" / ".bun-cache").exists()
+        )
+        run_frontend = not allow_missing_frontend_deps or has_fe_deps
         if level != "full":
-            if (frontend_dir / "package.json").exists():
+            if run_frontend and (frontend_dir / "package.json").exists():
                 checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
                 if cls._has_eslint_setup(frontend_dir):
                     checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
@@ -1717,42 +1805,42 @@ class CodegenService:
             checks.append(
                 ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
             )
-        if (frontend_dir / "package.json").exists():
+        if run_frontend and (frontend_dir / "package.json").exists():
             checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
-        frontend_tests = [
-            path
-            for path in frontend_dir.rglob("*")
-            if path.is_file()
-            and path.suffix in {".ts", ".tsx"}
-            and (".test." in path.name or ".spec." in path.name)
-            and "node_modules" not in path.parts
-        ]
-        if frontend_tests:
-            package_json = frontend_dir / "package.json"
-            has_test_script = False
-            if package_json.exists():
-                with contextlib.suppress(Exception):
-                    has_test_script = bool(
-                        json.loads(_read_generated_text(package_json)).get("scripts", {}).get("test")
-                    )
-            test_command = ["bun", "run", "test"] if has_test_script else ["bun", "test"]
-            checks.append(("test frontend", "src/frontend", test_command))
-        checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
-        if cls._has_eslint_setup(frontend_dir):
-            checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
+            frontend_tests = [
+                path
+                for path in frontend_dir.rglob("*")
+                if path.is_file()
+                and path.suffix in {".ts", ".tsx"}
+                and (".test." in path.name or ".spec." in path.name)
+                and "node_modules" not in path.parts
+            ]
+            if frontend_tests:
+                package_json = frontend_dir / "package.json"
+                has_test_script = False
+                if package_json.exists():
+                    with contextlib.suppress(Exception):
+                        has_test_script = bool(
+                            json.loads(_read_generated_text(package_json)).get("scripts", {}).get("test")
+                        )
+                test_command = ["bun", "run", "test"] if has_test_script else ["bun", "test"]
+                checks.append(("test frontend", "src/frontend", test_command))
+            checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
+            if cls._has_eslint_setup(frontend_dir):
+                checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
 
-        pkg_json = frontend_dir / "package.json"
-        has_build = False
-        if pkg_json.exists():
-            try:
-                data = json.loads(_read_generated_text(pkg_json))
-                has_build = bool(data.get("scripts", {}).get("build"))
-            except Exception:
-                pass
-        if has_build:
-            checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
-            checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
-        runner_ready = include_e2e and (
+            pkg_json = frontend_dir / "package.json"
+            has_build = False
+            if pkg_json.exists():
+                try:
+                    data = json.loads(_read_generated_text(pkg_json))
+                    has_build = bool(data.get("scripts", {}).get("build"))
+                except Exception:
+                    pass
+            if has_build:
+                checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
+                checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
+        runner_ready = run_frontend and include_e2e and (
             (workspace / ".kosmo" / "e2e" / "runner.mjs").exists()
             and (workspace / "src" / "frontend" / "dist" / "index.html").exists()
         )
@@ -1867,12 +1955,16 @@ class CodegenService:
             ".ruff_cache",
             ".mypy_cache",
             ".kosmo/.bun-cache",
+            ".kosmo/opencode-home",
             "src/backend/.pytest_cache",
             "src/backend/.ruff_cache",
             "src/backend/.mypy_cache",
         ):
             target = workspace / rel
-            if target.is_dir():
+            if target.is_symlink():
+                with contextlib.suppress(OSError):
+                    target.unlink(missing_ok=True)
+            elif target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)
             elif target.is_file():
                 with contextlib.suppress(OSError):
@@ -2046,6 +2138,7 @@ class CodegenService:
     ) -> tuple[list[str], list[str]]:
         """Ejecuta prechecks y toda la toolchain en 1 PostgresSandbox + 1 SandboxVerifier."""
         ws = task.workspace_dir
+        _remove_symlinks(ws)
         fatal_problems: list[str] = []
         warnings: list[str] = []
 
@@ -2065,12 +2158,22 @@ class CodegenService:
                 return fatal_problems, warnings
 
         stage1_checks = self._verification_checks(
-            ws, task.level, task.spec_id, include_e2e=False
+            ws,
+            task.level,
+            task.spec_id,
+            include_e2e=False,
+            allow_missing_frontend_deps=task.publish_only,
         )
         if only_e2e:
             stage1_checks = [
                 check
-                for check in self._verification_checks(ws, task.level, task.spec_id, include_e2e=True)
+                for check in self._verification_checks(
+                    ws,
+                    task.level,
+                    task.spec_id,
+                    include_e2e=True,
+                    allow_missing_frontend_deps=task.publish_only,
+                )
                 if "e2e frontend" in check[0]
             ]
 
@@ -2116,7 +2219,13 @@ class CodegenService:
             if not fatal_problems and include_e2e and not only_e2e:
                 e2e_checks = [
                     check
-                    for check in self._verification_checks(ws, task.level, task.spec_id, include_e2e=True)
+                    for check in self._verification_checks(
+                        ws,
+                        task.level,
+                        task.spec_id,
+                        include_e2e=True,
+                        allow_missing_frontend_deps=task.publish_only,
+                    )
                     if "e2e frontend" in check[0]
                 ]
                 if e2e_checks:
@@ -2124,9 +2233,11 @@ class CodegenService:
                         task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
                     )
 
+            _remove_symlinks(ws)
             if not only_e2e and not migration_guard_checked:
                 fatal_problems.extend(self._migration_guard(ws))
         finally:
+            _remove_symlinks(ws)
             self._active_verifiers.pop(task.run_id, None)
             if verifier is not None:
                 verifier.close()
@@ -2428,6 +2539,8 @@ class CodegenService:
         project_id: str,
         spec_id: str | None = None,
         from_phase: str | None = None,
+        *,
+        _ignore_active_run_id: str | None = None,
     ) -> dict[str, Any]:
         """Elimina el registro de fases generadas en BD y purga el workspace local."""
         try:
@@ -2438,7 +2551,8 @@ class CodegenService:
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
         project_id = str(p_uuid)
         user_id = str(u_uuid)
-        if self.active_run(project_id):
+        active = self.active_run(project_id)
+        if active and active.run_id != _ignore_active_run_id:
             raise CodegenError("project_busy", "Hay una generación de código en curso en este proyecto", 409)
         docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code"]
         if from_phase == "design":

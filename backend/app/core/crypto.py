@@ -1,6 +1,8 @@
 import base64
 import json
 import logging
+import re
+from collections.abc import Iterable
 
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
@@ -78,3 +80,30 @@ def mask_key(key: str) -> str:
     if len(key) <= 8:
         return "..."
     return f"{key[:4]}...{key[-4:]}"
+
+
+_SECRET_PATTERNS = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bAIza[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}\b"),
+    re.compile(r"((?:Authorization\s*:\s*(?:Bearer|Basic)|\bBearer)\s+)[^\s\"';,]{8,}", re.IGNORECASE),
+)
+
+
+def redact_secrets(text: str, extra_secrets: Iterable[str] | None = None) -> str:
+    """Enmascara tokens y API keys antes de emitir logs, SSE o persistir errores en BD."""
+    if not text:
+        return text
+    cleaned = str(text)
+    if extra_secrets:
+        for secret in extra_secrets:
+            candidate = str(secret or "").strip()
+            if len(candidate) >= 8 and candidate in cleaned:
+                cleaned = cleaned.replace(candidate, mask_key(candidate))
+    for pattern in _SECRET_PATTERNS:
+        cleaned = pattern.sub(
+            lambda m: (f"{m.group(1)}[REDACTED]" if m.lastindex else "[REDACTED]"),
+            cleaned,
+        )
+    return cleaned

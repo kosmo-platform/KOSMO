@@ -80,7 +80,7 @@ def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
         api_key_record = session.execute(
             select(ApiKey).where(ApiKey.user_id == u_uuid)
         ).scalar_one_or_none()
-        keys = decrypt_keys(api_key_record.encrypted_keys if api_key_record else "")
+        keys = decrypt_keys(api_key_record.encrypted_keys if api_key_record else "", user_id=user_id)
 
         configs_db = session.execute(
             select(AgentConfig).where(AgentConfig.user_id == u_uuid)
