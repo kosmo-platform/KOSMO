@@ -91,9 +91,8 @@ Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`disco
   - `ChatRepository`: Gestión del historial conversacional.
   - `TelemetryRepository`: Métricas analíticas de consumo y costes agregados.
 
-### 7. `token_tracking_service.py` y `app/core/model_metadata.py`
-- Registra consumo y estima costos con el catálogo central de tarifas verificadas de OpenAI,
-  Anthropic, DeepSeek y Google; incluye descuentos de caché y contexto largo.
+### 7. `token_tracking_service.py` y `app/core/pricing/`
+- Registra consumo y estima costos dinámicamente con `PricingCatalogService` (`models.dev` con caché L1 RAM / L2 PostgreSQL y fallback estático en `app/core/model_metadata.py`) para OpenAI, Anthropic, DeepSeek y Google; soporta descuentos de caché (`cache_read` / `cache_write`), `reasoning_tokens`, múltiples tramos de contexto (`context_tiers`) y `precalculated_costs` por paso (usado por Codegen).
 - Los metadatos normalizados y crudos del SDK son alternativas: nunca sumes ambos.
 - No inventes tarifas para modelos desconocidos ni recalcules el historial con tarifas nuevas.
 - La configuración efectiva combina valores base, globales y de proyecto. Completa slots

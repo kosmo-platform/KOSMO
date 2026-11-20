@@ -24,7 +24,7 @@ class ProviderModel(Base):
         default=uuid.uuid4,
     )
     provider: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
-    model_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(120), nullable=False)
     display_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_reasoning: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

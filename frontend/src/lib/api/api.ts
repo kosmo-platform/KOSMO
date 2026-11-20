@@ -823,9 +823,13 @@ export async function saveProjectGithub(
 export type ModelDetails = {
   tier?: "basic" | "balanced" | "advanced";
   is_reasoning?: boolean;
+  display_name?: string;
   input_price?: number;
   output_price?: number;
   cached_input_price?: number;
+  cache_write_price?: number;
+  reasoning_price?: number;
+  pricing_source?: string;
   verified_at?: string;
   source_url?: string;
   alias_for?: string;
@@ -1176,8 +1180,13 @@ export async function cancelCodeGen(
   token: string,
   projectId: string,
   runId: string,
+  specId?: string | null,
 ): Promise<void> {
-  await apiClient.post(`/codegen/projects/${projectId}/cancel`, { run_id: runId }, token);
+  await apiClient.post(
+    `/codegen/projects/${projectId}/cancel`,
+    { run_id: runId, spec_id: specId ?? null },
+    token,
+  );
 }
 
 /** POST /codegen/projects/:id/reset — reinicia el estado de generación y workspace */

@@ -36,4 +36,4 @@ Revisa las guías de `core/`, `db/` y el submódulo de `modules/` afectado. Para
 - Auth: access JWT en cliente, refresh rotativo en cookie `HttpOnly`, `users.token_version` y comprobación de `is_active`.
 - Rate limiting: hash completo del JWT, cuota por cuenta en login/register y `X-Forwarded-For` solo desde proxies configurados.
 - Codegen: runner DinD dedicado con contenedor persistente, PostgresSandbox dual (`kosmo_dev` + `kosmo_verify`), `SandboxVerifier` sin secretos y entrega con advertencias tras agotar remediaciones.
-- DB: bootstrap SQL + Alembic; head actual **`20261111_2030`** (`technical_requirements`, precedida por `f8d7007fb0cb` y `20261111_0002`).
+- DB: bootstrap SQL + Alembic; head actual **`20261120_0001`** (`ensure_provider_models`, precedida por `20261119_2330` y `20261111_2030`).

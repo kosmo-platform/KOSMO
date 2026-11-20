@@ -32,6 +32,17 @@ function normalizeSelector(selector) {
 async function readSessionToken(page) {
   try {
     return await page.evaluate(() => {
+      const extractFromValue = (raw) => {
+        if (!raw || raw.length < 10) return null;
+        if (raw.split('.').length === 3 && !raw.includes('{')) return raw;
+        if (raw.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(raw);
+            return parsed.access_token || parsed.token || parsed.jwt || null;
+          } catch {}
+        }
+        return raw;
+      };
       const stores = [window.sessionStorage, window.localStorage];
       for (const store of stores) {
         for (let i = 0; i < store.length; i += 1) {
@@ -39,7 +50,8 @@ async function readSessionToken(page) {
           const value = store.getItem(key) || '';
           if (value.length < 10) continue;
           if (/(token|auth|access|jwt)/i.test(key) || value.split('.').length === 3) {
-            return value;
+            const extracted = extractFromValue(value);
+            if (extracted) return extracted;
           }
         }
       }
@@ -60,12 +72,21 @@ async function runApiStep(page, step) {
   const token = await readSessionToken(page);
   if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
   const target = `${realApi}${step.path || ''}`;
+  const bodyData =
+    step.body !== undefined && typeof step.body !== 'string'
+      ? JSON.stringify(step.body)
+      : step.body;
   const response = await page.request.fetch(target, {
     method,
     headers,
-    data: step.body,
+    data: bodyData,
   });
-  if (!response.ok()) {
+  const expectedStatus = step.expectedStatus ?? step.expected_status;
+  if (expectedStatus !== undefined) {
+    if (response.status() !== Number(expectedStatus)) {
+      throw new Error(`API seed ${method} ${step.path} falló: HTTP ${response.status()} (esperado ${expectedStatus})`);
+    }
+  } else if (!response.ok()) {
     throw new Error(`API seed ${method} ${step.path} falló: HTTP ${response.status()}`);
   }
 }

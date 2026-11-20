@@ -5,7 +5,7 @@ FastAPI service for KOSMO (Spec-Driven Development platform). Requires **Python 
 ```mermaid
 flowchart LR
     API["FastAPI Routers (app/main.py)"] --> MODS["Domain Services (auth, projects, agents, quality_gates, codegen, deployments, github, api_keys)"]
-    MODS --> DB["SQLAlchemy 2.0 ORM (asyncpg + psycopg) + Alembic (20261111_2030)"]
+    MODS --> DB["SQLAlchemy 2.0 ORM (asyncpg + psycopg) + Alembic (20261120_0001)"]
     MODS --> CG["OpenCode Container + Dual PostgresSandbox (kosmo_dev / kosmo_verify) + SandboxVerifier"]
 ```
 
@@ -47,7 +47,7 @@ uvicorn app.main:app --reload --port 8000
 - Migrations run **sequentially** (matching `entrypoint.sh`):
   1. `docker/postgres/init-auth.sql` on a fresh database (creates `auth` schema, roles, and `pgcrypto`).
   2. `python scripts/apply_migrations.py` (historical SQL bootstrap in `backend/migrations/`).
-  3. `alembic upgrade head` (versioned schema evolution in `backend/alembic/versions/`, current head `20261111_2030`).
+  3. `alembic upgrade head` (versioned schema evolution in `backend/alembic/versions/`, current head `20261120_0001`).
 - Alternatively for disposable local dev schemas only, `python scripts/init_db.py` creates tables directly via ORM metadata (incompatible with later `apply_migrations.py` on the same DB).
 
 ## Codegen & Quality Checks

@@ -62,7 +62,7 @@ from backend.database import Base
 for _finder, module_name, _ispkg in pkgutil.walk_packages(
     backend_pkg.__path__, backend_pkg.__name__ + "."
 ):
-    if module_name.endswith(".models"):
+    if module_name.endswith(".models") or ".models." in module_name:
         importlib.import_module(module_name)
 
 config = context.config
@@ -127,6 +127,7 @@ Revision ID: ${up_revision}
 Revises: ${down_revision | comma,n}
 Create Date: ${create_date}
 """
+# ruff: noqa: F401
 from __future__ import annotations
 
 from collections.abc import Sequence

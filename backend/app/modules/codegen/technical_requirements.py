@@ -103,6 +103,7 @@ def content_hash(value: str | None) -> str:
 
 GENERATION_STATE_KEYS = {
     "requirements_hash",
+    "spec_inputs_hash",
     "tasks_hash",
     "technical_hash",
     "traceability",
@@ -198,9 +199,12 @@ def with_generation_state(
     *,
     requirements_text: str,
     tasks_text: str | None = None,
+    spec_inputs_text: str | None = None,
 ) -> dict[str, Any]:
     updated = dict(value)
     updated["requirements_hash"] = content_hash(requirements_text)
+    if spec_inputs_text is not None:
+        updated["spec_inputs_hash"] = content_hash(spec_inputs_text)
     if tasks_text is not None:
         updated["tasks_hash"] = content_hash(tasks_text)
     updated["technical_hash"] = technical_hash(updated)
@@ -421,8 +425,12 @@ def render_markdown(value: dict[str, Any]) -> str:
                         continue
                     action = step.get("action") or "step"
                     parts = [
-                        f"{k}={step[k]}"
-                        for k in ("path", "selector", "testId", "role", "label", "name", "value", "text")
+                        f"{k}={json.dumps(step[k], ensure_ascii=False) if isinstance(step[k], (dict, list)) else step[k]}"
+                        for k in (
+                            "path", "selector", "testId", "role", "label", "name",
+                            "value", "text", "expected", "method", "body", "headers",
+                            "timeout", "ms",
+                        )
                         if step.get(k) not in (None, "")
                     ]
                     detail = f" ({', '.join(parts)})" if parts else ""

@@ -20,11 +20,11 @@ backend/
 ├── alembic/                      # Entorno y revisiones versionadas de la base de datos
 │   ├── env.py                    # Runner de migraciones conectado a Base.metadata
 │   ├── script.py.mako            # Plantilla para generación de scripts de migración
-│   └── versions/                 # Revisiones secuenciales (20260914_0302_cf06e128b2e6_baseline_schema.py ... 20261111_2030_technical_requirements.py)
+│   └── versions/                 # Revisiones secuenciales (20260914_0302_cf06e128b2e6_baseline_schema.py ... 20261120_0001_ensure_provider_models.py)
 ├── app/
-│   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS y montaje de rutas (incl. translation_router)
-│   ├── core/                     # Config, crypto, errors, limiter, workspace, model_metadata y catálogo dinámico de LLMs
-│   ├── db/                       # Base declarativa, sesiones SQLAlchemy (async/sync) y registro central de 15 modelos ORM
+│   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS, warm-up de pricing y montaje de rutas
+│   ├── core/                     # Config, crypto, errors, limiter, workspace, catálogo dinámico de modelos (`catalog/`) y tarifas (`pricing/`)
+│   ├── db/                       # Base declarativa, sesiones SQLAlchemy (async/sync) y registro central de 16 modelos ORM
 │   └── modules/                  # Rebanadas verticales de negocio (Package-by-Feature):
 │       ├── auth/                 # Identidad, perfiles de usuario y hashing de credenciales
 │       ├── projects/             # Proyectos, specs, DAG, traducción multi-idioma y documentos
@@ -42,7 +42,7 @@ backend/
 ├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
 ├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
-└── tests/                        # Suite automatizada (37 archivos, 321 passed / 25 skipped en BD descartable)
+└── tests/                        # Suite automatizada (39 archivos, 361 passed / 25 skipped en BD descartable)
 ```
 
 ---

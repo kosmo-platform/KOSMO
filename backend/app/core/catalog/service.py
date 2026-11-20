@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.catalog.models import ProviderModel
 from app.core.catalog.schemas import DiscoveredModel
+from app.core.config import settings
+from app.core.pricing import PricingCatalogService
 from app.db.session import get_sync_session
 
 logger = logging.getLogger(__name__)
@@ -43,6 +46,12 @@ class ProviderCatalogService:
     @classmethod
     def get_catalog(cls) -> dict[str, dict[str, Any]]:
         """Returns the public catalog payload, merging the default base with discovered models from DB."""
+        if (
+            not PricingCatalogService._dynamic_rates
+            and settings.pricing_sync_enabled
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+        ):
+            PricingCatalogService.refresh_if_needed(force=False)
         base_catalog = json.loads(json.dumps(_load_default_catalog()))
 
         # Query active models from database
@@ -107,21 +116,37 @@ class ProviderCatalogService:
                 entry["default_model"] = ""
                 entry["small_model"] = ""
 
-            # Build clean metadata details without misleading rates or arbitrary tiers
+            # Enriquecer metadata de cada modelo descubierto con tarifas L1/L2 (sin latencia HTTP)
             details: dict[str, dict[str, Any]] = {}
+            discovered_by_id = {m.id: m for m in discovered}
             for m_id in entry.get("models", []):
-                is_reasoning = any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
-                details[m_id] = {
+                disc = discovered_by_id.get(m_id)
+                is_reasoning = (
+                    disc.is_reasoning
+                    if disc is not None
+                    else any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
+                )
+                model_detail: dict[str, Any] = {
                     "is_reasoning": is_reasoning,
-                    "display_name": m_id,
+                    "display_name": (disc.display_name if disc and disc.display_name else m_id),
                 }
+                rate = PricingCatalogService.get_rate(provider, m_id, allow_miss_refresh=False)
+                if rate is not None:
+                    model_detail.update(rate.to_model_details())
+                details[m_id] = model_detail
             entry["model_details"] = details
             entry["is_llm"] = provider != "github"
 
         return base_catalog
 
     @classmethod
-    def sync_provider_models(cls, provider: str, models: list[DiscoveredModel]) -> int:
+    def sync_provider_models(
+        cls,
+        provider: str,
+        models: list[DiscoveredModel],
+        *,
+        deactivate_missing: bool = False,
+    ) -> int:
         """Upserts a list of discovered models into the provider_models table."""
         if not models:
             return 0
@@ -129,16 +154,26 @@ class ProviderCatalogService:
         p = provider.strip().lower()
         now = datetime.now(UTC)
         upserted_count = 0
+        normalized_models: list[tuple[DiscoveredModel, str, str | None]] = []
+        for m in models:
+            model_id = (m.id or "").strip()[:120]
+            if not model_id:
+                continue
+            display_name = (m.display_name or "").strip()[:150] or None
+            normalized_models.append((m, model_id, display_name))
+        if not normalized_models:
+            return 0
+        discovered_ids = {mid for _, mid, _ in normalized_models}
 
         try:
             with get_sync_session() as session:
                 dialect_name = session.bind.dialect.name if session.bind else "postgresql"
 
-                for m in models:
+                for m, model_id, display_name in normalized_models:
                     payload = {
                         "provider": p,
-                        "model_id": m.id,
-                        "display_name": m.display_name,
+                        "model_id": model_id,
+                        "display_name": display_name,
                         "context_window": m.context_window,
                         "is_reasoning": m.is_reasoning,
                         "is_active": True,
@@ -178,10 +213,30 @@ class ProviderCatalogService:
                     session.execute(stmt)
                     upserted_count += 1
 
+                if deactivate_missing and discovered_ids:
+                    session.execute(
+                        update(ProviderModel)
+                        .where(
+                            ProviderModel.provider == p,
+                            ProviderModel.is_active.is_(True),
+                            ProviderModel.model_id.notin_(discovered_ids),
+                        )
+                        .values(is_active=False)
+                    )
+
                 session.commit()
                 logger.info("[catalog] Synchronized %d models for provider '%s'", upserted_count, p)
         except Exception as exc:
             logger.error("[catalog] Failed to sync models for provider '%s': %s", p, exc)
+
+        # Si llegaron modelos sin tarifa en caché o expiró el TTL, sincronizar tarifas sin bloquear errores
+        try:
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                PricingCatalogService.refresh_if_needed(
+                    missing_models=[(p, m.id) for m in models],
+                )
+        except Exception:
+            pass
 
         return upserted_count
 

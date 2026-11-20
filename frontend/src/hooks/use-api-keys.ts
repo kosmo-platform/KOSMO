@@ -7,6 +7,7 @@ import type { ApiKeys, ProviderKey } from "@/lib/types";
 
 type TestResult = { ok: boolean; provider: string; error?: string | null };
 const QUERY_KEY = ["api_keys"] as const;
+const syncedCatalogUsers = new Set<string>();
 
 function getCachedKeys(userId?: string): ApiKeys {
   if (typeof window === "undefined" || !userId) return DEFAULT_KEYS;
@@ -40,6 +41,16 @@ export function useApiKeys() {
       const next = { ...DEFAULT_KEYS, ...res.keys };
       if (userId) {
         setCachedKeys(userId, next);
+        if (!syncedCatalogUsers.has(userId) && Object.values(next).some(Boolean)) {
+          syncedCatalogUsers.add(userId);
+          qc.invalidateQueries({ queryKey: ["provider_catalog"] });
+          // Refresca nuevamente tras unos segundos por si get_keys disparó sync asíncrono por TTL vencido.
+          if (typeof window !== "undefined") {
+            window.setTimeout(() => {
+              qc.invalidateQueries({ queryKey: ["provider_catalog"] });
+            }, 3000);
+          }
+        }
       }
       return next;
     },

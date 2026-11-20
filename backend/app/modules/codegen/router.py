@@ -150,9 +150,15 @@ def cancel_codegen(
             status_code=409,
         )
     else:
-        # Sin run activo: cancelar equivale a un reset total del código generado.
-        # Conserva specs, requisitos, tareas y diseño; elimina el workspace y los doc_key="code".
-        CodegenService().reset_project_code(current_user.id, project.id)
+        # Sin run activo: cancelar solo limpia la spec afectada (si está identificada);
+        # nunca purgar el workspace ni todas las specs completadas del proyecto si el run_id expiró.
+        target_spec_id = service.find_spec_id_for_run(
+            current_user.id, project.id, payload.run_id
+        ) or payload.spec_id
+        if target_spec_id:
+            CodegenService().reset_project_code(
+                current_user.id, project.id, spec_id=target_spec_id
+            )
     return {"status": "cancelled"}
 
 

@@ -33,12 +33,12 @@ flowchart LR
 5. **`service.py` (`ProviderCatalogService`)**:
    Servicio unificado que actúa como **Sola Fuente de Verdad (Single Source of Truth)**:
    - `default_catalog.json`: Contiene la estructura base de proveedores (`openai`, `google`, `anthropic`, `deepseek`, más `github`) con `models: []` (cero modelos quemados).
-   - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`).
-   - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models()`.
+   - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`), enriqueciendo `model_details` desde memoria con las tarifas de `PricingCatalogService` (`app/core/pricing/`).
+   - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models(..., deactivate_missing=...)`, desactivando modelos deprecados (`is_active=False`) cuando la lista del proveedor no está paginada y disparando el refresco de tarifas si aparecen modelos nuevos sin precio.
    - Provee resolución resiliente (`resolve_model`) para evitar fallos de ejecución ante modelos deprecados o selecciones personalizadas.
 
 ## Invariante de Seguridad y Gating de API Keys
 
 - **Cero Modelos Quemados**: Si un proveedor no ha sido sincronizado con una clave válida, su lista de modelos es estrictamente `[]`.
 - **Autenticación Externa Obligatoria**: Las APIs de OpenAI, Google, Anthropic y DeepSeek exigen tokens válidos (retornan `HTTP 401 Unauthorized` ante peticiones sin autenticación). El backend nunca realiza consultas a proveedores si la API key no está registrada en el sistema.
-- **Sincronización Transparente**: El descubrimiento de modelos en vivo ocurre durante la validación de la clave (`_test_provider_key`), al consultar claves existentes si la BD está limpia, o a través del endpoint autenticado `POST /api/v1/api-keys/{provider}/sync-models`.
+- **Sincronización Transparente**: El descubrimiento de modelos en vivo ocurre durante la validación de la clave (`_test_provider_key`), al consultar claves existentes si la BD está limpia (o en segundo plano cuando `last_synced_at` supera el TTL), o a través del endpoint autenticado `POST /api/v1/auth/me/api-keys/{provider}/sync-models`.

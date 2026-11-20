@@ -2,7 +2,7 @@
 
 ## Responsabilidad
 
-Este módulo es el dueño de la organización y persistencia del trabajo en KOSMO: proyectos, especificaciones de módulos, dependencias relacionales y documentos de fase. `monitoring_router.py` expone analítica y telemetría calculada directamente sobre las tablas de base de datos.
+Este módulo es el dueño de la organización y persistencia del trabajo en KOSMO: proyectos, especificaciones de módulos, dependencias relacionales y documentos de fase. `monitoring_router.py` expone analítica y telemetría calculada directamente sobre las tablas de base de datos (incluido mapeo visual de `Código` y `ContratoTecnico`).
 
 Además posee los endpoints del vínculo GitHub (`GET/PUT /projects/{project_id}/github-config`): leen/escriben `projects.github_repo_name/branch` y validan contra la API de GitHub usando `GitHubService.validate_repo` (errores tipados `pat_invalid`, `pat_scopes_missing`, `repo_not_found`, `repo_forbidden`).
 

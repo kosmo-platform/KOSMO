@@ -1,7 +1,43 @@
 import { useId, useState, useRef, useEffect, useMemo } from "react";
 import { ChevronDown, Edit3, List, Search, Check, X, Sparkles, Brain } from "lucide-react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { CatalogEntry } from "@/hooks/use-provider-catalog";
+import { formatUsdRate } from "./ProviderPricingCatalog";
+
+function formatCompactPrice(
+  inPrice: number | undefined,
+  outPrice: number | undefined,
+  t: TFunction,
+): string | null {
+  if (typeof inPrice !== "number" || typeof outPrice !== "number") return null;
+  return t("modelSelector.priceCompact", {
+    in: formatUsdRate(inPrice),
+    out: formatUsdRate(outPrice),
+  });
+}
+
+function resolveModelDetails(details: CatalogEntry["modelDetails"], modelName: string) {
+  if (!details || !modelName) return undefined;
+  if (details[modelName]) return details[modelName];
+  const lower = modelName.trim().toLowerCase();
+  if (!lower) return undefined;
+  const exactCi = Object.entries(details).find(([k]) => k.toLowerCase() === lower);
+  if (exactCi) {
+    const [, detail] = exactCi;
+    if (detail?.alias_for && details[detail.alias_for]) {
+      return { ...details[detail.alias_for], ...detail };
+    }
+    return detail;
+  }
+  const prefixMatch = Object.entries(details)
+    .filter(([k]) => {
+      const kl = k.toLowerCase();
+      return lower.startsWith(`${kl}-`) || lower.startsWith(`${kl}.`) || lower.startsWith(`${kl}:`);
+    })
+    .sort((a, b) => b[0].length - a[0].length)[0];
+  return prefixMatch?.[1];
+}
 
 export function ModelSelector({
   entry,
@@ -14,7 +50,7 @@ export function ModelSelector({
   disabled?: boolean;
   onChange: (model: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const id = useId();
   const [customMode, setCustomMode] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
@@ -24,7 +60,7 @@ export function ModelSelector({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const details = entry?.modelDetails;
-  const selected = details?.[value];
+  const selected = resolveModelDetails(details, value);
   const models = useMemo(
     () => (entry?.models ?? []).filter((model) => !details?.[model]?.alias_for || model === value),
     [entry?.models, details, value],
@@ -118,7 +154,13 @@ export function ModelSelector({
             "modelSelector.searchPlaceholder",
             "ej. gpt-4.5-preview o deepseek-reasoner",
           )}
-          onChange={(event) => onChange(event.target.value.trim())}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={(event) => {
+            const trimmed = event.target.value.trim();
+            if (trimmed !== event.target.value) {
+              onChange(trimmed);
+            }
+          }}
           className="w-full rounded-lg border border-border bg-card py-2 px-3 text-xs text-foreground shadow-2xs transition focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 disabled:cursor-not-allowed disabled:opacity-50"
         />
       ) : (
@@ -145,6 +187,18 @@ export function ModelSelector({
                   <span>{t("modelSelector.reasoning", "Razonamiento")}</span>
                 </span>
               )}
+              {(() => {
+                const triggerPrice = formatCompactPrice(
+                  selected?.input_price,
+                  selected?.output_price,
+                  t,
+                );
+                return triggerPrice ? (
+                  <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
+                    {triggerPrice}
+                  </span>
+                ) : null;
+              })()}
             </div>
             <ChevronDown
               className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 shrink-0 ${
@@ -215,6 +269,11 @@ export function ModelSelector({
                   filteredModels.map((model) => {
                     const isSelected = model === value;
                     const modelDetail = details?.[model];
+                    const compactPrice = formatCompactPrice(
+                      modelDetail?.input_price,
+                      modelDetail?.output_price,
+                      t,
+                    );
                     return (
                       <button
                         key={model}
@@ -224,13 +283,13 @@ export function ModelSelector({
                           setIsOpen(false);
                           setSearchQuery("");
                         }}
-                        className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                        className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
                           isSelected
                             ? "bg-violet-50 text-violet-900 dark:bg-violet-950/60 dark:text-violet-200 font-medium"
                             : "hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground"
                         }`}
                       >
-                        <div className="min-w-0 pr-2">
+                        <div className="min-w-0 flex-1">
                           <div className="truncate flex items-center gap-1.5">
                             <span>{model}</span>
                             {modelDetail?.is_reasoning && (
@@ -246,9 +305,16 @@ export function ModelSelector({
                             )}
                           </div>
                         </div>
-                        {isSelected && (
-                          <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-                        )}
+                        <div className="shrink-0 flex items-center gap-1.5">
+                          {compactPrice && (
+                            <span className="text-[10px] font-mono tabular-nums text-muted-foreground">
+                              {compactPrice}
+                            </span>
+                          )}
+                          {isSelected && (
+                            <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                          )}
+                        </div>
                       </button>
                     );
                   })
@@ -305,12 +371,53 @@ export function ModelSelector({
         </div>
       )}
 
-      {selected?.is_reasoning && (
+      {(selected?.is_reasoning ||
+        (typeof selected?.input_price === "number" &&
+          typeof selected?.output_price === "number")) && (
         <div id={`${id}-details`} className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300">
-            <Brain className="h-3 w-3" />
-            {t("modelSelector.reasoningModel", "Modelo con capacidad de razonamiento (thinking)")}
-          </span>
+          {selected?.is_reasoning && (
+            <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300">
+              <Brain className="h-3 w-3" />
+              {t("modelSelector.reasoningModel", "Modelo con capacidad de razonamiento (thinking)")}
+            </span>
+          )}
+          {typeof selected?.input_price === "number" &&
+            typeof selected?.output_price === "number" && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums">
+                <span>
+                  {t("modelGuide.rates", {
+                    input: formatUsdRate(selected.input_price),
+                    output: formatUsdRate(selected.output_price),
+                  })}
+                </span>
+                {typeof selected.cached_input_price === "number" &&
+                  selected.cached_input_price < selected.input_price && (
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {t("modelSelector.cachedInput", {
+                        price: formatUsdRate(selected.cached_input_price),
+                      })}
+                    </span>
+                  )}
+                {typeof selected.long_context_threshold === "number" && (
+                  <span>
+                    ·{" "}
+                    {t("modelGuide.longContext", {
+                      threshold: selected.long_context_threshold.toLocaleString(
+                        i18n.resolvedLanguage || undefined,
+                      ),
+                    })}
+                    {typeof selected.long_input_price === "number" &&
+                      typeof selected.long_output_price === "number" && (
+                        <>
+                          {" "}
+                          ({formatUsdRate(selected.long_input_price)} /{" "}
+                          {formatUsdRate(selected.long_output_price)})
+                        </>
+                      )}
+                  </span>
+                )}
+              </div>
+            )}
         </div>
       )}
     </div>

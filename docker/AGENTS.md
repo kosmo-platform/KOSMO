@@ -54,7 +54,7 @@ flowchart TB
 ## Secuencia de Arranque del Backend (`backend/entrypoint.sh`)
 
 1. **Espera Activa de PostgreSQL:** reintenta conexión `psycopg` hasta 30 veces (1s/intento, timeout 3s).
-2. **Bootstrap SQL y Migraciones Alembic:** ejecuta `python scripts/apply_migrations.py` y después `alembic upgrade head` (head actual: **`20261111_2030`**).
+2. **Bootstrap SQL y Migraciones Alembic:** ejecuta `python scripts/apply_migrations.py` y después `alembic upgrade head` (head actual: **`20261120_0001`**).
 3. **Lanzamiento de Servidor:** inicia Uvicorn en `0.0.0.0:8000` (con `--reload` si `UVICORN_RELOAD=true`).
 
 ---

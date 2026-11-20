@@ -126,6 +126,9 @@ class ContainerStrategy(CodegenStrategy):
         else:
             yield status_event("running", "reutilizando contenedor para autocorrección...")
 
+        if task.cancel_requested:
+            yield error_event("cancelled", "Cancelado por el usuario")
+            return
         client = RuntimeEnvironment.get_docker_client()
         reused = bool(handle.container_id)
         try:
@@ -139,10 +142,21 @@ class ContainerStrategy(CodegenStrategy):
 
         adapter = _ContainerProcessAdapter(container)
         task.process = adapter
+        if task.cancel_requested:
+            adapter.kill()
+            handle.container_id = None
+            task.process = None
+            yield error_event("cancelled", "Cancelado por el usuario")
+            return
+        from app.modules.codegen.templates import build_prompt, materialize_cli_prompt
+
         work_dir = str(config.get("working_dir") or "/workspace")
+        effective_prompt = materialize_cli_prompt(
+            task.workspace_dir, prompt_override or build_prompt(task)
+        )
         opencode_cmd = [
             "opencode",
-            *build_opencode_command(task, work_dir, prompt_override=prompt_override),
+            *build_opencode_command(task, work_dir, prompt_override=effective_prompt),
         ]
         exec_env = config.get("environment") or {}
 

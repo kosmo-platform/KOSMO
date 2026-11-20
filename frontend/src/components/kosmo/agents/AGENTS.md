@@ -18,12 +18,12 @@ Esta área edita preferencias de proveedor/modelo/prompt para fases SDD, traduct
   - Si un proveedor carece de API Key, se renderiza con el sufijo `(sin API Key)` y la propiedad `disabled`.
   - `ModelSelector` recibe `disabled={!hasKey}`, lo que bloquea completamente el botón disparador, impidiendo abrir el popover o elegir modelos huérfanos.
 - **`ModelSelector` (Combobox con Búsqueda y Scroll Acotado)**:
-  - Disparador estilizado que muestra el modelo seleccionado, badge de razonamiento cuando `is_reasoning=true` y `(alias)` si aplica (no renderiza badge de tier/capacidad en la UI actual aunque `ModelDetails.tier` exista en el tipo).
+  - Disparador estilizado que muestra el modelo seleccionado, badge de razonamiento cuando `is_reasoning=true`, `(alias)` si aplica y, cuando `model_details` incluye tarifas desde `GET /api/v1/providers/catalog`, muestra el costo compacto por millón de tokens (`in / out · 1M`) en cada opción y el detalle completo (tarifas entrada/salida, descuento de caché y umbral de contexto largo) debajo del selector.
   - Popover flotante con campo de búsqueda reactiva en tiempo real y autofocus.
   - Contenedor con desplazamiento vertical (`max-h-52 overflow-y-auto`) para evitar desbordar modales (`PhaseConfigModal`, `PhaseInspector`, `TranslatorConfigCard`).
   - Admite selección de modelos oficiales descubiertos por el backend y también modelos libres o experimentales recién lanzados mediante la opción interactiva `➕ Usar modelo personalizado: "[query]"` o el botón toggle de modo directo (`Personalizado` / `Custom`).
   - Incluye un `<select className="sr-only">` semántico para garantizar accesibilidad de formularios y compatibilidad con renderizado SSR y pruebas unitarias.
-  - `ModelSelector` no muestra precios en el desplegable; los avisos y enlaces de precios por millón de tokens viven en `PricingNotice.tsx` dentro de las pestañas de monitoreo.
+  - Las advertencias de estimación y enlaces oficiales de tarifas viven en `PricingNotice.tsx` (alimentado por `verified_at` y `source_url` dentro de `modelDetails`).
   - Todos los textos visibles están internacionalizados con `useTranslation` (soporte completo en español e inglés).
 - **Invalidación Reactiva de Caché**:
   - Al guardar o verificar una clave en `useApiKeys` (`saveKey`, `testKey`), se invalida la query `provider_catalog`, actualizando los modelos del Combobox de forma instantánea sin recargar la página.

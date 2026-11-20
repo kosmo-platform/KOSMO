@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import contextvars
 import os
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ GITHUB_API = "https://api.github.com"
 GITHUB_HEADERS = {"Accept": "application/vnd.github.v3+json"}
 
 MAX_PUSH_RETRIES = 3
+_GIT_PROCESS_CB: contextvars.ContextVar[Any] = contextvars.ContextVar("_GIT_PROCESS_CB", default=None)
 
 
 class GitHubService:
@@ -329,6 +331,7 @@ class GitHubService:
         workspace_dir: str,
         *,
         pull_if_present: bool = False,
+        process_cb: Any = None,
     ) -> bool:
         """Garantiza que el workspace sea un repo git vinculado al repositorio.
 
@@ -339,44 +342,49 @@ class GitHubService:
         Devuelve True si clonó/creó el repo (para emitir el estado "cloning").
         El token viaja por variables de entorno GIT_CONFIG_* (nunca en argv ni URL).
         """
-        gh_token = self._get_gh_token(access_token, user_id)
-        ws = Path(workspace_dir)
-        url = f"https://github.com/{repo_name}"
-        initialized = (ws / ".git").exists()
-        if initialized:
-            remote = _run_git(["remote", "get-url", "origin"], cwd=ws)
-            if remote.removesuffix(".git") != url:
-                raise http_error("El workspace está vinculado a otro repositorio; revisa la configuración", status_code=409)
-            try:
-                _run_git(["rev-parse", "--verify", "HEAD"], cwd=ws)
-                if pull_if_present and not _run_git(["status", "--porcelain"], cwd=ws):
-                    with contextlib.suppress(HTTPException):
-                        _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
-                        _run_git(["merge", "--ff-only", "FETCH_HEAD"], cwd=ws)
-                return False
-            except HTTPException:
-                pass  # Reintentar un init/fetch interrumpido sin sobrescribir archivos.
+        token_ctx = _GIT_PROCESS_CB.set(process_cb) if process_cb is not None else None
+        try:
+            gh_token = self._get_gh_token(access_token, user_id)
+            ws = Path(workspace_dir)
+            url = f"https://github.com/{repo_name}"
+            initialized = (ws / ".git").exists()
+            if initialized:
+                remote = _run_git(["remote", "get-url", "origin"], cwd=ws)
+                if remote.removesuffix(".git") != url:
+                    raise http_error("El workspace está vinculado a otro repositorio; revisa la configuración", status_code=409)
+                try:
+                    _run_git(["rev-parse", "--verify", "HEAD"], cwd=ws)
+                    if pull_if_present and not _run_git(["status", "--porcelain"], cwd=ws):
+                        with contextlib.suppress(HTTPException):
+                            _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
+                            _run_git(["merge", "--ff-only", "FETCH_HEAD"], cwd=ws)
+                    return False
+                except HTTPException:
+                    pass  # Reintentar un init/fetch interrumpido sin sobrescribir archivos.
 
-        ws.mkdir(parents=True, exist_ok=True)
+            ws.mkdir(parents=True, exist_ok=True)
 
-        if not any(ws.iterdir()):
-            try:
-                _run_git(["clone", "--depth", "1", "--branch", branch, "--", url, "."], cwd=ws, token=gh_token)
-                return True
-            except HTTPException:
-                pass  # repo vacío (sin commits) → init + primer commit
+            if not any(ws.iterdir()):
+                try:
+                    _run_git(["clone", "--depth", "1", "--branch", branch, "--", url, "."], cwd=ws, token=gh_token)
+                    return True
+                except HTTPException:
+                    pass  # repo vacío (sin commits) → init + primer commit
 
-        # Consultar antes de crear .git: una credencial inválida no deja un repo parcial.
-        remote_head = _run_git(["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], cwd=ws, token=gh_token)
-        if not initialized:
-            _run_git(["init", "-b", branch], cwd=ws)
-            _run_git(["remote", "add", "origin", url], cwd=ws)
-        # Vinculación tardía: conservar archivos locales y basar el primer commit
-        # en la rama remota existente (por ejemplo, el push previo de specs).
-        if remote_head:
-            _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
-            _run_git(["reset", "--mixed", "FETCH_HEAD"], cwd=ws)
-        return True
+            # Consultar antes de crear .git: una credencial inválida no deja un repo parcial.
+            remote_head = _run_git(["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], cwd=ws, token=gh_token)
+            if not initialized:
+                _run_git(["init", "-b", branch], cwd=ws)
+                _run_git(["remote", "add", "origin", url], cwd=ws)
+            # Vinculación tardía: conservar archivos locales y basar el primer commit
+            # en la rama remota existente (por ejemplo, el push previo de specs).
+            if remote_head:
+                _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
+                _run_git(["reset", "--mixed", "FETCH_HEAD"], cwd=ws)
+            return True
+        finally:
+            if token_ctx is not None:
+                _GIT_PROCESS_CB.reset(token_ctx)
 
     def commit_and_push_workspace(
         self,
@@ -386,39 +394,48 @@ class GitHubService:
         branch: str,
         workspace_dir: str,
         message: str,
+        *,
+        process_cb: Any = None,
     ) -> dict[str, Any]:
         """Commit + push git nativo del workspace (git add -A detecta borrados/renombres).
 
         La identidad del commit es fija (KOSMO). Si no hay cambios, no crea commit.
         El .gitignore del workspace excluye node_modules/.venv/.env/opencode.json.
         """
-        ws = Path(workspace_dir)
-        _sanitize_git_workspace(ws)
-        self.prepare_workspace_repo(access_token, user_id, repo_name, branch, workspace_dir)
-        gh_token = self._get_gh_token(access_token, user_id)
-        _sanitize_git_workspace(ws)
-
-        _run_git(["add", "-A"], cwd=ws)
-        no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
-        if not no_changes:
-            _run_git(
-                ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "--no-verify", "-m", message],
-                cwd=ws,
-            )
-        sha = _run_git(["rev-parse", "HEAD"], cwd=ws)
+        token_ctx = _GIT_PROCESS_CB.set(process_cb) if process_cb is not None else None
         try:
-            _run_git(["push", "--no-verify", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
-        except HTTPException:
-            raise http_error(
-                "push rechazado: el repositorio cambió externamente. Sincroniza manualmente desde el panel de Git.",
-                status_code=409,
-            ) from None
-        return {
-            "success": True,
-            "commit_sha": sha,
-            "commit_url": f"https://github.com/{repo_name}/commit/{sha}",
-            "no_changes": no_changes,
-        }
+            ws = Path(workspace_dir)
+            _sanitize_git_workspace(ws)
+            self.prepare_workspace_repo(
+                access_token, user_id, repo_name, branch, workspace_dir, process_cb=process_cb
+            )
+            gh_token = self._get_gh_token(access_token, user_id)
+            _sanitize_git_workspace(ws)
+
+            _run_git(["add", "-A"], cwd=ws)
+            no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
+            if not no_changes:
+                _run_git(
+                    ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "--no-verify", "-m", message],
+                    cwd=ws,
+                )
+            sha = _run_git(["rev-parse", "HEAD"], cwd=ws)
+            try:
+                _run_git(["push", "--no-verify", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
+            except HTTPException:
+                raise http_error(
+                    "push rechazado: el repositorio cambió externamente. Sincroniza manualmente desde el panel de Git.",
+                    status_code=409,
+                ) from None
+            return {
+                "success": True,
+                "commit_sha": sha,
+                "commit_url": f"https://github.com/{repo_name}/commit/{sha}",
+                "no_changes": no_changes,
+            }
+        finally:
+            if token_ctx is not None:
+                _GIT_PROCESS_CB.reset(token_ctx)
 
     def disconnect(self, access_token: str, user_id: str) -> None:
         self.device_flow.disconnect(access_token, user_id)
@@ -559,6 +576,8 @@ def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:
     GIT_CONFIG_COUNT/KEY_0/VALUE_0 evita exponer el token en argv (visible en ps).
     No hereda el entorno del backend y desactiva hooks/configuración no confiable.
     """
+    from app.core.crypto import redact_secrets
+
     env = _git_environment()
     if token:
         auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
@@ -566,14 +585,44 @@ def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:
         env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
         env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {auth}"
 
-    result = subprocess.run(
+    process_cb = _GIT_PROCESS_CB.get()
+    if process_cb is None:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+        )
+        if result.returncode != 0:
+            safe_err = redact_secrets(result.stderr.strip()[:400], [token] if token else ())
+            raise http_error(f"git {args[0]}: {safe_err}", status_code=500)
+        return result.stdout.strip()
+
+    proc = subprocess.Popen(
         ["git", *args],
         cwd=str(cwd),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env=env,
-        timeout=300,
+        start_new_session=(os.name != "nt"),
     )
-    if result.returncode != 0:
-        raise http_error(f"git {args[0]}: {result.stderr.strip()[:400]}", status_code=500)
-    return result.stdout.strip()
+    with contextlib.suppress(Exception):
+        process_cb(proc)
+    try:
+        stdout, stderr = proc.communicate(timeout=300)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(Exception):
+            proc.kill()
+            proc.communicate()
+        raise http_error(f"git {args[0]}: timeout tras 300s", status_code=504) from None
+    finally:
+        with contextlib.suppress(Exception):
+            process_cb(None)
+
+    if proc.returncode != 0:
+        safe_err = redact_secrets((stderr or "").strip()[:400], [token] if token else ())
+        raise http_error(f"git {args[0]}: {safe_err}", status_code=500)
+    return (stdout or "").strip()

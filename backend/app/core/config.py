@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     # "free": permite edición concurrente sin restricciones (no recomendado).
     codegen_lock_mode: str = "blocking"
 
+    # Catálogo dinámico de tarifas LLM (models.dev con caché L1 RAM + L2 PostgreSQL)
+    pricing_sync_enabled: bool = True
+    pricing_models_dev_url: str = "https://models.dev/api.json"
+    pricing_cache_ttl_seconds: int = 43200
+    pricing_request_timeout_seconds: float = 10.0
+
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.backend_cors_origins.split(",") if origin.strip()]

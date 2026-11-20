@@ -149,7 +149,9 @@ export function CodeGenView({
   const handleConfirmDeploy = () => {
     const web = deployUrlInput.trim();
     if (!web) return;
-    confirmUrls({ web, api: expectedUrls.api ?? "" });
+    const derivedApi =
+      expectedUrls.api || (web.includes("-web.") ? web.replace("-web.", "-api.") : "");
+    confirmUrls({ web, api: derivedApi });
   };
   const queryClient = useQueryClient();
   const [isResetting, setIsResetting] = useState(false);
@@ -252,22 +254,60 @@ export function CodeGenView({
           </div>
         )}
 
-        {/* Completed Output Card */}
+        {/* Completed / Partial (Push Failed) Output Card */}
         {completed && (
-          <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 shadow-sm space-y-4">
+          <div
+            className={`rounded-2xl border p-5 shadow-sm space-y-4 ${
+              isPushFailed
+                ? "border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20"
+                : "border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20"
+            }`}
+          >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-900 dark:text-emerald-300">
-                  <CheckCircle2 className="h-5 w-5" />
+                <div
+                  className={`grid h-10 w-10 place-items-center rounded-xl ${
+                    isPushFailed
+                      ? "bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
+                      : "bg-emerald-100 text-emerald-600 dark:bg-emerald-900 dark:text-emerald-300"
+                  }`}
+                >
+                  {isPushFailed ? (
+                    <FileWarning className="h-5 w-5" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5" />
+                  )}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
-                    {t("codegen.successTitle")}
+                  <h3
+                    className={`text-sm font-bold ${
+                      isPushFailed
+                        ? "text-amber-900 dark:text-amber-200"
+                        : "text-emerald-900 dark:text-emerald-200"
+                    }`}
+                  >
+                    {isPushFailed
+                      ? t(
+                          "codegen.pushFailedTitle",
+                          "Código generado localmente, pero falló la subida a GitHub",
+                        )
+                      : t("codegen.successTitle")}
                   </h3>
-                  <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  <p
+                    className={`text-xs mt-0.5 ${
+                      isPushFailed
+                        ? "text-amber-800 dark:text-amber-300"
+                        : "text-emerald-700 dark:text-emerald-400"
+                    }`}
+                  >
                     {commitSha
                       ? t("codegen.commitSynced", { commit: commitSha.slice(0, 7) })
-                      : t("codegen.codeStoredOnServer")}
+                      : isPushFailed
+                        ? t(
+                            "codegen.pushFailedSubtitle",
+                            "El código se conserva en el servidor. Corrige la conexión o el repositorio y vuelve a publicar.",
+                          )
+                        : t("codegen.codeStoredOnServer")}
                   </p>
                 </div>
               </div>

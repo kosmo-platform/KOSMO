@@ -44,13 +44,13 @@ import { ProjectTranslationModal } from "@/components/kosmo/modals/ProjectTransl
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "KOSMO — Spec-Driven Development" },
+      { title: "KOSMO" },
       {
         name: "description",
         content:
           "KOSMO is a spec-driven development platform for designing, specifying, and shipping software with AI agents.",
       },
-      { property: "og:title", content: "KOSMO — Spec-Driven Development" },
+      { property: "og:title", content: "KOSMO" },
       { property: "og:description", content: "Design, specify, and ship software with AI agents." },
     ],
   }),

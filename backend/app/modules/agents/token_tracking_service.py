@@ -13,6 +13,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from app.core.model_metadata import MODEL_METADATA
+from app.core.pricing import PricingCatalogService
 from app.core.provider_catalog import default_model_for
 
 logger = logging.getLogger(__name__)
@@ -58,36 +59,52 @@ def calculate_token_cost(
     *,
     cached_input_tokens: int = 0,
     cache_creation_tokens: int = 0,
+    reasoning_tokens: int = 0,
+    allow_miss_refresh: bool = True,
+    round_result: bool = True,
 ) -> dict[str, float]:
-    """Estimate standard text API cost; DeepSeek uses conservative peak rates."""
-    provider = "google" if provider.lower() == "google_genai" else provider.lower()
-    models = MODEL_METADATA.get(provider, {})
-    requested = (model or "").strip().lower()
-    rates = models.get(requested)
-    if rates is None:
-        aliases = [
-            (name, details)
-            for name, details in models.items()
-            if requested.startswith(name) or name.startswith(requested)
-        ]
-        if aliases:
-            rates = max(aliases, key=lambda item: len(item[0]))[1]
-    if rates is None:
-        logger.warning("No verified token tariff available for this provider/model")
+    """Calcula el costo USD usando `PricingCatalogService` (`models.dev` + fallback estático)."""
+    rate = PricingCatalogService.get_rate(provider, model, allow_miss_refresh=allow_miss_refresh)
+    if rate is None:
+        logger.warning("No verified token tariff available for %s/%s", provider, model)
         return {"input_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0}
-    tokens_in, tokens_out = max(0, int(input_tokens)), max(0, int(output_tokens))
+
+    tokens_in = max(0, int(input_tokens))
+    tokens_out = max(0, int(output_tokens))
+    tokens_reasoning = max(0, int(reasoning_tokens))
     cached = min(tokens_in, max(0, int(cached_input_tokens)))
     created = min(tokens_in - cached, max(0, int(cache_creation_tokens)))
-    long_context = tokens_in > rates.get("long_context_threshold", float("inf"))
-    in_rate = rates.get("long_input_price", rates["input_price"]) if long_context else rates["input_price"]
-    out_rate = rates.get("long_output_price", rates["output_price"]) if long_context else rates["output_price"]
-    cache_rate = rates.get("long_cached_input_price", rates["cached_input_price"]) if long_context else rates["cached_input_price"]
-    # Five-minute Anthropic cache writes; longer retention/tools/storage remain estimates.
-    create_rate = in_rate * 1.25 if provider == "anthropic" else in_rate
-    input_cost = round(((tokens_in - cached - created) * in_rate + cached * cache_rate + created * create_rate) / 1_000_000, 6)
-    output_cost = round(tokens_out * out_rate / 1_000_000, 6)
-    return {"input_cost": input_cost, "output_cost": output_cost,
-            "total_cost": round(input_cost + output_cost, 6)}
+
+    in_rate = rate.input_price
+    out_rate = rate.output_price
+    cache_rate = rate.cached_input_price
+    create_rate = rate.cache_write_price
+    reason_rate = rate.reasoning_price if rate.reasoning_price is not None else out_rate
+
+    for tier in rate.context_tiers:
+        if tokens_in > tier.min_input_tokens:
+            in_rate = tier.input_price
+            out_rate = tier.output_price
+            cache_rate = tier.cached_input_price
+            create_rate = tier.cache_write_price
+            reason_rate = tier.reasoning_price if tier.reasoning_price is not None else out_rate
+
+    uncached_in = tokens_in - cached - created
+    raw_input_cost = (uncached_in * in_rate + cached * cache_rate + created * create_rate) / 1_000_000
+    raw_output_cost = (tokens_out * out_rate + tokens_reasoning * reason_rate) / 1_000_000
+    if not round_result:
+        return {
+            "input_cost": raw_input_cost,
+            "output_cost": raw_output_cost,
+            "total_cost": raw_input_cost + raw_output_cost,
+        }
+    input_cost = round(raw_input_cost, 6)
+    output_cost = round(raw_output_cost, 6)
+    return {
+        "input_cost": input_cost,
+        "output_cost": output_cost,
+        "total_cost": round(input_cost + output_cost, 6),
+    }
 
 
 def extract_message_usage(message: Any) -> dict[str, int]:
@@ -95,11 +112,13 @@ def extract_message_usage(message: Any) -> dict[str, int]:
     usage = getattr(message, "usage_metadata", None)
     if isinstance(usage, dict) and ("input_tokens" in usage or "output_tokens" in usage):
         details = usage.get("input_token_details") or {}
+        out_details = usage.get("output_token_details") or {}
         return {
             "input_tokens": int(usage.get("input_tokens") or 0),
             "output_tokens": int(usage.get("output_tokens") or 0),
             "cached_input_tokens": int(details.get("cache_read") or 0),
             "cache_creation_tokens": int(details.get("cache_creation") or 0),
+            "reasoning_tokens": int(out_details.get("reasoning") or 0),
         }
     metadata = getattr(message, "response_metadata", None) or {}
     usage = metadata.get("token_usage") or metadata.get("usage") or {}
@@ -109,6 +128,7 @@ def extract_message_usage(message: Any) -> dict[str, int]:
 def extract_raw_usage(usage: dict) -> dict[str, int]:
     cached = usage.get("prompt_cache_hit_tokens") or usage.get("cache_read_input_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
     created = usage.get("cache_creation_input_tokens") or 0
+    reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
     inputs = usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0
     # Anthropic raw input_tokens excludes cached reads and cache writes.
     if "cache_read_input_tokens" in usage or "cache_creation_input_tokens" in usage:
@@ -118,6 +138,7 @@ def extract_raw_usage(usage: dict) -> dict[str, int]:
         "output_tokens": int(usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0),
         "cached_input_tokens": int(cached),
         "cache_creation_tokens": int(created),
+        "reasoning_tokens": int(reasoning),
     }
 
 
@@ -135,6 +156,8 @@ def record_token_usage(
     *,
     cached_input_tokens: int = 0,
     cache_creation_tokens: int = 0,
+    reasoning_tokens: int = 0,
+    precalculated_costs: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """
     Log token usage entry into public.token_usage_logs.
@@ -144,7 +167,22 @@ def record_token_usage(
         logger.warning("Cannot log token usage: missing project_id or user_id")
         return {}
 
-    costs = calculate_token_cost(provider, model, input_tokens, output_tokens, cached_input_tokens=cached_input_tokens, cache_creation_tokens=cache_creation_tokens)
+    if precalculated_costs is not None:
+        in_c = round(max(0.0, float(precalculated_costs.get("input_cost") or 0.0)), 6)
+        out_c = round(max(0.0, float(precalculated_costs.get("output_cost") or 0.0)), 6)
+        tot_c = round(max(in_c + out_c, float(precalculated_costs.get("total_cost") or 0.0)), 6)
+        costs = {"input_cost": in_c, "output_cost": out_c, "total_cost": tot_c}
+    else:
+        non_reasoning_out = max(0, int(output_tokens) - max(0, int(reasoning_tokens))) if reasoning_tokens else int(output_tokens)
+        costs = calculate_token_cost(
+            provider,
+            model,
+            input_tokens,
+            non_reasoning_out,
+            cached_input_tokens=cached_input_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            reasoning_tokens=reasoning_tokens,
+        )
 
     log_entry = {
         "project_id": project_id,
@@ -237,12 +275,13 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         """Called when an LLM finishes execution."""
         try:
-            in_tokens = out_tokens = cached = created = 0
+            in_tokens = out_tokens = cached = created = reasoning = 0
             raw = (response.llm_output or {}).get("token_usage") or (response.llm_output or {}).get("usage")
             if isinstance(raw, dict) and raw:
                 usage = extract_raw_usage(raw)
                 in_tokens, out_tokens = usage["input_tokens"], usage["output_tokens"]
                 cached, created = usage["cached_input_tokens"], usage["cache_creation_tokens"]
+                reasoning = usage["reasoning_tokens"]
             elif response.generations:
                 for group in response.generations:
                     for generation in group:
@@ -253,6 +292,7 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
                             out_tokens += usage["output_tokens"]
                             cached += usage["cached_input_tokens"]
                             created += usage["cache_creation_tokens"]
+                            reasoning += usage["reasoning_tokens"]
 
             # 3. Fallback character heuristic estimation if provider did not return token metadata
             if in_tokens == 0 and out_tokens == 0:
@@ -283,6 +323,7 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
                     access_token=self.access_token,
                     cached_input_tokens=cached,
                     cache_creation_tokens=created,
+                    reasoning_tokens=reasoning,
                 )
         except Exception as e:
             logger.error(f"Error in TokenUsageLoggerCallback on_llm_end: {e}")

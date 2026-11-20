@@ -326,8 +326,7 @@ sequenceDiagram
     "command still running" para opencode; sin el timeout por defecto, nunca retornaba). Por eso
     `verification_rules` ahora PROHIBE levantar servidores incluso como smoke test: se valida con
     el TestClient de FastAPI/httpx dentro de pytest (sin puertos).
-- **Telemetría de codegen**: el uso emitido por OpenCode se acumula y se registra con
-  `feature="code_generation"`; no se inventan costes cuando el proveedor no reporta uso.
+- **Telemetría de codegen**: cada evento `step_finish` emitido por OpenCode se acumula y se tarifica **paso a paso** en `_resolve_step_usage_cost` / `_accumulate_usage` sumando `input + cache_read + cache_write` (evitando recorte de caché), evaluando `context_tiers` sobre ese único turno (sin falsos positivos de contexto largo al sumar sesiones completas) y usando `step_finish.cost` (`reported_cost`) como respaldo prorrateado si un modelo experimental no existe en el catálogo dinámico (`allow_miss_refresh=False` para no introducir latencia en streaming). Se persiste una sola vez en `token_usage_logs` con `feature="code_generation"`; las llamadas LLM previas de `Tareas` y `ContratoTecnico` se registran vía `TokenUsageLoggerCallback`.
 - **Sin porcentaje de progreso** (opencode no lo reporta): el frontend usa barra indeterminada.
 - **Modelos/proveedores**: el slot `code` se resuelve con el catálogo único
   (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo

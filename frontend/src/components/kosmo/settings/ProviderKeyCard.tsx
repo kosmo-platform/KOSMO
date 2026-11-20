@@ -8,11 +8,14 @@ import {
   ExternalLink,
   Copy,
   CopyCheck,
+  ChevronDown,
+  DollarSign,
 } from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
 import { PROVIDERS } from "@/lib/constants";
 import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { Badge } from "@/components/kosmo/common";
+import { ProviderPricingCatalog } from "@/components/kosmo/agents/ProviderPricingCatalog";
 import { useTranslation } from "react-i18next";
 
 type TestResult = { ok: boolean; error?: string | null };
@@ -42,6 +45,7 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showModels, setShowModels] = useState(false);
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -62,6 +66,9 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       await onSave(draft);
       setMode("view");
       setTestResult(null);
+      if (provider !== "github") {
+        setShowModels(true);
+      }
     } catch (err: unknown) {
       setTestResult({
         ok: false,
@@ -83,6 +90,9 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       const key = mode === "edit" ? draft : undefined;
       const result = await onTest(key);
       setTestResult(result);
+      if (result.ok && provider !== "github") {
+        setShowModels(true);
+      }
     } catch (err: unknown) {
       setTestResult({
         ok: false,
@@ -338,6 +348,31 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
           </>
         )}
       </div>
+
+      {/* Modelos descubiertos y precios */}
+      {provider !== "github" &&
+        (hasSavedKey || testResult?.ok) &&
+        (info.models?.length ?? 0) > 0 && (
+          <div className="mt-3 pt-3 border-t border-border/60">
+            <button
+              type="button"
+              onClick={() => setShowModels((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+            >
+              <DollarSign className="h-3.5 w-3.5" />
+              <span>
+                {t("pricingCatalog.viewProviderModels", {
+                  count: info.models?.length ?? 0,
+                  defaultValue: "Ver modelos y precios ({{count}})",
+                })}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showModels ? "rotate-180" : ""}`}
+              />
+            </button>
+            {showModels && <ProviderPricingCatalog entries={{ [provider]: info }} singleProvider />}
+          </div>
+        )}
 
       {/* Delete confirmation */}
       {showDeleteConfirm && (

@@ -177,7 +177,7 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
         return []
 
     route_regex = re.compile(
-        r'@(?:router|app)\.(?:get|post|put|delete|patch|options|head)\(\s*(?:r?["\'](?P<path>[^"\']+)["\'])',
+        r'@(?:router|app)\.(?:get|post|put|delete|patch|options|head)\(\s*(?:r?["\'](?P<path>[^"\']*)["\'])',
         re.IGNORECASE,
     )
 
@@ -201,6 +201,23 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
         except (OSError, ValueError, TypeError):
             pass
 
+    router_prefix_re = re.compile(
+        r'APIRouter\([^)]*?\bprefix\s*=\s*["\']([^"\']+)["\']',
+        re.DOTALL,
+    )
+    include_prefix_re = re.compile(
+        r'include_router\(\s*(?P<target>[a-zA-Z0-9_\.]+)[^)]*?\bprefix\s*=\s*["\'](?P<prefix>[^"\']+)["\']',
+        re.DOTALL,
+    )
+    main_prefixes: list[str] = []
+    main_py = backend_pkg / "main.py"
+    if main_py.exists():
+        main_content = read_generated_text(main_py)
+        for im in include_prefix_re.finditer(main_content):
+            pref = im.group("prefix").strip()
+            if pref:
+                main_prefixes.append(pref)
+
     scan_roots = [scoped_dir] if scoped_dir is not None else [backend_pkg]
     primary_entities: set[str] = set()
     for scan_root in scan_roots:
@@ -208,9 +225,14 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
             if "tests" in p.parts:
                 continue
             content = read_generated_text(p)
+            pref_match = router_prefix_re.search(content)
+            local_prefix = pref_match.group(1).strip() if pref_match else ""
+            if not local_prefix and scoped_dir is not None and len(main_prefixes) == 1:
+                local_prefix = main_prefixes[0]
             for m in route_regex.finditer(content):
-                path = m.group("path")
-                segments = [seg.strip().lower() for seg in path.split("/") if seg.strip()]
+                raw_path = m.group("path")
+                full_path = f"{local_prefix.rstrip('/')}/{raw_path.lstrip('/')}" if local_prefix else raw_path
+                segments = [seg.strip().lower() for seg in full_path.split("/") if seg.strip()]
                 for seg in segments:
                     if seg.startswith("{"):
                         continue
@@ -262,20 +284,54 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
     if not backend_pkg.exists():
         return ["No existe la carpeta del paquete Python src/backend/backend/"]
 
+    meta_slug: str | None = None
+    has_prior_specs = False
+    meta_path = workspace / ".kosmo" / "spec_meta.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(read_generated_text(meta_path))
+            if isinstance(meta, dict) and str(meta.get("spec_id") or "") == str(spec_id):
+                meta_slug = str(meta.get("module_slug") or "").strip() or None
+        except (OSError, ValueError, TypeError):
+            pass
+    proj_manifest = workspace / "specs" / "project" / "manifest.json"
+    if proj_manifest.exists():
+        try:
+            mdata = json.loads(read_generated_text(proj_manifest))
+            prior_ids = {
+                str(s.get("id"))
+                for s in (mdata.get("specs") or [])
+                if isinstance(s, dict) and s.get("implemented") and str(s.get("id")) != str(spec_id)
+            }
+            has_prior_specs = bool(prior_ids)
+        except (OSError, ValueError, TypeError):
+            pass
+
     base_py_files = {"__init__.py", "database.py", "main.py"}
-    custom_py_files = [
-        p for p in backend_pkg.rglob("*.py")
-        if p.name not in base_py_files and "tests" not in p.parts
-    ]
+    scoped_backend = (backend_pkg / meta_slug) if (has_prior_specs and meta_slug) else backend_pkg
+    custom_py_files = (
+        [
+            p for p in scoped_backend.rglob("*.py")
+            if p.name != "__init__.py" and "tests" not in p.parts
+        ]
+        if scoped_backend.exists()
+        else []
+    )
+    if not has_prior_specs:
+        custom_py_files = [p for p in custom_py_files if p.name not in base_py_files]
 
     main_py = backend_pkg / "main.py"
     has_router_included = False
     if main_py.exists():
         main_content = read_generated_text(main_py)
-        has_router_included = "include_router" in main_content
+        has_router_included = (
+            f"backend.{meta_slug}" in main_content
+            if (has_prior_specs and meta_slug)
+            else "include_router" in main_content
+        )
 
     violations: list[str] = []
-    if not custom_py_files and not has_router_included:
+    if not custom_py_files and (not has_router_included or has_prior_specs):
         violations.append(
             f"El módulo funcional '{spec_name}' no fue implementado en backend: "
             "no se crearon archivos .py del módulo en src/backend/backend/ ni se registraron routers con include_router en main.py"
@@ -283,21 +339,34 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
 
     frontend_src = workspace / "src" / "frontend" / "src"
     if frontend_src.exists() and _spec_has_ui(workspace, spec_id):
-        all_ts = [
-            p for p in frontend_src.rglob("*.ts*")
-            if p.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in p.parts
-        ]
-        app_tsx = frontend_src / "App.tsx"
-        if len(all_ts) <= 1 and app_tsx.exists():
-            app_text = read_generated_text(app_tsx)
-            if (
-                "Módulos de la aplicación inicializados." in app_text
-                or "Los servicios de backend están listos y conectados." in app_text
-            ):
+        if has_prior_specs and meta_slug:
+            scoped_fe = frontend_src / "views" / meta_slug
+            slug_mentioned = any(
+                meta_slug in read_generated_text(f).lower()
+                for f in frontend_src.rglob("*.ts*")
+                if f.is_file() and "tests" not in f.parts and "node_modules" not in f.parts
+            )
+            if not (scoped_fe.exists() and any(scoped_fe.rglob("*.ts*"))) and not slug_mentioned:
                 violations.append(
                     f"El módulo funcional '{spec_name}' no fue implementado en frontend: "
-                    "no se crearon componentes ni vistas en src/frontend/src/views/ para este módulo"
+                    f"no se crearon vistas en src/frontend/src/views/{meta_slug}/"
                 )
+        else:
+            all_ts = [
+                p for p in frontend_src.rglob("*.ts*")
+                if p.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in p.parts
+            ]
+            app_tsx = frontend_src / "App.tsx"
+            if len(all_ts) <= 1 and app_tsx.exists():
+                app_text = read_generated_text(app_tsx)
+                if (
+                    "Módulos de la aplicación inicializados." in app_text
+                    or "Los servicios de backend están listos y conectados." in app_text
+                ):
+                    violations.append(
+                        f"El módulo funcional '{spec_name}' no fue implementado en frontend: "
+                        "no se crearon componentes ni vistas en src/frontend/src/views/ para este módulo"
+                    )
 
     violations.extend(check_api_frontend_parity(workspace, spec_id))
     return violations
@@ -353,7 +422,7 @@ def _read_quality(workspace: Path, spec_id: str | None) -> dict[str, Any] | None
     if not quality_path.exists():
         return None
     try:
-        data = json.loads(quality_path.read_text(encoding="utf-8"))
+        data = json.loads(read_generated_text(quality_path))
     except (OSError, ValueError, TypeError):
         return None
     return data if isinstance(data, dict) else None
@@ -1133,7 +1202,7 @@ def run_stage(
         meta_path = workspace / ".kosmo" / "spec_meta.json"
         if meta_path.exists():
             try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                meta = json.loads(read_generated_text(meta_path))
                 spec_id = spec_id or meta.get("spec_id")
                 spec_name = spec_name or meta.get("spec_name")
             except (OSError, ValueError, TypeError):

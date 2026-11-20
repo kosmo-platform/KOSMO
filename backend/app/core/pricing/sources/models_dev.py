@@ -1,0 +1,184 @@
+"""Adaptador HTTP para el feed abierto de tarifas `https://models.dev/api.json`."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from app.core.config import settings
+from app.core.model_metadata import PRICING_SOURCES
+from app.core.pricing.base_source import BasePricingSource
+from app.core.pricing.schemas import CostTier, ModelRate, PricingFetchResult, validated_price
+
+ALLOWED_PROVIDERS = ("openai", "google", "anthropic", "deepseek")
+
+
+def _validate_feed_url(url: str) -> str:
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme == "https" and parsed.netloc:
+        return url.strip()
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+        return url.strip()
+    raise ValueError(f"URL de tarifas no permitida o insegura: {url!r}")
+
+
+def _build_context_tier(provider: str, entry: dict[str, Any], threshold: int) -> CostTier | None:
+    t_in = validated_price(entry.get("input"))
+    t_out = validated_price(entry.get("output"))
+    if t_in is None or t_out is None:
+        return None
+    t_cached = validated_price(entry.get("cache_read"))
+    t_write = validated_price(entry.get("cache_write"))
+    t_reason = validated_price(entry.get("reasoning"))
+    return CostTier(
+        min_input_tokens=threshold,
+        input_price=t_in,
+        output_price=t_out,
+        cached_input_price=t_cached if t_cached is not None else t_in,
+        cache_write_price=(
+            t_write
+            if t_write is not None
+            else (round(t_in * 1.25, 6) if provider == "anthropic" else t_in)
+        ),
+        reasoning_price=t_reason,
+    )
+
+
+def _parse_context_tiers(provider: str, cost: dict[str, Any], base_input: float) -> tuple[CostTier, ...]:
+    tiers: list[CostTier] = []
+    raw_tiers = cost.get("tiers")
+    if isinstance(raw_tiers, list):
+        for entry in raw_tiers:
+            if not isinstance(entry, dict):
+                continue
+            tier_meta = entry.get("tier")
+            if not isinstance(tier_meta, dict) or tier_meta.get("type") != "context":
+                continue
+            threshold = tier_meta.get("size")
+            if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold <= 0:
+                continue
+            built = _build_context_tier(provider, entry, threshold)
+            if built is not None:
+                tiers.append(built)
+    if not tiers and isinstance(cost.get("context_over_200k"), dict):
+        built = _build_context_tier(provider, cost["context_over_200k"], 200_000)
+        if built is not None:
+            tiers.append(built)
+    tiers.sort(key=lambda t: t.min_input_tokens)
+    return tuple(tiers)
+
+
+class ModelsDevPricingSource(BasePricingSource):
+    """Descarga y normaliza tarifas por millón de tokens desde models.dev (`ETag`-aware)."""
+
+    source_name = "models.dev"
+
+    def __init__(self, url: str | None = None) -> None:
+        self._url = url
+
+    @staticmethod
+    def parse_payload(
+        payload: dict[str, Any],
+        *,
+        verified_at: str | None = None,
+    ) -> dict[str, dict[str, ModelRate]]:
+        """Convierte el JSON crudo de `models.dev/api.json` en `ModelRate` validados."""
+        stamp = verified_at or datetime.now(UTC).date().isoformat()
+        parsed: dict[str, dict[str, ModelRate]] = {p: {} for p in ALLOWED_PROVIDERS}
+
+        if not isinstance(payload, dict):
+            return parsed
+
+        for provider in ALLOWED_PROVIDERS:
+            provider_block = payload.get(provider)
+            if not isinstance(provider_block, dict):
+                continue
+            raw_models = provider_block.get("models")
+            if not isinstance(raw_models, dict):
+                continue
+            source_url = PRICING_SOURCES.get(provider, "https://models.dev")
+
+            for model_id, model_obj in raw_models.items():
+                if not isinstance(model_id, str) or not isinstance(model_obj, dict):
+                    continue
+                clean_id = model_id.strip().lower()
+                if not clean_id:
+                    continue
+                cost = model_obj.get("cost")
+                if not isinstance(cost, dict):
+                    continue
+
+                inp = validated_price(cost.get("input"))
+                out = validated_price(cost.get("output"))
+                if inp is None or out is None:
+                    continue
+
+                cached = validated_price(cost.get("cache_read"))
+                cache_write = validated_price(cost.get("cache_write"))
+                reasoning = validated_price(cost.get("reasoning"))
+                default_write = round(inp * 1.25, 6) if provider == "anthropic" else inp
+
+                limit = model_obj.get("limit") if isinstance(model_obj.get("limit"), dict) else {}
+                ctx_raw = limit.get("context")
+                out_raw = limit.get("output")
+                context_window = (
+                    int(ctx_raw)
+                    if isinstance(ctx_raw, int) and not isinstance(ctx_raw, bool) and ctx_raw > 0
+                    else None
+                )
+                max_output = (
+                    int(out_raw)
+                    if isinstance(out_raw, int) and not isinstance(out_raw, bool) and out_raw > 0
+                    else None
+                )
+
+                parsed[provider][clean_id] = ModelRate(
+                    provider=provider,
+                    model_id=clean_id,
+                    input_price=inp,
+                    output_price=out,
+                    cached_input_price=cached if cached is not None else inp,
+                    cache_write_price=cache_write if cache_write is not None else default_write,
+                    reasoning_price=reasoning,
+                    context_window=context_window,
+                    max_output_tokens=max_output,
+                    context_tiers=_parse_context_tiers(provider, cost, inp),
+                    source="models.dev",
+                    source_url=source_url,
+                    verified_at=stamp,
+                )
+
+        return parsed
+
+    def fetch(self, *, etag: str | None = None, timeout: float = 10.0) -> PricingFetchResult:
+        feed_url = _validate_feed_url(self._url or settings.pricing_models_dev_url)
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip, deflate",
+            "User-Agent": "kosmo-pricing/1.0",
+        }
+        if etag:
+            headers["If-None-Match"] = etag
+
+        response = httpx.get(
+            feed_url,
+            headers=headers,
+            timeout=timeout,
+            follow_redirects=False,
+        )
+        if response.status_code == 304:
+            return PricingFetchResult(rates={}, etag=etag, not_modified=True)
+        response.raise_for_status()
+
+        new_etag = response.headers.get("etag")
+        stamp = datetime.now(UTC).date().isoformat()
+        payload = response.json()
+        rates = self.parse_payload(payload, verified_at=stamp)
+        return PricingFetchResult(
+            rates=rates,
+            etag=new_etag,
+            not_modified=False,
+            verified_at=stamp,
+        )

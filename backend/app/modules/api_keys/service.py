@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import os
+import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from sqlalchemy import select
@@ -49,9 +51,41 @@ PROVIDER_TEST_CONFIG: dict[str, dict] = {
 }
 
 VALID_PROVIDERS = frozenset(PROVIDER_TEST_CONFIG.keys())
+_STALE_MODEL_SYNC_LOCK = threading.Lock()
+_STALE_MODEL_SYNC_INFLIGHT: set[str] = set()
 
 
-def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
+def _refresh_provider_models_async(provider: str, key: str) -> None:
+    """Refresca en segundo plano modelos deprecados/nuevos cuando supera el TTL."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    with _STALE_MODEL_SYNC_LOCK:
+        if provider in _STALE_MODEL_SYNC_INFLIGHT:
+            return
+        _STALE_MODEL_SYNC_INFLIGHT.add(provider)
+
+    def _worker() -> None:
+        try:
+            _test_provider_key(provider, key)
+        except Exception:
+            pass
+        finally:
+            with _STALE_MODEL_SYNC_LOCK:
+                _STALE_MODEL_SYNC_INFLIGHT.discard(provider)
+
+    threading.Thread(
+        target=_worker,
+        name=f"kosmo-sync-models-{provider}",
+        daemon=True,
+    ).start()
+
+
+def _test_provider_key(
+    provider: str,
+    key: str,
+    *,
+    sync_catalog: bool = True,
+) -> tuple[bool, str | None]:
     p = (provider or "").strip().lower()
     adapter = get_model_adapter(p)
 
@@ -71,12 +105,17 @@ def _test_provider_key(provider: str, key: str) -> tuple[bool, str | None]:
     try:
         response = httpx.get(url, headers=headers, params=params, timeout=15.0)
         if response.status_code == 200:
-            if adapter:
+            if adapter and sync_catalog:
                 try:
                     payload = response.json()
                     discovered = adapter.parse_models(payload)
                     if discovered:
-                        ProviderCatalogService.sync_provider_models(p, discovered)
+                        # Nunca desactivar modelos globalmente en un entorno multi-tenant desde una única API key.
+                        ProviderCatalogService.sync_provider_models(
+                            p,
+                            discovered,
+                            deactivate_missing=False,
+                        )
                 except Exception as parse_exc:
                     import logging
                     logging.getLogger(__name__).warning("[api_keys] Error parseando modelos para %s: %s", p, parse_exc)
@@ -123,7 +162,13 @@ class ApiKeysService:
                 return {}
             keys = decrypt_keys(record.encrypted_keys, user_id=user_id)
 
+            from sqlalchemy import func
+
             from app.core.catalog.models import ProviderModel
+            from app.core.config import settings
+
+            ttl = max(300, int(settings.pricing_cache_ttl_seconds))
+            stale_cutoff = datetime.now(UTC) - timedelta(seconds=ttl)
             for p, k in keys.items():
                 if p in LLM_PROVIDERS and k and k.strip():
                     count = (
@@ -137,6 +182,23 @@ class ApiKeysService:
                     if count == 0:
                         with contextlib.suppress(Exception):
                             _test_provider_key(p, k)
+                    else:
+                        latest_sync = (
+                            session.query(func.max(ProviderModel.last_synced_at))
+                            .filter(
+                                ProviderModel.provider == p,
+                                ProviderModel.is_active.is_(True),
+                            )
+                            .scalar()
+                        )
+                        if isinstance(latest_sync, datetime):
+                            sync_utc = (
+                                latest_sync
+                                if latest_sync.tzinfo is not None
+                                else latest_sync.replace(tzinfo=UTC)
+                            )
+                            if sync_utc < stale_cutoff:
+                                _refresh_provider_models_async(p, k)
             return keys
 
     def save_key(self, access_token: str, user_id: str, provider: str, key: str) -> dict[str, str]:
@@ -235,7 +297,7 @@ class ApiKeysService:
     def test_key(self, provider: str, key: str) -> tuple[bool, str | None]:
         if provider not in VALID_PROVIDERS:
             return False, f"Proveedor no soportado: {provider}"
-        return _test_provider_key(provider, key)
+        return _test_provider_key(provider, key, sync_catalog=False)
 
     def test_saved_key(
         self, access_token: str, user_id: str, provider: str
@@ -252,3 +314,58 @@ class ApiKeysService:
         if not key:
             raise http_error("No hay API Key guardada para este proveedor", status_code=404)
         return key
+
+    @staticmethod
+    def warm_provider_catalog_from_saved_keys() -> int:
+        """Sincroniza `provider_models` al arrancar usando claves ya guardadas en cuentas existentes."""
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return 0
+        from sqlalchemy import func
+
+        from app.core.catalog.models import ProviderModel
+        from app.core.config import settings
+
+        ttl = max(300, int(settings.pricing_cache_ttl_seconds))
+        stale_cutoff = datetime.now(UTC) - timedelta(seconds=ttl)
+        needed: set[str] = set()
+        account_rows: list[tuple[str, str]] = []
+        with get_sync_session() as session:
+            for p in LLM_PROVIDERS:
+                latest_sync = (
+                    session.query(func.max(ProviderModel.last_synced_at))
+                    .filter(
+                        ProviderModel.provider == p,
+                        ProviderModel.is_active.is_(True),
+                    )
+                    .scalar()
+                )
+                if latest_sync is None:
+                    needed.add(p)
+                else:
+                    sync_utc = (
+                        latest_sync
+                        if latest_sync.tzinfo is not None
+                        else latest_sync.replace(tzinfo=UTC)
+                    )
+                    if sync_utc < stale_cutoff:
+                        needed.add(p)
+            if needed:
+                for row in session.scalars(select(ApiKey)).all():
+                    if row.encrypted_keys:
+                        account_rows.append((str(row.user_id), row.encrypted_keys))
+
+        synced = 0
+        for uid, ciphertext in account_rows:
+            if not needed:
+                break
+            with contextlib.suppress(Exception):
+                user_keys = decrypt_keys(ciphertext, user_id=uid)
+                for p in list(needed):
+                    key = (user_keys.get(p) or "").strip()
+                    if not key:
+                        continue
+                    ok, _ = _test_provider_key(p, key, sync_catalog=True)
+                    if ok:
+                        needed.discard(p)
+                        synced += 1
+        return synced

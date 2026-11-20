@@ -11,7 +11,7 @@ Las migraciones SQL de este directorio son el **bootstrap histórico** para inst
 - `checklists`, `analysis_reports`, `clarify_sessions`: tablas de control de calidad, incluyendo índice único parcial en `clarify_sessions` para garantizar máximo 1 sesión activa por documento/módulo.
 - `api_keys`: almacén de credenciales cifradas por usuario.
 - `agent_configs`, `chat_messages`, `token_usage_logs`: persistencia de agentes, historial de chat y telemetría de tokens (`translation` se habilita en la migración Alembic `20261103_2337_f7fde7313475_allow_translation_token_usage.py`).
-- `users`: credenciales locales; `20261111_0002` añade `token_version` y la cadena Alembic sigue hasta **`20261111_2030`** (`technical_requirements`, precedida por `f8d7007fb0cb` `admitir_specs_en_documentos`).
+- `users`: credenciales locales; `20261111_0002` añade `token_version` y la cadena Alembic sigue hasta **`20261120_0001`** (`ensure_provider_models`, precedida por `20261119_2330` `add_model_pricing_rates` y `20261111_2030` `technical_requirements`).
 
 ## Reglas no negociables
 

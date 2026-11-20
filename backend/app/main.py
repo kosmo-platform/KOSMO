@@ -96,6 +96,18 @@ def create_app() -> FastAPI:
 
     CodegenService.reap_orphans()
 
+    # Calienta catálogo dinámico de tarifas en background sin bloquear el arranque HTTP.
+    import os
+    import sys
+
+    if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST"):
+        from app.core.pricing import PricingCatalogService
+        from app.modules.api_keys.service import ApiKeysService
+
+        PricingCatalogService.warm_cache_async(
+            on_ready=ApiKeysService.warm_provider_catalog_from_saved_keys
+        )
+
     return app
 
 

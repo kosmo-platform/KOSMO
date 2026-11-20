@@ -40,8 +40,8 @@ def slugify(name: str, salt: str | None = None) -> str:
     if salt:
         clean_salt = re.sub(r"[^a-z0-9]+", "", str(salt).strip().lower())[:6]
         if clean_salt and not s.endswith(clean_salt):
-            s = f"{s[:25]}-{clean_salt}"
-    s = s[:40]
+            s = f"{s[:25]}-{clean_salt}".strip("-") if s else clean_salt
+    s = s[:40].strip("-")
     return s or "app"
 
 

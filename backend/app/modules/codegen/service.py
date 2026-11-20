@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import uuid
@@ -42,6 +43,7 @@ from langchain_core.messages import HumanMessage
 from sqlalchemy import delete, select
 
 from app.core.config import settings
+from app.core.crypto import redact_secrets
 from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
 from app.core.workspace import project_workspace
 from app.db.session import get_sync_session
@@ -134,6 +136,8 @@ class CodegenService:
     _project_locks: ClassVar[dict[str, asyncio.Lock]] = {}
     _runs: ClassVar[dict[str, CodegenTask]] = {}
     _active_verifiers: ClassVar[dict[str, SandboxVerifier]] = {}
+    _active_postgres: ClassVar[dict[str, PostgresSandbox]] = {}
+    _active_git_procs: ClassVar[dict[str, Any]] = {}
     _bg_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
 
     # ── Construcción del task ────────────────────────────────────────────
@@ -220,22 +224,34 @@ class CodegenService:
                 documents["specs"].setdefault(spec_id_str, {})[doc_key] = content
 
         workspace_dir = project_workspace(user_id, project_id)
-        # Los hashes viven dentro del contrato oculto. Si cambian los requisitos,
+        # Los hashes viven dentro del contrato oculto. Si cambian requisitos, visión o diseño,
         # se invalida el contrato y el plan de tareas aunque los IDs REQ sigan iguales.
         if spec_id:
             spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
             requirements_text = str(spec_documents.get("requirements") or "")
+            overview_text = str(spec_documents.get("overview") or "")
+            design_text = str(spec_documents.get("design") or "")
+            spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_text}"
             technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
             if technical_raw and requirements_text:
                 with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
                     prior_state = json.loads(technical_raw)
-                    prior_hash = str(prior_state.get("requirements_hash") or "")
-                    if prior_hash and prior_hash != technical_content_hash(requirements_text):
+                    prior_req_hash = str(prior_state.get("requirements_hash") or "")
+                    prior_inputs_hash = str(prior_state.get("spec_inputs_hash") or "")
+                    inputs_changed = (
+                        bool(prior_inputs_hash)
+                        and prior_inputs_hash != technical_content_hash(spec_inputs_text)
+                    )
+                    req_changed = (
+                        bool(prior_req_hash)
+                        and prior_req_hash != technical_content_hash(requirements_text)
+                    )
+                    if req_changed or inputs_changed:
                         spec_documents.pop(TECHNICAL_REQUIREMENTS_DOC_KEY, None)
                         spec_documents.pop("tasks", None)
                         spec_documents.pop("tasks_json", None)
                         logger.info(
-                            "[CodegenService] Requisitos cambiados para spec %s; se regenerarán contrato y tareas",
+                            "[CodegenService] Documentos base cambiados para spec %s; se regenerarán contrato y tareas",
                             spec_id,
                         )
         api_keys = ApiKeysService().get_keys(token, user_id)
@@ -252,6 +268,23 @@ class CodegenService:
                 CodegenLock(token, project_id).assert_codegen_allowed(spec_id, busy)
             except LockedError as exc:
                 raise CodegenError(exc.code, exc.message, 409) from exc
+            # En retention="delete" con specs previas ya en GitHub, pre-clonar el repo antes
+            # de sintetizar contrato/tareas para leer la estructura real ya implementada.
+            if (
+                implemented_spec_ids
+                and github_repo_name
+                and api_keys.get("github")
+                and not (workspace_dir / "src").exists()
+            ):
+                with contextlib.suppress(Exception):
+                    GitHubService().prepare_workspace_repo(
+                        token,
+                        user_id,
+                        github_repo_name,
+                        github_branch,
+                        str(workspace_dir),
+                        pull_if_present=True,
+                    )
             self._ensure_technical_requirements(
                 project_id=project_id,
                 user_id=user_id,
@@ -579,7 +612,12 @@ class CodegenService:
                 "; ".join(issues[:6]) or "respuesta vacía",
             )
 
-        value = with_generation_state(value, requirements_text=requirements_text)
+        spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_classes}"
+        value = with_generation_state(
+            value,
+            requirements_text=requirements_text,
+            spec_inputs_text=spec_inputs_text,
+        )
         raw = json.dumps(value, ensure_ascii=False, indent=2)
         _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw, spec_id)
         spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw
@@ -624,10 +662,15 @@ class CodegenService:
                 if technical_raw:
                     with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
                         technical_value = json.loads(technical_raw)
+                        spec_inputs_text = (
+                            f"{requirements_text}\n---\n{spec_documents.get('overview') or ''}"
+                            f"\n---\n{spec_documents.get('design') or ''}"
+                        )
                         technical_value = with_generation_state(
                             technical_value,
                             requirements_text=requirements_text,
                             tasks_text=normalized_existing,
+                            spec_inputs_text=spec_inputs_text,
                         )
                         trace = build_traceability(
                             workspace,
@@ -816,29 +859,109 @@ class CodegenService:
         return ev
 
     @staticmethod
-    def _accumulate_usage(task: CodegenTask, payload: dict[str, Any]) -> None:
-        task.input_tokens += int(payload.get("input_tokens") or 0)
-        task.output_tokens += int(payload.get("output_tokens") or 0)
-        task.reasoning_tokens += int(payload.get("reasoning_tokens") or 0)
-        task.cached_input_tokens += int(payload.get("cached_input_tokens") or 0)
-        task.cache_creation_tokens += int(payload.get("cache_creation_tokens") or 0)
-        task.reported_cost += float(payload.get("cost") or 0.0)
+    def _resolve_step_usage_cost(task: CodegenTask, payload: dict[str, Any]) -> dict[str, float]:
+        """Calcula el costo USD de un único `step_finish` (caché + tier por turno + fallback)."""
+        step_in = max(0, int(payload.get("input_tokens") or 0))
+        step_out = max(0, int(payload.get("output_tokens") or 0))
+        step_reason = max(0, int(payload.get("reasoning_tokens") or 0))
+        step_cache_read = max(0, int(payload.get("cached_input_tokens") or 0))
+        step_cache_write = max(0, int(payload.get("cache_creation_tokens") or 0))
+        step_reported = max(0.0, float(payload.get("cost") or 0.0))
 
-    @staticmethod
-    def _record_codegen_usage(task: CodegenTask) -> None:
+        total_step_in = step_in + step_cache_read + step_cache_write
+        if total_step_in > 0 or step_out > 0 or step_reason > 0:
+            try:
+                from app.modules.agents.token_tracking_service import calculate_token_cost
+
+                costs = calculate_token_cost(
+                    task.provider or "unknown",
+                    task.model or "unknown",
+                    total_step_in,
+                    step_out,
+                    cached_input_tokens=step_cache_read,
+                    cache_creation_tokens=step_cache_write,
+                    reasoning_tokens=step_reason,
+                    allow_miss_refresh=False,
+                    round_result=False,
+                )
+                if costs.get("total_cost", 0.0) > 0.0:
+                    return costs
+            except Exception:
+                pass
+
+        if step_reported > 0.0:
+            in_weight = max(1, total_step_in)
+            out_weight = 4 * (step_out + step_reason)
+            if total_step_in == 0 and out_weight > 0:
+                in_c = 0.0
+                out_c = step_reported
+            else:
+                share_in = in_weight / (in_weight + out_weight)
+                in_c = step_reported * share_in
+                out_c = step_reported - in_c
+            return {
+                "input_cost": in_c,
+                "output_cost": out_c,
+                "total_cost": in_c + out_c,
+            }
+        return {"input_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0}
+
+    @classmethod
+    def _accumulate_usage(cls, task: CodegenTask, payload: dict[str, Any]) -> None:
+        step_in = max(0, int(payload.get("input_tokens") or 0))
+        step_out = max(0, int(payload.get("output_tokens") or 0))
+        step_reason = max(0, int(payload.get("reasoning_tokens") or 0))
+        step_cache_read = max(0, int(payload.get("cached_input_tokens") or 0))
+        step_cache_write = max(0, int(payload.get("cache_creation_tokens") or 0))
+        step_reported = max(0.0, float(payload.get("cost") or 0.0))
+
+        task.input_tokens += step_in
+        task.output_tokens += step_out
+        task.reasoning_tokens += step_reason
+        task.cached_input_tokens += step_cache_read
+        task.cache_creation_tokens += step_cache_write
+        task.reported_cost += step_reported
+
+        step_costs = cls._resolve_step_usage_cost(task, payload)
+        task.accumulated_input_cost += step_costs["input_cost"]
+        task.accumulated_output_cost += step_costs["output_cost"]
+        task.accumulated_total_cost += step_costs["total_cost"]
+        task._cost_accumulated = True
+
+    @classmethod
+    def _record_codegen_usage(cls, task: CodegenTask) -> None:
         if task.usage_recorded:
             return
         task.usage_recorded = True
         if task.publish_only:
             return
         output_tokens = task.output_tokens + task.reasoning_tokens
-        if not any(
-            (task.input_tokens, output_tokens, task.cached_input_tokens, task.cache_creation_tokens)
-        ):
+        total_input_tokens = (
+            task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
+        )
+        if not any((total_input_tokens, output_tokens)) and task.reported_cost <= 0.0:
             return
         try:
             from app.modules.agents.token_tracking_service import record_token_usage
 
+            if task._cost_accumulated:
+                precalculated = {
+                    "input_cost": round(task.accumulated_input_cost, 6),
+                    "output_cost": round(task.accumulated_output_cost, 6),
+                    "total_cost": round(task.accumulated_total_cost, 6),
+                }
+            else:
+                precalculated = cls._resolve_step_usage_cost(
+                    task,
+                    {
+                        "input_tokens": task.input_tokens,
+                        "output_tokens": task.output_tokens,
+                        "reasoning_tokens": task.reasoning_tokens,
+                        "cached_input_tokens": task.cached_input_tokens,
+                        "cache_creation_tokens": task.cache_creation_tokens,
+                        "cost": task.reported_cost,
+                    },
+                )
             record_token_usage(
                 project_id=task.project_id,
                 user_id=task.user_id,
@@ -847,10 +970,11 @@ class CodegenService:
                 agent_role="OpenCode",
                 provider=task.provider or "unknown",
                 model=task.model or "unknown",
-                input_tokens=task.input_tokens,
+                input_tokens=total_input_tokens,
                 output_tokens=output_tokens,
                 cached_input_tokens=task.cached_input_tokens,
                 cache_creation_tokens=task.cache_creation_tokens,
+                precalculated_costs=precalculated,
             )
         except Exception:
             logger.exception(
@@ -866,6 +990,9 @@ class CodegenService:
             "reasoning_tokens": task.reasoning_tokens,
             "cached_input_tokens": task.cached_input_tokens,
             "cache_creation_tokens": task.cache_creation_tokens,
+            "input_cost": round(task.accumulated_input_cost, 6),
+            "output_cost": round(task.accumulated_output_cost, 6),
+            "total_cost": round(task.accumulated_total_cost, 6),
             "reported_cost": round(task.reported_cost, 6),
         }
         task.final_info = {"status": status, "usage": usage, **(extra or {})}
@@ -933,7 +1060,7 @@ class CodegenService:
             active_for_user = sum(
                 1
                 for run in self._runs.values()
-                if run.user_id == task.user_id and not run.finished
+                if run.user_id == task.user_id and (not run.finished or getattr(run, "_cleanup_pending", False))
             )
             if active_for_user >= limit:
                 raise CodegenError(
@@ -942,6 +1069,7 @@ class CodegenService:
                     "Espera a que termine una antes de iniciar otra.",
                     429,
                 )
+        task._cleanup_pending = True
         self.register(task)
         bg = asyncio.create_task(self._pipeline(task))
         self._bg_tasks.add(bg)
@@ -999,7 +1127,7 @@ class CodegenService:
                 continue
 
             is_failed_tool = ev.kind == "tool_call" and ev.payload.get("status") == "error"
-            if ev.kind in ("file_written", "text") or (ev.kind == "tool_call" and not is_failed_tool):
+            if ev.kind == "file_written" or (ev.kind == "tool_call" and not is_failed_tool):
                 progress_after_transient = True
                 if last_transient is not None:
                     lt_code = last_transient.payload.get("status_code")
@@ -1039,6 +1167,52 @@ class CodegenService:
                 with contextlib.suppress(OSError):
                     path.unlink(missing_ok=True)
 
+    @classmethod
+    def _set_git_proc(cls, run_id: str, proc: Any) -> None:
+        if proc is None:
+            cls._active_git_procs.pop(run_id, None)
+        else:
+            cls._active_git_procs[run_id] = proc
+
+    @staticmethod
+    def _git_head_sha(workspace: Path) -> str | None:
+        if not (workspace / ".git").exists():
+            return None
+        try:
+            res = subprocess.run(
+                ["git", "rev-parse", "--verify", "HEAD"],
+                cwd=str(workspace),
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _restore_git_baseline(workspace: Path, head_sha: str) -> None:
+        if not head_sha or not (workspace / ".git").exists():
+            return
+        with contextlib.suppress(Exception):
+            subprocess.run(
+                ["git", "reset", "--hard", head_sha],
+                cwd=str(workspace),
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            subprocess.run(
+                ["git", "clean", "-fd", "-e", ".kosmo"],
+                cwd=str(workspace),
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+
     async def _pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
         task._loop = asyncio.get_running_loop()
@@ -1046,6 +1220,7 @@ class CodegenService:
             await self._publish_existing(task)
             return
         started_monotonic = time.monotonic()
+        task._cleanup_pending = True
         try:
             engine = OpenCodeEngine()
             strategy = strategy_for(settings.codegen_strategy)
@@ -1053,6 +1228,7 @@ class CodegenService:
             logger.exception("Estrategia de codegen inválida: %s", exc)
             self._publish(task, error_event("internal", "Estrategia de codegen inválida"))
             self._finish(task, "error", {})
+            task._cleanup_pending = False
             self._schedule_eviction(task)
             return
         handle = None
@@ -1062,6 +1238,7 @@ class CodegenService:
         artifacts = CodegenArtifacts()
         outcome = "internal"
         delivery_warnings: list[str] = []
+        prior_git_head: str | None = None
 
         # Guarda de integridad: rechazo inmediato (proyecto ocupado / orden de specs).
         # Se emite como evento SSE tipado — el frontend muestra el mensaje/CTA.
@@ -1069,12 +1246,12 @@ class CodegenService:
         if guard is not None:
             self._publish(task, error_event(guard[0], guard[1]))
             self._finish(task, "error", {})
+            task._cleanup_pending = False
             self._schedule_eviction(task)
             return
 
         # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
         self._safe_persist(task, artifacts, {}, status="running", generated=False)
-        task._cleanup_pending = True
 
         try:
             self._publish(task, status_event("queued"))
@@ -1101,15 +1278,19 @@ class CodegenService:
                             task.branch,
                             str(task.workspace_dir),
                             pull_if_present=True,
+                            process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
                         )
                     except HTTPException as exc:
-                        raise CodegenError("github_push_failed", f"GitHub: {exc.detail}") from exc
+                        raise CodegenError("github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}") from exc
                     if was_cloned:
                         self._publish(task, status_event("cloning", "restaurando código desde GitHub"))
+
+                prior_git_head = self._git_head_sha(task.workspace_dir)
 
                 if isinstance(strategy, ContainerStrategy) and task.level == "full":
                     try:
                         shared_postgres = await asyncio.to_thread(PostgresSandbox(task).start)
+                        self._active_postgres[task.run_id] = shared_postgres
                         handle.network_name = shared_postgres.network_name
                         if shared_postgres.dev_database_url:
                             handle.extra_env.update(
@@ -1149,7 +1330,7 @@ class CodegenService:
                 # Deploy config canónico, gates .kosmo/, .gitignore y scaffold (se reescribe si el agente lo tocó)
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
-                write_kosmo_verification_assets(task.workspace_dir, task)
+                write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                 write_workspace_gitignore(task.workspace_dir)
                 baseline_migrations = self._baseline_migration_files(task.workspace_dir)
 
@@ -1296,7 +1477,7 @@ class CodegenService:
 
                     write_deploy_files(task.workspace_dir, task)
                     write_base_scaffold(task.workspace_dir, task)
-                    write_kosmo_verification_assets(task.workspace_dir, task)
+                    write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                     write_workspace_gitignore(task.workspace_dir)
                     self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
                     attempt += 1
@@ -1335,15 +1516,17 @@ class CodegenService:
                             task.branch,
                             str(task.workspace_dir),
                             message,
+                            process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
                         )
                     except HTTPException as exc:
                         # El código SÍ existe y se conserva (push_ok=False → nunca se borra).
                         outcome = "push_failed"
+                        safe_detail = redact_secrets(str(exc.detail), task.api_keys.values())
                         self._safe_persist(
                             task, artifacts, {}, status="push_failed", generated=True,
-                            error=f"GitHub: {exc.detail}",
+                            error=f"GitHub: {safe_detail}",
                         )
-                        self._publish(task, error_event("github_push_failed", f"GitHub: {exc.detail}"))
+                        self._publish(task, error_event("github_push_failed", f"GitHub: {safe_detail}"))
                         return
                     push_ok = True
 
@@ -1409,8 +1592,13 @@ class CodegenService:
                             if handle.workspace_dir.exists():
                                 shutil.rmtree(handle.workspace_dir, ignore_errors=True)
                 if shared_postgres is not None:
+                    self._active_postgres.pop(task.run_id, None)
                     with contextlib.suppress(Exception):
                         shared_postgres.close()
+                if preserve_prior_specs and prior_git_head and (
+                    should_purge or outcome not in ("completed", "push_failed")
+                ):
+                    self._restore_git_baseline(handle.workspace_dir, prior_git_head)
                 if should_purge:
                     with contextlib.suppress(Exception):
                         self.reset_project_code(
@@ -1451,6 +1639,7 @@ class CodegenService:
         started = time.monotonic()
         outcome = "error"
         info: dict[str, Any] = {}
+        task._cleanup_pending = True
         try:
             guard = self._guard_violation(task)
             if guard:
@@ -1461,7 +1650,7 @@ class CodegenService:
                 self._preflight(task)
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
-                write_kosmo_verification_assets(task.workspace_dir, task)
+                write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                 write_workspace_gitignore(task.workspace_dir)
                 artifacts = OpenCodeEngine().collect(task.workspace_dir)
                 if not artifacts.files:
@@ -1476,6 +1665,7 @@ class CodegenService:
                     GitHubService().commit_and_push_workspace,
                     task.access_token, task.user_id, task.repo_name, task.branch,
                     str(task.workspace_dir), self._commit_message(task),
+                    process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
                 )
                 duration = round((time.monotonic() - started) / 60, 2)
                 self._persist_code_doc(task, artifacts, info, status="completed", generated=True, duration_minutes=duration)
@@ -1484,34 +1674,67 @@ class CodegenService:
                 self._publish(task, done_event("ok", files_count=len(artifacts.files), summary="", commit_sha=info.get("commit_sha"), repo_url=info["repo_url"], duration_minutes=duration))
         except CodegenError as exc:
             outcome = "cancelled" if exc.code == "cancelled" else "error"
-            self._publish(task, error_event(exc.code, exc.message))
+            self._publish(task, error_event(exc.code, redact_secrets(exc.message, task.api_keys.values())))
         except HTTPException as exc:
-            self._publish(task, error_event("github_push_failed", f"GitHub: {exc.detail}"))
+            outcome = "push_failed"
+            self._publish(
+                task,
+                error_event("github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}"),
+            )
         except Exception:
             logger.exception("No se pudo publicar el código existente del run %s", task.run_id)
             self._publish(task, error_event("internal", "No se pudo completar la publicación; el código local se conserva"))
         finally:
-            # Un fallo de publicación nunca invalida la generación anterior ni borra el workspace.
-            self._finish(task, outcome, info)
-            self._schedule_eviction(task)
+            try:
+                # Un fallo de publicación nunca invalida la generación anterior ni borra el workspace.
+                self._finish(task, outcome, info)
+                self._schedule_eviction(task)
+            finally:
+                task._cleanup_pending = False
 
     def cancel(self, run_id: str) -> None:
         task = self._runs.get(run_id)
         if task is None or getattr(task, "finished", False) is True:
             return
         task.cancel_requested = True
-        if task.process is not None:
-            if hasattr(task.process, "kill") and callable(task.process.kill):
+
+        try:
+            running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        def _abort_runtime() -> None:
+            proc = task.process
+            if proc is not None:
+                if hasattr(proc, "kill") and callable(proc.kill):
+                    with contextlib.suppress(Exception):
+                        proc.kill()
+                else:
+                    from app.modules.codegen.engine import kill_process_tree
+
+                    kill_process_tree(proc)
+            verifier = self._active_verifiers.pop(run_id, None)
+            if verifier is not None:
                 with contextlib.suppress(Exception):
-                    task.process.kill()
-            else:
+                    verifier.close()
+            pg = self._active_postgres.pop(run_id, None)
+            if pg is not None:
+                with contextlib.suppress(Exception):
+                    pg.close()
+            git_proc = self._active_git_procs.pop(run_id, None)
+            if git_proc is not None:
                 from app.modules.codegen.engine import kill_process_tree
 
-                kill_process_tree(task.process)
-        verifier = self._active_verifiers.pop(run_id, None)
-        if verifier is not None:
-            with contextlib.suppress(Exception):
-                verifier.close()
+                kill_process_tree(git_proc)
+
+        if running_loop is not None:
+            threading.Thread(
+                target=_abort_runtime,
+                name=f"kosmo-cancel-{run_id[:12]}",
+                daemon=True,
+            ).start()
+        else:
+            _abort_runtime()
 
         self._publish(task, error_event("cancelled", "Cancelado por el usuario"))
 
@@ -1524,10 +1747,6 @@ class CodegenService:
                     task.subscribers.clear()
 
         loop = getattr(task, "_loop", None)
-        try:
-            running_loop = asyncio.get_running_loop()
-        except RuntimeError:
-            running_loop = None
         if loop is not None and loop is not running_loop and getattr(loop, "is_running", lambda: False)():
             loop.call_soon_threadsafe(_notify_close)
         else:
@@ -1651,13 +1870,6 @@ class CodegenService:
             return False, f"{check_name} falló (exit={proc.returncode}):\n{tail}"
         return True, ""
 
-    @staticmethod
-    def _backend_py_files(workspace: Path) -> list[Path]:
-        pkg = workspace / "src" / "backend" / "backend"
-        if not pkg.exists():
-            return []
-        return [p for p in pkg.rglob("*.py") if "tests" not in p.parts]
-
     @classmethod
     def _deploy_contract_fatal(cls, workspace: Path) -> list[str]:
         """Violaciones ESTRUCTURALES (la app no desplegaría): bloquean el push."""
@@ -1771,9 +1983,26 @@ class CodegenService:
         py = cls._workspace_python(workspace)
         ruff_cmd = cls._ruff_command()
 
-        checks: list[tuple[str, str, list[str]]] = [
-            ("ruff backend", "src/backend", ruff_cmd),
-        ]
+        checks: list[tuple[str, str, list[str]]] = []
+        backend_dir = workspace / "src" / "backend"
+        if (
+            allow_missing_frontend_deps
+            and (backend_dir / "pyproject.toml").exists()
+            and not (backend_dir / ".venv" / "bin" / "python").exists()
+        ):
+            checks.append(
+                (
+                    "prepare backend",
+                    "src/backend",
+                    [
+                        "sh",
+                        "-c",
+                        "uv venv --allow-existing --system-site-packages --python /usr/local/bin/python >/dev/null 2>&1 || true; "
+                        "if [ -f uv.lock ]; then uv sync --frozen --offline >/dev/null 2>&1 || true; fi",
+                    ],
+                )
+            )
+        checks.append(("ruff backend", "src/backend", ruff_cmd))
         frontend_dir = workspace / "src" / "frontend"
         has_fe_deps = (
             (frontend_dir / "node_modules").exists()
@@ -2092,6 +2321,16 @@ class CodegenService:
         for name, cwd_rel, cmd in checks:
             if task.cancel_requested:
                 break
+            if (
+                task.level != "full"
+                and name in ("tsc frontend", "eslint frontend")
+                and not (ws / "src" / "frontend" / "node_modules").exists()
+            ):
+                self._publish(
+                    task,
+                    event("text", text=f"[INFO] {name}: omitido (node_modules no instalado en nivel {task.level})"),
+                )
+                continue
             self._publish(task, status_event("verifying", name))
             check_started = time.monotonic()
             ok, msg = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, cmd)
@@ -2463,10 +2702,15 @@ class CodegenService:
         warnings: list[str] | None = None,
     ) -> None:
         """La persistencia nunca debe tumbar la generación: fallo → warning y seguir."""
+        safe_error = (
+            redact_secrets(error, task.api_keys.values())
+            if error
+            else error
+        )
         try:
             CodegenService._persist_code_doc(
                 task, artifacts, commit_info, status=status, generated=generated,
-                error=error, duration_minutes=duration_minutes, warnings=warnings,
+                error=safe_error, duration_minutes=duration_minutes, warnings=warnings,
             )
         except Exception:
             logger.warning("No se pudo persistir doc_key=code del run %s", task.run_id, exc_info=True)
@@ -2532,6 +2776,31 @@ class CodegenService:
         except Exception as exc:
             logger.error("Error al persistir doc_key=code via ORM para run %s: %s", task.run_id, exc)
             raise
+
+    @staticmethod
+    def find_spec_id_for_run(user_id: str, project_id: str, run_id: str) -> str | None:
+        """Busca el `spec_id` asociado a un `run_id` persistido en BD si expiró en RAM."""
+        try:
+            p_uuid = uuid.UUID(str(project_id).strip())
+            u_uuid = uuid.UUID(str(user_id).strip())
+        except (ValueError, TypeError, AttributeError):
+            return None
+        with get_sync_session() as session:
+            project = session.get(Project, p_uuid)
+            if not project or project.deleted_at is not None or project.owner_id != u_uuid:
+                return None
+            rows = session.execute(
+                select(Document.spec_id, Document.content).where(
+                    Document.project_id == p_uuid,
+                    Document.doc_key == "code",
+                    Document.spec_id.is_not(None),
+                )
+            ).all()
+        for s_uuid, raw in rows:
+            with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                if str(json.loads(raw or "{}").get("run_id") or "") == str(run_id):
+                    return str(s_uuid)
+        return None
 
     def reset_project_code(
         self,

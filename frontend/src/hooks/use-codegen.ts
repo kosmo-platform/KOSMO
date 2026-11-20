@@ -1075,15 +1075,11 @@ export function useCodeGen() {
     const targetKey = key ?? selectedKey;
     const run = targetKey ? runs.get(targetKey) : null;
     if (!targetKey || !run) return;
-    controllers.get(targetKey)?.abort();
-    controllers.delete(targetKey);
-    stopReconnect(targetKey);
-    run.initialStreamOpen = false;
     if (run.runId && run.projectId) {
       const token = await ensureToken();
       if (token) {
         try {
-          await cancelCodeGen(token, run.projectId, run.runId);
+          await cancelCodeGen(token, run.projectId, run.runId, run.specId);
         } catch (err: unknown) {
           const status = (err as { status?: number })?.status;
           if (status && status !== 404) {
@@ -1096,6 +1092,10 @@ export function useCodeGen() {
         }
       }
     }
+    controllers.get(targetKey)?.abort();
+    controllers.delete(targetKey);
+    stopReconnect(targetKey);
+    run.initialStreamOpen = false;
     updateRun(targetKey, (prev) => ({
       ...prev,
       isGenerating: false,

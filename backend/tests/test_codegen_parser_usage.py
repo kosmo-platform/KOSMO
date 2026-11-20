@@ -123,10 +123,15 @@ def test_codegen_usage_is_recorded_once_with_reasoning_as_output():
         agent_role="OpenCode",
         provider="deepseek",
         model="deepseek-flash",
-        input_tokens=100,
+        input_tokens=160,
         output_tokens=25,
         cached_input_tokens=50,
         cache_creation_tokens=10,
+        precalculated_costs={
+            "input_cost": round(task.accumulated_input_cost, 6),
+            "output_cost": round(task.accumulated_output_cost, 6),
+            "total_cost": round(task.accumulated_total_cost, 6),
+        },
     )
 
 def test_parser_captures_opencode_session_id_for_resume():

@@ -322,6 +322,8 @@
     "generatingProgress": "Generating {{progress}}%",
     "linkedRepository": "Linked repository: {{name}}",
     "successTitle": "Code generated successfully",
+    "pushFailedTitle": "Code generated locally, but pushing to GitHub failed",
+    "pushFailedSubtitle": "The code is safely stored on the server. Fix the GitHub connection or repository and publish again.",
     "cancelledTitle": "Code generation cancelled",
     "failedTitle": "Code generation failed",
     "generatingTitle": "Generating code",
@@ -1464,7 +1466,21 @@
     "disabledNoKey": "You must configure an API key for this provider",
     "savedModel": "saved model",
     "allModels": "All models",
-    "modelsCount": "{{count}} models"
+    "modelsCount": "{{count}} models",
+    "reasoning": "Reasoning",
+    "reasoningModel": "Reasoning-capable model (thinking)",
+    "cachedInput": "Cache: {{price}}/1M",
+    "priceCompact": "{{in}} / {{out}} · 1M"
+  },
+  "pricingCatalog": {
+    "viewProviderModels": "View models & prices ({{count}})",
+    "viewAllModels": "View rates per model ({{count}})",
+    "tableView": "Table",
+    "provider": "Provider",
+    "model": "Model",
+    "inputRate": "Input / 1M",
+    "outputRate": "Output / 1M",
+    "cacheRate": "Cache / 1M"
   },
   "backendErrors": {
     "Project not found": "Project not found.",

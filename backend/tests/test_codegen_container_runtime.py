@@ -246,10 +246,6 @@ class TestContainerRuntime(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertIn(Settings(_env_file=None).codegen_strategy, {"docker", "container"})
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_dood_requires_host_workspace_root_with_actionable_message(self) -> None:
         with (
             patch.dict(os.environ, {"GENERATED_CODE_ROOT": "/workspaces"}),
@@ -337,3 +333,7 @@ if __name__ == "__main__":
             config["environment"]["HOME"],
             "/workspace/.kosmo/opencode-home",
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

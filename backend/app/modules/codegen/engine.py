@@ -29,7 +29,7 @@ from app.core.crypto import redact_secrets
 from app.modules.codegen.events import CodegenEvent, error_event
 from app.modules.codegen.parsers import EngineEventParser, OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask
-from app.modules.codegen.templates import build_prompt, write_workspace
+from app.modules.codegen.templates import build_prompt, materialize_cli_prompt, write_workspace
 
 MAX_FILE_BYTES = 500_000
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
@@ -356,7 +356,8 @@ class OpenCodeEngine:
             model_flag = normalize_opencode_model(task.provider, task.model)
             if model_flag:
                 args = ["--model", model_flag, *args]
-        args.append(prompt_override or build_prompt(task))
+        raw_prompt = prompt_override or build_prompt(task)
+        args.append(materialize_cli_prompt(task.workspace_dir, raw_prompt))
 
         # Windows: los shims npm (.cmd/.bat) requieren cmd.exe /c
         if self.binary.lower().endswith((".cmd", ".bat")):
@@ -385,6 +386,8 @@ class OpenCodeEngine:
         # (p.ej. uvicorn) deja a opencode esperando EOF para siempre.
         env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
 
+        if task.cancel_requested:
+            return
         proc = subprocess.Popen(
             cmd,
             cwd=str(task.workspace_dir),
@@ -394,6 +397,10 @@ class OpenCodeEngine:
             env=env,
         )
         task.process = proc
+        if task.cancel_requested:
+            kill_process_tree(proc)
+            task.process = None
+            return
 
         # PID en disco: permite matar el proceso huérfano si el backend se reinicia.
         pid_file = task.workspace_dir / ".run.pid"

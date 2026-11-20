@@ -7,7 +7,7 @@ KOSMO es una plataforma web para la construcción de software guiada por especif
 ```mermaid
 flowchart LR
     FE["Frontend (React + TanStack Router)"] -->|"REST / SSE"| BE["Backend FastAPI"]
-    BE -->|"SQLAlchemy 2.0 + Alembic (head 20261111_2030)"| DB["PostgreSQL 16"]
+    BE -->|"SQLAlchemy 2.0 + Alembic (head 20261120_0001)"| DB["PostgreSQL 16"]
     BE -->|"LangGraph / 1-Turn"| LLM["Proveedores IA (OpenAI, Anthropic, Google, DeepSeek)"]
     BE -->|"ContainerStrategy (DinD / Docker)"| CG["OpenCode Persistente + PostgresSandbox dual + SandboxVerifier"]
     BE -->|"Git + Device Flow"| GH["GitHub -> Render"]
@@ -34,7 +34,7 @@ KOSMO/
 │   └── AGENTS.md                 # Topología de contenedores, redes, volúmenes y entrypoints
 ├── backend/
 │   ├── AGENTS.md                 # Arquitectura FastAPI, capas y pruebas
-│   ├── alembic.ini / alembic/    # Control de esquema (head actual: 20261111_2030)
+│   ├── alembic.ini / alembic/    # Control de esquema (head actual: 20261120_0001)
 │   ├── framework-*-kit/          # Prompts y esquemas de asistentes SDD, diseño y quality gates
 │   ├── app/
 │   │   ├── core/                 # Config Pydantic, crypto BYOK, limiter, workspace, catálogo de modelos
@@ -58,7 +58,7 @@ KOSMO/
 
 1. **Consulta contextual:** Lee siempre el `AGENTS.md` del subdirectorio correspondiente antes de modificar o crear código.
 2. **Rebanada vertical:** Cualquier nueva funcionalidad de negocio suele involucrar contratos FastAPI (esquemas Pydantic), servicios de dominio, persistencia SQLAlchemy/Alembic y componentes de interfaz en frontend. Mantén la coherencia entre capas.
-3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`, head `20261111_2030`). En una base de datos vacía, debe ejecutarse antes `docker/postgres/init-auth.sql` y `python scripts/apply_migrations.py` porque Alembic parte alterando tablas del bootstrap SQL (`backend/migrations/`).
+3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`, head `20261120_0001`). En una base de datos vacía, debe ejecutarse antes `docker/postgres/init-auth.sql` y `python scripts/apply_migrations.py` porque Alembic parte alterando tablas del bootstrap SQL (`backend/migrations/`).
 4. **Seguridad y Secretos:** Nunca expongas claves privadas, contraseñas, secretos JWT ni variables sensibles en código, documentación o logs. Usa siempre variables de entorno.
 5. **No tocar archivos generados:** No edites archivos autogenerados o cachés: `frontend/src/routeTree.gen.ts`, `.tanstack/`, `.vite/`, `__pycache__/`, `node_modules/`, `.venv/` ni `generated_projects/`.
 

@@ -21,6 +21,7 @@ class CodegenRequest(BaseModel):
 
 class CodegenCancelRequest(BaseModel):
     run_id: str
+    spec_id: str | None = None
 
 
 class CodegenResetRequest(BaseModel):
@@ -84,6 +85,10 @@ class CodegenTask:
     cached_input_tokens: int = 0
     cache_creation_tokens: int = 0
     reported_cost: float = 0.0
+    accumulated_input_cost: float = 0.0
+    accumulated_output_cost: float = 0.0
+    accumulated_total_cost: float = 0.0
+    _cost_accumulated: bool = False
     usage_recorded: bool = False
     session_id: str | None = None
 

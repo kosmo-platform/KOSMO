@@ -39,6 +39,7 @@ STAGE_COLOR_MAP: dict[str, str] = {
     "Tareas": "#f59e0b",
     "Code": "#ec4899",             # Hot Pink
     "Código": "#ec4899",
+    "ContratoTecnico": "#6366f1",
     "Transversal": "#8b5cf6",      # Soft Violet
     # Quality Gates & Skills specific palettes
     "Aclarar": "#8b5cf6",             # Soft Violet
@@ -582,9 +583,6 @@ def get_project_monitoring_metrics(
 
         if dt_str in daily_buckets:
             daily_buckets[dt_str] += c_item
-        else:
-            if today_str in daily_buckets:
-                daily_buckets[today_str] += c_item
 
     trend_14d = [
         TrendDay(

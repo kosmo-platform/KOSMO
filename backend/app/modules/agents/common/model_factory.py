@@ -170,8 +170,13 @@ def get_chat_model(provider: str, model_name: str, api_key: str, timeout: float 
         extra_kwargs["base_url"] = "https://api.deepseek.com"
         if not mn or any(x in mn for x in ["gpt", "gemini", "claude"]):
             model_name = default_model_for("deepseek")
+        lower_model = (model_name or "").lower()
         extra_kwargs["extra_body"] = {
-            "thinking": {"type": "enabled" if "pro" in (model_name or "").lower() else "disabled"}
+            "thinking": {
+                "type": "enabled"
+                if any(k in lower_model for k in ("pro", "reasoner", "r1"))
+                else "disabled"
+            }
         }
         extra_kwargs["max_tokens"] = 8192
 

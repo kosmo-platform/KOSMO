@@ -79,8 +79,8 @@ def _slugify(name: str, salt: str | None = None) -> str:
     if salt:
         clean_salt = re.sub(r"[^a-z0-9]+", "", str(salt).strip().lower())[:6]
         if clean_salt and not s.endswith(clean_salt):
-            s = f"{s[:25]}-{clean_salt}"
-    s = s[:40]
+            s = f"{s[:25]}-{clean_salt}".strip("-") if s else clean_salt
+    s = s[:40].strip("-")
     return s or "app"
 
 
@@ -814,12 +814,14 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "}\n\n"
             "export async function apiRequest<T>(endpoint: string, options: RequestInit = {}, retries = 3): Promise<T> {\n"
             "  const url = resolveApiUrl(endpoint);\n"
+            "  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;\n"
+            "  const defaultHeaders: Record<string, string> = isFormData ? {} : { 'Content-Type': 'application/json' };\n"
             "  for (let attempt = 0; attempt <= retries; attempt++) {\n"
             "    try {\n"
             "      const res = await fetch(url, {\n"
             "        ...options,\n"
             "        headers: {\n"
-            "          'Content-Type': 'application/json',\n"
+            "          ...defaultHeaders,\n"
             "          ...(options.headers || {}),\n"
             "        },\n"
             "      });\n"
@@ -831,9 +833,15 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "            errDetail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);\n"
             "          }\n"
             "        } catch {}\n"
-            "        throw new Error(errDetail);\n"
+            "        const err = new Error(errDetail) as Error & { status?: number };\n"
+            "        err.status = res.status;\n"
+            "        throw err;\n"
             "      }\n"
-            "      return res.json();\n"
+            "      if (res.status === 204 || res.status === 205 || res.headers.get('content-length') === '0') {\n"
+            "        return undefined as T;\n"
+            "      }\n"
+            "      const rawText = await res.text();\n"
+            "      return (rawText ? JSON.parse(rawText) : undefined) as T;\n"
             "    } catch (err: any) {\n"
             "      if (attempt < retries && (err?.name === 'TypeError' || err?.message?.includes('fetch') || err?.message?.includes('NetworkError'))) {\n"
             "        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));\n"
@@ -1184,13 +1192,19 @@ def write_workspace_gitignore(workspace: Path) -> None:
     )
 
 
-def write_kosmo_verification_assets(workspace: Path, task: CodegenTask, docs: dict[str, Any] | None = None) -> None:
+def write_kosmo_verification_assets(
+    workspace: Path,
+    task: CodegenTask,
+    docs: dict[str, Any] | None = None,
+    *,
+    overwrite_manifest: bool = True,
+) -> None:
     """Reescribe de forma determinista los contratos y gates en `.kosmo/` antes de verificar."""
     docs_map = docs if docs is not None else task.documents
-    for stale_e2e in (
-        workspace / ".kosmo" / "e2e" / "run-real.sh",
-        workspace / ".kosmo" / "e2e" / "manifest.json",
-    ):
+    stale_targets = [workspace / ".kosmo" / "e2e" / "run-real.sh"]
+    if overwrite_manifest:
+        stale_targets.append(workspace / ".kosmo" / "e2e" / "manifest.json")
+    for stale_e2e in stale_targets:
         if stale_e2e.exists() or stale_e2e.is_symlink():
             stale_e2e.unlink(missing_ok=True)
 
@@ -1236,9 +1250,11 @@ def write_kosmo_verification_assets(workspace: Path, task: CodegenTask, docs: di
             if spec_id == str(task.spec_id or "") and isinstance(ui, dict):
                 e2e_dir = workspace / ".kosmo" / "e2e"
                 e2e_dir.mkdir(parents=True, exist_ok=True)
-                (e2e_dir / "manifest.json").write_text(
-                    json.dumps(ui, indent=2, ensure_ascii=False), encoding="utf-8"
-                )
+                manifest_file = e2e_dir / "manifest.json"
+                if overwrite_manifest or not manifest_file.exists() or manifest_file.stat().st_size == 0:
+                    manifest_file.write_text(
+                        json.dumps(ui, indent=2, ensure_ascii=False), encoding="utf-8"
+                    )
 
     runner_src = Path(__file__).parent / "e2e_runner.mjs"
     if runner_src.exists():
@@ -1265,6 +1281,21 @@ def write_kosmo_verification_assets(workspace: Path, task: CodegenTask, docs: di
             ),
             encoding="utf-8",
         )
+    _remove_symlinks(workspace)
+
+
+def materialize_cli_prompt(workspace_dir: Path | None, prompt_text: str, threshold: int = 4000) -> str:
+    """Evita límites de longitud de argv (`ARG_MAX` / `cmd.exe`) guardando prompts extensos en `.kosmo/prompt.txt`."""
+    if workspace_dir is None or len(prompt_text) <= threshold:
+        return prompt_text
+    prompt_dir = workspace_dir / ".kosmo"
+    prompt_dir.mkdir(parents=True, exist_ok=True)
+    (prompt_dir / "prompt.txt").write_text(prompt_text, encoding="utf-8")
+    return (
+        "Lee el archivo .kosmo/prompt.txt en la raíz del workspace y ejecuta TODAS "
+        "las instrucciones, reglas técnicas y criterios de aceptación que contiene paso a paso, "
+        "implementando físicamente los cambios en src/."
+    )
 
 
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:

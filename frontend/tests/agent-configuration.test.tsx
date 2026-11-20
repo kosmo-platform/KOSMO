@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_AGENTS, DEFAULT_KEYS } from "../src/lib/constants";
 import { mergeBackendToAgents } from "../src/hooks/use-agents";
 import { ModelSelector } from "../src/components/kosmo/agents/ModelSelector";
+import { ProviderPricingCatalog } from "../src/components/kosmo/agents/ProviderPricingCatalog";
 
 function configuredSlots() {
   const stages = ["discovery", "roadmap", "specs", "overview", "requirements", "design", "tasks"];
@@ -74,6 +75,64 @@ describe("Agent inheritance and model guidance", () => {
     expect(html).toContain("basic-model");
   });
 
+  test("selector renders pricing rates for selected catalog model", () => {
+    const html = renderToStaticMarkup(
+      <ModelSelector
+        value="advanced-model"
+        onChange={() => {}}
+        entry={{
+          label: "Example",
+          keyUrl: "",
+          keyPrefix: "",
+          models: ["advanced-model"],
+          modelDetails: {
+            "advanced-model": {
+              is_reasoning: true,
+              input_price: 1.5,
+              output_price: 6,
+              cached_input_price: 0.15,
+              long_context_threshold: 200000,
+              source_url: "https://example.test/prices",
+              verified_at: "2026-11-19",
+            },
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("$1.50");
+    expect(html).toContain("$6.00");
+    expect(html).toContain("$0.15");
+    expect(html).toContain("200");
+  });
+
+  test("selector resolves case-insensitive model details and long-context pricing", () => {
+    const html = renderToStaticMarkup(
+      <ModelSelector
+        value="GEMINI-2.5-PRO"
+        onChange={() => {}}
+        entry={{
+          label: "Google",
+          keyUrl: "",
+          keyPrefix: "",
+          models: ["gemini-2.5-pro"],
+          modelDetails: {
+            "gemini-2.5-pro": {
+              is_reasoning: true,
+              input_price: 1.25,
+              output_price: 10,
+              long_context_threshold: 200000,
+              long_input_price: 2.5,
+              long_output_price: 15,
+            },
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("$1.25");
+    expect(html).toContain("$2.50");
+    expect(html).toContain("$15.00");
+  });
+
   test("selector is disabled when provider has no API key", () => {
     const html = renderToStaticMarkup(
       <ModelSelector
@@ -90,5 +149,33 @@ describe("Agent inheritance and model guidance", () => {
     );
     expect(html).toContain("disabled");
     expect(html).toContain("cursor-not-allowed");
+  });
+
+  test("pricing catalog renders per-model table rates across providers", () => {
+    const html = renderToStaticMarkup(
+      <ProviderPricingCatalog
+        entries={{
+          openai: {
+            label: "OpenAI",
+            keyUrl: "",
+            keyPrefix: "sk-",
+            models: ["gpt-5.4"],
+            modelDetails: {
+              "gpt-5.4": {
+                input_price: 2.5,
+                output_price: 15,
+                cached_input_price: 0.25,
+                is_reasoning: true,
+              },
+            },
+          },
+        }}
+        singleProvider
+      />,
+    );
+    expect(html).toContain("gpt-5.4");
+    expect(html).toContain("$2.50");
+    expect(html).toContain("$15.00");
+    expect(html).toContain("$0.25");
   });
 });

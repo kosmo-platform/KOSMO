@@ -1,0 +1,470 @@
+"""Pruebas unitarias del catálogo dinámico de tarifas (`models.dev`) y precisión en Codegen."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+import app.db.models  # noqa: F401
+from app.core.catalog import ProviderCatalogService
+from app.core.catalog.models import ProviderModel
+from app.core.catalog.schemas import DiscoveredModel
+from app.core.pricing import ModelPricingRate, PricingCatalogService
+from app.core.pricing.schemas import PricingFetchResult
+from app.core.pricing.sources.models_dev import ModelsDevPricingSource
+from app.modules.agents.token_tracking_service import calculate_token_cost
+from app.modules.codegen.schemas import CodegenTask
+from app.modules.codegen.service import CodegenService
+
+
+@pytest.fixture(autouse=True)
+def _clean_pricing_cache():
+    PricingCatalogService.reset_cache()
+    yield
+    PricingCatalogService.reset_cache()
+
+
+def _make_codegen_task(provider: str = "anthropic", model: str = "claude-sonnet-4-5") -> CodegenTask:
+    return CodegenTask(
+        user_id="00000000-0000-0000-0000-000000000001",
+        access_token="",
+        project_id="00000000-0000-0000-0000-000000000002",
+        project_name="Demo",
+        spec_id="spec-1",
+        spec_name="Auth",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider=provider,
+        model=model,
+        api_keys={},
+        repo_name=None,
+        branch="main",
+        workspace_dir=Path("."),
+    )
+
+
+def test_models_dev_parser_filters_providers_validates_prices_and_extracts_tiers():
+    payload = {
+        "openai": {
+            "models": {
+                "gpt-5.4": {
+                    "cost": {
+                        "input": 2.5,
+                        "output": 15.0,
+                        "cache_read": 0.25,
+                        "tiers": [
+                            {
+                                "input": 5.0,
+                                "output": 22.5,
+                                "cache_read": 0.5,
+                                "tier": {"type": "context", "size": 272000},
+                            }
+                        ],
+                        "context_over_200k": {"input": 5.0, "output": 22.5, "cache_read": 0.5},
+                    },
+                    "limit": {"context": 1050000, "output": 128000},
+                },
+                "bad-negative": {"cost": {"input": -1, "output": 5}},
+                "bad-bool": {"cost": {"input": True, "output": 5}},
+                "bad-huge": {"cost": {"input": 999999, "output": 5}},
+            }
+        },
+        "google": {
+            "models": {
+                "gemini-2.5-pro": {
+                    "cost": {
+                        "input": 1.25,
+                        "output": 10.0,
+                        "cache_read": 0.125,
+                        "context_over_200k": {"input": 2.5, "output": 15.0, "cache_read": 0.25},
+                    },
+                    "limit": {"context": 1048576, "output": 65536},
+                }
+            }
+        },
+        "deepseek": {
+            "models": {
+                "deepseek-flash": {
+                    "cost": {"input": 0.15, "output": 0.6, "reasoning": 0.6, "cache_read": 0.003}
+                }
+            }
+        },
+        "other-untrusted-provider": {
+            "models": {"free-evil": {"cost": {"input": 99, "output": 99}}}
+        },
+    }
+
+    parsed = ModelsDevPricingSource.parse_payload(payload, verified_at="2026-11-19")
+    assert set(parsed.keys()) == {"openai", "google", "anthropic", "deepseek"}
+    assert "gpt-5.4" in parsed["openai"]
+    assert "bad-negative" not in parsed["openai"]
+    assert "bad-bool" not in parsed["openai"]
+    assert "bad-huge" not in parsed["openai"]
+
+    gpt54 = parsed["openai"]["gpt-5.4"]
+    assert gpt54.context_tiers[0].min_input_tokens == 272000
+    assert gpt54.context_tiers[0].input_price == 5.0
+    assert parsed["google"]["gemini-2.5-pro"].context_tiers[0].min_input_tokens == 200000
+    assert parsed["deepseek"]["deepseek-flash"].reasoning_price == 0.6
+
+
+def test_models_dev_source_rejects_insecure_url_and_supports_304_not_modified():
+    insecure = ModelsDevPricingSource(url="http://evil.example/api.json")
+    with pytest.raises(ValueError):
+        insecure.fetch()
+
+    mock_resp_304 = MagicMock(status_code=304, headers={})
+    with patch("app.core.pricing.sources.models_dev.httpx.get", return_value=mock_resp_304) as get_mock:
+        res = ModelsDevPricingSource().fetch(etag='"abc"')
+    assert res.not_modified is True
+    assert res.etag == '"abc"'
+    assert get_mock.call_args.kwargs["headers"]["If-None-Match"] == '"abc"'
+
+
+def test_l2_persistence_reloads_across_l1_reset_and_enriches_catalog():
+    engine = create_engine("sqlite://")
+    ModelPricingRate.__table__.create(engine)
+    ProviderModel.__table__.create(engine)
+
+    @contextmanager
+    def db_session():
+        with Session(engine, expire_on_commit=False) as db:
+            try:
+                yield db
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    fake_payload = {
+        "openai": {
+            "models": {
+                "gpt-5.6-luna": {
+                    "cost": {"input": 0.2, "output": 1.2, "cache_read": 0.02, "cache_write": 0.25},
+                    "limit": {"context": 1050000, "output": 128000},
+                }
+            }
+        }
+    }
+    mock_source = MagicMock()
+    mock_source.source_name = "models.dev"
+    mock_source.fetch.return_value = PricingFetchResult(
+        rates=ModelsDevPricingSource.parse_payload(fake_payload, verified_at="2026-11-19"),
+        etag='"v1"',
+        verified_at="2026-11-19",
+    )
+
+    try:
+        with (
+            patch("app.core.pricing.service.get_sync_session", db_session),
+            patch("app.core.catalog.service.get_sync_session", db_session),
+        ):
+            assert PricingCatalogService.refresh_if_needed(force=True, source=mock_source) is True
+
+            # Simular reinicio de proceso limpiando caché L1 RAM: debe recargar desde L2 SQLite sin HTTP
+            PricingCatalogService.reset_cache()
+            loaded = PricingCatalogService.get_rate("openai", "gpt-5.6-luna")
+            assert loaded is not None
+            assert loaded.input_price == 0.2
+            assert loaded.output_price == 1.2
+            assert loaded.cached_input_price == 0.02
+
+            # Sincronizar modelos de usuario + desactivar modelos deprecados
+            ProviderCatalogService.sync_provider_models(
+                "openai",
+                [
+                    DiscoveredModel(id="gpt-4o", display_name="gpt-4o"),
+                    DiscoveredModel(id="gpt-5.6-luna", display_name="gpt-5.6-luna"),
+                ],
+                deactivate_missing=True,
+            )
+            ProviderCatalogService.sync_provider_models(
+                "openai",
+                [DiscoveredModel(id="gpt-5.6-luna", display_name="gpt-5.6-luna")],
+                deactivate_missing=True,
+            )
+            with db_session() as db:
+                rows = {r.model_id: r.is_active for r in db.scalars(select(ProviderModel)).all()}
+            assert rows == {"gpt-4o": False, "gpt-5.6-luna": True}
+
+            catalog = ProviderCatalogService.get_catalog()
+            assert catalog["openai"]["models"] == ["gpt-5.6-luna"]
+            details = catalog["openai"]["model_details"]["gpt-5.6-luna"]
+            assert details["input_price"] == 0.2
+            assert details["output_price"] == 1.2
+            assert details["verified_at"] == "2026-11-19"
+            assert PricingCatalogService.get_rate("openai", "gpt-5.6-luna") is not None
+            assert datetime.now(UTC)  # sanity
+    finally:
+        engine.dispose()
+
+
+def test_codegen_per_step_cost_fixes_cache_undercount_and_long_context_false_positive():
+    # 1) Prompt caching en Anthropic: 10,000 uncached ($3/M = $0.03) + 100,000 cache read ($0.30/M = $0.03) = $0.06
+    task_cache = _make_codegen_task("anthropic", "claude-sonnet-4-5")
+    CodegenService._accumulate_usage(
+        task_cache,
+        {
+            "input_tokens": 10_000,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "cached_input_tokens": 100_000,
+            "cache_creation_tokens": 0,
+            "cost": 0.0,
+        },
+    )
+    assert task_cache.accumulated_input_cost == pytest.approx(0.06, abs=1e-6)
+    assert task_cache.accumulated_total_cost == pytest.approx(0.06, abs=1e-6)
+
+    # 2) 20 pasos de 80k tokens cada uno (1.6M totales) en gemini-2.5-pro NO deben disparar tarifa >200k ($1.25/M)
+    task_multi = _make_codegen_task("google", "gemini-2.5-pro")
+    for _ in range(20):
+        CodegenService._accumulate_usage(
+            task_multi,
+            {
+                "input_tokens": 80_000,
+                "output_tokens": 1_000,
+                "reasoning_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_creation_tokens": 0,
+                "cost": 0.0,
+            },
+        )
+    # Por paso: 80k * 1.25/1M = $0.10 entrada + 1k * 10/1M = $0.01 salida => 20 * $0.11 = $2.20
+    assert task_multi.accumulated_input_cost == pytest.approx(2.0, abs=1e-5)
+    assert task_multi.accumulated_output_cost == pytest.approx(0.2, abs=1e-5)
+    assert task_multi.accumulated_total_cost == pytest.approx(2.2, abs=1e-5)
+
+    # Un solo paso de 250k SÍ supera el umbral de 200k => 250k * $2.50/1M = $0.625 entrada
+    task_single_long = _make_codegen_task("google", "gemini-2.5-pro")
+    CodegenService._accumulate_usage(
+        task_single_long,
+        {
+            "input_tokens": 250_000,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "cached_input_tokens": 0,
+            "cache_creation_tokens": 0,
+            "cost": 0.0,
+        },
+    )
+    assert task_single_long.accumulated_input_cost == pytest.approx(0.625, abs=1e-6)
+
+
+def test_codegen_uses_reported_cost_fallback_and_deepseek_chat_alias():
+    # DeepSeek API devuelve `deepseek-chat`, mapeado canónicamente a `deepseek-flash`
+    ds_cost = calculate_token_cost("deepseek", "deepseek-chat", 1_000_000, 1_000_000)
+    assert ds_cost["total_cost"] == pytest.approx(1.50, abs=1e-6)
+
+    # Modelo desconocido experimental pero OpenCode reportó `cost` real en step_finish
+    task_unknown = _make_codegen_task("openai", "experimental-next-gen-model")
+    CodegenService._accumulate_usage(
+        task_unknown,
+        {
+            "input_tokens": 10_000,
+            "output_tokens": 2_000,
+            "reasoning_tokens": 0,
+            "cached_input_tokens": 0,
+            "cache_creation_tokens": 0,
+            "cost": 0.1234,
+        },
+    )
+    assert task_unknown.accumulated_total_cost == pytest.approx(0.1234, abs=1e-6)
+    assert (
+        task_unknown.accumulated_input_cost + task_unknown.accumulated_output_cost
+    ) == pytest.approx(task_unknown.accumulated_total_cost, abs=1e-6)
+
+
+def test_alembic_pricing_migration_and_ttl_cooldown():
+    import sqlalchemy as sa
+    from alembic.config import Config
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    cfg.set_main_option(
+        "script_location",
+        str(Path(__file__).resolve().parents[1] / "alembic"),
+    )
+    script = ScriptDirectory.from_config(cfg)
+    head_rev = script.get_current_head()
+    assert head_rev == "20261120_0001"
+
+    mod = script.get_revision("20261119_2330").module
+    mod_pm = script.get_revision("20261120_0001").module
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as conn:
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mod.upgrade()
+                assert "model_pricing_rates" in sa.inspect(conn).get_table_names()
+                mod_pm.upgrade()
+                assert "provider_models" in sa.inspect(conn).get_table_names()
+                mod_pm.downgrade()
+                assert "provider_models" not in sa.inspect(conn).get_table_names()
+                mod.downgrade()
+                assert "model_pricing_rates" not in sa.inspect(conn).get_table_names()
+    finally:
+        engine.dispose()
+
+    # Cooldown ante errores de red: falla una vez y no reintenta hasta que venza el cooldown
+    failing_source = MagicMock()
+    failing_source.source_name = "models.dev"
+    failing_source.fetch.side_effect = RuntimeError("network down")
+    assert PricingCatalogService.refresh_if_needed(force=False, source=failing_source) is False
+    assert PricingCatalogService.refresh_if_needed(force=False, source=failing_source) is False
+    assert failing_source.fetch.call_count == 1
+
+
+def test_pricing_resilience_aliases_and_sub_microdollar_precision():
+    # 1) _load_l2_once reintenta si la primera lectura a BD falló
+    with patch("app.core.pricing.service.get_sync_session", side_effect=RuntimeError("db starting")):
+        assert PricingCatalogService.get_rate("openai", "gpt-4o") is not None
+    assert PricingCatalogService._l2_loaded is False
+
+    # 2) Respuesta vacía 200 {} NO borra dynamic_rates ya cargados en L1 ni se acepta como válida
+    seed_source = MagicMock()
+    seed_source.source_name = "models.dev"
+    seed_source.fetch.return_value = PricingFetchResult(
+        rates={
+            "deepseek": {
+                "deepseek-flash": ModelsDevPricingSource.parse_payload(
+                    {
+                        "deepseek": {
+                            "models": {
+                                "deepseek-flash": {
+                                    "cost": {"input": 0.4, "output": 1.6, "cache_read": 0.04}
+                                }
+                            }
+                        }
+                    }
+                )["deepseek"]["deepseek-flash"]
+            }
+        },
+        etag='"v1"',
+        verified_at="2026-11-20",
+    )
+    assert PricingCatalogService.refresh_if_needed(force=True, source=seed_source) is True
+    # Alias deepseek-v4-flash hereda la tarifa dinámica de deepseek-flash en lugar del fallback estático
+    aliased = PricingCatalogService.get_rate("deepseek", "deepseek-v4-flash")
+    assert aliased is not None
+    assert aliased.input_price == pytest.approx(0.4)
+
+    empty_source = MagicMock()
+    empty_source.source_name = "models.dev"
+    empty_source.fetch.return_value = PricingFetchResult(rates={}, etag='"v2"', verified_at="2026-11-20")
+    assert PricingCatalogService.refresh_if_needed(force=True, source=empty_source) is False
+    assert PricingCatalogService.get_rate("deepseek", "deepseek-flash").input_price == pytest.approx(0.4)
+
+    # 3) Acumulación de pasos sub-microdólar sin redondeo prematuro por paso
+    task_tiny = _make_codegen_task("deepseek", "deepseek-flash")
+    for _ in range(10):
+        CodegenService._accumulate_usage(
+            task_tiny,
+            {
+                "input_tokens": 500,  # 500 * 0.4 / 1M = 0.0002 (o 0.0000002? wait: 500 * 0.4 / 1M = 2e-4; use 1 token!)
+                "output_tokens": 1,   # 1 * 1.6 / 1M = 1.6e-6 -> wait: test 1 input token = 4e-7 (<5e-7!)
+                "reasoning_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_creation_tokens": 0,
+                "cost": 0.0,
+            },
+        )
+    # Use tiny token count directly verifying round_result=False preserves <5e-7 USD steps:
+    task_micro = _make_codegen_task("deepseek", "deepseek-flash")
+    for _ in range(100):
+        CodegenService._accumulate_usage(
+            task_micro,
+            {
+                "input_tokens": 1,  # 1 * 0.4 / 1M = 4e-7 (< 5e-7 que redondearía a 0.0)
+                "output_tokens": 0,
+                "reasoning_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_creation_tokens": 0,
+                "cost": 0.0,
+            },
+        )
+    assert task_micro.accumulated_input_cost == pytest.approx(4e-5, abs=1e-7)
+
+
+def test_unsaved_test_key_does_not_mutate_catalog_and_model_factory_thinking(monkeypatch):
+    from app.modules.agents.common.model_factory import get_chat_model
+    from app.modules.api_keys.service import ApiKeysService
+
+    sync_calls = []
+    monkeypatch.setattr(
+        "app.modules.api_keys.service.ProviderCatalogService.sync_provider_models",
+        lambda *a, **kw: sync_calls.append((a, kw)) or 0,
+    )
+    fake_resp = MagicMock(status_code=200)
+    fake_resp.json.return_value = {"data": [{"id": "gpt-5.4"}]}
+    monkeypatch.setattr("app.modules.api_keys.service.httpx.get", lambda *a, **kw: fake_resp)
+
+    ok, _ = ApiKeysService().test_key("openai", "sk-test-unsaved")
+    assert ok is True
+    assert sync_calls == []
+
+    # En get_chat_model, deepseek-reasoner habilita thinking
+    captured = {}
+
+    def fake_init(model, **kwargs):
+        captured.update(kwargs)
+        return MagicMock()
+
+    get_chat_model.cache_clear()
+    monkeypatch.setattr("app.modules.agents.common.model_factory.init_chat_model", fake_init)
+    get_chat_model("deepseek", "deepseek-reasoner", "sk-ds")
+    assert captured["extra_body"]["thinking"]["type"] == "enabled"
+
+
+def test_warm_provider_catalog_syncs_existing_accounts_keys(monkeypatch):
+    import uuid
+
+    from app.core.crypto import encrypt_keys
+    from app.modules.api_keys.models import ApiKey
+    from app.modules.api_keys.service import ApiKeysService
+
+    engine = create_engine("sqlite://")
+    ApiKey.__table__.create(engine)
+    ProviderModel.__table__.create(engine)
+
+    @contextmanager
+    def db_session():
+        with Session(engine, expire_on_commit=False) as db:
+            try:
+                yield db
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    uid = uuid.uuid4()
+    with db_session() as db:
+        db.add(ApiKey(user_id=uid, encrypted_keys=encrypt_keys({"openai": "sk-existing"}, user_id=str(uid))))
+
+    synced_calls = []
+
+    def fake_test(provider, key, *, sync_catalog=True):
+        synced_calls.append((provider, key, sync_catalog))
+        return True, None
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr("app.modules.api_keys.service.get_sync_session", db_session)
+    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", fake_test)
+    try:
+        synced = ApiKeysService.warm_provider_catalog_from_saved_keys()
+        assert synced == 1
+        assert synced_calls == [("openai", "sk-existing", True)]
+    finally:
+        engine.dispose()
+
