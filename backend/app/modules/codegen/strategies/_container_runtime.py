@@ -132,6 +132,22 @@ def _detect_docker_volume(container_dir: Path) -> str | None:
     return None
 
 
+def ensure_runner_image(client: Any, image_name: str) -> None:
+    """Garantiza que la imagen runner esté disponible en el daemon Docker activo."""
+    try:
+        client.images.get(image_name)
+        return
+    except Exception:
+        runner_dir = Path(__file__).resolve().parent.parent / "runner"
+        dockerfile = runner_dir / "Dockerfile"
+        if dockerfile.exists():
+            try:
+                logger.info("Construyendo imagen runner %s...", image_name)
+                client.images.build(path=str(runner_dir), tag=image_name, rm=True)
+            except Exception as build_err:
+                logger.warning("No se pudo auto-construir la imagen %s: %s", image_name, build_err)
+
+
 def resolve_volume_binding(
     workspace_dir: Path,
     is_dood: bool = False,
@@ -155,7 +171,11 @@ def resolve_volume_binding(
                 "'docker compose up -d --force-recreate backend' o define la variable "
                 "con la ruta del host que corresponde a generated_projects."
             )
-        generated_root = os.environ.get("GENERATED_CODE_ROOT")
+        generated_root = (
+            os.environ["GENERATED_CODE_ROOT"]
+            if "GENERATED_CODE_ROOT" in os.environ
+            else getattr(settings, "generated_code_root", "")
+        )
         if generated_root:
             try:
                 relative = resolved_path.relative_to(Path(generated_root).resolve()).as_posix()
@@ -259,7 +279,7 @@ def build_container_config(
     env.setdefault("TMP", "/tmp")
     env.setdefault("TEMP", "/tmp")
     env.setdefault("BUN_INSTALL", "/tmp/.bun")
-    env.setdefault("BUN_INSTALL_CACHE_DIR", "/tmp/.bun/cache")
+    env.setdefault("BUN_INSTALL_CACHE_DIR", f"{work_dir.rstrip('/')}/.kosmo/.bun-cache")
     env.setdefault("npm_config_cache", "/tmp/npm-cache")
     env.setdefault("NPM_CONFIG_CACHE", "/tmp/npm-cache")
     env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
@@ -269,8 +289,14 @@ def build_container_config(
 
     skills_path = getattr(settings, "codegen_skills_path", "")
     if skills_path:
-        import json
-        env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [skills_path]})
+        try:
+            rel_skills = Path(skills_path).resolve().relative_to(workspace_dir.resolve()).as_posix()
+            import json
+
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"skills": [f"{work_dir.rstrip('/')}/{rel_skills}"]})
+        except Exception:
+            # En contenedor solo /workspace está montado; las skills ya están vendored en .opencode/skills/.
+            pass
 
     command = build_opencode_command(task, work_dir, prompt_override=prompt_override)
 

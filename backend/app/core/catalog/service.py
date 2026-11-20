@@ -89,7 +89,13 @@ class ProviderCatalogService:
             if models:
                 insignia_map = {
                     "openai": ["gpt-4o", "o3-mini", "gpt-4-turbo"],
-                    "anthropic": ["claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022", "claude-3-7-sonnet-latest"],
+                    "anthropic": [
+                        "claude-sonnet-4-5",
+                        "claude-sonnet-4-0",
+                        "claude-3-7-sonnet-20250219",
+                        "claude-3-5-sonnet-20241022",
+                        "claude-3-7-sonnet-latest",
+                    ],
                     "google": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"],
                     "deepseek": ["deepseek-chat", "deepseek-reasoner"],
                 }

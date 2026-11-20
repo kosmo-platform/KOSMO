@@ -24,6 +24,7 @@ from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.strategies._container_runtime import (
     RuntimeEnvironment,
     build_container_config,
+    ensure_runner_image,
 )
 
 logger = logging.getLogger("codegen.verification")
@@ -133,8 +134,7 @@ class PostgresSandbox:
             self.close()
             raise
 
-    def reset_verify_database(self) -> None:
-        """Limpia el esquema público de kosmo_verify entre pasadas de verificación."""
+    def _reset_database(self, database: str) -> None:
         if self.container is None:
             return
         with contextlib.suppress(Exception):
@@ -144,11 +144,19 @@ class PostgresSandbox:
                     "-U",
                     "postgres",
                     "-d",
-                    "kosmo_verify",
+                    database,
                     "-c",
                     "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
                 ]
             )
+
+    def reset_verify_database(self) -> None:
+        """Limpia el esquema público de kosmo_verify entre pasadas de verificación."""
+        self._reset_database("kosmo_verify")
+
+    def reset_dev_database(self) -> None:
+        """Limpia el esquema público de kosmo_dev antes de reintentos de OpenCode."""
+        self._reset_database("kosmo_dev")
 
     def attach_container(self, container: Any) -> None:
         """Conecta un contenedor existente a la red interna de PostgresSandbox."""
@@ -205,6 +213,7 @@ class SandboxVerifier:
         if self._container is not None:
             return self
         self._client = RuntimeEnvironment.get_docker_client()
+        ensure_runner_image(self._client, settings.codegen_container_image)
         self._container = self._client.containers.run(
             image=settings.codegen_container_image,
             command=[f"sleep {VERIFICATION_TIMEOUT_SECONDS * 6}"],
@@ -276,11 +285,11 @@ class SandboxVerifier:
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUNBUFFERED": "1",
             "BUN_INSTALL": "/tmp/bun",
-            "BUN_INSTALL_CACHE_DIR": "/tmp/.bun/cache",
+            "BUN_INSTALL_CACHE_DIR": posixpath.join(self.work_dir.rstrip("/"), ".kosmo", ".bun-cache"),
             "npm_config_cache": "/tmp/npm-cache",
             "RUFF_CACHE_DIR": "/tmp/ruff-cache",
             "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright",
-            "NODE_PATH": "/root/.bun/install/cache",
+            "NODE_PATH": "/usr/lib/node_modules",
             "NODE_ENV": "test",
             "CI": "1",
         }
@@ -298,7 +307,7 @@ class SandboxVerifier:
         # sincroniza paquetes; solo restaura .venv/bin/python si uv lo omitió.
         repair = (
             "if [ -f pyproject.toml ] && [ ! -x .venv/bin/python ]; then "
-            "uv venv --allow-existing --python /usr/local/bin/python >/dev/null 2>&1 || true; "
+            "uv venv --allow-existing --system-site-packages --python /usr/local/bin/python >/dev/null 2>&1 || true; "
             "fi; "
         )
         script = f"cd {shlex.quote(cwd)} && {repair}exec {shlex.join(translated)}"
@@ -329,6 +338,7 @@ class SandboxVerifier:
 
         try:
             client = RuntimeEnvironment.get_docker_client()
+            ensure_runner_image(client, settings.codegen_container_image)
         except Exception as exc:
             logger.warning("Verificación %s no disponible: Docker no disponible: %s", name, exc)
             return False, f"{name}: sandbox_unavailable: {exc}"
@@ -343,7 +353,7 @@ class SandboxVerifier:
                 remove=False,
                 working_dir=self.work_dir,
                 volumes=self.config.get("volumes") or {},
-                environment=self.container_environment(),
+                environment=check_env,
                 mem_limit=settings.codegen_container_memory,
                 shm_size="256m",
                 nano_cpus=int(settings.codegen_container_cpus * 1_000_000_000)

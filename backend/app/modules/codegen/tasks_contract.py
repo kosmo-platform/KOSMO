@@ -63,7 +63,10 @@ def parse_task_plan(text: str) -> list[ParsedTask]:
 
 
 def requirement_ids_from_text(requirements_text: str) -> set[str]:
-    return {f"REQ-{int(n):02d}" for n in re.findall(r"###\s+Requisito\s+(\d+)", requirements_text or "", re.IGNORECASE)}
+    return {
+        f"REQ-{int(n):02d}"
+        for n in re.findall(r"###\s+(?:Requisito|Requirement)\s+(\d+)", requirements_text or "", re.IGNORECASE)
+    }
 
 
 LEGACY_PATH_PATTERNS = (

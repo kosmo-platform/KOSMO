@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import os
 import shutil
 import subprocess
@@ -326,10 +327,12 @@ class GitHubService:
         repo_name: str,
         branch: str,
         workspace_dir: str,
+        *,
+        pull_if_present: bool = False,
     ) -> bool:
         """Garantiza que el workspace sea un repo git vinculado al repositorio.
 
-        - Si ya tiene .git → no hace nada (False).
+        - Si ya tiene .git → opcionalmente sincroniza cambios remotos (--ff-only) si está limpio.
         - Si el workspace está vacío → git clone --depth 1 (repo completo: src/ + specs/).
         - Si tiene archivos sin .git (vinculación tardía) → git init + remote add origin.
 
@@ -346,6 +349,10 @@ class GitHubService:
                 raise http_error("El workspace está vinculado a otro repositorio; revisa la configuración", status_code=409)
             try:
                 _run_git(["rev-parse", "--verify", "HEAD"], cwd=ws)
+                if pull_if_present and not _run_git(["status", "--porcelain"], cwd=ws):
+                    with contextlib.suppress(HTTPException):
+                        _run_git(["fetch", "--depth", "1", "origin", branch], cwd=ws, token=gh_token)
+                        _run_git(["merge", "--ff-only", "FETCH_HEAD"], cwd=ws)
                 return False
             except HTTPException:
                 pass  # Reintentar un init/fetch interrumpido sin sobrescribir archivos.

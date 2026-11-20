@@ -10,8 +10,8 @@ import asyncio
 import contextlib
 import logging
 import shutil
+import time
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
@@ -23,6 +23,7 @@ from app.modules.codegen.strategies._container_runtime import (
     RuntimeEnvironment,
     build_opencode_command,
     build_persistent_container_config,
+    ensure_runner_image,
 )
 from app.modules.codegen.strategies.base import CodegenStrategy
 
@@ -52,18 +53,7 @@ class ContainerStrategy(CodegenStrategy):
         task.workspace_dir.mkdir(parents=True, exist_ok=True)
         # Verificar conectividad con Docker daemon antes de encolar o proceder
         client = RuntimeEnvironment.get_docker_client()
-        image_name = settings.codegen_container_image
-        try:
-            client.images.get(image_name)
-        except Exception:
-            runner_dir = Path(__file__).resolve().parent.parent / "runner"
-            dockerfile = runner_dir / "Dockerfile"
-            if dockerfile.exists():
-                try:
-                    logger.info("Construyendo imagen runner %s...", image_name)
-                    client.images.build(path=str(runner_dir), tag=image_name, rm=True)
-                except Exception as build_err:
-                    logger.warning("No se pudo auto-construir la imagen %s: %s", image_name, build_err)
+        ensure_runner_image(client, settings.codegen_container_image)
         return RuntimeHandle(workspace_dir=task.workspace_dir)
 
     def _attach_network(self, client: Any, container: Any, network_name: str | None) -> None:
@@ -166,13 +156,17 @@ class ContainerStrategy(CodegenStrategy):
 
         def runner() -> None:
             output_tail: list[str] = []
+            run_started_ms = int(time.time() * 1000)
 
             def handle_output_line(clean: str) -> None:
                 emitted = False
+                saw_error = False
                 for ev in parser.parse_line(clean):
+                    if ev.kind == "error":
+                        saw_error = True
                     emit(ev)
                     emitted = True
-                if not emitted:
+                if not emitted or saw_error:
                     output_tail.append(clean)
                     if len(output_tail) > 40:
                         output_tail.pop(0)
@@ -213,7 +207,11 @@ class ContainerStrategy(CodegenStrategy):
                     )
                 elif status_code != 0:
                     err_code, err_msg = OpenCodeEngine._inspect_opencode_diagnostic(
-                        task.workspace_dir, status_code, output_tail[-25:]
+                        task.workspace_dir,
+                        status_code,
+                        output_tail[-25:],
+                        session_id=task.session_id,
+                        since_ms=run_started_ms,
                     )
                     emit(error_event(err_code, err_msg))
             except Exception as exc:

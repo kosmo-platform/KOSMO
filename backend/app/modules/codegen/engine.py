@@ -13,9 +13,11 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -131,7 +133,44 @@ def normalize_opencode_model(provider: str, model: str) -> str:
     return f"{p}/{m}"
 
 
-def resolve_workspace_session_id(workspace: Path) -> str | None:
+_HTTP_402_RE = re.compile(
+    r"(?:\bstatus(?:code)?\s*[:=]\s*402\b|\bhttp/?\d*(?:\.\d+)?\s+402\b|\b402\s+(?:payment|required)\b)",
+    re.IGNORECASE,
+)
+_HTTP_401_RE = re.compile(
+    r"(?:\bstatus(?:code)?\s*[:=]\s*401\b|\bhttp/?\d*(?:\.\d+)?\s+401\b)",
+    re.IGNORECASE,
+)
+_AUTH_ERROR_PHRASES = (
+    "authentication fails",
+    "incorrect api key",
+    "invalid x-api-key",
+    "api key not valid",
+    "invalid_api_key",
+    "unauthorized api key",
+)
+
+
+def _classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str, str] | None:
+    msg_lower = (raw_msg or "").lower()
+    if status_code == 402 or "insufficient balance" in msg_lower or _HTTP_402_RE.search(raw_msg or ""):
+        return (
+            "insufficient_balance",
+            "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
+        )
+    if (
+        status_code == 401
+        or any(phrase in msg_lower for phrase in _AUTH_ERROR_PHRASES)
+        or ("invalid" in msg_lower and "api key" in msg_lower)
+    ):
+        return (
+            "invalid_api_key",
+            "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
+        )
+    return None
+
+
+def resolve_workspace_session_id(workspace: Path, *, since_ms: int | None = None) -> str | None:
     """Obtiene la última sesión de OpenCode persistida dentro del workspace."""
     import sqlite3
 
@@ -140,18 +179,23 @@ def resolve_workspace_session_id(workspace: Path) -> str | None:
         home / ".local" / "share" / "opencode" / "opencode.db",
         home / ".config" / "opencode" / "opencode.db",
     )
+    resolved_ws = str(workspace.resolve())
     for db_path in candidates:
         if not db_path.exists():
             continue
         try:
             with sqlite3.connect(str(db_path)) as conn:
                 cur = conn.cursor()
-                folder_pattern = f"%{workspace.name}%"
-                cur.execute(
-                    "SELECT id FROM session WHERE directory LIKE ? OR directory = '/workspace' "
-                    "ORDER BY time_updated DESC LIMIT 1",
-                    (folder_pattern,),
+                params: list[Any] = [str(workspace), resolved_ws]
+                query = (
+                    "SELECT id FROM session "
+                    "WHERE (directory = '/workspace' OR directory = ? OR directory = ?)"
                 )
+                if since_ms is not None:
+                    query += " AND time_updated >= ?"
+                    params.append(since_ms)
+                query += " ORDER BY time_updated DESC LIMIT 1"
+                cur.execute(query, params)
                 row = cur.fetchone()
                 if row and row[0]:
                     return str(row[0])
@@ -175,39 +219,74 @@ class OpenCodeEngine:
         write_workspace(workspace, task, task.documents)
 
     @staticmethod
-    def _inspect_opencode_diagnostic(workspace: Path, returncode: int, stderr_tail: list[str]) -> tuple[str, str]:
+    def _inspect_opencode_diagnostic(
+        workspace: Path,
+        returncode: int,
+        stderr_tail: list[str],
+        *,
+        session_id: str | None = None,
+        since_ms: int | None = None,
+    ) -> tuple[str, str]:
         """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
-        err_text = "; ".join(stderr_tail[-20:]).strip()
+        tail_lines = stderr_tail[-25:]
+        err_text = "; ".join(tail_lines[-20:]).strip()
+        for raw_line in reversed(tail_lines):
+            try:
+                parsed = json.loads(raw_line)
+            except Exception:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            err_obj = parsed.get("error") or (parsed.get("properties") or {}).get("error")
+            if isinstance(err_obj, dict):
+                err_data = err_obj.get("data") if isinstance(err_obj.get("data"), dict) else {}
+                raw_msg = str(err_data.get("message") or err_obj.get("message") or "")
+                status_code = err_data.get("statusCode") or err_obj.get("statusCode")
+                classified = _classify_provider_error(raw_msg, status_code)
+                if classified:
+                    return classified
+                if raw_msg:
+                    return ("provider_error", f"Proveedor de IA: {raw_msg}")
+
         home = workspace / ".kosmo" / "opencode-home"
         db_paths = (
             home / ".local" / "share" / "opencode" / "opencode.db",
             Path.home() / ".local" / "share" / "opencode" / "opencode.db",
         )
+        resolved_ws = str(workspace.resolve())
         for db_path in db_paths:
             try:
                 if not db_path.exists():
                     continue
                 import sqlite3
+
                 with sqlite3.connect(str(db_path)) as conn:
                     cur = conn.cursor()
-                    folder_pattern = f"%{workspace.name}%"
-                    if db_path.is_relative_to(home):
-                        cur.execute(
-                            "SELECT id FROM session WHERE directory LIKE ? OR directory = '/workspace' "
-                            "ORDER BY time_updated DESC LIMIT 1",
-                            (folder_pattern,),
-                        )
-                    else:
-                        cur.execute(
-                            "SELECT id FROM session WHERE directory LIKE ? ORDER BY time_updated DESC LIMIT 1",
-                            (folder_pattern,),
-                        )
-                    row = cur.fetchone()
-                    if row:
-                        cur.execute(
-                            "SELECT data FROM message WHERE session_id = ? ORDER BY time_created DESC LIMIT 1",
-                            (row[0],),
-                        )
+                    target_session_id = session_id
+                    if not target_session_id:
+                        params: list[Any] = [str(workspace), resolved_ws]
+                        if db_path.is_relative_to(home):
+                            query = (
+                                "SELECT id FROM session "
+                                "WHERE (directory = '/workspace' OR directory = ? OR directory = ?)"
+                            )
+                        else:
+                            query = "SELECT id FROM session WHERE (directory = ? OR directory = ?)"
+                        if since_ms is not None:
+                            query += " AND time_updated >= ?"
+                            params.append(since_ms)
+                        query += " ORDER BY time_updated DESC LIMIT 1"
+                        cur.execute(query, params)
+                        row = cur.fetchone()
+                        target_session_id = str(row[0]) if row and row[0] else None
+                    if target_session_id:
+                        msg_params: list[Any] = [target_session_id]
+                        msg_query = "SELECT data FROM message WHERE session_id = ?"
+                        if since_ms is not None:
+                            msg_query += " AND time_created >= ?"
+                            msg_params.append(since_ms)
+                        msg_query += " ORDER BY time_created DESC LIMIT 1"
+                        cur.execute(msg_query, msg_params)
                         msg_row = cur.fetchone()
                         if msg_row and msg_row[0]:
                             msg_data = json.loads(msg_row[0])
@@ -215,32 +294,21 @@ class OpenCodeEngine:
                             if isinstance(err_obj, dict):
                                 err_data = err_obj.get("data") or {}
                                 raw_msg = str(err_data.get("message") or err_obj.get("message") or "")
-                                status_code = err_data.get("statusCode")
-                                if "Insufficient Balance" in raw_msg or status_code == 402:
-                                    return (
-                                        "insufficient_balance",
-                                        "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
-                                    )
-                                if "Authentication Fails" in raw_msg or ("invalid" in raw_msg.lower() and "api key" in raw_msg.lower()):
-                                    return (
-                                        "invalid_api_key",
-                                        "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
-                                    )
+                                status_code = err_data.get("statusCode") or err_obj.get("statusCode")
+                                classified = _classify_provider_error(raw_msg, status_code)
+                                if classified:
+                                    return classified
                                 if raw_msg:
                                     return ("provider_error", f"Proveedor de IA: {raw_msg}")
             except Exception:
                 continue
 
-        if "Insufficient Balance" in err_text or "402" in err_text:
-            return (
-                "insufficient_balance",
-                "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
-            )
-        if "Authentication Fails" in err_text or ("invalid" in err_text.lower() and "api key" in err_text.lower()):
-            return (
-                "invalid_api_key",
-                "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
-            )
+        classified = _classify_provider_error(
+            err_text,
+            402 if _HTTP_402_RE.search(err_text) else (401 if _HTTP_401_RE.search(err_text) else None),
+        )
+        if classified:
+            return classified
         fallback_msg = f"opencode terminó con código {returncode}." + (f" {err_text}" if err_text else "")
         return ("agent_error", fallback_msg)
 
@@ -307,6 +375,7 @@ class OpenCodeEngine:
         stderr_tail: list[str] = []
         stderr_thread = threading.Thread(target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True)
         stderr_thread.start()
+        run_started_ms = int(time.time() * 1000)
 
         try:
             if proc.stdout is None:
@@ -315,12 +384,24 @@ class OpenCodeEngine:
                 line = raw.decode("utf-8", "replace").strip()
                 if not line:
                     continue
+                emitted = False
                 for ev in self.parser.parse_line(line):
                     emit(ev)
+                    emitted = True
+                if not emitted:
+                    stderr_tail.append(line)
+                    if len(stderr_tail) > 25:
+                        stderr_tail.pop(0)
             proc.wait()
             stderr_thread.join(timeout=1.0)
-            if proc.returncode != 0:
-                err_code, err_msg = self._inspect_opencode_diagnostic(task.workspace_dir, proc.returncode, stderr_tail)
+            if proc.returncode != 0 and not task.cancel_requested:
+                err_code, err_msg = self._inspect_opencode_diagnostic(
+                    task.workspace_dir,
+                    proc.returncode,
+                    stderr_tail,
+                    session_id=task.session_id,
+                    since_ms=run_started_ms,
+                )
                 emit(error_event(err_code, err_msg))
         finally:
             task.process = None

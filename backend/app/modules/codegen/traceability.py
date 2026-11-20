@@ -1,11 +1,11 @@
 """Matriz determinista requisito → tarea → test → archivos generados."""
 from __future__ import annotations
 
-import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.modules.codegen.static_gates import _find_test
 from app.modules.codegen.tasks_contract import parse_task_plan
 from app.modules.codegen.technical_requirements import TEST_NAME_RE
 
@@ -70,63 +70,6 @@ def _test_texts(workspace: Path | None) -> dict[str, str]:
             except OSError:
                 continue
     return texts
-
-
-def _meaningful_assertion(body: str, *, frontend: bool = False) -> bool:
-    if frontend:
-        arguments = re.findall(r"expect\s*\(([^)]*)\)", body)
-        return bool(arguments) and any(
-            argument.strip().lower() not in {"true", "1", "false", "0"}
-            for argument in arguments
-        )
-    if re.search(r"self\.assert\w+\s*\(", body):
-        return True
-    assertions = re.findall(r"(?m)^\s*assert\s+([^\n]+)", body)
-    expressions = {match.strip().lower() for match in assertions if match.strip()}
-    if any(expression not in {"true", "1", "not false"} for expression in expressions):
-        return True
-    return bool(re.search(r"pytest\.raises\s*\(", body))
-
-
-def _frontend_test_body(name: str, text: str) -> str | None:
-    match = re.search(
-        rf"\b(?:test|it)\s*\(\s*['\"`]{re.escape(name)}['\"`]",
-        text,
-    )
-    if not match:
-        return None
-    opening = text.find("{", match.end())
-    if opening < 0:
-        return text[match.end() :]
-    depth = 0
-    for index in range(opening, len(text)):
-        if text[index] == "{":
-            depth += 1
-        elif text[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[opening : index + 1]
-    return text[opening:]
-
-
-def _find_test(name: str, texts: dict[str, str]) -> tuple[bool, bool]:
-    """(existe, tiene una assertion razonable)."""
-    for text in texts.values():
-        definition = re.search(
-            rf"(?m)^\s*(?:async\s+)?def\s+{re.escape(name)}\s*\([^)]*\)\s*:",
-            text,
-        )
-        if definition:
-            start = definition.end()
-            following = re.search(
-                r"(?m)^\s*(?:async\s+)?(?:def|class)\s+", text[start:]
-            )
-            body = text[start : start + following.start()] if following else text[start:]
-            return True, _meaningful_assertion(body)
-        frontend_body = _frontend_test_body(name, text)
-        if frontend_body is not None:
-            return True, _meaningful_assertion(frontend_body, frontend=True)
-    return False, False
 
 
 def build_traceability(

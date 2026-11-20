@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./use-auth";
 import { useCodeGen } from "./use-codegen";
 import { apiClient } from "@/lib/api/client";
@@ -19,8 +19,28 @@ export type ProjectSpecRef = { id: string; name: string; dependencies?: string[]
 export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const qc = useQueryClient();
   const codeGen = useCodeGen();
   const projectRun = codeGen.runs.find((run) => run.projectId === projectId && run.isGenerating);
+  const wasGeneratingRef = useRef(false);
+  useEffect(() => {
+    const isNow = Boolean(projectRun);
+    if (wasGeneratingRef.current && !isNow && projectId) {
+      void qc.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
+      void qc.invalidateQueries({ queryKey: ["codegen_result"] });
+    }
+    wasGeneratingRef.current = isNow;
+  }, [projectRun, projectId, qc]);
+  useEffect(() => {
+    const onRefresh = (ev: Event) => {
+      const targetId = (ev as CustomEvent<{ projectId?: string }>)?.detail?.projectId;
+      if (!targetId || targetId === projectId) {
+        void qc.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
+      }
+    };
+    window.addEventListener("kosmo:refresh-generated", onRefresh);
+    return () => window.removeEventListener("kosmo:refresh-generated", onRefresh);
+  }, [projectId, qc]);
   const { data } = useQuery({
     queryKey: ["project_documents_lock", projectId],
     enabled: !!token && !!projectId,

@@ -33,7 +33,7 @@ def _stringify(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
-        return value
+        return value[:MAX_TEXT]
     try:
         return json.dumps(value, ensure_ascii=False)[:MAX_TEXT]
     except Exception:
@@ -60,7 +60,7 @@ def _extract_step_usage(obj: dict, part: dict, props: dict) -> dict | None:
         (
             source["tokens"]
             for source in sources
-            if isinstance(source.get("tokens"), dict)
+            if isinstance(source.get("tokens"), dict) and source.get("tokens")
         ),
         {},
     )
@@ -76,7 +76,7 @@ def _extract_step_usage(obj: dict, part: dict, props: dict) -> dict | None:
     )
     cost = _as_float(
         next(
-            (source["cost"] for source in sources if "cost" in source),
+            (source["cost"] for source in sources if source.get("cost") is not None),
             0.0,
         )
     )
@@ -181,13 +181,27 @@ class OpenCodeEventParser:
             yield event("file_written", path=_stringify(props.get("path") or "diff"))
             return
 
-        if etype == "session.error":
-            err = props.get("error") or {}
+        if etype in ("error", "session.error"):
+            err = obj.get("error") if etype == "error" else props.get("error")
+            if err is None:
+                err = props.get("error") or obj.get("error") or {}
+            status_code = None
             if isinstance(err, dict):
-                message = err.get("message") or err.get("data") or str(err)[:500]
+                err_data = err.get("data") if isinstance(err.get("data"), dict) else {}
+                status_code = err_data.get("statusCode") or err.get("statusCode")
+                message = (
+                    err.get("message")
+                    or err_data.get("message")
+                    or err.get("data")
+                    or err.get("name")
+                    or str(err)[:500]
+                )
             else:
                 message = str(err)[:500]
-            yield error_event("agent_error", _stringify(message))
+            extra_payload: dict[str, Any] = {"transient": True}
+            if status_code is not None:
+                extra_payload["status_code"] = status_code
+            yield error_event("agent_error", _stringify(message), **extra_payload)
             return
 
         if etype == "session.status":
@@ -225,7 +239,10 @@ class OpenCodeEventParser:
             if not isinstance(args, dict):
                 args = {}
             status = state.get("status")
-            output = _stringify(state.get("output"))
+            raw_output = state.get("output")
+            if raw_output in (None, ""):
+                raw_output = state.get("error")
+            output = _stringify(raw_output)
             yield event("tool_call", tool=tool, args=args, output=output, status=status or "")
             if status == "completed" and tool in FILE_TOOLS:
                 # v1.18 usa input.filePath (camelCase) en write; otros tools usan file_path.

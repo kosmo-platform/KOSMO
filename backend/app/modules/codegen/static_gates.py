@@ -103,9 +103,15 @@ def deploy_contract_fatal(workspace: Path, *, include_frontend: bool = True) -> 
         localhost_pattern = re.compile(r"https?://(localhost|127\.0\.0\.1)", re.IGNORECASE)
         bad_files = []
         for ts_file in frontend_src.rglob("*.ts*"):
-            if "tests" in ts_file.parts or "node_modules" in ts_file.parts:
+            if (
+                "tests" in ts_file.parts
+                or "test" in ts_file.parts
+                or ".test." in ts_file.name
+                or ".spec." in ts_file.name
+                or "node_modules" in ts_file.parts
+            ):
                 continue
-            content = read_generated_text(ts_file)
+            content = _strip_ts_comments(read_generated_text(ts_file))
             if localhost_pattern.search(content):
                 bad_files.append(ts_file.name)
         if bad_files:
@@ -136,9 +142,33 @@ def deploy_contract_warnings(workspace: Path) -> list[str]:
     return warnings
 
 
+def _singularize_entity(entity: str) -> str:
+    if len(entity) > 4 and entity.endswith("ies"):
+        return f"{entity[:-3]}y"
+    if len(entity) > 4 and entity.endswith(("ches", "shes", "xes", "zes", "sses", "tuses", "puses", "buses")):
+        return entity[:-2]
+    if entity.endswith("s") and not entity.endswith(("ss", "us", "is")) and len(entity) > 3:
+        return entity[:-1]
+    return entity
+
+
+def _spec_has_ui(workspace: Path, spec_id: str | None) -> bool:
+    if not spec_id:
+        return True
+    quality_path = workspace / ".kosmo" / "specs" / spec_id / "quality.json"
+    if quality_path.exists():
+        try:
+            data = json.loads(quality_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("has_ui") is False:
+                return False
+        except (OSError, ValueError, TypeError):
+            pass
+    return True
+
+
 def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]:
     """Verifica que los recursos de negocio expuestos en backend tengan cobertura en frontend."""
-    if not spec_id:
+    if not spec_id or not _spec_has_ui(workspace, spec_id):
         return []
 
     backend_pkg = workspace / "src" / "backend" / "backend"
@@ -155,22 +185,38 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
         "api", "v1", "v2", "v3", "health", "docs", "redoc", "openapi", "openapi.json",
         "metrics", "auth", "setup", "me", "token", "status", "ping", "version",
         "logout", "login", "initialize", "signin", "signup", "register",
+        "dashboard", "stats", "summary", "overview", "profile", "refresh",
+        "settings", "config", "search",
     }
 
+    meta_path = workspace / ".kosmo" / "spec_meta.json"
+    scoped_dir: Path | None = None
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(meta, dict) and str(meta.get("spec_id") or "") == str(spec_id):
+                slug = str(meta.get("module_slug") or "").strip()
+                if slug and (backend_pkg / slug).is_dir():
+                    scoped_dir = backend_pkg / slug
+        except (OSError, ValueError, TypeError):
+            pass
+
+    scan_roots = [scoped_dir] if scoped_dir is not None else [backend_pkg]
     primary_entities: set[str] = set()
-    for p in backend_pkg.rglob("*.py"):
-        if "tests" in p.parts:
-            continue
-        content = read_generated_text(p)
-        for m in route_regex.finditer(content):
-            path = m.group("path")
-            segments = [seg.strip().lower() for seg in path.split("/") if seg.strip()]
-            for seg in segments:
-                if seg.startswith("{"):
-                    continue
-                if seg not in infra_segments and len(seg) > 2:
-                    primary_entities.add(seg)
-                    break
+    for scan_root in scan_roots:
+        for p in scan_root.rglob("*.py"):
+            if "tests" in p.parts:
+                continue
+            content = read_generated_text(p)
+            for m in route_regex.finditer(content):
+                path = m.group("path")
+                segments = [seg.strip().lower() for seg in path.split("/") if seg.strip()]
+                for seg in segments:
+                    if seg.startswith("{"):
+                        continue
+                    if seg not in infra_segments and len(seg) > 2:
+                        primary_entities.add(seg)
+                        break
 
     if not primary_entities:
         return []
@@ -184,7 +230,7 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
 
     missing_entities: list[str] = []
     for entity in sorted(primary_entities):
-        singular = entity[:-1] if entity.endswith("s") else entity
+        singular = _singularize_entity(entity)
         pattern = re.compile(
             rf'(/{entity}(\b|/|"|\'|`)|api\.{entity}|get{entity}|create{entity}|update{entity}|{entity}page|{entity}list|{entity}table|{entity}form|{entity}view|{singular}page|{singular}list|{singular}table|{singular}card|{singular}modal|{singular}view)',
             re.IGNORECASE,
@@ -236,7 +282,7 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
         )
 
     frontend_src = workspace / "src" / "frontend" / "src"
-    if frontend_src.exists():
+    if frontend_src.exists() and _spec_has_ui(workspace, spec_id):
         all_ts = [
             p for p in frontend_src.rglob("*.ts*")
             if p.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in p.parts
@@ -733,14 +779,33 @@ def _frontend_test_body(name: str, text: str) -> str | None:
     match = re.search(rf"\b(?:test|it)\s*\(\s*['\"`]{re.escape(name)}['\"`]", text)
     if not match:
         return None
-    opening = text.find("{", match.end())
-    if opening < 0:
-        return text[match.end():]
+    rest = text[match.end() :]
+    arrow_idx = rest.find("=>")
+    if arrow_idx < 0:
+        return rest
+    after_arrow = rest[arrow_idx + 2 :].lstrip()
+    if not after_arrow.startswith("{"):
+        return after_arrow.split("\n", 1)[0]
+    opening = match.end() + arrow_idx + 2 + (len(rest[arrow_idx + 2 :]) - len(after_arrow))
     depth = 0
+    quote: str | None = None
+    escaped = False
     for index in range(opening, len(text)):
-        if text[index] == "{":
+        ch = text[index]
+        if escaped:
+            escaped = False
+            continue
+        if quote:
+            if ch == "\\" and quote != "`":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+        elif ch == "{":
             depth += 1
-        elif text[index] == "}":
+        elif ch == "}":
             depth -= 1
             if depth == 0:
                 return text[opening : index + 1]
@@ -770,10 +835,17 @@ def _collect_test_texts(workspace: Path) -> dict[str, str]:
 
 def _find_test(name: str, texts: dict[str, str]) -> tuple[bool, bool]:
     for text in texts.values():
-        definition = re.search(rf"(?m)^\s*(?:async\s+)?def\s+{re.escape(name)}\s*\([^)]*\)\s*:", text)
+        definition = re.search(
+            rf"(?m)^(?P<indent>[ \t]*)(?:async\s+)?def\s+{re.escape(name)}\s*\([^)]*\)\s*(?:->[^:\n]+)?:",
+            text,
+        )
         if definition:
             start = definition.end()
-            following = re.search(r"(?m)^\s*(?:async\s+)?(?:def|class)\s+", text[start:])
+            indent = definition.group("indent")
+            following = re.search(
+                rf"(?m)^{re.escape(indent)}(?:(?:async\s+)?(?:def|class)\s+|@)",
+                text[start:],
+            )
             body = text[start : start + following.start()] if following else text[start:]
             return True, _meaningful_assertion(body)
         frontend_body = _frontend_test_body(name, text)
@@ -843,7 +915,7 @@ def backend_smoke_script() -> str:
     """Script inline cerrado para validar arranque de FastAPI + /health + CORS."""
     return (
         "import os, socket, threading, time, urllib.error, urllib.request, uvicorn\n"
-        "dev_url = (os.environ.get('KOSMO_POSTGRES_DEV_URL') or '').strip()\n"
+        "dev_url = (os.environ.get('KOSMO_POSTGRES_DEV_URL') or os.environ.get('DATABASE_URL') or '').strip()\n"
         "if dev_url.startswith('postgres://'):\n"
         "    dev_url = 'postgresql+psycopg://' + dev_url[len('postgres://'):]\n"
         "elif dev_url.startswith('postgresql://'):\n"
@@ -915,6 +987,9 @@ def playwright_smoke_script() -> str:
         "    port: 0,\n"
         "    fetch(req) {\n"
         "      const url = new URL(req.url);\n"
+        "      if (url.pathname.startsWith('/api')) {\n"
+        "        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });\n"
+        "      }\n"
         "      let p = './dist' + url.pathname;\n"
         "      if (url.pathname === '/' || !fs.existsSync(p)) p = './dist/index.html';\n"
         "      return new Response(Bun.file(p));\n"

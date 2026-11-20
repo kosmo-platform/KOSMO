@@ -76,6 +76,7 @@ export function useProjectGithub(projectId: string) {
     async (repoName: string): Promise<void> => {
       await saveProjectGithub(token!, projectId, { repo_name: repoName });
       qc.invalidateQueries({ queryKey: key });
+      qc.invalidateQueries({ queryKey: ["project_deployment", projectId] });
     },
     [qc, token, projectId, key],
   );
@@ -83,6 +84,7 @@ export function useProjectGithub(projectId: string) {
   const unlinkRepo = useCallback(async (): Promise<void> => {
     await saveProjectGithub(token!, projectId, { repo_name: null });
     qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: ["project_deployment", projectId] });
   }, [qc, token, projectId, key]);
 
   const setBranch = useCallback(

@@ -41,6 +41,7 @@ export interface CodeGenState {
   commitSha: string | null;
   filesCount: number | null;
   durationMinutes: number | null;
+  warnings: string[] | null;
   lastError: string | null;
   lastErrorCode: string | null;
   runId: string | null;
@@ -133,6 +134,7 @@ const INITIAL_STATE: CodeGenState = {
   commitSha: null,
   filesCount: null,
   durationMinutes: null,
+  warnings: null,
   lastError: null,
   lastErrorCode: null,
   runId: null,
@@ -245,6 +247,7 @@ function persist() {
           commitSha: run.commitSha,
           filesCount: run.filesCount,
           durationMinutes: run.durationMinutes,
+          warnings: run.warnings,
           widgetOpen: run.widgetOpen,
           isMinimized: run.isMinimized,
           currentStepIndex: run.currentStepIndex,
@@ -297,11 +300,18 @@ export function hydrate(currentUserId?: string | null) {
       }
       runs.clear();
       for (const entry of restored) {
+        const orphanedBeforeStart = entry.state?.status === "generating" && !entry.state?.runId;
         const state = {
           ...INITIAL_STATE,
           ...entry.state,
-          status: entry.state?.status ?? "idle",
-          isGenerating: entry.state?.status === "generating",
+          status: orphanedBeforeStart ? "error" : (entry.state?.status ?? "idle"),
+          isGenerating: !orphanedBeforeStart && entry.state?.status === "generating",
+          lastError: orphanedBeforeStart
+            ? i18n.t("codegen.connectionLostBeforeStart")
+            : (entry.state?.lastError ?? null),
+          lastErrorCode: orphanedBeforeStart
+            ? "stream_closed"
+            : (entry.state?.lastErrorCode ?? null),
           steps: entry.state?.steps?.length ? entry.state.steps : INITIAL_STATE.steps,
         } as CodeGenState;
         const key = entry.key ?? newKey();
@@ -431,6 +441,9 @@ function applyEvent(key: string, kind: string, data: Record<string, unknown>) {
         commitSha: typeof data.commit_sha === "string" ? data.commit_sha : null,
         filesCount: typeof data.files_count === "number" ? data.files_count : null,
         durationMinutes: typeof data.duration_minutes === "number" ? data.duration_minutes : null,
+        warnings: Array.isArray(data.warnings)
+          ? data.warnings.filter((w): w is string => typeof w === "string")
+          : null,
         steps: prev.steps.map((step) => ({ ...step, status: "completed" as const })),
         activeStepTitle: i18n.t("codegen.successTitle"),
         logs: [
@@ -527,12 +540,56 @@ export function resumeFromServer(projectId?: string): Promise<boolean> {
     if (!token) return false;
     try {
       const remote = await listCodegenRuns(token);
+      if (remote.length === 0) return false;
+      lastToken = token;
+
+      // Reconciliar runs locales que seguían "generating" pero ya terminaron en el servidor.
+      for (const localRun of [...runs.values()]) {
+        if (localRun.status !== "generating" || !localRun.runId) continue;
+        const match = remote.find((r) => r.run_id === localRun.runId);
+        if (match && !match.active) {
+          if (match.status === "completed") {
+            applyEvent(localRun.key, "done", {
+              repo_url: match.repo_url,
+              commit_sha: match.commit_sha,
+              files_count: match.files_count,
+              duration_minutes: match.duration_minutes,
+              warnings: match.warnings,
+            });
+          } else if (match.status === "cancelled") {
+            applyEvent(localRun.key, "error", {
+              code: "cancelled",
+              message: i18n.t("codegen.cancelledDescription"),
+            });
+          } else {
+            applyEvent(localRun.key, "error", {
+              code: match.status === "push_failed" ? "github_push_failed" : match.status || "error",
+              message: match.error || i18n.t("codegen.endedWithoutResult"),
+            });
+          }
+        }
+      }
+
       const active = remote.filter((run) => run.active);
       if (active.length === 0) return false;
-      lastToken = token;
+
       for (const remoteRun of active) {
         const existing = [...runs.values()].find((run) => run.runId === remoteRun.run_id);
+        // Adoptar y limpiar cualquier run huérfano local (runId: null) del mismo proyecto/spec.
+        for (const candidate of [...runs.values()]) {
+          if (
+            !candidate.runId &&
+            !candidate.initialStreamOpen &&
+            candidate.projectId === remoteRun.project_id &&
+            (candidate.specId ?? null) === (remoteRun.spec_id ?? null)
+          ) {
+            runs.delete(candidate.key);
+            if (selectedKey === candidate.key) selectedKey = null;
+          }
+        }
         const key = existing?.key ?? `run-${remoteRun.run_id}`;
+        const preservedStepIndex = existing ? Math.max(2, existing.currentStepIndex) : 2;
+        const hasMoreProgressedSteps = Boolean(existing && existing.currentStepIndex > 2);
         const state: CodeGenState = {
           ...(existing ?? INITIAL_STATE),
           isGenerating: true,
@@ -543,17 +600,23 @@ export function resumeFromServer(projectId?: string): Promise<boolean> {
           specId: remoteRun.spec_id ?? null,
           specName: remoteRun.spec_name ?? null,
           runId: remoteRun.run_id,
-          currentStepIndex: 2,
-          activeStepTitle: i18n.t("codegen.stepGenerate"),
-          steps: INITIAL_STATE.steps.map((step, index) => ({
-            ...step,
-            status:
-              index < 2
-                ? ("completed" as const)
-                : index === 2
-                  ? ("running" as const)
-                  : ("pending" as const),
-          })),
+          currentStepIndex: preservedStepIndex,
+          activeStepTitle:
+            hasMoreProgressedSteps && existing?.activeStepTitle
+              ? existing.activeStepTitle
+              : i18n.t("codegen.stepGenerate"),
+          steps:
+            hasMoreProgressedSteps && existing?.steps?.length
+              ? existing.steps
+              : INITIAL_STATE.steps.map((step, index) => ({
+                  ...step,
+                  status:
+                    index < 2
+                      ? ("completed" as const)
+                      : index === 2
+                        ? ("running" as const)
+                        : ("pending" as const),
+                })),
           logs: existing?.logs?.length ? existing.logs : [i18n.t("codegen.resumingFromServer")],
         };
         const run = createRun(
@@ -611,7 +674,6 @@ function scheduleReconnect(key: string) {
     setTimeout(() => {
       const current = runs.get(key);
       if (current?.status === "generating" && document.visibilityState === "visible") {
-        current.backoffMs = 2000;
         connect(key);
       }
     }, delay),
@@ -644,6 +706,7 @@ async function fallbackToDocument(key: string) {
       commit_sha?: string;
       repo_url?: string;
       duration_minutes?: number;
+      warnings?: string[];
       error?: string;
     };
     if (parsed.status === "completed") {
@@ -652,6 +715,7 @@ async function fallbackToDocument(key: string) {
         commit_sha: parsed.commit_sha,
         files_count: parsed.files_count,
         duration_minutes: parsed.duration_minutes,
+        warnings: parsed.warnings,
       });
     } else if (parsed.status === "cancelled") {
       applyEvent(key, "error", {
@@ -664,8 +728,10 @@ async function fallbackToDocument(key: string) {
         message: i18n.t("codegen.serverRestarted"),
       });
     } else {
+      const mappedCode =
+        parsed.status === "push_failed" ? "github_push_failed" : parsed.status || "error";
       applyEvent(key, "error", {
-        code: parsed.status || "error",
+        code: mappedCode,
         message: parsed.error || i18n.t("codegen.endedWithoutResult"),
       });
     }
@@ -704,6 +770,7 @@ async function handleStreamClosed(key: string) {
         commit_sha: status.commit_sha,
         files_count: status.files_count,
         duration_minutes: status.duration_minutes,
+        warnings: status.warnings,
       });
       return;
     }
@@ -714,9 +781,11 @@ async function handleStreamClosed(key: string) {
       });
       return;
     }
+    const mappedCode =
+      status.status === "push_failed" ? "github_push_failed" : status.status || "error";
     applyEvent(key, "error", {
-      code: status.status || "error",
-      message: i18n.t("codegen.endedWithoutResult"),
+      code: mappedCode,
+      message: status.error || i18n.t("codegen.endedWithoutResult"),
     });
   } catch {
     void fallbackToDocument(key);
@@ -758,7 +827,6 @@ function handleStreamError(key: string, code: string, message: string) {
 }
 
 async function ensureToken(): Promise<string | null> {
-  if (lastToken) return lastToken;
   try {
     const raw = typeof window !== "undefined" ? localStorage.getItem("kosmo_auth_session") : null;
     if (raw) {
@@ -768,9 +836,10 @@ async function ensureToken(): Promise<string | null> {
         return lastToken;
       }
     }
+    lastToken = null;
     return null;
   } catch {
-    return null;
+    return lastToken;
   }
 }
 
@@ -854,6 +923,13 @@ function selectRun(key: string) {
   emit();
 }
 
+function deselectRun() {
+  if (selectedKey === null) return;
+  selectedKey = null;
+  persist();
+  emit();
+}
+
 export function useCodeGen() {
   const [snapshot, setSnapshot] = useState<CodeGenSnapshot>(() => getSnapshot());
 
@@ -876,7 +952,6 @@ export function useCodeGen() {
       if (document.visibilityState !== "visible") return;
       for (const run of runs.values()) {
         if (run.status === "generating") {
-          run.backoffMs = 2000;
           connect(run.key);
         }
       }
@@ -992,8 +1067,15 @@ export function useCodeGen() {
       if (token) {
         try {
           await cancelCodeGen(token, run.projectId, run.runId);
-        } catch {
-          /* el backend ya habrá terminado */
+        } catch (err: unknown) {
+          const status = (err as { status?: number })?.status;
+          if (status && status !== 404) {
+            toast.error(
+              (err as Error)?.message ||
+                i18n.t("codegen.cancelError", "No se pudo cancelar la generación"),
+            );
+            return;
+          }
         }
       }
     }
@@ -1004,6 +1086,11 @@ export function useCodeGen() {
       widgetOpen: false,
       logs: [...prev.logs, `⚠ ${i18n.t("codegen.cancelledByUser")}`],
     }));
+    if (run.projectId) {
+      window.dispatchEvent(
+        new CustomEvent("kosmo:refresh-generated", { detail: { projectId: run.projectId } }),
+      );
+    }
   }, []);
 
   const toggleWidget = useCallback(() => {
@@ -1040,12 +1127,17 @@ export function useCodeGen() {
     resetRunState(selectedKey);
   }, []);
 
+  const clearSelection = useCallback(() => {
+    deselectRun();
+  }, []);
+
   return {
     ...snapshot.state,
     runs: snapshot.runs,
     selectedKey: snapshot.selectedKey,
     activeCount: snapshot.activeCount,
     selectRun,
+    clearSelection,
     startGeneration,
     cancelGeneration,
     toggleWidget,

@@ -67,7 +67,11 @@ async def generate_code_stream(
         # (o una reconexión temprana) ya encuentra el run.
         service.start(task)
     except CodegenError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+            headers={"X-Kosmo-Error-Code": exc.code},
+        ) from exc
 
     async def generator():
         # El cliente conoce el run_id desde el primer frame: clave para la reconexión.
@@ -138,7 +142,7 @@ def cancel_codegen(
     service = CodegenService()
     task = service._runs.get(payload.run_id)
     active = CodegenService.active_run(project.id)
-    if task is not None and task.user_id == current_user.id:
+    if task is not None and task.user_id == current_user.id and task.project_id == str(project.id):
         service.cancel(payload.run_id)
     elif active is not None:
         raise http_error(

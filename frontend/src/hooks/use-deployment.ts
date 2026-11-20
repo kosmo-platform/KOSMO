@@ -56,6 +56,7 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
         (prev: DeploymentStateResponse | undefined) => ({
           ...(prev ?? EMPTY_STATE),
           deployment: res.deployment,
+          deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
         }),
       );
     },
@@ -71,12 +72,13 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
         (prev: DeploymentStateResponse | undefined) => ({
           ...(prev ?? EMPTY_STATE),
           deployment: res.deployment,
+          deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
         }),
       );
     },
   });
 
-  const openDeploy = useCallback(() => openMutation.mutate(), [openMutation]);
+  const openDeploy = useCallback(() => openMutation.mutateAsync(), [openMutation]);
   const confirmUrls = useCallback(
     (urls: Record<string, string>) => confirmMutation.mutate(urls),
     [confirmMutation],

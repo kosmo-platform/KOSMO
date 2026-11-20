@@ -301,7 +301,7 @@ export function Workspace({
       codeGen.projectId &&
       codeGen.projectId !== projectId
     ) {
-      codeGen.resetState();
+      codeGen.clearSelection();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
@@ -1011,20 +1011,31 @@ export function Workspace({
     }
   };
 
-  // Si la fase es 'code' pero el servidor no tiene código generado y no hay generación en curso,
-  // resetear el estado para limpiar banners/completados viejos y permitir generar de inmediato.
+  // Si la fase es 'code' pero el servidor no tiene código generado y la UI aún muestra un "completed" previo,
+  // limpiar ese estado sin borrar errores/cancelaciones que el usuario debe poder leer.
   useEffect(() => {
     if (
       slot.doc === "code" &&
       generatedLoaded &&
       !isGenerated &&
-      codeGen.status !== "generating" &&
-      codeGen.status !== "idle"
+      codeGen.status === "completed" &&
+      codeGen.projectId === projectId &&
+      (codeGen.specId ?? null) === (slot.specId ?? null)
     ) {
       codeGen.resetState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slot.doc, generatedLoaded, isGenerated, codeGen.status, codeGen.resetState]);
+  }, [
+    slot.doc,
+    slot.specId,
+    projectId,
+    generatedLoaded,
+    isGenerated,
+    codeGen.status,
+    codeGen.projectId,
+    codeGen.specId,
+    codeGen.resetState,
+  ]);
 
   const handleApplyProposalContent = async (proposedContent: string) => {
     try {

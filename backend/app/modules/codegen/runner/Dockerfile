@@ -14,7 +14,6 @@ LABEL version="1.0.0"
 # Evitar prompts interactivos durante apt-get
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
-    NODE_ENV=production \
     BUN_INSTALL="/root/.bun" \
     PATH="/root/.bun/bin:/root/.local/bin:/usr/local/bin:$PATH"
 
@@ -46,8 +45,9 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2" \
 # Enlazarlo en /usr/local/bin porque los shells login (bash -lc) pueden ignorar
 # /root/.local/bin del PATH de la imagen.
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
-    && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx
+    && cp /root/.local/bin/uv /usr/local/bin/uv \
+    && cp /root/.local/bin/uvx /usr/local/bin/uvx \
+    && chmod 755 /usr/local/bin/uv /usr/local/bin/uvx
 
 # 5. Instalar OpenCode CLI globalmente (binario oficial directo con fallback a npm)
 RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION} \

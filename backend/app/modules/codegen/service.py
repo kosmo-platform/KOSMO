@@ -174,9 +174,11 @@ class CodegenService:
             spec_dependencies: list[str] = []
             if spec_id:
                 spec_info = next((s for s in specs if s.get("id") == spec_id), None)
-                spec_name = spec_info.get("name") if spec_info else None
-                spec_description = str(spec_info.get("description") or "") if spec_info else ""
-                dependency_ids = list(spec_info.get("dependencies") or []) if spec_info else []
+                if spec_info is None:
+                    raise CodegenError("spec_not_found", "Especificación no encontrada en el proyecto", 404)
+                spec_name = spec_info.get("name")
+                spec_description = str(spec_info.get("description") or "")
+                dependency_ids = list(spec_info.get("dependencies") or [])
                 spec_dependencies = [
                     next(
                         (s.get("name") for s in specs if s.get("id") == dependency_id),
@@ -236,6 +238,13 @@ class CodegenService:
 
         should_synthesize_tasks = bool(spec_id and not payload.publish_only and provider and model)
         if should_synthesize_tasks:
+            from app.modules.codegen.lock import CodegenLock, LockedError
+
+            busy = self.active_run(project_id) is not None
+            try:
+                CodegenLock(token, project_id).assert_codegen_allowed(spec_id, busy)
+            except LockedError as exc:
+                raise CodegenError(exc.code, exc.message, 409) from exc
             self._ensure_technical_requirements(
                 project_id=project_id,
                 user_id=user_id,
@@ -294,6 +303,13 @@ class CodegenService:
         )
         return task
 
+    _COLD_START_DEFAULT_MODELS: ClassVar[dict[str, str]] = {
+        "openai": "gpt-4o",
+        "google": "gemini-2.5-flash",
+        "anthropic": "claude-sonnet-4-5",
+        "deepseek": "deepseek-chat",
+    }
+
     @staticmethod
     def _resolve_slot(access_token: str, user_id: str, project_id: str, api_keys: dict[str, str]) -> tuple[str, str]:
         configs = AgentConfigService().get_or_default(access_token, user_id, project_id)
@@ -308,8 +324,11 @@ class CodegenService:
         if not provider:
             return "", ""
 
-        if not model or model not in models_for(provider):
+        available_models = models_for(provider)
+        if available_models and model and model not in available_models:
             model = default_model_for(provider)
+        if not model:
+            model = default_model_for(provider) or CodegenService._COLD_START_DEFAULT_MODELS.get(provider, "")
         return provider, model
 
     @classmethod
@@ -477,7 +496,7 @@ class CodegenService:
         existing = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
         if existing:
             _value, issues = validate_technical_requirements(existing, requirements_text, contract)
-            if not issues and _value is not None:
+            if not issues and _value is not None and not _value.get("fallback"):
                 state = with_generation_state(
                     _value,
                     requirements_text=requirements_text,
@@ -723,7 +742,8 @@ class CodegenService:
         if task.publish_only and not (task.workspace_dir / "src").is_dir():
             raise CodegenError("workspace_missing", "El código local ya no está disponible para publicar", 409)
         if not task.publish_only:
-            if settings.codegen_strategy in ("container", "docker"):
+            strategy_name = settings.codegen_strategy.strip().lower()
+            if strategy_name in ("container", "docker"):
                 try:
                     from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
                     RuntimeEnvironment.get_docker_client()
@@ -732,7 +752,7 @@ class CodegenService:
                         "docker_unavailable",
                         f"La generación requiere un contenedor Docker efímero para garantizar aislamiento: {exc}",
                     ) from exc
-            elif settings.codegen_strategy == "local" and resolve_binary() is None:
+            elif strategy_name == "local" and resolve_binary() is None:
                 raise CodegenError("opencode_not_found", "opencode no está instalado ni configurado (opencode_binary)")
 
         llm_keys = {p: k for p, k in task.api_keys.items() if p in LLM_PROVIDERS and k}
@@ -753,7 +773,7 @@ class CodegenService:
     def _publish(self, task: CodegenTask, ev: CodegenEvent) -> CodegenEvent:
         if ev.kind == "session":
             session_id = str(ev.payload.get("session_id") or "").strip()
-            if session_id:
+            if session_id and not task.session_id:
                 task.session_id = session_id
             return ev
         task.seq_counter += 1
@@ -842,7 +862,7 @@ class CodegenService:
         except (ValueError, TypeError, AttributeError):
             normalized = str(project_id)
         for t in cls._runs.values():
-            if t.project_id == normalized and not t.finished:
+            if t.project_id == normalized and (not t.finished or getattr(t, "_cleanup_pending", False)):
                 return t
         return None
 
@@ -911,23 +931,52 @@ class CodegenService:
         prompt_override: str | None = None,
     ) -> dict[str, Any] | None:
         """Consume eventos de strategy.execute propagando SSE, usage y errores fatales."""
+        from app.modules.codegen.engine import _classify_provider_error
+
         terminal_error: dict[str, Any] | None = None
+        last_transient: CodegenEvent | None = None
+        progress_after_transient = False
+
         async for ev in strategy.execute(handle, engine, task, prompt_override=prompt_override):
             if ev.kind == "usage":
                 self._accumulate_usage(task, ev.payload)
                 continue
-            self._publish(task, ev)
             if task.cancel_requested:
                 break
-            if (
-                ev.kind == "error"
-                and ev.payload.get("code") not in ("cancelled",)
-                and not task.cancel_requested
-            ):
+            if ev.kind == "error":
+                code = ev.payload.get("code")
+                if code == "cancelled":
+                    self._publish(task, ev)
+                    break
+                if ev.payload.get("transient"):
+                    last_transient = ev
+                    progress_after_transient = False
+                    msg = str(ev.payload.get("message") or "").strip()
+                    if msg:
+                        self._publish(task, event("text", text=f"▲ Aviso de ejecución del agente: {msg[:500]}"))
+                    continue
+                self._publish(task, ev)
                 terminal_error = {
-                    "code": ev.payload.get("code"),
+                    "code": code,
                     "message": ev.payload.get("message", ""),
                 }
+                last_transient = None
+                continue
+
+            if ev.kind in ("tool_call", "file_written", "text"):
+                progress_after_transient = True
+                if last_transient is not None and last_transient.payload.get("status_code") not in (401, 402):
+                    last_transient = None
+            self._publish(task, ev)
+
+        if terminal_error is None and last_transient is not None and not task.cancel_requested:
+            status_code = last_transient.payload.get("status_code")
+            raw_msg = str(last_transient.payload.get("message") or "")
+            classified = _classify_provider_error(raw_msg, status_code)
+            if classified is not None or not progress_after_transient:
+                err_code, err_msg = classified or ("agent_error", raw_msg or "Error durante la ejecución del agente")
+                self._publish(task, error_event(err_code, err_msg))
+                terminal_error = {"code": err_code, "message": err_msg}
         return terminal_error
 
     @staticmethod
@@ -981,14 +1030,22 @@ class CodegenService:
 
         # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
         self._safe_persist(task, artifacts, {}, status="running", generated=False)
+        task._cleanup_pending = True
 
         try:
             self._publish(task, status_event("queued"))
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
+                if task.cancel_requested:
+                    outcome = "cancelled"
+                    self._safe_persist(
+                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+                    )
+                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    return
                 self._preflight(task)
                 self._publish(task, status_event("preparing", "preparando workspace"))
-                handle = strategy.provision(task)
+                handle = await asyncio.to_thread(strategy.provision, task)
 
                 if task.requires_github:
                     try:
@@ -999,6 +1056,7 @@ class CodegenService:
                             task.repo_name,
                             task.branch,
                             str(task.workspace_dir),
+                            pull_if_present=True,
                         )
                     except HTTPException as exc:
                         raise CodegenError("github_push_failed", f"GitHub: {exc.detail}") from exc
@@ -1022,6 +1080,7 @@ class CodegenService:
                             shared_postgres.close()
                         shared_postgres = None
 
+                pass0_started_ms = int(time.time() * 1000)
                 terminal_error = await self._consume_execution_stream(
                     handle, engine, task, strategy
                 )
@@ -1033,7 +1092,9 @@ class CodegenService:
                     self._publish(task, error_event("cancelled", "Generación cancelada"))
                     return
                 if not task.session_id:
-                    task.session_id = resolve_workspace_session_id(task.workspace_dir)
+                    task.session_id = resolve_workspace_session_id(
+                        task.workspace_dir, since_ms=pass0_started_ms
+                    )
                 if terminal_error:
                     outcome = terminal_error["code"] or "error"
                     self._safe_persist(
@@ -1133,17 +1194,40 @@ class CodegenService:
                         ),
                     )
 
+                    if shared_postgres is not None:
+                        await asyncio.to_thread(shared_postgres.reset_dev_database)
+
                     remediation_prompt = self._build_remediation_prompt(
                         task, fatal_problems, attempt + 1, max_remediation_attempts
                     )
 
+                    remediation_started_ms = int(time.time() * 1000)
+                    had_session = bool(task.session_id)
                     remediation_error = await self._consume_execution_stream(
                         handle, engine, task, strategy, prompt_override=remediation_prompt
                     )
+                    if (
+                        not task.cancel_requested
+                        and remediation_error
+                        and had_session
+                        and remediation_error.get("code") == "agent_error"
+                    ):
+                        # Si falló al reanudar --session (sesión corrupta/caduca), reintentar con sesión limpia.
+                        task.session_id = None
+                        self._publish(
+                            task,
+                            event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
+                        )
+                        remediation_started_ms = int(time.time() * 1000)
+                        remediation_error = await self._consume_execution_stream(
+                            handle, engine, task, strategy, prompt_override=remediation_prompt
+                        )
                     if task.cancel_requested:
                         break
                     if not task.session_id:
-                        task.session_id = resolve_workspace_session_id(task.workspace_dir)
+                        task.session_id = resolve_workspace_session_id(
+                            task.workspace_dir, since_ms=remediation_started_ms
+                        )
                     if remediation_error:
                         outcome = remediation_error["code"] or "error"
                         self._safe_persist(
@@ -1249,46 +1333,52 @@ class CodegenService:
             self._safe_persist(task, artifacts, {}, status="internal", generated=False, error=str(exc))
             self._publish(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
         finally:
-            # No borrar el workspace si el usuario ya relanzó otro run sobre el mismo
-            # proyecto: ambos comparten ruta y el run nuevo es ahora el dueño.
-            active = self.active_run(task.project_id)
-            owns_workspace = active is None or active.run_id == task.run_id
-            should_purge = task.cancel_requested and owns_workspace
-            retain = True
-            if handle is not None:
-                # Regla explícita: si se cancela la tarea, SIEMPRE se purga todo (archivos y contenedor)
-                if should_purge or (task.retention == "delete" and push_ok):
-                    retain = False
-                strategy.cleanup(handle, retain_files=retain)
-                # Defensivo: asegurar borrado completo del directorio de workspace si fue cancelado
+            try:
+                # No borrar el workspace si el usuario ya relanzó otro run sobre el mismo
+                # proyecto: ambos comparten ruta y el run nuevo es ahora el dueño.
+                active = self.active_run(task.project_id)
+                owns_workspace = active is None or active.run_id == task.run_id
+                should_purge = task.cancel_requested and owns_workspace
+                preserve_prior_specs = bool(task.spec_id and task.implemented_spec_ids and task.retention == "keep")
+                retain = True
+                if handle is not None:
+                    # Al cancelar la spec 0 o en retention=delete, purgar todo el workspace;
+                    # en incremental con specs previas en retention=keep, conservar las anteriores.
+                    if (should_purge and not preserve_prior_specs) or (task.retention == "delete" and push_ok):
+                        retain = False
+                    strategy.cleanup(handle, retain_files=retain)
+                    if should_purge and not preserve_prior_specs:
+                        with contextlib.suppress(Exception):
+                            if handle.workspace_dir.exists():
+                                shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+                if shared_postgres is not None:
+                    with contextlib.suppress(Exception):
+                        shared_postgres.close()
                 if should_purge:
                     with contextlib.suppress(Exception):
-                        if handle.workspace_dir.exists():
-                            shutil.rmtree(handle.workspace_dir, ignore_errors=True)
-            if shared_postgres is not None:
-                with contextlib.suppress(Exception):
-                    shared_postgres.close()
-            if should_purge:
-                # Cancelar no deja artefactos de código reutilizables: se purga el workspace
-                # del proyecto y todos los documentos doc_key="code" (specs/tareas se conservan).
-                with contextlib.suppress(Exception):
-                    self.reset_project_code(task.user_id, task.project_id)
-            elif handle is not None and retain:
-                # El código fuente puede conservarse para la siguiente spec, pero
-                # los entornos y builds ocupan cientos de MB y se recrean.
-                self._cleanup_ephemeral_artifacts(handle.workspace_dir)
-            duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
-            finish_extra: dict[str, Any] = {
-                "files_count": len(artifacts.files),
-                "commit_sha": commit_info.get("commit_sha"),
-                "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
-                "duration_minutes": duration_minutes,
-            }
-            if delivery_warnings:
-                finish_extra["warnings"] = delivery_warnings
-            self._finish(task, outcome, finish_extra)
-            # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
-            self._schedule_eviction(task)
+                        self.reset_project_code(task.user_id, task.project_id, spec_id=task.spec_id)
+                    if preserve_prior_specs and handle is not None:
+                        with contextlib.suppress(Exception):
+                            self._cleanup_ephemeral_artifacts(handle.workspace_dir)
+                elif handle is not None and retain:
+                    # El código fuente puede conservarse para la siguiente spec, pero
+                    # los entornos y builds ocupan cientos de MB y se recrean.
+                    with contextlib.suppress(Exception):
+                        self._cleanup_ephemeral_artifacts(handle.workspace_dir)
+                duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
+                finish_extra: dict[str, Any] = {
+                    "files_count": len(artifacts.files),
+                    "commit_sha": commit_info.get("commit_sha"),
+                    "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
+                    "duration_minutes": duration_minutes,
+                }
+                if delivery_warnings:
+                    finish_extra["warnings"] = delivery_warnings
+                self._finish(task, outcome, finish_extra)
+                # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
+                self._schedule_eviction(task)
+            finally:
+                task._cleanup_pending = False
 
     async def _publish_existing(self, task: CodegenTask) -> None:
         """Publica el workspace verificado sin invocar IA ni borrar sus archivos/documentos."""
@@ -1337,7 +1427,7 @@ class CodegenService:
 
     def cancel(self, run_id: str) -> None:
         task = self._runs.get(run_id)
-        if task is None:
+        if task is None or getattr(task, "finished", False) is True:
             return
         task.cancel_requested = True
         if task.process is not None:
@@ -1353,16 +1443,24 @@ class CodegenService:
             with contextlib.suppress(Exception):
                 verifier.close()
 
+        self._publish(task, error_event("cancelled", "Cancelado por el usuario"))
+        for queue in list(task.subscribers or ()):
+            with contextlib.suppress(Exception):
+                queue.put_nowait(None)
+        if hasattr(task.subscribers, "clear"):
+            with contextlib.suppress(Exception):
+                task.subscribers.clear()
         task.finished = True
         task.final_info = {"status": "cancelled", "error": "Cancelado por el usuario"}
-        self._safe_persist(
-            task,
-            CodegenArtifacts(),
-            {},
-            status="cancelled",
-            generated=False,
-            error="Cancelado por el usuario",
-        )
+        if getattr(task, "publish_only", False) is not True:
+            self._safe_persist(
+                task,
+                CodegenArtifacts(),
+                {},
+                status="cancelled",
+                generated=False,
+                error="Cancelado por el usuario",
+            )
 
     # ── Verificación determinista post-agente ─────────────────────────────
 
@@ -1546,6 +1644,37 @@ class CodegenService:
         )
         return ["sh", "-c", script]
 
+    @staticmethod
+    def _has_eslint_setup(frontend_dir: Path) -> bool:
+        has_config = any(
+            (frontend_dir / cfg).exists()
+            for cfg in (
+                "eslint.config.js",
+                "eslint.config.mjs",
+                "eslint.config.ts",
+                "eslint.config.cjs",
+                ".eslintrc.js",
+                ".eslintrc.cjs",
+                ".eslintrc.json",
+                ".eslintrc.yml",
+                ".eslintrc",
+            )
+        )
+        if not has_config:
+            return False
+        if (frontend_dir / "node_modules" / ".bin" / "eslint").exists():
+            return True
+        pkg_json = frontend_dir / "package.json"
+        if pkg_json.exists():
+            with contextlib.suppress(Exception):
+                pkg_data = json.loads(_read_generated_text(pkg_json))
+                deps = {
+                    **(pkg_data.get("dependencies") or {}),
+                    **(pkg_data.get("devDependencies") or {}),
+                }
+                return "eslint" in deps
+        return False
+
     @classmethod
     def _verification_checks(
         cls,
@@ -1561,9 +1690,16 @@ class CodegenService:
 
         checks: list[tuple[str, str, list[str]]] = [
             ("ruff backend", "src/backend", ruff_cmd),
-            ("import app", "src/backend", [*py, "-c", "from backend.main import app"]),
         ]
-        checks.append(("smoke backend", "src/backend", [*py, "-c", static_gates.backend_smoke_script()]))
+        frontend_dir = workspace / "src" / "frontend"
+        if level != "full":
+            if (frontend_dir / "package.json").exists():
+                checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
+                if cls._has_eslint_setup(frontend_dir):
+                    checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
+            return checks
+
+        checks.append(("import app", "src/backend", [*py, "-c", "from backend.main import app"]))
         if (workspace / "src" / "backend" / "alembic.ini").exists():
             checks.append(
                 (
@@ -1576,13 +1712,13 @@ class CodegenService:
             # que volver a pasar lint después; de lo contrario se publican
             # migraciones con imports sin ordenar y el CI del repo falla.
             checks.append(("ruff backend (final)", "src/backend", ruff_cmd))
+        checks.append(("smoke backend", "src/backend", [*py, "-c", static_gates.backend_smoke_script()]))
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
                 ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
             )
-        if (workspace / "src" / "frontend" / "package.json").exists():
+        if (frontend_dir / "package.json").exists():
             checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
-        frontend_dir = workspace / "src" / "frontend"
         frontend_tests = [
             path
             for path in frontend_dir.rglob("*")
@@ -1601,22 +1737,21 @@ class CodegenService:
                     )
             test_command = ["bun", "run", "test"] if has_test_script else ["bun", "test"]
             checks.append(("test frontend", "src/frontend", test_command))
-        checks += [
-            ("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]),
-            ("eslint frontend", "src/frontend", ["bunx", "eslint", "."]),
-        ]
-        if level == "full":
-            pkg_json = workspace / "src" / "frontend" / "package.json"
-            has_build = False
-            if pkg_json.exists():
-                try:
-                    data = json.loads(_read_generated_text(pkg_json))
-                    has_build = bool(data.get("scripts", {}).get("build"))
-                except Exception:
-                    pass
-            if has_build:
-                checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
-                checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
+        checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
+        if cls._has_eslint_setup(frontend_dir):
+            checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
+
+        pkg_json = frontend_dir / "package.json"
+        has_build = False
+        if pkg_json.exists():
+            try:
+                data = json.loads(_read_generated_text(pkg_json))
+                has_build = bool(data.get("scripts", {}).get("build"))
+            except Exception:
+                pass
+        if has_build:
+            checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
+            checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
         runner_ready = include_e2e and (
             (workspace / ".kosmo" / "e2e" / "runner.mjs").exists()
             and (workspace / "src" / "frontend" / "dist" / "index.html").exists()
@@ -1731,6 +1866,7 @@ class CodegenService:
             ".pytest_cache",
             ".ruff_cache",
             ".mypy_cache",
+            ".kosmo/.bun-cache",
             "src/backend/.pytest_cache",
             "src/backend/.ruff_cache",
             "src/backend/.mypy_cache",
@@ -1797,8 +1933,9 @@ class CodegenService:
 
         if task.spec_id:
             spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
-            tasks_text = str(spec_docs.get("tasks") or "")
-            if tasks_text and spec_docs.get("tasks_valid") is not False:
+            tasks_valid = spec_docs.get("tasks_valid") is not False
+            tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""
+            if tasks_text and tasks_valid:
                 contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
                 task_issues = verify_task_files(ws, tasks_text, contract)
                 advisory.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
@@ -1861,6 +1998,8 @@ class CodegenService:
             "test frontend",
         }
         for name, cwd_rel, cmd in checks:
+            if task.cancel_requested:
+                break
             self._publish(task, status_event("verifying", name))
             check_started = time.monotonic()
             ok, msg = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, cmd)
@@ -1919,7 +2058,10 @@ class CodegenService:
                 fatal_problems.extend(advisory)
             warnings.extend(pre_warnings)
 
-            if fatal_problems and fail_fast:
+            # Solo cortar en fail_fast antes de Stage 1 si hay fallos ESTRUCTURALES;
+            # si solo hay advisories, ejecutar igual las herramientas deterministas
+            # (ruff/migrations/pytest/tsc/build) para entregar diagnóstico completo.
+            if structural and fail_fast:
                 return fatal_problems, warnings
 
         stage1_checks = self._verification_checks(
@@ -1949,6 +2091,7 @@ class CodegenService:
                         )
                         postgres.close()
                         postgres = None
+                        return fatal_problems, warnings
             verifier = SandboxVerifier(
                 task,
                 stage1_checks,
@@ -1994,7 +2137,7 @@ class CodegenService:
 
     async def _verify_artifact_contract(self, task: CodegenTask) -> None:
         """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push."""
-        fatal_problems, warnings = await self._evaluate_verification_problems(task)
+        fatal_problems, warnings = await self._evaluate_verification_problems(task, ignore_advisory=True)
         for warning in warnings:
             self._publish(
                 task, event("text", text=f"▲ Advertencia de despliegue: {warning}")
@@ -2068,6 +2211,8 @@ class CodegenService:
             "repo_url": fin.get("repo_url"),
             "duration_minutes": fin.get("duration_minutes"),
             "usage": fin.get("usage"),
+            "error": fin.get("error"),
+            "warnings": fin.get("warnings"),
         }
 
     def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
@@ -2093,7 +2238,7 @@ class CodegenService:
         """
         import psutil
 
-        root = Path(settings.generated_code_root)
+        root = Path(settings.generated_code_root).resolve()
         if root.exists():
             for pid_file in root.glob("*/*/.run.pid"):
                 try:
@@ -2125,15 +2270,16 @@ class CodegenService:
                     logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
                 pid_file.unlink(missing_ok=True)
 
-            # Smoke servers huérfanos (python/uvicorn con el workspace en su CommandLine).
+            # Smoke servers huérfanos (python/uvicorn con el workspace en CommandLine o CWD).
             root_lower = str(root).lower()
-            for proc in psutil.process_iter(attrs=["pid", "name", "cmdline"]):
+            for proc in psutil.process_iter(attrs=["pid", "name", "cmdline", "cwd"]):
                 try:
                     name = (proc.info.get("name") or "").lower()
                     cmd = " ".join(proc.info.get("cmdline") or [])
+                    cwd_str = str(proc.info.get("cwd") or "").lower()
                 except Exception:
                     continue
-                if not cmd or root_lower not in cmd.lower():
+                if root_lower not in cmd.lower() and root_lower not in cwd_str:
                     continue
                 if not (name.startswith("python") or name.startswith("uvicorn")):
                     continue
@@ -2145,6 +2291,27 @@ class CodegenService:
                     logger.warning("Reaper: matado smoke server huérfano (pid=%s)", proc.info.get("pid"))
                 except Exception:
                     logger.warning("Reaper: no se pudo matar smoke pid=%s", proc.info.get("pid"), exc_info=True)
+
+        # Reconciliar filas doc_key="code" atascadas en status="running" tras un reinicio.
+        try:
+            with get_sync_session() as session:
+                running_docs = session.execute(
+                    select(Document).where(Document.doc_key == "code", Document.generated.is_(False))
+                ).scalars().all()
+                for doc in running_docs:
+                    if not doc.content:
+                        continue
+                    try:
+                        data = json.loads(doc.content)
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(data, dict) and data.get("status") == "running":
+                        data["status"] = "error"
+                        data["error"] = "Generación interrumpida por reinicio del servidor."
+                        doc.content = json.dumps(data, ensure_ascii=False)
+                        doc.updated_at = datetime.now(UTC)
+        except Exception:
+            logger.debug("Reaper: no se pudieron reconciliar filas 'running' en BD", exc_info=True)
 
         try:
             client = RuntimeEnvironment.get_docker_client()

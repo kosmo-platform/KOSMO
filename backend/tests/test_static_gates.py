@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
 import subprocess
 import tempfile
@@ -583,3 +584,242 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         self.assertIn("NO ejecutes `uv sync`", lint_rules)
         self.assertIn("ruff check .", lint_rules)
         self.assertNotIn(".kosmo/check.py --stage smoke", lint_rules)
+
+
+class CodegenAuditRegressionsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.workspace = Path(self._tmp.name)
+
+    def test_parser_and_stream_handle_transient_errors_without_aborting_recovery(self) -> None:
+        from app.modules.codegen.events import event as codegen_event
+        from app.modules.codegen.parsers import OpenCodeEventParser
+
+        parser = OpenCodeEventParser()
+        parsed_api_err = list(
+            parser.parse_line(
+                json.dumps(
+                    {
+                        "type": "error",
+                        "sessionID": "ses_1",
+                        "error": {
+                            "name": "APIError",
+                            "data": {"message": "Insufficient Balance", "statusCode": 402},
+                        },
+                    }
+                )
+            )
+        )
+        self.assertEqual(parsed_api_err[0].kind, "session")
+        self.assertEqual(parsed_api_err[1].kind, "error")
+        self.assertTrue(parsed_api_err[1].payload.get("transient"))
+        self.assertEqual(parsed_api_err[1].payload.get("status_code"), 402)
+
+        service = CodegenService()
+
+        class _RecoveredStrategy:
+            async def execute(self, *_args, **_kwargs):
+                yield error_event("agent_error", "temporary rate limit", transient=True)
+                yield codegen_event("file_written", path="src/backend/backend/main.py")
+                yield codegen_event("text", text="Completado")
+
+        async def _run_recovered():
+            task = _make_task(self.workspace, spec_id=None)
+            err = await service._consume_execution_stream(
+                RuntimeHandle(workspace_dir=self.workspace), MagicMock(), task, _RecoveredStrategy()
+            )
+            self.assertIsNone(err)
+            self.assertFalse(any(e["kind"] == "error" for e in task.event_log))
+
+        class _UnrecoveredBalanceStrategy:
+            async def execute(self, *_args, **_kwargs):
+                yield parsed_api_err[1]
+
+        async def _run_balance():
+            task = _make_task(self.workspace, spec_id=None)
+            err = await service._consume_execution_stream(
+                RuntimeHandle(workspace_dir=self.workspace),
+                MagicMock(),
+                task,
+                _UnrecoveredBalanceStrategy(),
+            )
+            self.assertIsNotNone(err)
+            self.assertEqual(err["code"], "insufficient_balance")
+            self.assertEqual(task.event_log[-1]["kind"], "error")
+            self.assertEqual(task.event_log[-1]["payload"]["code"], "insufficient_balance")
+
+        asyncio.run(_run_recovered())
+        asyncio.run(_run_balance())
+
+    def test_diagnostic_avoids_402_substring_false_positive_and_detects_openai_401(self) -> None:
+        from app.modules.codegen.engine import OpenCodeEngine
+
+        code, _msg = OpenCodeEngine._inspect_opencode_diagnostic(
+            self.workspace, 1, ["INFO step finished duration=1402ms port=5402"]
+        )
+        self.assertEqual(code, "agent_error")
+
+        code401, _ = OpenCodeEngine._inspect_opencode_diagnostic(
+            self.workspace, 1, ["Error: Incorrect API key provided: sk-bad"]
+        )
+        self.assertEqual(code401, "invalid_api_key")
+
+    def test_scaffold_aliases_and_tailwind_v4_preservation(self) -> None:
+        from app.modules.codegen.templates import write_base_scaffold
+
+        task = _make_task(self.workspace, spec_id=None)
+        write_base_scaffold(self.workspace, task)
+        vite_cfg = (self.workspace / "src" / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+        tsconfig = json.loads(
+            (self.workspace / "src" / "frontend" / "tsconfig.json").read_text(encoding="utf-8")
+        )
+        self.assertIn("'@':", vite_cfg)
+        self.assertEqual(tsconfig["compilerOptions"]["paths"]["@/*"], ["./src/*"])
+
+        # Nuevo workspace con Tailwind v4 (@tailwindcss/vite) no debe recibir postcss/tailwind v3.
+        tw4_ws = self.workspace / "tw4"
+        fe = tw4_ws / "src" / "frontend"
+        fe.mkdir(parents=True)
+        (fe / "package.json").write_text(
+            json.dumps({"devDependencies": {"@tailwindcss/vite": "^4.0.0"}}), encoding="utf-8"
+        )
+        tw4_task = _make_task(tw4_ws, spec_id=None)
+        write_base_scaffold(tw4_ws, tw4_task)
+        self.assertFalse((fe / "postcss.config.js").exists())
+        self.assertFalse((fe / "tailwind.config.js").exists())
+
+    def test_write_workspace_scopes_manifest_and_renders_ui_section(self) -> None:
+        from app.modules.codegen.technical_requirements import render_markdown
+        from app.modules.codegen.templates import write_workspace
+
+        tech1 = {
+            "module": "auth",
+            "requirements": [],
+            "quality": {"has_ui": True, "e2e": {"required": True, "flows": ["login"]}},
+            "ui": {"routes": ["/login"], "flows": [{"id": "login", "read_only": True, "steps": [{"action": "goto", "path": "/login"}]}]},
+        }
+        tech2 = {
+            "module": "reports",
+            "requirements": [],
+            "quality": {"has_ui": False, "e2e": {"required": False, "flows": []}},
+        }
+        rendered = render_markdown(tech1)
+        self.assertIn("## Interfaz y flujos E2E", rendered)
+        self.assertIn("/login", rendered)
+        self.assertIn("[read_only]", rendered)
+
+        task = _make_task(self.workspace, spec_id="spec-2")
+        task.specs = [
+            {"id": "spec-1", "name": "Auth", "dependencies": []},
+            {"id": "spec-2", "name": "Reports", "dependencies": []},
+        ]
+        task.documents = {
+            "project": {},
+            "specs": {
+                "spec-1": {"technical_requirements": json.dumps(tech1)},
+                "spec-2": {
+                    "technical_requirements": json.dumps(tech2),
+                    "tasks": "bad tasks",
+                    "tasks_valid": False,
+                },
+            },
+        }
+        write_workspace(self.workspace, task, task.documents)
+        self.assertFalse((self.workspace / ".kosmo" / "e2e" / "manifest.json").exists())
+        self.assertFalse((self.workspace / ".kosmo" / "e2e" / "run-real.sh").exists())
+        self.assertFalse((self.workspace / "specs" / "spec-2" / "tasks.md").exists())
+
+        # Para spec-1 sí se crea run-real.sh normalizando postgresql+psycopg://
+        task.spec_id = "spec-1"
+        task.spec_name = "Auth"
+        write_workspace(self.workspace, task, task.documents)
+        real_sh = (self.workspace / ".kosmo" / "e2e" / "run-real.sh").read_text(encoding="utf-8")
+        self.assertIn("postgresql+psycopg://", real_sh)
+
+    def test_static_gates_regexes_smoke_and_parity_accuracy(self) -> None:
+        # 1. _find_test con return type annotation y def anidado
+        py_tests = {
+            "test_sample.py": (
+                "def test_req_01_positivo(client: object) -> None:\n"
+                "    def _helper():\n"
+                "        return 1\n"
+                "    assert _helper() == 1\n"
+            )
+        }
+        self.assertEqual(static_gates._find_test("test_req_01_positivo", py_tests), (True, True))
+
+        # 2. deploy_contract_fatal ignora *.test.tsx y comentarios
+        fe_src = self.workspace / "src" / "frontend" / "src"
+        (fe_src / "api").mkdir(parents=True)
+        (fe_src / "api" / "client.ts").write_text(
+            "// Example: http://localhost:8000\nexport const BASE = import.meta.env.VITE_API_URL ?? '/api';\n",
+            encoding="utf-8",
+        )
+        (fe_src / "App.test.tsx").write_text(
+            "const url = 'http://localhost:8000/test';\n", encoding="utf-8"
+        )
+        self.assertFalse(
+            any("localhost" in v for v in static_gates.deploy_contract_fatal(self.workspace))
+        )
+
+        # 3. _singularize_entity y playwright /api JSON mock
+        self.assertEqual(static_gates._singularize_entity("categories"), "category")
+        self.assertEqual(static_gates._singularize_entity("batches"), "batch")
+        self.assertEqual(static_gates._singularize_entity("statuses"), "status")
+        self.assertIn("url.pathname.startsWith('/api')", static_gates.playwright_smoke_script())
+
+    def test_verification_checks_level_gating_and_conditional_eslint(self) -> None:
+        fe = self.workspace / "src" / "frontend"
+        fe.mkdir(parents=True)
+        (fe / "package.json").write_text(json.dumps({"scripts": {"build": "vite build"}}), encoding="utf-8")
+        be = self.workspace / "src" / "backend"
+        be.mkdir(parents=True)
+        (be / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
+
+        lint_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "static-lint")]
+        self.assertEqual(lint_checks, ["ruff backend", "tsc frontend"])
+
+        full_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+        self.assertNotIn("eslint frontend", full_checks)
+        self.assertGreater(full_checks.index("smoke backend"), full_checks.index("migrations postgres"))
+
+    def test_cancel_notifies_subscribers_and_resolve_slot_cold_start(self) -> None:
+        service = CodegenService()
+        task = _make_task(self.workspace)
+        task.publish_only = True
+        queue: asyncio.Queue = asyncio.Queue()
+        task.subscribers.add(queue)
+        with (
+            patch.object(CodegenService, "_runs", {task.run_id: task}),
+            patch.object(CodegenService, "_safe_persist") as persist,
+        ):
+            service.cancel(task.run_id)
+        persist.assert_not_called()
+        ev = queue.get_nowait()
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.payload["code"], "cancelled")
+        self.assertIsNone(queue.get_nowait())
+
+        with (
+            patch("app.modules.codegen.service.AgentConfigService") as cfg,
+            patch("app.modules.codegen.service.models_for", return_value=[]),
+            patch("app.modules.codegen.service.default_model_for", return_value=""),
+        ):
+            cfg.return_value.get_or_default.return_value = {"code": {"provider": "anthropic", "model": ""}}
+            prov, model = CodegenService._resolve_slot("tok", "usr", "proj", {"anthropic": "sk-ant"})
+            self.assertEqual((prov, model), ("anthropic", "claude-sonnet-4-5"))
+
+    def test_dood_volume_binding_uses_settings_when_env_omits_root(self) -> None:
+        from app.core.config import settings
+        from app.modules.codegen.strategies._container_runtime import resolve_volume_binding
+
+        root = (self.workspace / "generated").resolve()
+        ws = root / "user-1" / "proj-1"
+        env_clean = {k: v for k, v in os.environ.items() if k != "GENERATED_CODE_ROOT"}
+        with (
+            patch.dict(os.environ, env_clean, clear=True),
+            patch.object(settings, "generated_code_root", str(root)),
+        ):
+            binding = resolve_volume_binding(ws, is_dood=True, host_workspace_root="/host/generated")
+        self.assertIn("/host/generated/user-1/proj-1", binding)

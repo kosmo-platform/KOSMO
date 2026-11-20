@@ -7,6 +7,7 @@ interface CodegenResult {
   status: string;
   commit_sha?: string | null;
   repo_url?: string | null;
+  warnings?: string[] | null;
 }
 
 /** El resultado durable pertenece a una spec y sobrevive al cierre del widget. */

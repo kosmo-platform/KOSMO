@@ -933,6 +933,8 @@ export type CodegenRunStatus = {
   commit_sha?: string | null;
   repo_url?: string | null;
   duration_minutes?: number | null;
+  error?: string | null;
+  warnings?: string[] | null;
 };
 
 /** Parser de frames SSE compartido entre el stream inicial y el re-attach. */
@@ -952,42 +954,53 @@ async function consumeSseFrames(
   let eventType = "";
   let sawTerminal = false;
 
+  const processLines = (lines: string[]) => {
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\r$/, "");
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(":")) {
+        eventType = "";
+        continue;
+      }
+      if (line.startsWith("event:")) {
+        eventType = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const data = line.slice(5).trimStart();
+        try {
+          const parsed = JSON.parse(data) as Record<string, unknown>;
+          if (withRunFrame && eventType === "run") {
+            handlers.onRun?.(String(parsed.run_id ?? ""));
+            continue;
+          }
+          if (eventType) {
+            if (eventType === "done" || eventType === "error") {
+              sawTerminal = true;
+            }
+            handlers.onEvent?.(eventType, parsed);
+          }
+        } catch {
+          /* frame inválido */
+        }
+      }
+    }
+  };
+
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        buffer += decoder.decode(undefined, { stream: false });
+        if (buffer) {
+          processLines(buffer.split("\n"));
+          buffer = "";
+        }
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
 
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith(":")) {
-          eventType = "";
-          continue;
-        }
-        if (line.startsWith("event: ")) {
-          eventType = line.slice(7).trim();
-        } else if (line.startsWith("data: ")) {
-          const data = line.slice(6);
-          try {
-            const parsed = JSON.parse(data) as Record<string, unknown>;
-            if (withRunFrame && eventType === "run") {
-              handlers.onRun?.(String(parsed.run_id ?? ""));
-              continue;
-            }
-            if (eventType) {
-              if (eventType === "done" || eventType === "error") {
-                sawTerminal = true;
-              }
-              handlers.onEvent?.(eventType, parsed);
-            }
-          } catch {
-            /* frame inválido */
-          }
-        }
-      }
+      processLines(lines);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -1074,7 +1087,8 @@ export function streamCodegenEvents(
           const parsed = JSON.parse(text);
           detail = parsed.detail ?? parsed.message ?? parsed.error ?? text;
         } catch {}
-        handlers.onError?.({ code: "http", message: formatApiErrorDetail(detail) });
+        const headerCode = response.headers.get("X-Kosmo-Error-Code")?.trim();
+        handlers.onError?.({ code: headerCode || "http", message: formatApiErrorDetail(detail) });
         return;
       }
 

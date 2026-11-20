@@ -219,7 +219,7 @@ def main() -> int:
     else:
         print("  Configuración completada con éxito.")
         print("\n  Para iniciar KOSMO ahora:")
-        print("    * Con Docker:    docker compose up -d --build")
+        print("    * Con Docker:    docker compose --env-file .env.docker up -d --build")
         print("    * En Local:")
         print("        Terminal 1:  cd backend && uvicorn app.main:app --reload")
         print("        Terminal 2:  cd frontend && bun run dev")

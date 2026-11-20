@@ -145,12 +145,18 @@ function buildFileList(documents: DocumentItem[], specs: SpecRef[]): FileEntry[]
   }
 
   if (specs.length > 0) {
+    const implementedIds = new Set(
+      documents
+        .filter((d) => d.doc_key === "code" && d.generated && d.spec_id)
+        .map((d) => d.spec_id as string),
+    );
     const manifest = {
       specs: specs.map((s, index) => ({
         id: s.id,
         name: s.name,
         position: index,
         dependencies: s.dependencies ?? [],
+        implemented: implementedIds.has(s.id),
       })),
     };
     found.push({

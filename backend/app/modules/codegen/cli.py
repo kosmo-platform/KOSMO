@@ -91,9 +91,10 @@ def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
         ]
         slot = next((c for c in configs if c.get("slot_key") == "code"), {}) or {}
         provider = slot.get("provider") or next((p for p in LLM_PROVIDERS if keys.get(p)), "")
+        available = models_for(provider)
         model = slot.get("model") or default_model_for(provider)
-        if model not in models_for(provider):
-            model = ""
+        if available and model not in available:
+            model = default_model_for(provider)
         return keys, provider, model
 
 

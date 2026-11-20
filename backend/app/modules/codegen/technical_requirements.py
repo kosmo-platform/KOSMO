@@ -402,6 +402,32 @@ def render_markdown(value: dict[str, Any]) -> str:
             flows = ", ".join(str(flow) for flow in (e2e.get("flows") or [])) or "sin flujos"
             lines.append(f"- E2E: {'sí' if e2e.get('required') else 'no'} ({flows})")
         lines.append("")
+    ui = value.get("ui")
+    if isinstance(ui, dict):
+        routes = [str(r) for r in (ui.get("routes") or []) if r]
+        flows = [f for f in (ui.get("flows") or []) if isinstance(f, dict)]
+        if routes or flows:
+            lines.append("## Interfaz y flujos E2E")
+            if routes:
+                lines.append(f"- Rutas UI: {', '.join(routes)}")
+            for flow in flows:
+                flow_id = flow.get("id") or "flujo"
+                req = flow.get("requirement_id") or ""
+                readonly_tag = " [read_only]" if flow.get("read_only") else ""
+                req_tag = f" ({req})" if req else ""
+                lines.append(f"- Flujo `{flow_id}`{req_tag}{readonly_tag}:")
+                for step in flow.get("steps") or []:
+                    if not isinstance(step, dict):
+                        continue
+                    action = step.get("action") or "step"
+                    parts = [
+                        f"{k}={step[k]}"
+                        for k in ("path", "selector", "testId", "role", "label", "name", "value", "text")
+                        if step.get(k) not in (None, "")
+                    ]
+                    detail = f" ({', '.join(parts)})" if parts else ""
+                    lines.append(f"  - {action}{detail}")
+            lines.append("")
     cross = value.get("cross_cutting") or []
     if cross:
         lines.append("## Reglas transversales")
@@ -411,7 +437,10 @@ def render_markdown(value: dict[str, Any]) -> str:
 
 def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str, Any]:
     """Contrato mínimo determinista: permite continuar si el modelo no responde."""
-    chunks = re.split(r"(?m)^###\s+Requisito\s+(\d+)[^\n]*\n", requirements_text or "")
+    chunks = re.split(
+        r"(?mi)^###\s+(?:Requisito|Requirement)\s+(\d+)[^\n]*\n",
+        requirements_text or "",
+    )
     requirements: list[dict[str, Any]] = []
     if len(chunks) >= 3:
         for index in range(1, len(chunks), 2):

@@ -198,10 +198,8 @@ export function useGenerated(_projectId: string) {
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
   const { session } = useAuth();
 
-  useEffect(() => {
+  const refreshDocuments = useCallback(() => {
     if (!session?.access_token || !_projectId) return;
-
-    // Fetch all documents for this project to accurately reflect the 'generated' status in the UI
     fetchDocuments(session.access_token, _projectId)
       .then((docs) => {
         const next: Record<string, boolean> = {};
@@ -226,10 +224,31 @@ export function useGenerated(_projectId: string) {
         }
       })
       .catch((err) => {
+        const status = (err as { status?: number })?.status;
+        if (status === 423) {
+          // Bloqueo temporal de lectura en modo blocking: conservar estado previo en UI.
+          setIsLoaded(true);
+          return;
+        }
         console.error("Failed to fetch documents:", err);
         setIsLoaded(true);
       });
   }, [_projectId, session?.access_token, setGenerated]);
+
+  useEffect(() => {
+    refreshDocuments();
+  }, [refreshDocuments]);
+
+  useEffect(() => {
+    const onRefresh = (ev: Event) => {
+      const targetId = (ev as CustomEvent<{ projectId?: string }>)?.detail?.projectId;
+      if (!targetId || targetId === _projectId) {
+        refreshDocuments();
+      }
+    };
+    window.addEventListener("kosmo:refresh-generated", onRefresh);
+    return () => window.removeEventListener("kosmo:refresh-generated", onRefresh);
+  }, [_projectId, refreshDocuments]);
 
   const updateGenerated = useCallback(
     (

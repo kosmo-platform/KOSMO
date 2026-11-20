@@ -224,6 +224,11 @@ async function main() {
     const routes = ui.routes?.length ? ui.routes : ['/'];
     for (const route of routes) {
       await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+      await page
+        .waitForFunction(() => (document.querySelector('#root')?.innerHTML || '').trim().length > 0, {
+          timeout: 3000,
+        })
+        .catch(() => {});
       const root = await page.locator('#root').innerHTML().catch(() => '');
       if (!root.trim()) throw new Error(`La ruta ${route} renderizó #root vacío`);
     }

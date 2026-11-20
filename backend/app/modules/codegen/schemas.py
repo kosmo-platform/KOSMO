@@ -73,6 +73,7 @@ class CodegenTask:
     event_log: list[dict[str, Any]] = field(default_factory=list)
     seq_counter: int = 0
     finished: bool = False
+    _cleanup_pending: bool = False
     final_info: dict[str, Any] = field(default_factory=dict)
     subscribers: set[Any] = field(default_factory=set, repr=False)
     publish_only: bool = False

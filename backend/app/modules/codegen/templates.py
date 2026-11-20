@@ -51,14 +51,22 @@ def _remove_symlinks(root: Path) -> None:
                 candidate.unlink(missing_ok=True)
 
 LINT_ALLOWLIST = [
-    "bun install",
-    "npm install",
-    "uv sync",
-    "pip install",
-    "tsc --noEmit",
-    "eslint .",
-    "ruff check .",
-    "pyright",
+    "ruff check *",
+    "cd src/backend && *ruff check *",
+    "tsc --noEmit*",
+    "bunx tsc --noEmit*",
+    "cd src/frontend && *tsc --noEmit*",
+    "eslint*",
+    "bunx eslint*",
+    "cd src/frontend && *eslint*",
+    "pyright*",
+    "cd src/backend && *pyright*",
+    "python -m py_compile *",
+    "python3 -m py_compile *",
+    "python -m compileall *",
+    "python3 -m compileall *",
+    "cd src/backend && python* -m py_compile *",
+    "cd src/backend && python* -m compileall *",
 ]
 
 LEVELS = ("static-pure", "static-lint", "full")
@@ -268,8 +276,8 @@ def verification_rules(level: str) -> str:
     if level == "static-lint":
         return (
             "VERIFICACIÓN (static-lint):\n"
-            "1. Solo están permitidos linters/compilación estática en bash: `ruff check .`, `tsc --noEmit`, "
-            "`python -m py_compile ...` / `python -m compileall backend`.\n"
+            "1. Solo están permitidos linters/compilación estática en bash: `cd src/backend && ruff check .`, "
+            "`cd src/frontend && bunx tsc --noEmit`, `python3 -m py_compile ...` / `python3 -m compileall src/backend`.\n"
             "2. NO ejecutes `uv sync`, `pytest`, `bun run build` ni levantes servidores.\n"
             "3. Revisa contratos e imports y corrige cualquier error de lint o tipos."
         )
@@ -348,7 +356,12 @@ def _extract_module_hints(
             new_files.append(item)
     if contract is not None:
         module_name = contract.module_slug
-        new_files = [path for path in new_files if contract.is_allowed_path(path)]
+        normalized_files = [
+            path.replace("src/frontend/src/pages/", f"{contract.frontend_dir}/")
+            .replace("src/frontend/src/components/", f"{contract.frontend_dir}/components/")
+            for path in new_files
+        ]
+        new_files = [path for path in normalized_files if contract.is_allowed_path(path)]
     elif not module_name and task.spec_name:
         module_name = _slugify(task.spec_name).replace("-", "_")
     return module_name or "modulo", new_files
@@ -385,14 +398,14 @@ def build_prompt(task: CodegenTask) -> str:
         )
 
     deps = next((s for s in task.specs if s.get("id") == task.spec_id), {})
+    spec_names = {s.get("id"): (s.get("name") or s.get("id")) for s in task.specs if s.get("id")}
     dep_ids = [d for d in (deps.get("dependencies") or []) if isinstance(d, str)]
-    dep_names = [
-        (s.get("name") or d) for d in dep_ids for s in task.specs if s.get("id") == d
-    ] or dep_ids
+    dep_pairs = [(d, str(spec_names.get(d) or d)) for d in dep_ids]
     dep_lines = "\n".join(
-        f"- El área funcional previa '{n}' ya está implementada en 'src/backend/backend/{_slugify(n).replace('-', '_')}/'. "
+        f"- El área funcional previa '{n}' ya está implementada en "
+        f"'src/backend/backend/{ArchitectureContract.for_spec(n, d).module_slug}/'. "
         f"Inspecciona directamente sus archivos 'models.py' y 'routes.py' en disco para importar sus modelos o usar sus ForeignKeys."
-        for d, n in zip(dep_ids, dep_names, strict=True)
+        for d, n in dep_pairs
     )
 
     implemented_names = [
@@ -514,13 +527,17 @@ def build_prompt(task: CodegenTask) -> str:
         f"11. {verification_rules(task.level)}\n"
         f"12. {deploy_rules_for(task.stack)}\n"
         "13. AUTONOMÍA DE CONFIGURACIÓN Y BUILD:\n"
-        "Si para que los comandos de verificación (`bun run build`, `tsc --noEmit`, `ruff check .`, `pytest`) tengan éxito "
-        "es necesario crear, ajustar o instalar dependencias en `src/frontend/package.json` o `src/backend/pyproject.toml`, "
-        "TIENES AUTORIZACIÓN TOTAL para hacerlo. Asegúrate de que `package.json` contenga scripts válidos (`\"build\": \"vite build\"`, `\"dev\": \"vite\"`), "
-        "que `src/frontend/src/api/client.ts` esté conectado y que `bun run build` compile sin errores.\n"
-        "NUNCA concluyas tu turno si un comando de build o verificación reporta error en la terminal: analiza la salida de error "
-        "y solventa los archivos necesarios antes de terminar.\n"
-        "Al terminar, responde con un resumen de lo implementado."
+        + (
+            "Si para que los comandos de verificación (`bun run build`, `tsc --noEmit`, `ruff check .`, `pytest`) tengan éxito "
+            "es necesario crear, ajustar o instalar dependencias en `src/frontend/package.json` o `src/backend/pyproject.toml`, "
+            "TIENES AUTORIZACIÓN TOTAL para hacerlo. Asegúrate de que `package.json` contenga scripts válidos (`\"build\": \"vite build\"`, `\"dev\": \"vite\"`), "
+            "que `src/frontend/src/api/client.ts` esté conectado y que `bun run build` compile sin errores.\n"
+            "NUNCA concluyas tu turno si un comando de build o verificación reporta error en la terminal: analiza la salida de error "
+            "y solventa los archivos necesarios antes de terminar.\n"
+            if task.level == "full"
+            else "Asegúrate de que `package.json` y `pyproject.toml` declaren dependencias/scripts válidos sin ejecutar builds ni servidores prohibidos por tu nivel de verificación.\n"
+        )
+        + "Al terminar, responde con un resumen de lo implementado."
     )
 
 
@@ -619,12 +636,13 @@ def _ensure_frontend_quality_tooling(frontend_root: Path) -> None:
     dev = package.setdefault("devDependencies", {})
     required = {
         "vitest": "^2.1.9",
-        "jsdom": "^25.0.0",
         "@testing-library/react": "^16.0.0",
         "@testing-library/jest-dom": "^6.4.0",
         "@testing-library/user-event": "^14.5.2",
     }
     if isinstance(dev, dict):
+        if "jsdom" not in dev and "happy-dom" not in dev:
+            required["jsdom"] = "^25.0.0"
         for name, version in required.items():
             if name not in dev:
                 dev[name] = version
@@ -642,6 +660,12 @@ def _ensure_frontend_quality_tooling(frontend_root: Path) -> None:
             options = tsconfig.setdefault("compilerOptions", {})
             if isinstance(options, dict):
                 options["strict"] = True
+                options.setdefault("baseUrl", ".")
+                paths = options.get("paths")
+                if not isinstance(paths, dict):
+                    paths = {}
+                paths.setdefault("@/*", ["./src/*"])
+                options["paths"] = paths
                 types = options.get("types")
                 if not isinstance(types, list):
                     types = []
@@ -888,42 +912,61 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
 
     _ensure_frontend_quality_tooling(frontend_root)
 
-    tailwind_config = frontend_root / "tailwind.config.js"
-    if not tailwind_config.exists():
-        tailwind_config.write_text(
-            "/** @type {import('tailwindcss').Config} */\n"
-            "export default {\n"
-            "  content: [\n"
-            "    './index.html',\n"
-            "    './src/**/*.{js,ts,jsx,tsx}',\n"
-            "  ],\n"
-            "  theme: {\n"
-            "    extend: {},\n"
-            "  },\n"
-            "  plugins: [],\n"
-            "};\n",
-            encoding="utf-8",
-        )
+    uses_tailwind_v4 = False
+    with contextlib.suppress(Exception):
+        pkg_data = json.loads(pkg_json.read_text(encoding="utf-8"))
+        all_deps = {
+            **(pkg_data.get("dependencies") or {}),
+            **(pkg_data.get("devDependencies") or {}),
+        }
+        uses_tailwind_v4 = "@tailwindcss/vite" in all_deps
+    if not uses_tailwind_v4:
+        index_css = frontend_root / "src" / "index.css"
+        if index_css.exists():
+            with contextlib.suppress(OSError):
+                css_text = index_css.read_text(encoding="utf-8", errors="ignore")
+                if '@import "tailwindcss"' in css_text or "@import 'tailwindcss'" in css_text:
+                    uses_tailwind_v4 = True
 
-    postcss_config = frontend_root / "postcss.config.js"
-    if not postcss_config.exists():
-        postcss_config.write_text(
-            "export default {\n"
-            "  plugins: {\n"
-            "    tailwindcss: {},\n"
-            "    autoprefixer: {},\n"
-            "  },\n"
-            "};\n",
-            encoding="utf-8",
-        )
+    if not uses_tailwind_v4:
+        tailwind_config = frontend_root / "tailwind.config.js"
+        if not tailwind_config.exists():
+            tailwind_config.write_text(
+                "/** @type {import('tailwindcss').Config} */\n"
+                "export default {\n"
+                "  content: [\n"
+                "    './index.html',\n"
+                "    './src/**/*.{js,ts,jsx,tsx}',\n"
+                "  ],\n"
+                "  theme: {\n"
+                "    extend: {},\n"
+                "  },\n"
+                "  plugins: [],\n"
+                "};\n",
+                encoding="utf-8",
+            )
+
+        postcss_config = frontend_root / "postcss.config.js"
+        if not postcss_config.exists():
+            postcss_config.write_text(
+                "export default {\n"
+                "  plugins: {\n"
+                "    tailwindcss: {},\n"
+                "    autoprefixer: {},\n"
+                "  },\n"
+                "};\n",
+                encoding="utf-8",
+            )
 
     vite_config = frontend_root / "vite.config.ts"
     if not vite_config.exists():
         vite_config.write_text(
             "import { defineConfig } from 'vite';\n"
-            "import react from '@vitejs/plugin-react';\n\n"
+            "import react from '@vitejs/plugin-react';\n"
+            "import { fileURLToPath, URL } from 'node:url';\n\n"
             "export default defineConfig({\n"
             "  plugins: [react()],\n"
+            "  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },\n"
             "});\n",
             encoding="utf-8",
         )
@@ -945,6 +988,8 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "noEmit": True,
                         "jsx": "react-jsx",
                         "strict": True,
+                        "baseUrl": ".",
+                        "paths": {"@/*": ["./src/*"]},
                         "types": ["vite/client", "vitest/globals"],
                     },
                     "include": ["src"],
@@ -1073,7 +1118,11 @@ def _write_real_e2e_script(workspace: Path) -> None:
         '  py - <<\'PYRESET\'\n'
         'import os\n'
         'from sqlalchemy import create_engine, text\n'
-        'url = os.environ.get("DATABASE_URL", "")\n'
+        'url = os.environ.get("DATABASE_URL", "").strip()\n'
+        'if url.startswith("postgres://"):\n'
+        '    url = "postgresql+psycopg://" + url[len("postgres://"):]\n'
+        'elif url.startswith("postgresql://"):\n'
+        '    url = "postgresql+psycopg://" + url[len("postgresql://"):]\n'
         'if url.startswith(("postgresql", "postgres")):\n'
         '    engine = create_engine(url)\n'
         '    with engine.begin() as conn:\n'
@@ -1104,9 +1153,12 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
     _remove_symlinks(workspace)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
     (workspace / ".kosmo" / "opencode-home").mkdir(parents=True, exist_ok=True)
-    stale_real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
-    if stale_real_runner.exists():
-        stale_real_runner.unlink(missing_ok=True)
+    for stale_e2e in (
+        workspace / ".kosmo" / "e2e" / "run-real.sh",
+        workspace / ".kosmo" / "e2e" / "manifest.json",
+    ):
+        if stale_e2e.exists():
+            stale_e2e.unlink(missing_ok=True)
 
     # Limpieza preventiva de subentornos y cachés efímeros residuales:
     # NUNCA se tocan archivos de código fuente (src/backend/backend, src/frontend/src, etc.),
@@ -1204,6 +1256,11 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             "design_review": "design_review.md",
         }
         for doc_key, filename in mapping.items():
+            if doc_key == "tasks" and spec_docs.get("tasks_valid") is False:
+                stale_tasks = spec_dir / filename
+                if stale_tasks.exists():
+                    stale_tasks.unlink(missing_ok=True)
+                continue
             content = spec_docs.get(doc_key)
             if content:
                 if isinstance(content, (list, dict)):
@@ -1249,12 +1306,16 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
                     encoding="utf-8",
                 )
                 e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
-                if e2e.get("required") and (workspace / "src" / "frontend" / "package.json").exists():
+                if (
+                    spec_id == str(task.spec_id or "")
+                    and e2e.get("required")
+                    and (workspace / "src" / "frontend" / "package.json").exists()
+                ):
                     _write_real_e2e_script(workspace)
         try:
             technical_value = json.loads(str(technical_raw))
             ui = technical_value.get("ui") if isinstance(technical_value, dict) else None
-            if isinstance(ui, dict):
+            if spec_id == str(task.spec_id or "") and isinstance(ui, dict):
                 e2e_dir = workspace / ".kosmo" / "e2e"
                 e2e_dir.mkdir(parents=True, exist_ok=True)
                 (e2e_dir / "manifest.json").write_text(

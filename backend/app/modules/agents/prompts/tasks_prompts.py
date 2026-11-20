@@ -2,7 +2,6 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from app.modules.agents.prompts.templates import TASKS_CREATOR_TEMPLATE
 from app.modules.agents.system_prompts import TASKS_CREATOR_SYSTEM
 
 
@@ -54,7 +53,11 @@ def build_tasks_prompt_messages(
             + "\n".join(f"- {error}" for error in validation_errors)
             + "\n\n"
         )
-    system_content = f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template or TASKS_CREATOR_TEMPLATE}"
+    system_content = (
+        f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template}"
+        if custom_template
+        else TASKS_CREATOR_SYSTEM
+    )
     human_content = (
         f"Información del módulo funcional a planificar:\n"
         f"- Nombre del Módulo: {spec_name}\n"

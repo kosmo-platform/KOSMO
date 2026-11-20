@@ -51,6 +51,7 @@ export function CodeGenView({
     status,
     repoUrl: runRepoUrl,
     commitSha: runCommitSha,
+    warnings: runWarnings,
     lastError,
     lastErrorCode,
     openWidget,
@@ -74,7 +75,7 @@ export function CodeGenView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, specId]);
   const isThisProject = !runProjectId || runProjectId === projectId;
-  const isThisSpec = runProjectId === projectId && runSpecId === specId;
+  const isThisSpec = runProjectId === projectId && (runSpecId ?? null) === (specId ?? null);
   const { user, session } = useAuth();
   const { data: storedResult } = useCodegenResult(
     projectId,
@@ -82,10 +83,15 @@ export function CodeGenView({
     !(isGenerating && isThisProject),
     isThisSpec ? status : "idle",
   );
+  const isPushFailed =
+    (status === "error" && isThisSpec && lastErrorCode === "github_push_failed") ||
+    storedResult?.status === "push_failed";
   const completed =
-    !(isGenerating && isThisProject) && (!!storedResult || (status === "completed" && isThisSpec));
+    !(isGenerating && isThisSpec) && (!!storedResult || (status === "completed" && isThisSpec));
   const commitSha = isThisSpec && status === "completed" ? runCommitSha : storedResult?.commit_sha;
   const repoUrl = isThisSpec && status === "completed" ? runRepoUrl : storedResult?.repo_url;
+  const deliveryWarnings =
+    (isThisSpec && runWarnings?.length ? runWarnings : null) ?? storedResult?.warnings ?? [];
   const activeStep = steps[currentStepIndex];
   const activeStepLabel = activeStep
     ? t(`codegen.stepLabels.${activeStep.id}`, activeStep.label)
@@ -124,10 +130,18 @@ export function CodeGenView({
   const githubChecked = !githubLoading && !keysLoading;
   const githubMissing = githubRequired && githubChecked && (!patConfigured || !linked);
 
-  const handleOpenDeploy = () => {
-    openDeploy();
-    if (deployUrl) {
-      window.open(deployUrl, "_blank", "noopener,noreferrer");
+  const handleOpenDeploy = async () => {
+    const knownUrl = deployUrl;
+    try {
+      const res = await openDeploy();
+      const targetUrl = res?.deploy_url || knownUrl;
+      if (targetUrl) {
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      if (knownUrl) {
+        window.open(knownUrl, "_blank", "noopener,noreferrer");
+      }
     }
   };
 
@@ -145,6 +159,7 @@ export function CodeGenView({
     try {
       await resetCodegen(session.access_token, projectId, specId);
       resetState();
+      window.dispatchEvent(new CustomEvent("kosmo:refresh-generated", { detail: { projectId } }));
       queryClient.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
       queryClient.invalidateQueries({ queryKey: ["project_documents", projectId] });
       queryClient.invalidateQueries({ queryKey: ["codegen_result"] });
@@ -184,7 +199,7 @@ export function CodeGenView({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-foreground">{t("codegen.viewTitle")}</h2>
-              {isGenerating && isThisProject && (
+              {isGenerating && isThisSpec && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/80 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
                   <Loader2 className="h-3 w-3 animate-spin" /> {t("status.in_progress")}
                 </span>
@@ -201,7 +216,7 @@ export function CodeGenView({
 
       <div className="px-6 pb-6 space-y-6">
         {/* Active Generation Live Status Banner (if generating in background) */}
-        {isGenerating && isThisProject && (
+        {isGenerating && isThisSpec && (
           <div className="rounded-2xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/60 dark:bg-violet-950/30 p-5 space-y-3 shadow-sm animate-in fade-in">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -260,7 +275,7 @@ export function CodeGenView({
             <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-emerald-200/50">
               {repoUrl && commitSha && (
                 <a
-                  href={repoUrl}
+                  href={`${repoUrl.replace(/\/$/, "")}/commit/${commitSha}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 transition-colors"
@@ -268,12 +283,14 @@ export function CodeGenView({
                   <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.viewCommitOnGithub")}
                 </a>
               )}
-              <button
-                onClick={openDetailModal}
-                className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              >
-                <Terminal className="h-3.5 w-3.5" /> {t("codegen.inspectTerminalAndFiles")}
-              </button>
+              {selectedKey && (
+                <button
+                  onClick={openDetailModal}
+                  className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <Terminal className="h-3.5 w-3.5" /> {t("codegen.inspectTerminalAndFiles")}
+                </button>
+              )}
               <button
                 onClick={handleResetAndRegenerate}
                 disabled={isResetting}
@@ -408,8 +425,31 @@ export function CodeGenView({
                   </div>
                 )}
 
+              {deliveryWarnings.length > 0 && (
+                <div className="rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 p-3 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                    {t(
+                      "codegen.deliveryWarningsTitle",
+                      "Advertencias de verificación (no bloqueantes)",
+                    )}
+                  </p>
+                  <ul className="space-y-1 text-[11px] text-amber-800 dark:text-amber-300 font-mono">
+                    {deliveryWarnings.slice(0, 6).map((w, idx) => (
+                      <li key={idx} className="break-words">
+                        • {w}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {!commitSha && (
                 <div className="space-y-2">
+                  {isPushFailed && lastError && (
+                    <p className="text-[11px] text-red-700 dark:text-red-400 font-mono break-words">
+                      {lastError}
+                    </p>
+                  )}
                   <p className="text-[11px] text-muted-foreground">
                     {t("codegen.publishBeforeDeploy")}
                   </p>
@@ -447,8 +487,9 @@ export function CodeGenView({
 
         {/* Error banner (preflight o fallo del agente) */}
         {status === "error" &&
-          isThisProject &&
+          isThisSpec &&
           lastError &&
+          !isPushFailed &&
           !(
             !settings.sync_github &&
             (lastErrorCode === "github_repo_missing" || lastErrorCode === "github_not_linked")
