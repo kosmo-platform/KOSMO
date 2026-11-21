@@ -177,5 +177,7 @@ describe("Agent inheritance and model guidance", () => {
     expect(html).toContain("$2.50");
     expect(html).toContain("$15.00");
     expect(html).toContain("$0.25");
+    expect(html).toContain("<table");
+    expect(html).not.toContain("input_price_usd_1m");
   });
 });

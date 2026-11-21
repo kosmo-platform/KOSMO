@@ -1,6 +1,6 @@
 # `src/hooks` — estado remoto y sesión
 
-Los 19 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-codegen-result`, `use-codegen-settings`, `use-project-lock`, `use-deployment`, `use-project-github`, `use-github-oauth`, `use-api-keys`, `use-agents`, `use-agent-configs`, `use-translator-config`, `use-provider-catalog`, `use-prompt-template`, `use-monitoring`, `use-local`, `use-profile`, `use-mobile`) encapsulan React Query, el sistema de autenticación local y el cliente API/SSE.
+Los 18 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-codegen-result`, `use-codegen-settings`, `use-project-lock`, `use-deployment`, `use-project-github`, `use-github-oauth`, `use-api-keys`, `use-agents`, `use-translator-config`, `use-provider-catalog`, `use-prompt-template`, `use-monitoring`, `use-local`, `use-profile`, `use-mobile`) encapsulan React Query, el sistema de autenticación local y el cliente API/SSE.
 
 ## Reglas
 

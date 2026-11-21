@@ -28,13 +28,13 @@ flowchart LR
    Registro central que asocia cada identificador de proveedor (`openai`, `google`, `anthropic`, `deepseek`) con su adaptador correspondiente mediante `get_model_adapter()`.
 
 4. **`models.py` (`ProviderModel`)**:
-   Modelo SQLAlchemy que persiste en PostgreSQL los modelos descubiertos en la tabla `provider_models` con unicidad `(provider, model_id)`.
+   Modelo SQLAlchemy que persiste en PostgreSQL los modelos descubiertos en la tabla `provider_models` (`model_id: String(120)`, asegurada vía Alembic `20261120_0001`) con unicidad `(provider, model_id)`.
 
 5. **`service.py` (`ProviderCatalogService`)**:
    Servicio unificado que actúa como **Sola Fuente de Verdad (Single Source of Truth)**:
    - `default_catalog.json`: Contiene la estructura base de proveedores (`openai`, `google`, `anthropic`, `deepseek`, más `github`) con `models: []` (cero modelos quemados).
-   - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`), enriqueciendo `model_details` desde memoria con las tarifas de `PricingCatalogService` (`app/core/pricing/`).
-   - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models(..., deactivate_missing=...)`, desactivando modelos deprecados (`is_active=False`) cuando la lista del proveedor no está paginada y disparando el refresco de tarifas si aparecen modelos nuevos sin precio.
+   - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`), disparando `PricingCatalogService.refresh_if_needed(force=False)` si L1 dinámica está vacía en arranque en frío y enriqueciendo `model_details` desde memoria con las tarifas de `PricingCatalogService` (`app/core/pricing/`).
+   - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models(..., deactivate_missing=...)` (truncando `model_id[:120]` / `display_name[:150]`). En uso multi-tenant desde `_test_provider_key`, `deactivate_missing=False` evita que la clave restringida de un usuario desactive modelos de otro usuario; las pruebas de claves no guardadas (`test_key`) usan `sync_catalog=False` para no mutar la BD global.
    - Provee resolución resiliente (`resolve_model`) para evitar fallos de ejecución ante modelos deprecados o selecciones personalizadas.
 
 ## Invariante de Seguridad y Gating de API Keys

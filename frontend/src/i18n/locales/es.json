@@ -309,6 +309,9 @@
     "successTitle": "Código generado correctamente",
     "pushFailedTitle": "Código generado localmente, pero falló la subida a GitHub",
     "pushFailedSubtitle": "El código se conserva en el servidor. Corrige la conexión o el repositorio y vuelve a publicar.",
+    "deliveryWarningsTitle": "Advertencias de verificación (no bloqueantes)",
+    "resetSuccess": "Estado de generación reiniciado exitosamente. Ahora puedes volver a generar código para este módulo.",
+    "cancelError": "No se pudo cancelar la generación",
     "cancelledTitle": "Generación de código cancelada",
     "failedTitle": "La generación de código falló",
     "generatingTitle": "Generando código",
@@ -1475,7 +1478,6 @@
   "pricingCatalog": {
     "viewProviderModels": "Ver modelos y precios ({{count}})",
     "viewAllModels": "Ver valores por modelo ({{count}})",
-    "tableView": "Tabla",
     "provider": "Proveedor",
     "model": "Modelo",
     "inputRate": "Entrada / 1M",

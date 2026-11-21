@@ -23,6 +23,7 @@ from app.core.pricing.sources.static_fallback import StaticFallbackSource
 from app.db.session import get_sync_session
 
 logger = logging.getLogger(__name__)
+_DEFAULT_GET_SYNC_SESSION = get_sync_session
 
 _CANONICAL_ALIASES: dict[str, dict[str, str]] = {
     "deepseek": {
@@ -39,6 +40,11 @@ _MISS_COOLDOWN_SECONDS = 300.0
 
 def _is_test_environment() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
+def _allow_l2_db() -> bool:
+    """En pytest solo accede a L2 si get_sync_session fue explícitamente inyectado."""
+    return not _is_test_environment() or get_sync_session is not _DEFAULT_GET_SYNC_SESSION
 
 
 def _canonical_provider(provider: str) -> str:
@@ -96,6 +102,8 @@ class PricingCatalogService:
         with cls._lock:
             if cls._l2_loaded:
                 return
+        if not _allow_l2_db():
+            return
 
         loaded: dict[str, dict[str, ModelRate]] = {}
         latest_etag: str | None = None
@@ -165,6 +173,8 @@ class PricingCatalogService:
         etag: str | None,
         synced_at: datetime,
     ) -> None:
+        if not _allow_l2_db():
+            return
         try:
             with get_sync_session() as session:
                 dialect_name = session.bind.dialect.name if session.bind else "postgresql"
@@ -355,12 +365,13 @@ class PricingCatalogService:
                 with cls._lock:
                     cls._last_synced_utc = now_dt
                     cls._last_error_mono = None
-                try:
-                    with get_sync_session() as session:
-                        session.execute(update(ModelPricingRate).values(synced_at=now_dt))
-                        session.commit()
-                except Exception:
-                    pass
+                if _allow_l2_db():
+                    try:
+                        with get_sync_session() as session:
+                            session.execute(update(ModelPricingRate).values(synced_at=now_dt))
+                            session.commit()
+                    except Exception:
+                        pass
                 return True
 
             total = sum(len(v) for v in result.rates.values()) if result.rates else 0

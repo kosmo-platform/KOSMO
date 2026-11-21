@@ -112,7 +112,7 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 | `CODEGEN_STRICT_SPEC_ORDER` | Bool | No | `true` | Exige completar las specs anteriores antes de avanzar. |
 | `CODEGEN_LOCK_MODE` | String | No | `blocking` | Bloqueo de proyecto durante generación: `'blocking'`, `'read-only'`, `'free'`. |
 | `PRICING_SYNC_ENABLED` | Bool | No | `true` | Habilita sincronización en segundo plano de tarifas desde `models.dev` con caché L1/L2. |
-| `PRICING_CACHE_TTL_SECONDS` | Int | No | `21600` | Vigencia (en segundos) de la caché de precios antes de consultar `ETag` remoto. |
+| `PRICING_CACHE_TTL_SECONDS` | Int | No | `43200` | Vigencia (en segundos, 12h) de la caché de precios antes de consultar `ETag` remoto. |
 | `PRICING_REQUEST_TIMEOUT_SECONDS` | Float | No | `10.0` | Timeout HTTP al consultar el catálogo remoto de tarifas. |
 | `PRICING_SOURCE_URL` | String | No | `https://models.dev/api.json` | Endpoint HTTPS de origen de tarifas dinámicas. |
 | `KOSMO_IN_CONTAINER` | Bool | No | `false` | Activar (`true`) cuando el backend corre dentro de Docker (DooD). |

@@ -66,9 +66,6 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       await onSave(draft);
       setMode("view");
       setTestResult(null);
-      if (provider !== "github") {
-        setShowModels(true);
-      }
     } catch (err: unknown) {
       setTestResult({
         ok: false,
@@ -90,9 +87,6 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       const key = mode === "edit" ? draft : undefined;
       const result = await onTest(key);
       setTestResult(result);
-      if (result.ok && provider !== "github") {
-        setShowModels(true);
-      }
     } catch (err: unknown) {
       setTestResult({
         ok: false,

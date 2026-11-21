@@ -324,6 +324,9 @@
     "successTitle": "Code generated successfully",
     "pushFailedTitle": "Code generated locally, but pushing to GitHub failed",
     "pushFailedSubtitle": "The code is safely stored on the server. Fix the GitHub connection or repository and publish again.",
+    "deliveryWarningsTitle": "Verification warnings (non-blocking)",
+    "resetSuccess": "Generation state reset successfully. You can now regenerate code for this module.",
+    "cancelError": "Could not cancel generation",
     "cancelledTitle": "Code generation cancelled",
     "failedTitle": "Code generation failed",
     "generatingTitle": "Generating code",
@@ -1475,7 +1478,6 @@
   "pricingCatalog": {
     "viewProviderModels": "View models & prices ({{count}})",
     "viewAllModels": "View rates per model ({{count}})",
-    "tableView": "Table",
     "provider": "Provider",
     "model": "Model",
     "inputRate": "Input / 1M",

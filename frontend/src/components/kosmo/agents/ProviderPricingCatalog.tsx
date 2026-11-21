@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Brain, Code2, Search, Table2 } from "lucide-react";
+import { Brain, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CatalogEntry } from "@/hooks/use-provider-catalog";
 
@@ -19,7 +19,6 @@ export function ProviderPricingCatalog({
 }) {
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState("");
-  const [viewMode, setViewMode] = useState<"table" | "json">("table");
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -35,8 +34,6 @@ export function ProviderPricingCatalog({
       longThreshold?: number;
       longInputPrice?: number;
       longOutputPrice?: number;
-      verifiedAt?: string;
-      pricingSource?: string;
     }> = [];
 
     for (const [provider, entry] of Object.entries(entries)) {
@@ -67,87 +64,31 @@ export function ProviderPricingCatalog({
           longThreshold: d?.long_context_threshold,
           longInputPrice: d?.long_input_price,
           longOutputPrice: d?.long_output_price,
-          verifiedAt: d?.verified_at,
-          pricingSource: d?.pricing_source,
         });
       }
     }
     return list;
   }, [entries, query]);
 
-  const jsonPayload = useMemo(
-    () =>
-      JSON.stringify(
-        rows.map((r) => ({
-          provider: r.provider,
-          model: r.modelId,
-          is_reasoning: r.isReasoning,
-          input_price_usd_1m: r.inputPrice ?? null,
-          output_price_usd_1m: r.outputPrice ?? null,
-          cached_input_price_usd_1m: r.cachedInputPrice ?? null,
-          long_context_threshold: r.longThreshold ?? null,
-          long_input_price_usd_1m: r.longInputPrice ?? null,
-          long_output_price_usd_1m: r.longOutputPrice ?? null,
-          pricing_source: r.pricingSource ?? null,
-          verified_at: r.verifiedAt ?? null,
-        })),
-        null,
-        2,
-      ),
-    [rows],
-  );
-
   const locale = i18n.resolvedLanguage || undefined;
 
   return (
     <div className="mt-3 rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative flex-1 min-w-[160px]">
-          <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("modelSelector.searchPlaceholder", "Buscar modelo...")}
-            className="w-full rounded-md border border-border bg-card py-1 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-        </div>
-        <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setViewMode("table")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 cursor-pointer transition ${
-              viewMode === "table"
-                ? "bg-indigo-600 text-white font-medium"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Table2 className="h-3 w-3" />
-            {t("pricingCatalog.tableView", "Tabla")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("json")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 cursor-pointer transition ${
-              viewMode === "json"
-                ? "bg-indigo-600 text-white font-medium"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Code2 className="h-3 w-3" />
-            JSON
-          </button>
-        </div>
+      <div className="relative">
+        <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("modelSelector.searchPlaceholder", "Buscar modelo...")}
+          className="w-full rounded-md border border-border bg-card py-1 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
+        />
       </div>
 
       {rows.length === 0 ? (
         <p className="text-center text-xs text-muted-foreground py-3">
           {t("modelSelector.noModelsFound", "No se encontraron modelos coincidentes.")}
         </p>
-      ) : viewMode === "json" ? (
-        <pre className="max-h-60 overflow-auto rounded-md border border-border bg-slate-950 p-2.5 text-[11px] font-mono text-slate-100 leading-relaxed">
-          {jsonPayload}
-        </pre>
       ) : (
         <div className="max-h-60 overflow-auto rounded-md border border-border bg-card">
           <table className="w-full text-left text-[11px]">

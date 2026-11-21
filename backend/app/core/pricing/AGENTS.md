@@ -29,13 +29,13 @@ flowchart TB
 - **`sources/static_fallback.py` (`StaticFallbackSource`)**:
   Envuelve `app/core/model_metadata.py` como último respaldo garantizado sin conectividad ni base de datos.
 - **`service.py` (`PricingCatalogService`)**:
-  Fuente única de verdad con bloqueo por hilo (`_lock` y `_refresh_lock` sin tormenta de peticiones), enfriamiento tras error (`300s`) y resolución jerárquica: exacto → alias canónico (`deepseek-chat` → `deepseek-flash`, `deepseek-reasoner` → `deepseek-v4-pro`) → snapshot/prefijo acotado → fallback estático.
+  Fuente única de verdad con bloqueo por hilo (`_lock` y `_refresh_lock` sin tormenta de peticiones), enfriamiento tras error (`300s`), rechazo de respuestas vacías (`total == 0`) y resolución jerárquica: exacto → alias canónico (`deepseek-chat` → `deepseek-flash`, propagando tarifas dinámicas sobre alias como `deepseek-v4-flash`) → snapshot/prefijo acotado → fallback estático. La lectura L2 (`_load_l2_once`) reintenta si la BD aún no estaba lista y ordena por `synced_at` ascendente para preservar el último `ETag`; `refresh_if_needed(force=True)` ignora el `ETag` anterior.
 
 ## Disparadores de Actualización (Cero Latencia en Runtime)
 
-1. **Warm-up al arrancar (`main.create_app`)**: `warm_cache_async()` calienta L1/L2 en un hilo daemon no bloqueante.
-2. **Al sincronizar modelos (`ProviderCatalogService.sync_provider_models`)**: cuando llega un `model_id` nuevo sin tarifa o vence el TTL (`PRICING_CACHE_TTL_SECONDS`), sincroniza tarifas con `ETag` (`304 Not Modified`).
-3. **Refresh-on-miss controlado (`allow_miss_refresh=True`)**: habilitado en llamadas LangChain/monitoreo con enfriamiento de `300s`; **deshabilitado** en `_accumulate_usage` de Codegen (`allow_miss_refresh=False`) para nunca frenar pasos de OpenCode.
+1. **Warm-up al arrancar (`main.create_app`)**: `warm_cache_async(on_ready=ApiKeysService.warm_provider_catalog_from_saved_keys)` calienta L1/L2 en un hilo daemon no bloqueante y sincroniza `provider_models` con las claves ya guardadas de cuentas existentes.
+2. **Al sincronizar modelos (`ProviderCatalogService.sync_provider_models`) y en arranque en frío (`get_catalog`)**: cuando llega un `model_id` nuevo sin tarifa, L1 dinámica aún está vacía o vence el TTL (`PRICING_CACHE_TTL_SECONDS`, `43200s` default), sincroniza tarifas con `ETag` (`304 Not Modified`).
+3. **Refresh-on-miss controlado (`allow_miss_refresh=True`)**: habilitado en llamadas LangChain/monitoreo con enfriamiento de `300s`; **deshabilitado** en `_accumulate_usage` de Codegen (`allow_miss_refresh=False`) para nunca frenar pasos de OpenCode, donde `calculate_token_cost(..., round_result=False)` conserva precisión sub-microdólar al sumar paso a paso.
 
 ## Reglas Críticas
 

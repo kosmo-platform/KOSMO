@@ -23,6 +23,8 @@ Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `PO
 - Una clave LLM validada completa los slots globales ausentes de `DEFAULT_CONFIGS`,
   incluyendo código. GitHub no es proveedor LLM. Preserva elecciones y prompts existentes;
   los proyectos heredan la configuración global salvo sobrescritura propia.
+- `warm_provider_catalog_from_saved_keys()` recorre al arrancar las cuentas existentes en `api_keys` (descifrando por `user_id`) para poblar/actualizar `provider_models` tras migraciones o TTL vencido.
+- `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_test_provider_key` usa `deactivate_missing=False` para aislar modelos entre tenants.
 - Serializa las escrituras de claves por usuario para evitar pérdidas en guardados concurrentes.
 - Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.
 

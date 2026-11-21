@@ -5,7 +5,7 @@ Esta área edita preferencias de proveedor/modelo/prompt para fases SDD, traduct
 ## Archivos y Componentes Reales
 
 - **Flujo y Configuración:** `FlowCanvas.tsx` (grafo de 6 tarjetas activas: `discovery`, `roadmap`, `specs`, `overview`, `requirements`, `code` — el flujo Citizen Developer oculta `design`/`tasks`), `PhaseNodeCard.tsx`, `PhaseConfigModal.tsx`, `PromptEditorModal.tsx`, `CodingAgentsTab.tsx` (incluye `PhaseInspector.tsx` heredado en export), `AgentConfigCard.tsx`, `AgentPicker.tsx`, `AgentRow.tsx`, `AgentArchitectureModal.tsx`, `TranslatorConfigCard.tsx`, `ProviderIcons.tsx` (consume `src/icons/*`).
-- **Selector y Monitoreo:** `ModelSelector.tsx`, `GlobalMonitoringTab.tsx`, `ProjectMonitoringTab.tsx`, `PricingNotice.tsx` (enlaces oficiales de precios por proveedor y fecha `verified_at`).
+- **Selector y Monitoreo:** `ModelSelector.tsx`, `ProviderPricingCatalog.tsx` (tabla filtrable de modelos y tarifas USD/1M), `GlobalMonitoringTab.tsx`, `ProjectMonitoringTab.tsx`, `PricingNotice.tsx` (enlaces oficiales de precios por proveedor, fecha `verified_at` y botón desplegable de tarifas por modelo).
 
 ## Reglas
 
@@ -18,15 +18,16 @@ Esta área edita preferencias de proveedor/modelo/prompt para fases SDD, traduct
   - Si un proveedor carece de API Key, se renderiza con el sufijo `(sin API Key)` y la propiedad `disabled`.
   - `ModelSelector` recibe `disabled={!hasKey}`, lo que bloquea completamente el botón disparador, impidiendo abrir el popover o elegir modelos huérfanos.
 - **`ModelSelector` (Combobox con Búsqueda y Scroll Acotado)**:
-  - Disparador estilizado que muestra el modelo seleccionado, badge de razonamiento cuando `is_reasoning=true`, `(alias)` si aplica y, cuando `model_details` incluye tarifas desde `GET /api/v1/providers/catalog`, muestra el costo compacto por millón de tokens (`in / out · 1M`) en cada opción y el detalle completo (tarifas entrada/salida, descuento de caché y umbral de contexto largo) debajo del selector.
+  - Disparador estilizado que muestra el modelo seleccionado (con resolución insensible a mayúsculas/prefijos/alias), badge de razonamiento cuando `is_reasoning=true`, `(alias)` si aplica y, cuando `model_details` incluye tarifas desde `GET /api/v1/providers/catalog`, muestra el costo compacto por millón de tokens (`in / out · 1M`) en el botón disparador y en cada opción, más el detalle completo (tarifas entrada/salida, descuento de caché y umbral/tarifas de contexto largo) debajo del selector.
   - Popover flotante con campo de búsqueda reactiva en tiempo real y autofocus.
   - Contenedor con desplazamiento vertical (`max-h-52 overflow-y-auto`) para evitar desbordar modales (`PhaseConfigModal`, `PhaseInspector`, `TranslatorConfigCard`).
-  - Admite selección de modelos oficiales descubiertos por el backend y también modelos libres o experimentales recién lanzados mediante la opción interactiva `➕ Usar modelo personalizado: "[query]"` o el botón toggle de modo directo (`Personalizado` / `Custom`).
+  - Admite selección de modelos oficiales descubiertos por el backend y también modelos libres o experimentales recién lanzados mediante el ítem de búsqueda o el modo directo (`Personalizado` / `Custom`, sin recortar espacios al escribir).
   - Incluye un `<select className="sr-only">` semántico para garantizar accesibilidad de formularios y compatibilidad con renderizado SSR y pruebas unitarias.
+  - `ProviderPricingCatalog.tsx` renderiza únicamente una tabla limpia con buscador (Entrada/1M, Salida/1M, Caché/1M, badge de razonamiento y contexto largo), mostrada bajo demanda al pulsar *"Ver modelos y precios"* en `ProviderKeyCard` o *"Ver valores por modelo"* en `PricingNotice.tsx`.
   - Las advertencias de estimación y enlaces oficiales de tarifas viven en `PricingNotice.tsx` (alimentado por `verified_at` y `source_url` dentro de `modelDetails`).
   - Todos los textos visibles están internacionalizados con `useTranslation` (soporte completo en español e inglés).
 - **Invalidación Reactiva de Caché**:
-  - Al guardar o verificar una clave en `useApiKeys` (`saveKey`, `testKey`), se invalida la query `provider_catalog`, actualizando los modelos del Combobox de forma instantánea sin recargar la página.
+  - Al cargar las llaves iniciales del usuario, guardar o verificar una clave en `useApiKeys` (`saveKey`, `testKey`), se invalida la query `provider_catalog` (y se revalida tras unos segundos en arranque en frío), actualizando modelos y precios sin recargar la página.
 - No muestres ni conserves API keys sin máscara en estado visual persistente.
 - Los cambios optimistas deben invalidar o reconciliar la query correspondiente al resultado del backend.
 - Las métricas deben reflejar datos que entrega el backend; no presentes valores constantes como consumo real.
