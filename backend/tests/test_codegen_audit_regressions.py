@@ -1227,3 +1227,117 @@ def test_regex_prefix_length_cookie_logout_conftest_and_smoke_cors(tmp_path: Pat
     assert "http://localhost:5173" in smoke
     assert "BACKEND_CORS_ORIGINS" in smoke
 
+    # 6) Field(pattern=CONSTANTE) sobre columna String(30) con nombre distinto a la constante
+    (pkg / "models.py").write_text(
+        "class Contacto:\n"
+        "    id = Column(Uuid(as_uuid=True))\n"
+        "    telefono = Column(String(30))\n",
+        encoding="utf-8",
+    )
+    (pkg / "schemas.py").write_text(
+        'PHONE_ALLOWED_PATTERN = r"^\\+?[0-9][0-9\\s\\-().]{0,29}$"\n'
+        "class ContactoIn:\n"
+        "    telefono: str | None = Field(default=None, pattern=PHONE_ALLOWED_PATTERN)\n",
+        encoding="utf-8",
+    )
+    len_msgs2 = "\n".join(static_gates._pydantic_column_length_issues(be / "backend"))
+    assert "31" in len_msgs2 or "String(30)" in len_msgs2
+
+    # 7) Detección de db.get(Model, json_dict['id']) sin uuid.UUID cuando models usa Uuid(as_uuid=True)
+    (tests_dir / "test_uuid_bug.py").write_text(
+        "def test_bad(db, client):\n"
+        "    created = client.post('/x').json()\n"
+        "    assert db.get(Contacto, created['id']) is not None\n",
+        encoding="utf-8",
+    )
+    uuid_msgs = "\n".join(static_gates.quality_contract_issues(tmp_path, "spec-1", scope="backend"))
+    assert "uuid.UUID" in uuid_msgs
+
+    # 8) Aislamiento en specs incrementales: módulo B no hereda flags ni String(N) de módulo A
+    mod_b = be / "backend" / "facturacion"
+    mod_b.mkdir(parents=True)
+    (mod_b / "models.py").write_text("class Factura:\n    telefono = Column(String(80))\n", encoding="utf-8")
+    (mod_b / "schemas.py").write_text(
+        'EXT_PATTERN = r"^\\+?[0-9]{7,40}$"\n'
+        "class FacturaIn:\n"
+        "    telefono: str | None = Field(default=None, pattern=EXT_PATTERN)\n",
+        encoding="utf-8",
+    )
+    (mod_b / "services.py").write_text(
+        "def bulk_close(factura, payload):\n"
+        "    factura.status = payload.status\n",
+        encoding="utf-8",
+    )
+    isolated_msgs = static_gates._pydantic_column_length_issues(be / "backend")
+    assert all("facturacion" not in m for m in isolated_msgs)
+    assert any("pedidos" in m for m in isolated_msgs)
+
+    (pkg / "models.py").write_text("class Pedido:\n    is_system = False\n", encoding="utf-8")
+    inc_int_msgs = static_gates._backend_integrity_issues(be / "backend")
+    assert all("facturacion" not in m for m in inc_int_msgs)
+
+
+def test_adversarial_audit_dynamic_budget_no_truncation_and_halving(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from app.modules.codegen.contracts import ArchitectureContract
+
+    contract = ArchitectureContract.for_spec("Inventario", "spec-inv")
+    be_mod = tmp_path / contract.backend_dir
+    be_mod.mkdir(parents=True)
+    fe_mod = tmp_path / contract.frontend_dir
+    fe_mod.mkdir(parents=True)
+
+    # Archivo backend > 9,000 chars: función crítica está al final del archivo (antes se perdía con [:9000])
+    padding = "\n".join(f"def helper_{i}():\n    return {i}\n" for i in range(380))
+    (be_mod / "services.py").write_text(
+        padding + "\ndef critical_final_fn():\n    return 'IMPLEMENTED_AT_END'\n",
+        encoding="utf-8",
+    )
+    (be_mod / "routes.py").write_text("@router.post('/items')\ndef create(): return {}\n", encoding="utf-8")
+    (fe_mod / "ItemsPage.tsx").write_text("export default function ItemsPage() { return <div>Items</div>; }\n", encoding="utf-8")
+
+    with patch("app.core.pricing.service.PricingCatalogService.get_rate", return_value=SimpleNamespace(context_window=64_000, max_output_tokens=4_096)):
+        budget = CodegenService._resolve_audit_char_budget("deepseek", "deepseek-chat")
+        assert 40_000 <= budget <= 90_000
+
+    with patch("app.core.pricing.service.PricingCatalogService.get_rate", return_value=None):
+        fallback_budget = CodegenService._resolve_audit_char_budget("custom", "unknown-model")
+        assert 12_000 <= fallback_budget <= 40_000
+
+    # Con presupuesto acotado (ej. modelo pequeño = 14,000 chars), particiona por AST en lotes sin perder critical_final_fn
+    symbol_index, batches = CodegenService._build_audit_batches(tmp_path, contract, budget_chars=14_000)
+    assert "critical_final_fn" in symbol_index
+    joined_all = "".join(block for _scope, items in batches for _lbl, block in items)
+    assert "critical_final_fn" in joined_all
+    assert "IMPLEMENTED_AT_END" in joined_all
+    assert any(scope == "frontend" for scope, _items in batches)
+
+    # Halving automático si el proveedor rechaza por context_length_exceeded en lote de 2+ archivos
+    task = _task(tmp_path, spec_id="spec-inv", spec_name="Inventario")
+    task.level = "full"
+    task.provider = "groq"
+    task.model = "llama-test"
+    task.api_keys = {"groq": "gsk-test"}
+    task.documents = {"specs": {"spec-inv": {"requirements": "### REQ-01\n1. When create item..."}}}
+
+    calls: list[int] = []
+
+    def _fake_invoke(messages, **_kw):
+        prompt_text = str(messages[1].content)
+        calls.append(len(prompt_text))
+        if "=== LOTE ACTUAL (BACKEND" in prompt_text and prompt_text.count("--- src/backend/") >= 2:
+            raise RuntimeError("Error 400: context_length_exceeded / prompt is too long")
+        return SimpleNamespace(content=json.dumps({"compliant": True, "gaps": []}))
+
+    fake_model = MagicMock()
+    fake_model.invoke.side_effect = _fake_invoke
+    with (
+        patch("app.modules.agents.common.model_factory.get_chat_model", return_value=fake_model),
+        patch.object(CodegenService, "_resolve_audit_char_budget", return_value=90_000),
+    ):
+        gaps = CodegenService()._run_adversarial_requirements_audit(task)
+    assert gaps == []
+    # 1 llamada backend rechazada -> 2 sub-lotes backend + 1 lote frontend = >= 4 llamadas totales
+    assert len(calls) >= 4
+

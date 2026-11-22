@@ -261,14 +261,16 @@ sequenceDiagram
     `e2e frontend (real)` (`.kosmo/e2e/run-real.sh` con `ALLOW_DEV_SESSION=1`), verificación de ejecución real de `required_tests`
     (`verify_executed_tests`) y 1 pasada de auditoría adversarial independiente de requisitos EARS
     (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) ejecutada antes de la primera
-    remediación (si compilación/migraciones/infra pasaron), reiniciando `--session` si `input_tokens > 10M`. Timeout por check de 10 min; pasos Playwright acotados a `5s`/`8s` con polling reactivo en `expect_text` y drenado de red en vuelo al cerrar.
+    remediación (si compilación/migraciones/infra pasaron), con lotes dinámicos por `context_window` real
+    (`PricingCatalogService`/`ProviderModel`), índice global de símbolos, partición AST sin corte `[:9000]`
+    y halving automático ante `context_length`/`413`/`TPM`, reiniciando `--session` si `input_tokens > 10M`. Timeout por check de 10 min; pasos Playwright acotados a `5s`/`8s` con polling reactivo en `expect_text` y drenado de red en vuelo al cerrar.
     Además, `static_gates.py` valida selectores `data-testid` y `[name=...]` del manifiesto también en
     `--stage frontend`, rutas hermanas sin `Depends(...)` de auth/rol, compuertas de entorno en `/auth/dev-session`,
     CORS sin regex wildcard `*.onrender.com` (y `backend_smoke_script` validando `BACKEND_CORS_ORIGINS` / `localhost:5173`),
-    coherencia genérica de longitudes `String(N)` vs Pydantic (incluyendo prefijos regex), índices únicos con
+    coherencia genérica de longitudes `String(N)` vs Pydantic (incluyendo prefijos regex y `Field(pattern=CONST)`), índices únicos con
     columnas nullable (`postgresql_nulls_not_distinct=True`), transiciones de estado (`is_active`), protección de registros
     del sistema en procesos batch/sync, `get_or_create` bajo `GET` con `IntegrityError`, `delete_cookie` con `samesite`/`secure`,
-    `conftest.py` leyendo `TEST_DATABASE_URL`, higiene frontend genérica (sin datos dummy, `.catch(() => ...)`, skip de cookies
+    `conftest.py` leyendo `TEST_DATABASE_URL`, UUIDs tipados en `db.get` cuando hay `as_uuid=True`, higiene frontend genérica (sin datos dummy, `.catch(() => ...)`, skip de cookies
     `HttpOnly` ni fuga de token en `catch`) y tests negativos;
     y `templates.py`/`github/service.py` añaden proxy `/api` en `vite.config.ts`, `ENVIRONMENT=production` en `render.yaml`,
     `BACKEND_CORS_ORIGIN_REGEX` opcional sin wildcard en `main.py`, `tsconfig.json` sin `baseUrl`, `TEST_DATABASE_URL`

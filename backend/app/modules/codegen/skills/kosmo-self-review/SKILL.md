@@ -26,14 +26,14 @@ Verify each layer immediately after writing it so errors are caught in seconds i
 
 ### Layer 2 — Services, Routes & Contract Tests
 1. Write `services.py`, `routes.py`, register the router in `src/backend/backend/main.py`, and write compact positive + negative contract tests in `src/backend/tests/` using `TestClient` (use `@pytest.mark.parametrize` for sibling invalid states/roles while keeping every `required_tests` name declared).
-2. Immediately run:
+2. Immediately run ONCE after finishing all backend files + 2-4 consolidated parametrized test files (do not write 10+ separate test files or run manual E2E Python scripts):
    ```bash
    cd src/backend && uv run ruff check . && uv run python -c "from backend.main import app" && uv run pytest -q
    cd ../.. && python3 .kosmo/check.py --stage backend
    ```
 3. Self-review checklist before moving to React:
-   - `PUT`/`PATCH` updates use `payload.model_fields_set` so omitted fields are NEVER overwritten with `None`; expose `GET /.../me/perfil` if `PATCH /.../me/perfil` exists.
-   - Duplicate records return semantic `409` (lock/singleton constraint + `try ... except IntegrityError` on setup/transitions and `get_or_create`); invalid payloads return `422` (validate `max_length` / catch `DataError` in batch/sync). Before closing/replacing/cancelling/reassigning an entity (`is_active = False`), verify `current.is_active` first; validate active status on BOTH sides of relations/queries.
+   - `PUT`/`PATCH` updates use `payload.model_fields_set` so omitted fields are NEVER overwritten with `None`; expose `GET /.../{id}` alongside `PATCH`/`PUT` when parameterized detail views exist, use `joinedload`/`selectinload` to prevent `N+1` queries, and wrap JSON UUID strings in `uuid.UUID(...)` before `db.get(...)` on `Uuid(as_uuid=True)` columns.
+   - Duplicate records return semantic `409` (lock/singleton constraint + `try ... except IntegrityError` on setup/transitions and `get_or_create`); invalid payloads return `422` (`BeforeValidator(strip)` before `EmailStr`, validate `max_length` / catch `DataError` in batch/sync). Before closing/replacing/cancelling/reassigning an entity (`is_active = False`), verify `current.is_active` first; validate active status on BOTH sides of relations/queries.
    - When `has_auth` is true: if multiple accounts/roles exist, make initial admin `password` required in setup, support setting/activating passwords for created/synced users so all roles can sign in via `POST /auth/login` + `/login`, replicate `secure`/`samesite` flags in `delete_cookie` on logout, apply setup guard (`423`) and role `Depends(...)` symmetrically (authorize `403` before `404`), protect system records in bulk/sync, and ensure `tests/conftest.py` reads `TEST_DATABASE_URL` / `KOSMO_POSTGRES_DEV_URL` (falling back to SQLite only when unset).
    - Required `test_...` names from the technical contract exist and assert status + persisted effect (positive) and error status + no mutation (negative).
 
@@ -48,7 +48,7 @@ Verify each layer immediately after writing it so errors are caught in seconds i
    - No hardcoded `http://localhost` or `127.0.0.1`, and `API_BASE` preserves `/api` fallback (`|| '/api'`, never blank from empty env var). Do not retry non-idempotent mutations (`POST`/`PUT`/`PATCH`/`DELETE`) in `apiRequest`.
    - Every backend business resource and every exported function in `src/frontend/src/api/` is wired to real UI forms/tables/actions (no dead API client exports, no empty placeholder dashboards, no orphan routes in `App.tsx` without navigation links).
    - Never silently auto-call `/auth/dev-session` on anonymous production page load or seed demo records in production code. Configure session cookies for HTTPS cross-site (`samesite="none", secure=True` when `RENDER`/HTTPS, `samesite="lax"` local).
-   - Forms display server errors (`409`/`422`) with exact backend field keys (no raw `JSON.stringify` banners), send explicit `null`/`""` to clear optional fields on `PUT`/`PATCH`, redirect post-login by `role`, use route `:id` params on parameterized views (not `/me`), avoid rendering `*-empty` while an error is active, verify backend session on mount even with empty `localStorage` and clear stored tokens on `401`, disable controls during async submit, include negative Vitest cases (`422`/`403`/`409`), and keep `data-testid` targets mounted while saving.
+   - Forms use `<form noValidate>`, display server errors (`409`/`422`) with exact backend field keys (no raw `JSON.stringify` banners), reset inputs when `:id` changes, never synthesize dummy field values on empty submit, never call admin-only endpoints like `GET /users` from non-admin/profile views (resolve self via `GET /auth/me`), never silence HTTP errors with `.catch(() => ...)` or show empty states alongside `403`/`404`, disable controls during async submit, verify backend session on mount even when `localStorage` is empty (HttpOnly cookies) and clear stored tokens on `401`, redirect post-login by `role`, include negative Vitest cases (`422`/`403`/`409`) in 1-2 consolidated test files, and keep `data-testid` targets mounted while saving.
    - Never mutate `process.env.NODE_ENV` inside `setup.ts` or test scripts.
 
 ### Layer 4 — Final Gate Before Response

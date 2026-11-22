@@ -822,26 +822,30 @@ def _regex_max_length(pattern_str: str) -> int | None:
 
 
 def _pydantic_column_length_issues(root: Path) -> list[str]:
-    """Detecta desajustes donde schemas Pydantic permiten strings más largos que Column(String(N))."""
-    col_lengths: dict[str, int] = {}
+    """Detecta desajustes por módulo entre schemas Pydantic y Column(String(N)) del mismo paquete."""
+    col_lengths_by_mod: dict[Path, dict[str, int]] = {}
     for model_file in sorted(root.rglob("models.py")):
         if "tests" in model_file.parts:
             continue
         text = read_generated_text(model_file)
         if not text:
             continue
+        mod_cols = col_lengths_by_mod.setdefault(model_file.parent, {})
         for m in re.finditer(
             r"^\s*([a-zA-Z_]\w*)\s*=\s*(?:mapped_column|Column)\([^)]*\bString\(\s*(\d+)\s*\)",
             text,
             re.MULTILINE,
         ):
-            col_lengths[m.group(1)] = int(m.group(2))
-    if not col_lengths:
+            mod_cols[m.group(1)] = int(m.group(2))
+    if not col_lengths_by_mod:
         return []
 
     issues: list[str] = []
     for schema_file in sorted(root.rglob("schemas.py")):
         if "tests" in schema_file.parts:
+            continue
+        col_lengths = col_lengths_by_mod.get(schema_file.parent)
+        if not col_lengths:
             continue
         text = read_generated_text(schema_file)
         if not text:
@@ -927,8 +931,13 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
                                 f"{schema_file.relative_to(root)}:{node.lineno}: `{field_name}` declara "
                                 f"`max_length={kw.value.value}` mayor que `String({col_len})` en models.py."
                             )
-                        if kw.arg == "pattern" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                            est = _regex_max_length(kw.value.value)
+                        if kw.arg == "pattern":
+                            pat_val = kw.value.value if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) else None
+                            est = (
+                                _regex_max_length(pat_val)
+                                if pat_val is not None
+                                else (regex_max.get(kw.value.id) if isinstance(kw.value, ast.Name) else None)
+                            )
                             if est is not None and est > col_len:
                                 issues.append(
                                     f"{schema_file.relative_to(root)}:{node.lineno}: el patrón de `{field_name}` permite hasta "
@@ -938,10 +947,10 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
 
 
 def _backend_integrity_issues(root: Path) -> list[str]:
-    """Detecta fallos genéricos de concurrencia, unicidad con NULLs e invariantes en services/models."""
+    """Detecta fallos genéricos por módulo de concurrencia, unicidad con NULLs e invariantes."""
     issues: list[str] = []
     protected_flags = ("is_primary_admin", "is_system", "is_protected", "is_immutable", "is_locked")
-    detected_flags: set[str] = set()
+    flags_by_mod: dict[Path, set[str]] = {}
 
     for model_file in sorted(root.rglob("models.py")):
         if "tests" in model_file.parts:
@@ -949,9 +958,10 @@ def _backend_integrity_issues(root: Path) -> list[str]:
         text = read_generated_text(model_file)
         if not text:
             continue
+        mod_flags = flags_by_mod.setdefault(model_file.parent, set())
         for flag in protected_flags:
             if flag in text:
-                detected_flags.add(flag)
+                mod_flags.add(flag)
         try:
             tree = ast.parse(text)
         except SyntaxError:
@@ -1019,9 +1029,10 @@ def _backend_integrity_issues(root: Path) -> list[str]:
         text = read_generated_text(svc_file)
         if not text:
             continue
+        mod_flags = flags_by_mod.get(svc_file.parent, set()).copy()
         for flag in protected_flags:
             if flag in text:
-                detected_flags.add(flag)
+                mod_flags.add(flag)
         try:
             tree = ast.parse(text)
         except SyntaxError:
@@ -1050,16 +1061,16 @@ def _backend_integrity_issues(root: Path) -> list[str]:
                 )
 
             # 2) Operaciones masivas/sync que mutan atributos críticos (`.role =`, `.status =`, `.account_status =`)
-            # sin verificar flags de registros protegidos presentes en el módulo
+            # sin verificar flags de registros protegidos presentes en el mismo módulo
             mutates_critical = bool(re.search(r"\.(?:role|status|account_status)\s*=", fn_src))
             is_bulk_fn = bool(re.search(r"(?:sync|bulk|batch|import|upsert)", node.name, re.IGNORECASE))
             if (
-                detected_flags
+                mod_flags
                 and is_bulk_fn
                 and mutates_critical
-                and not any(any(flag in cond for flag in detected_flags) for cond in if_tests)
+                and not any(any(flag in cond for flag in mod_flags) for cond in if_tests)
             ):
-                flags_str = "/".join(sorted(detected_flags))
+                flags_str = "/".join(sorted(mod_flags))
                 issues.append(
                     f"{svc_file.relative_to(root)}:{node.lineno} (`{node.name}`): modifica rol/estado en lote sin proteger "
                     f"registros marcados con `{flags_str}`."
@@ -1464,11 +1475,28 @@ def quality_contract_issues(
                         "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`KOSMO_POSTGRES_DEV_URL`; "
                         "lee la URL del entorno y usa SQLite solo como fallback."
                     )
+            backend_pkg = workspace / "src" / "backend" / "backend"
+            uses_uuid_col = False
+            if backend_pkg.exists():
+                uses_uuid_col = any(
+                    "as_uuid=True" in read_generated_text(mf)
+                    for mf in backend_pkg.rglob("models.py")
+                    if "tests" not in mf.parts
+                )
             for test_file in backend_tests.rglob("*.py"):
                 text = read_generated_text(test_file)
                 if "/tmp/" in text or "\\tmp\\" in text:
                     issues.append(
                         f"{test_file.relative_to(workspace)} usa una ruta /tmp fija; usa `tmp_path` o `tempfile` para compatibilidad Windows/Mac/Linux."
+                    )
+                    break
+                if uses_uuid_col and re.search(
+                    r"\bdb\.get\(\s*[A-Z]\w*\s*,\s*(?!uuid\.UUID\b)[a-zA-Z_]\w*(?:\.json\(\))?\[['\"]id['\"]\]\s*\)",
+                    text,
+                ):
+                    issues.append(
+                        f"{test_file.relative_to(workspace)} pasa un `str` de JSON directo a `db.get(..., ...['id'])` "
+                        "sobre columnas `Uuid(as_uuid=True)` (fallará en SQLite fallback); envuélvelo en `uuid.UUID(...)`."
                     )
                     break
 

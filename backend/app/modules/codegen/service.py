@@ -21,6 +21,7 @@ Broadcast/reconexión (estándar SSE):
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import hashlib
@@ -2673,43 +2674,299 @@ class CodegenService:
         return any(marker in text for marker in markers)
 
     @staticmethod
-    def _collect_spec_audit_snapshot(ws: Path, contract: ArchitectureContract, max_chars: int = 44000) -> str:
-        """Recolecta los archivos clave del módulo actual (backend + frontend) para auditoría."""
-        candidates: list[Path] = []
+    def _resolve_audit_char_budget(provider: str, model: str) -> int:
+        """Calcula presupuesto de caracteres por lote según el context_window real del modelo."""
+        context_window: int | None = None
+        max_output: int | None = None
+        with contextlib.suppress(Exception):
+            from app.core.pricing.service import PricingCatalogService
+
+            rate = PricingCatalogService.get_rate(provider, model, allow_miss_refresh=False)
+            if rate is not None:
+                context_window = rate.context_window
+                max_output = rate.max_output_tokens
+        if not context_window:
+            with contextlib.suppress(Exception):
+                from sqlalchemy import select as sa_select
+
+                from app.core.catalog.models import ProviderModel
+                from app.db.session import get_sync_session
+
+                with get_sync_session() as db:
+                    row = db.scalar(
+                        sa_select(ProviderModel).where(
+                            ProviderModel.provider == (provider or "").lower(),
+                            ProviderModel.model_id == model,
+                            ProviderModel.is_active.is_(True),
+                        )
+                    )
+                    if row and row.context_window:
+                        context_window = row.context_window
+
+        effective_ctx = context_window if context_window and context_window > 0 else 32_000
+        reserved = min(max_output or 4_096, 8_192) + 4_500
+        safe_input_tokens = max(4_000, int((effective_ctx - reserved) * 0.50))
+        return min(90_000, max(12_000, safe_input_tokens * 3))
+
+    @staticmethod
+    def _audit_symbol_index(ws: Path, files: list[Path]) -> str:
+        """Índice compacto de archivos y símbolos/rutas para evitar falsos positivos entre lotes."""
+        lines: list[str] = []
+        for path in files:
+            rel = path.relative_to(ws).as_posix()
+            text = _read_generated_text(path)
+            if not text:
+                continue
+            symbols: list[str] = []
+            if path.suffix == ".py":
+                try:
+                    tree = ast.parse(text)
+                    for stmt in tree.body:
+                        if isinstance(stmt, ast.ClassDef):
+                            symbols.append(f"class {stmt.name}")
+                        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            symbols.append(stmt.name)
+                except SyntaxError:
+                    symbols = re.findall(r"^(?:def|async def|class)\s+([a-zA-Z_]\w*)", text, re.MULTILINE)
+            else:
+                symbols = [
+                    m.group(1) or m.group(2)
+                    for m in re.finditer(
+                        r"export\s+(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z_]\w*)|export\s+const\s+([a-zA-Z_]\w*)",
+                        text,
+                    )
+                ]
+            lines.append(f"- {rel}: {', '.join(symbols) if symbols else '(módulo)'}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _split_code_for_audit(rel: str, text: str, max_block_chars: int) -> list[tuple[str, str]]:
+        """Divide un archivo grande por unidades sintácticas (AST en Python o bloques de líneas) sin perder contenido."""
+        if len(text) <= max_block_chars:
+            return [(rel, text)]
+
+        parts: list[str] = []
+        if rel.endswith(".py"):
+            try:
+                tree = ast.parse(text)
+                lines = text.splitlines(keepends=True)
+                buf: list[str] = []
+                buf_len = 0
+                for stmt in tree.body:
+                    start = max(0, getattr(stmt, "lineno", 1) - 1)
+                    end = getattr(stmt, "end_lineno", len(lines)) or len(lines)
+                    segment = "".join(lines[start:end])
+                    if buf and buf_len + len(segment) > max_block_chars:
+                        parts.append("".join(buf))
+                        buf = [segment]
+                        buf_len = len(segment)
+                    else:
+                        buf.append(segment)
+                        buf_len += len(segment)
+                if buf:
+                    parts.append("".join(buf))
+            except SyntaxError:
+                parts = []
+
+        if not parts:
+            buf = []
+            buf_len = 0
+            for line in text.splitlines(keepends=True):
+                if buf and buf_len + len(line) > max_block_chars:
+                    parts.append("".join(buf))
+                    buf = [line]
+                    buf_len = len(line)
+                else:
+                    buf.append(line)
+                    buf_len += len(line)
+            if buf:
+                parts.append("".join(buf))
+
+        total_parts = len(parts)
+        return [(f"{rel} [parte {idx}/{total_parts}]", chunk) for idx, chunk in enumerate(parts, start=1)]
+
+    @classmethod
+    def _build_audit_batches(
+        cls,
+        ws: Path,
+        contract: ArchitectureContract,
+        budget_chars: int,
+    ) -> tuple[str, list[tuple[str, list[tuple[str, str]]]]]:
+        """Arma lotes completos Backend y Frontend respetando el presupuesto del modelo sin descartar archivos."""
+        backend_files: list[Path] = []
         be_mod = ws / contract.backend_dir
         if be_mod.is_dir():
-            candidates.extend(sorted(p for p in be_mod.rglob("*.py") if "__pycache__" not in p.parts))
+            backend_files.extend(
+                sorted(
+                    p
+                    for p in be_mod.rglob("*.py")
+                    if "__pycache__" not in p.parts and p.name != "__init__.py"
+                )
+            )
+        fe_files: list[Path] = []
         fe_src = ws / "src" / "frontend" / "src"
         if (fe_src / "App.tsx").is_file():
-            candidates.append(fe_src / "App.tsx")
+            fe_files.append(fe_src / "App.tsx")
         fe_api = fe_src / "api"
         if fe_api.is_dir():
-            candidates.extend(sorted(p for p in fe_api.glob("*.ts*") if p.name != "client.ts"))
+            fe_files.extend(sorted(p for p in fe_api.glob("*.ts*") if p.name != "client.ts"))
         fe_mod = ws / contract.frontend_dir
         if fe_mod.is_dir():
-            candidates.extend(
+            fe_files.extend(
                 sorted(
                     p
                     for p in fe_mod.rglob("*.ts*")
                     if p.is_file() and ".test." not in p.name and ".spec." not in p.name
                 )
             )
-        chunks: list[str] = []
-        total = 0
-        for path in candidates:
-            rel = path.relative_to(ws).as_posix()
-            text = _read_generated_text(path)
-            if not text:
+
+        symbol_index = cls._audit_symbol_index(ws, backend_files + fe_files)
+        max_single = max(6_000, int(budget_chars * 0.75))
+        batches: list[tuple[str, list[tuple[str, str]]]] = []
+
+        for scope_name, file_list in (("backend", backend_files), ("frontend", fe_files)):
+            if not file_list:
                 continue
-            block = f"\n--- {rel} ---\n{text[:9000]}"
-            if total + len(block) > max_chars:
-                break
-            chunks.append(block)
-            total += len(block)
-        return "".join(chunks)
+            current: list[tuple[str, str]] = []
+            current_chars = 0
+            for path in file_list:
+                rel = path.relative_to(ws).as_posix()
+                text = _read_generated_text(path)
+                if not text:
+                    continue
+                for label, chunk in cls._split_code_for_audit(rel, text, max_single):
+                    block = f"\n--- {label} ---\n{chunk}"
+                    if current and current_chars + len(block) > budget_chars:
+                        batches.append((scope_name, current))
+                        current = [(label, block)]
+                        current_chars = len(block)
+                    else:
+                        current.append((label, block))
+                        current_chars += len(block)
+            if current:
+                batches.append((scope_name, current))
+
+        return symbol_index, batches
+
+    @staticmethod
+    def _is_audit_size_or_rate_error(exc: Exception) -> bool:
+        msg = str(exc or "").lower()
+        return any(
+            tok in msg
+            for tok in (
+                "context_length",
+                "context window",
+                "maximum context",
+                "prompt is too long",
+                "too large",
+                "request too large",
+                "413",
+                "rate_limit",
+                "rate limit",
+                "tokens per min",
+                "tpm",
+            )
+        )
+
+    def _invoke_audit_batch(
+        self,
+        *,
+        task: CodegenTask,
+        chat_model: Any,
+        tracker: Any,
+        sys_prompt: str,
+        requirements_text: str,
+        symbol_index: str,
+        scope_name: str,
+        items: list[tuple[str, str]],
+        depth: int = 0,
+    ) -> list[str]:
+        """Ejecuta la auditoría de un lote con halving automático si algún proveedor rechaza el tamaño."""
+        from langchain_core.messages import SystemMessage
+
+        from app.modules.agents.common.content_sanitizers import extract_response_text
+        from app.modules.codegen.technical_requirements import _extract_json
+
+        code_text = "".join(block for _label, block in items)
+        req_slice = requirements_text if len(requirements_text) <= 16_000 else requirements_text[:16_000]
+        human_prompt = (
+            f"=== REQUISITOS EARS ({task.spec_name}) ===\n{req_slice}\n\n"
+            f"=== ÍNDICE COMPLETO DE ARCHIVOS Y SÍMBOLOS DEL MÓDULO (para contexto cruzado) ===\n{symbol_index}\n\n"
+            f"=== LOTE ACTUAL ({scope_name.upper()} — no asumas ausente nada que esté en el índice anterior salvo si el símbolo pertenece a este lote) ===\n"
+            f"{code_text}"
+        )
+        try:
+            response = chat_model.invoke(
+                [SystemMessage(content=sys_prompt), HumanMessage(content=human_prompt)],
+                config={"callbacks": [tracker]},
+            )
+        except Exception as exc:
+            if depth < 3 and self._is_audit_size_or_rate_error(exc):
+                if len(items) > 1:
+                    mid = len(items) // 2
+                    left = self._invoke_audit_batch(
+                        task=task,
+                        chat_model=chat_model,
+                        tracker=tracker,
+                        sys_prompt=sys_prompt,
+                        requirements_text=requirements_text,
+                        symbol_index=symbol_index,
+                        scope_name=scope_name,
+                        items=items[:mid],
+                        depth=depth + 1,
+                    )
+                    right = self._invoke_audit_batch(
+                        task=task,
+                        chat_model=chat_model,
+                        tracker=tracker,
+                        sys_prompt=sys_prompt,
+                        requirements_text=requirements_text,
+                        symbol_index=symbol_index,
+                        scope_name=scope_name,
+                        items=items[mid:],
+                        depth=depth + 1,
+                    )
+                    return left + right
+                if len(items) == 1 and len(items[0][1]) > 8_000:
+                    label, block = items[0]
+                    lines = block.splitlines(keepends=True)
+                    if len(lines) > 20:
+                        mid_l = len(lines) // 2
+                        return self._invoke_audit_batch(
+                            task=task,
+                            chat_model=chat_model,
+                            tracker=tracker,
+                            sys_prompt=sys_prompt,
+                            requirements_text=requirements_text,
+                            symbol_index=symbol_index,
+                            scope_name=scope_name,
+                            items=[(f"{label} [a]", "".join(lines[:mid_l]))],
+                            depth=depth + 1,
+                        ) + self._invoke_audit_batch(
+                            task=task,
+                            chat_model=chat_model,
+                            tracker=tracker,
+                            sys_prompt=sys_prompt,
+                            requirements_text=requirements_text,
+                            symbol_index=symbol_index,
+                            scope_name=scope_name,
+                            items=[(f"{label} [b]", "".join(lines[mid_l:]))],
+                            depth=depth + 1,
+                        )
+            raise
+
+        parsed = _extract_json(extract_response_text(response))
+        if not isinstance(parsed, dict) or parsed.get("compliant") is True:
+            return []
+        gaps: list[str] = []
+        for entry in (parsed.get("gaps") or [])[:8]:
+            if isinstance(entry, dict) and entry.get("issue"):
+                req_id = str(entry.get("req_id") or "REQ").strip()
+                gaps.append(f"Auditoría requisitos ({req_id}): {str(entry['issue']).strip()}")
+        return gaps
 
     def _run_adversarial_requirements_audit(self, task: CodegenTask) -> list[str]:
-        """Auditoría adversarial independiente de requisitos EARS vs código backend/frontend."""
+        """Auditoría adversarial multi-lote sin truncamiento ciego sobre todo el código del módulo."""
         if task.level != "full" or not task.spec_id or task.publish_only:
             return []
         api_key = task.api_keys.get(task.provider, "")
@@ -2720,33 +2977,27 @@ class CodegenService:
         if not requirements_text:
             return []
         contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
-        code_snapshot = self._collect_spec_audit_snapshot(task.workspace_dir, contract)
-        if not code_snapshot:
+        budget_chars = self._resolve_audit_char_budget(task.provider, task.model)
+        symbol_index, batches = self._build_audit_batches(task.workspace_dir, contract, budget_chars)
+        if not batches:
             return []
 
         self._publish(task, status_event("verifying", "Ejecutando auditoría adversarial de requisitos..."))
         try:
-            from langchain_core.messages import SystemMessage
-
-            from app.modules.agents.common.content_sanitizers import extract_response_text
             from app.modules.agents.common.model_factory import get_chat_model
             from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
-            from app.modules.codegen.technical_requirements import _extract_json
 
             sys_prompt = (
                 "Eres un auditor adversarial de QA y seguridad. Compara los Criterios de Aceptación EARS "
-                "contra el código REAL (backend + frontend). Reporta ÚNICAMENTE brechas demostrables: "
-                "(1) criterios o ramas faltantes (p. ej. dice 'tutor o estudiante' y solo valida uno), "
+                "contra el código REAL del lote visible. Reporta ÚNICAMENTE brechas demostrables en los archivos de este lote: "
+                "(1) criterios o ramas faltantes (p. ej. dice 'entidad A o entidad B' y solo valida una), "
                 "(2) falta de protección de cuentas/roles críticos en endpoints hermanos, "
-                "(3) endpoints expuestos en backend sin UI ni botón conectado, o "
+                "(3) endpoints expuestos en backend sin UI ni botón conectado (verifica primero el índice de archivos del módulo), o "
                 "(4) formularios/estados rotos tras errores 403/404/423. "
+                "PROHIBIDO reportar faltantes de funciones/vistas que aparezcan en otro archivo del ÍNDICE COMPLETO o en un bloque distinto al de este lote. "
                 "NO inventes requisitos fuera del documento ni sugieras refactors de estilo. "
                 "Responde SOLO JSON válido: "
-                '{"compliant": bool, "gaps": [{"req_id": "REQ-XX", "issue": "descripción breve y archivo"}]}.'
-            )
-            human_prompt = (
-                f"=== REQUISITOS EARS ({task.spec_name}) ===\n{requirements_text[:12000]}\n\n"
-                f"=== CÓDIGO GENERADO ===\n{code_snapshot}"
+                '{"compliant": bool, "gaps": [{"req_id": "REQ-XX", "issue": "descripción breve con archivo y símbolo exacto"}]}.'
             )
             chat_model = get_chat_model(task.provider, task.model, api_key, temperature=0.0)
             tracker = TokenUsageLoggerCallback(
@@ -2758,19 +3009,36 @@ class CodegenService:
                 provider=task.provider,
                 model=task.model,
             )
-            response = chat_model.invoke(
-                [SystemMessage(content=sys_prompt), HumanMessage(content=human_prompt)],
-                config={"callbacks": [tracker]},
-            )
-            parsed = _extract_json(extract_response_text(response))
-            if not isinstance(parsed, dict) or parsed.get("compliant") is True:
-                return []
-            gaps: list[str] = []
-            for entry in (parsed.get("gaps") or [])[:8]:
-                if isinstance(entry, dict) and entry.get("issue"):
-                    req_id = str(entry.get("req_id") or "REQ").strip()
-                    gaps.append(f"Auditoría requisitos ({req_id}): {str(entry['issue']).strip()}")
-            return gaps
+
+            all_gaps: list[str] = []
+            with ThreadPoolExecutor(max_workers=min(2, len(batches))) as pool:
+                futures = [
+                    pool.submit(
+                        self._invoke_audit_batch,
+                        task=task,
+                        chat_model=chat_model,
+                        tracker=tracker,
+                        sys_prompt=sys_prompt,
+                        requirements_text=requirements_text,
+                        symbol_index=symbol_index,
+                        scope_name=scope_name,
+                        items=items,
+                    )
+                    for scope_name, items in batches
+                ]
+                for fut in futures:
+                    all_gaps.extend(fut.result())
+
+            seen: set[str] = set()
+            deduped: list[str] = []
+            for gap in all_gaps:
+                key = gap.lower()
+                if key not in seen:
+                    seen.add(key)
+                    deduped.append(gap)
+                if len(deduped) >= 8:
+                    break
+            return deduped
         except Exception as exc:
             logger.warning("[CodegenService] Auditoría adversarial omitida: %s", exc)
             return []
