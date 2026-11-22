@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import json
 import os
 import re
@@ -220,6 +221,7 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
 
     scan_roots = [scoped_dir] if scoped_dir is not None else [backend_pkg]
     primary_entities: set[str] = set()
+    sub_routes: set[str] = set()
     for scan_root in scan_roots:
         for p in scan_root.rglob("*.py"):
             if "tests" in p.parts:
@@ -239,19 +241,46 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
                     if seg not in infra_segments and len(seg) > 2:
                         primary_entities.add(seg)
                         break
+                raw_segments = [seg.strip().lower() for seg in raw_path.split("/") if seg.strip()]
+                static_raw = [
+                    seg for seg in raw_segments if not seg.startswith("{") and seg not in {"api", "v1", "v2", "v3", "health"}
+                ]
+                if len(static_raw) >= 2 or (
+                    len(raw_segments) >= 2 and any(s.startswith("{") for s in raw_segments[:-1]) and not raw_segments[-1].startswith("{")
+                ):
+                    last_seg = static_raw[-1] if static_raw else ""
+                    if last_seg and len(last_seg) > 2:
+                        sub_routes.add(f"/{last_seg}")
 
     if not primary_entities:
         return []
 
-    frontend_texts: list[str] = []
+    consumer_texts: list[str] = []
     for f in frontend_src.rglob("*.ts*"):
         if "tests" in f.parts or "node_modules" in f.parts:
             continue
         rel_parts = f.relative_to(frontend_src).parts
         if rel_parts and rel_parts[0] == "api":
             continue
-        frontend_texts.append(read_generated_text(f).lower())
-    all_frontend = "\n".join(frontend_texts)
+        consumer_texts.append(read_generated_text(f).lower())
+    all_frontend = "\n".join(consumer_texts)
+
+    # También considera cubiertas las sub-rutas invocadas desde `src/api/*.ts` cuando algún
+    # componente/vista importa al menos un símbolo de ese cliente API.
+    api_dir = frontend_src / "api"
+    api_extra_texts: list[str] = []
+    if api_dir.is_dir():
+        export_sym_re = re.compile(
+            r"export\s+(?:async\s+)?function\s+([a-zA-Z_]\w*)|export\s+const\s+([a-zA-Z_]\w*)\s*=\s*(?:async\s*)?\("
+        )
+        for api_file in api_dir.glob("*.ts*"):
+            if api_file.name == "client.ts" or _is_test_or_vendor(api_file):
+                continue
+            api_text = read_generated_text(api_file)
+            exported_syms = [fn or const for fn, const in export_sym_re.findall(api_text) if fn or const]
+            if any(re.search(rf"\b{re.escape(sym.lower())}\b", all_frontend) for sym in exported_syms):
+                api_extra_texts.append(api_text.lower())
+    all_wired_frontend = "\n".join([all_frontend, *api_extra_texts])
 
     missing_entities: list[str] = []
     for entity in sorted(primary_entities):
@@ -262,6 +291,28 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
         )
         if not pattern.search(all_frontend):
             missing_entities.append(entity)
+
+    backend_only_routes: set[str] = set()
+    tech_path = workspace / ".kosmo" / "specs" / spec_id / "technical_requirements.json"
+    if tech_path.is_file():
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            tech_data = json.loads(read_generated_text(tech_path))
+            for req in tech_data.get("requirements", []) or []:
+                if not isinstance(req, dict):
+                    continue
+                ui_obs = req.get("ui_obligations") or []
+                if isinstance(ui_obs, list) and any("backend_only" in str(x).lower() for x in ui_obs):
+                    for ep in req.get("api_contracts") or []:
+                        for seg in re.findall(r"/([a-z0-9_-]{3,})", str(ep).lower()):
+                            backend_only_routes.add(f"/{seg}")
+
+    missing_sub_routes = [
+        sr
+        for sr in sorted(sub_routes)
+        if sr not in backend_only_routes
+        and sr not in all_wired_frontend
+        and sr.lstrip("/") not in backend_only_routes
+    ]
 
     violations: list[str] = []
     if missing_entities:
@@ -274,6 +325,11 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
             violations.append(
                 f"Paridad API-Frontend incompleta: Faltan componentes o llamadas en frontend para las rutas de: {', '.join(missing_entities)}"
             )
+    if missing_sub_routes and any("<" in txt for txt in consumer_texts):
+        violations.append(
+            "Paridad Endpoint-UI incompleta: el backend expone sub-rutas/acciones sin pantalla o botón conectado en React: "
+            + ", ".join(missing_sub_routes[:8])
+        )
 
     return violations
 

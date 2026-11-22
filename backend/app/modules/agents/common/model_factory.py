@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import re
@@ -5,6 +6,7 @@ from functools import lru_cache
 
 from langchain.chat_models import init_chat_model
 
+from app.core.pricing import PricingCatalogService
 from app.core.provider_catalog import default_model_for
 
 logger = logging.getLogger(__name__)
@@ -140,8 +142,53 @@ except Exception:
     pass
 
 
+_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
+_GOOGLE_THINKING_PRO_MARKERS = ("pro", "thinking", "deep-research")
+
+
+def _model_max_output_limit(provider: str, model_name: str) -> int | None:
+    with contextlib.suppress(Exception):
+        rate = PricingCatalogService.get_rate(provider, model_name)
+        if rate and isinstance(rate.max_output_tokens, int) and rate.max_output_tokens > 0:
+            return rate.max_output_tokens
+    return None
+
+
+def _resolve_output_token_cap(
+    provider: str,
+    model_name: str,
+    *,
+    cap: int,
+    default: int,
+    min_floor: int = 1024,
+) -> int:
+    known = _model_max_output_limit(provider, model_name)
+    if known is None:
+        return default
+    return min(max(min_floor, known), cap)
+
+
+def _is_reasoning_model(provider: str, model_name: str) -> bool:
+    p = (provider or "").strip().lower()
+    lower = (model_name or "").strip().lower()
+    if any(k in lower for k in ("o1", "o3", "o4", "reasoner")):
+        return True
+    if p == "openai" and lower.startswith(_OPENAI_REASONING_PREFIXES) and "chat-latest" not in lower:
+        return True
+    return p == "deepseek" and any(k in lower for k in ("pro", "reasoner", "r1"))
+
+
 @lru_cache(maxsize=32)
-def get_chat_model(provider: str, model_name: str, api_key: str, timeout: float | None = None, max_retries: int | None = None, **kwargs):
+def get_chat_model(
+    provider: str,
+    model_name: str,
+    api_key: str,
+    timeout: float | None = None,
+    max_retries: int | None = None,
+    temperature: float | None = None,
+    **kwargs,
+):
+    del kwargs
     if not api_key or not str(api_key).strip():
         raise ValueError("API key explícita del usuario requerida; el fallback de entorno está prohibido.")
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
@@ -154,40 +201,50 @@ def get_chat_model(provider: str, model_name: str, api_key: str, timeout: float 
     if lc_provider == "openai":
         if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
             model_name = default_model_for("openai")
-        extra_kwargs["max_tokens"] = 16384
+        extra_kwargs["max_tokens"] = _resolve_output_token_cap(
+            "openai", model_name, cap=32768, default=16384
+        )
     elif lc_provider in ("google_genai", "google"):
         lc_provider = "google_genai"
         if not mn or any(x in mn for x in ["gpt", "claude", "deepseek"]):
             model_name = default_model_for("google")
-        extra_kwargs["max_output_tokens"] = 16384
-        extra_kwargs["thinking_budget"] = 0
+        extra_kwargs["max_output_tokens"] = _resolve_output_token_cap(
+            "google", model_name, cap=32768, default=16384
+        )
+        lower_google = (model_name or "").lower()
+        if not any(marker in lower_google for marker in _GOOGLE_THINKING_PRO_MARKERS):
+            extra_kwargs["thinking_budget"] = 0
     elif lc_provider == "anthropic":
         if not mn or any(x in mn for x in ["gpt", "gemini", "deepseek"]):
             model_name = default_model_for("anthropic")
-        extra_kwargs["max_tokens"] = 8192
+        # Tope <= 16384 evita el umbral non-streaming (21333) del SDK de Anthropic.
+        extra_kwargs["max_tokens"] = _resolve_output_token_cap(
+            "anthropic", model_name, cap=16384, default=16384
+        )
     elif lc_provider == "deepseek":
         lc_provider = "openai"
         extra_kwargs["base_url"] = "https://api.deepseek.com"
         if not mn or any(x in mn for x in ["gpt", "gemini", "claude"]):
             model_name = default_model_for("deepseek")
         lower_model = (model_name or "").lower()
+        thinking_enabled = any(k in lower_model for k in ("pro", "reasoner", "r1"))
         extra_kwargs["extra_body"] = {
-            "thinking": {
-                "type": "enabled"
-                if any(k in lower_model for k in ("pro", "reasoner", "r1"))
-                else "disabled"
-            }
+            "thinking": {"type": "enabled" if thinking_enabled else "disabled"}
         }
-        extra_kwargs["max_tokens"] = 8192
+        extra_kwargs["max_tokens"] = (
+            _resolve_output_token_cap("deepseek", model_name, cap=32768, default=32768)
+            if thinking_enabled
+            else 8192
+        )
 
-    is_reasoning = any(k in (model_name or "").lower() for k in ("o1", "o3", "reasoner"))
+    is_reasoning = _is_reasoning_model(provider, model_name)
     init_kwargs = {
         "api_key": api_key,
         "max_retries": max_retries if max_retries is not None else 2,
         **extra_kwargs,
     }
     if not is_reasoning:
-        init_kwargs["temperature"] = 0.2
+        init_kwargs["temperature"] = 0.2 if temperature is None else temperature
 
     return init_chat_model(
         f"{lc_provider}:{model_name}",

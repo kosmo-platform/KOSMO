@@ -51,4 +51,4 @@ stateDiagram-v2
 - **`notification_helpers.py` & `phase_messages.py`**: helpers para emisión de progreso/eventos SSE y construcción de mensajes por iteración sin duplicar borradores previos.
 
 ### 4. Fábrica de Modelos (`model_factory.py`)
-Resuelve e instancia dinámicamente modelos de chat LangChain (`ChatOpenAI`, `ChatAnthropic`, `ChatGoogleGenAI`, `ChatDeepSeek`) mapeando configuraciones de `max_tokens` y temperaturas adecuadas para razonamiento o redacción formal.
+Resuelve e instancia dinámicamente modelos de chat LangChain (`ChatOpenAI`, `ChatAnthropic`, `ChatGoogleGenAI`, `ChatDeepSeek`) ajustando el tope de tokens de salida según `PricingCatalogService` (`max_output_tokens`, sin exceder el máximo real del modelo ni el umbral no-streaming de Anthropic, y ampliando modelos razonadores/DeepSeek Thinking hasta `32768`), evitando `thinking_budget=0` en variantes `pro`/`thinking` de Gemini y omitiendo `temperature` en modelos razonadores (`o1`/`o3`/`o4`/`gpt-5`/`gpt-6`/`deepseek-v4-pro`/`reasoner`).

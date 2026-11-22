@@ -1,13 +1,15 @@
 """Matriz determinista requisito → tarea → test → archivos generados."""
 from __future__ import annotations
 
+import json
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from app.modules.codegen.static_gates import _find_test, read_generated_text
 from app.modules.codegen.tasks_contract import parse_task_plan
-from app.modules.codegen.technical_requirements import TEST_NAME_RE
+from app.modules.codegen.technical_requirements import TEST_NAME_RE, required_test_names
 
 _TEST_FILE_SUFFIXES = {".py", ".ts", ".tsx"}
 
@@ -138,3 +140,75 @@ def build_traceability(
                 )
 
     return report
+
+
+def parse_executed_tests(workspace: Path) -> tuple[set[str], set[str], bool, bool]:
+    """Lee reportes reales de pytest (JUnit XML) y vitest (JSON) si existen en `.kosmo/`."""
+    passed: set[str] = set()
+    failed: set[str] = set()
+    has_pytest = False
+    has_vitest = False
+
+    junit_path = workspace / ".kosmo" / "pytest-report.xml"
+    if junit_path.is_file():
+        try:
+            root = ET.fromstring(read_generated_text(junit_path))
+            for tc in root.iter("testcase"):
+                has_pytest = True
+                raw_name = str(tc.attrib.get("name") or "").split("[", 1)[0].strip()
+                if not raw_name:
+                    continue
+                if tc.find("failure") is not None or tc.find("error") is not None:
+                    failed.add(raw_name)
+                elif tc.find("skipped") is None:
+                    passed.add(raw_name)
+        except (ET.ParseError, OSError, ValueError):
+            pass
+
+    vitest_path = workspace / ".kosmo" / "vitest-report.json"
+    if vitest_path.is_file():
+        try:
+            data = json.loads(read_generated_text(vitest_path))
+            for suite in data.get("testResults", []) if isinstance(data, dict) else []:
+                if not isinstance(suite, dict):
+                    continue
+                for res in suite.get("assertionResults", []) or []:
+                    if not isinstance(res, dict):
+                        continue
+                    has_vitest = True
+                    status = str(res.get("status") or "").lower()
+                    blob = f"{res.get('title') or ''} {res.get('fullName') or ''}"
+                    for name in TEST_NAME_RE.findall(blob):
+                        if status == "passed":
+                            passed.add(name)
+                        elif status == "failed":
+                            failed.add(name)
+        except (OSError, ValueError, TypeError):
+            pass
+
+    return passed, failed, has_pytest, has_vitest
+
+
+def verify_executed_tests(workspace: Path, technical_value: dict[str, Any] | None) -> list[str]:
+    """Valida que los `required_tests` realmente se ejecutaron y aprobaron en SandboxVerifier."""
+    expected = required_test_names(technical_value)
+    if not expected:
+        return []
+    passed, failed, has_pytest, has_vitest = parse_executed_tests(workspace)
+    if not has_pytest and not has_vitest:
+        return []
+    unpassed: list[str] = []
+    for name in sorted(expected):
+        if name in failed:
+            unpassed.append(name)
+        elif name.startswith("test_ui_"):
+            if has_vitest and name not in passed:
+                unpassed.append(name)
+        elif has_pytest and name not in passed:
+            unpassed.append(name)
+    if unpassed:
+        return [
+            "Tests obligatorios de contrato no ejecutados o fallidos en SandboxVerifier: "
+            + ", ".join(unpassed[:10])
+        ]
+    return []

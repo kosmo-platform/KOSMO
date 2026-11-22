@@ -29,7 +29,8 @@ class DeepSeekModelAdapter(BaseModelAdapter):
             if not model_id.startswith("deepseek-"):
                 continue
 
-            is_reasoning = "reasoner" in model_id.lower() or "r1" in model_id.lower()
+            lowered = model_id.lower()
+            is_reasoning = any(k in lowered for k in ("reasoner", "r1", "pro"))
             models.append(
                 DiscoveredModel(
                     id=model_id,

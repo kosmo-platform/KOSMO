@@ -35,12 +35,13 @@ import time
 import traceback
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
 from fastapi import HTTPException
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import delete, select
 
 from app.core.config import settings
@@ -79,7 +80,23 @@ from app.modules.codegen.technical_requirements import (
     DOC_KEY as TECHNICAL_REQUIREMENTS_DOC_KEY,
 )
 from app.modules.codegen.technical_requirements import (
+    _extract_json as extract_technical_json,
+)
+from app.modules.codegen.technical_requirements import (
+    build_batch_messages as build_technical_batch_messages,
+)
+from app.modules.codegen.technical_requirements import (
+    build_global_metadata_messages as build_technical_global_messages,
+)
+from app.modules.codegen.technical_requirements import (
     build_messages as build_technical_requirements_messages,
+)
+from app.modules.codegen.technical_requirements import (
+    chunk_requirement_sections,
+    merge_technical_contract_parts,
+    split_requirement_sections,
+    validate_requirements_batch,
+    with_generation_state,
 )
 from app.modules.codegen.technical_requirements import (
     content_hash as technical_content_hash,
@@ -90,9 +107,6 @@ from app.modules.codegen.technical_requirements import (
 from app.modules.codegen.technical_requirements import (
     validate as validate_technical_requirements,
 )
-from app.modules.codegen.technical_requirements import (
-    with_generation_state,
-)
 from app.modules.codegen.templates import (
     _remove_symlinks,
     write_base_scaffold,
@@ -101,7 +115,7 @@ from app.modules.codegen.templates import (
     write_manifest,
     write_workspace_gitignore,
 )
-from app.modules.codegen.traceability import build_traceability
+from app.modules.codegen.traceability import build_traceability, verify_executed_tests
 from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
@@ -143,7 +157,14 @@ class CodegenService:
 
     # ── Construcción del task ────────────────────────────────────────────
 
-    def build_task(self, current_user: CurrentUser, project_id: str, payload: CodegenRequest) -> CodegenTask:
+    def build_task(
+        self,
+        current_user: CurrentUser,
+        project_id: str,
+        payload: CodegenRequest,
+        *,
+        defer_synthesis: bool = False,
+    ) -> CodegenTask:
         if settings.app_env.lower() in ("production", "prod") and settings.codegen_strategy.strip().lower() == "local":
             raise CodegenError(
                 "codegen_strategy_invalid",
@@ -261,6 +282,7 @@ class CodegenService:
         provider, model = ("", "") if payload.publish_only else self._resolve_slot(token, user_id, project_id, api_keys)
 
         should_synthesize_tasks = bool(spec_id and not payload.publish_only and provider and model)
+        pending_synthesis: dict[str, Any] | None = None
         if should_synthesize_tasks:
             from app.modules.codegen.lock import CodegenLock, LockedError
 
@@ -269,53 +291,47 @@ class CodegenService:
                 CodegenLock(token, project_id).assert_codegen_allowed(spec_id, busy)
             except LockedError as exc:
                 raise CodegenError(exc.code, exc.message, 409) from exc
-            # En retention="delete" con specs previas ya en GitHub, pre-clonar el repo antes
-            # de sintetizar contrato/tareas para leer la estructura real ya implementada.
-            if (
-                implemented_spec_ids
-                and github_repo_name
-                and api_keys.get("github")
-                and not (workspace_dir / "src").exists()
-            ):
-                with contextlib.suppress(Exception):
-                    GitHubService().prepare_workspace_repo(
-                        token,
-                        user_id,
-                        github_repo_name,
-                        github_branch,
-                        str(workspace_dir),
-                        pull_if_present=True,
-                    )
-            self._ensure_technical_requirements(
-                project_id=project_id,
-                user_id=user_id,
-                spec_id=spec_id,
-                spec_name=spec_name,
-                spec_description=spec_description,
-                spec_dependencies=spec_dependencies,
-                documents=documents,
-                provider=provider,
-                model=model,
-                api_keys=api_keys,
-                specs=specs,
-                implemented_spec_ids=implemented_spec_ids,
-                workspace=workspace_dir,
-            )
-            self._ensure_headless_tasks(
-                project_id=project_id,
-                user_id=user_id,
-                spec_id=spec_id,
-                spec_name=spec_name,
-                spec_description=spec_description,
-                spec_dependencies=spec_dependencies,
-                documents=documents,
-                provider=provider,
-                model=model,
-                api_keys=api_keys,
-                specs=specs,
-                implemented_spec_ids=implemented_spec_ids,
-                workspace=workspace_dir,
-            )
+
+            synth_kwargs: dict[str, Any] = {
+                "project_id": project_id,
+                "user_id": user_id,
+                "spec_id": spec_id,
+                "spec_name": spec_name,
+                "spec_description": spec_description,
+                "spec_dependencies": spec_dependencies,
+                "documents": documents,
+                "provider": provider,
+                "model": model,
+                "api_keys": api_keys,
+                "specs": specs,
+                "implemented_spec_ids": implemented_spec_ids,
+                "workspace": workspace_dir,
+            }
+            if defer_synthesis:
+                pending_synthesis = {
+                    **synth_kwargs,
+                    "github_repo_name": github_repo_name,
+                    "github_branch": github_branch,
+                    "token": token,
+                }
+            else:
+                if (
+                    implemented_spec_ids
+                    and github_repo_name
+                    and api_keys.get("github")
+                    and not (workspace_dir / "src").exists()
+                ):
+                    with contextlib.suppress(Exception):
+                        GitHubService().prepare_workspace_repo(
+                            token,
+                            user_id,
+                            github_repo_name,
+                            github_branch,
+                            str(workspace_dir),
+                            pull_if_present=True,
+                        )
+                self._ensure_technical_requirements(**synth_kwargs)
+                self._ensure_headless_tasks(**synth_kwargs)
 
         task = CodegenTask(
             user_id=user_id,
@@ -341,6 +357,7 @@ class CodegenService:
             implemented_spec_ids=implemented_spec_ids,
             started_at=datetime.now(UTC).isoformat(),
             publish_only=payload.publish_only,
+            _pending_synthesis=pending_synthesis,
         )
         return task
 
@@ -379,6 +396,70 @@ class CodegenService:
         return bool(existing_tasks and len(str(existing_tasks).strip()) >= MIN_EXISTING_TASKS_LENGTH)
 
     @classmethod
+    def _invoke_with_continuation(
+        cls,
+        chat_model: Any,
+        messages: list[Any],
+        tracker: Any,
+        *,
+        json_mode: bool = False,
+        max_continuations: int = 2,
+    ) -> str:
+        """Invoca un LLM y reanuda automáticamente si el proveedor corta la salida por límite de tokens."""
+        from app.modules.agents.common.content_sanitizers import (
+            extract_response_text,
+            is_model_output_truncated,
+            strip_markdown_code_fences,
+        )
+
+        def _strip_edge_fence(text: str) -> str:
+            cleaned = re.sub(r"^\s*```(?:json|markdown|md)?[ \t]*\r?\n?", "", text)
+            return re.sub(r"\r?\n?```\s*$", "", cleaned)
+
+        response = chat_model.invoke(messages, config={"callbacks": [tracker]})
+        accumulated = extract_response_text(response)
+        if json_mode:
+            accumulated = _strip_edge_fence(accumulated)
+
+        for _ in range(max_continuations):
+            truncated, _ = is_model_output_truncated(response)
+            if not truncated or not accumulated.strip():
+                break
+            anchor = accumulated[-400:]
+            fmt_hint = (
+                "Continúa exactamente la salida JSON válida hasta cerrar '}' sin abrir otro objeto ni usar bloques ```."
+                if json_mode
+                else "Continúa exactamente las tareas pendientes en el mismo formato Markdown hasta terminar el plan."
+            )
+            cont_prompt = (
+                "Tu respuesta anterior alcanzó el límite de tokens de salida y fue interrumpida.\n"
+                f"El texto generado hasta ahora termina exactamente así:\n«««\n{anchor}\n»»»\n\n"
+                f"{fmt_hint}\n"
+                "NO repitas el texto previo ni agregues preámbulos."
+            )
+            cont_messages = [
+                *messages,
+                AIMessage(content=accumulated),
+                HumanMessage(content=cont_prompt),
+            ]
+            response = chat_model.invoke(cont_messages, config={"callbacks": [tracker]})
+            new_chunk = extract_response_text(response)
+            if json_mode:
+                new_chunk = _strip_edge_fence(new_chunk)
+            if not new_chunk.strip():
+                break
+            for overlap in range(min(120, len(accumulated), len(new_chunk)), 11, -1):
+                if accumulated.endswith(new_chunk[:overlap]):
+                    new_chunk = new_chunk[overlap:]
+                    break
+            if json_mode or accumulated.endswith(("\n", " ")) or new_chunk.startswith(("\n", " ")):
+                accumulated += new_chunk
+            else:
+                accumulated = f"{accumulated.rstrip()}\n{new_chunk.lstrip()}"
+
+        return (_strip_edge_fence(accumulated) if json_mode else strip_markdown_code_fences(accumulated)).strip()
+
+    @classmethod
     def _generate_tasks_plan(
         cls,
         project_id: str,
@@ -401,10 +482,6 @@ class CodegenService:
         validation_errors: list[str] | None = None,
     ) -> str | None:
         try:
-            from app.modules.agents.common.content_sanitizers import (
-                extract_response_text,
-                strip_markdown_code_fences,
-            )
             from app.modules.agents.common.model_factory import get_chat_model
             from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
             from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
@@ -436,15 +513,64 @@ class CodegenService:
                 provider=provider,
                 model=model,
             )
-            response = chat_model.invoke(messages, config={"callbacks": [tracker]})
-            extracted_text = extract_response_text(response)
-            sanitized_content = strip_markdown_code_fences(extracted_text).strip()
+            sanitized_content = cls._invoke_with_continuation(
+                chat_model, messages, tracker, json_mode=False, max_continuations=3
+            )
 
             if len(sanitized_content) >= MIN_GENERATED_TASKS_LENGTH:
                 return sanitized_content
             return None
         except Exception as exc:
             logger.warning("[CodegenService] No se pudo derivar tareas para spec %s: %s", spec_id, exc)
+            return None
+
+    @classmethod
+    def _invoke_technical_messages(
+        cls,
+        *,
+        project_id: str,
+        user_id: str,
+        spec_id: str,
+        provider: str,
+        model: str,
+        api_key: str,
+        messages: list[Any],
+        validation_errors: list[str] | None = None,
+        max_continuations: int = 2,
+    ) -> str | None:
+        try:
+            from app.modules.agents.common.model_factory import get_chat_model
+            from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
+
+            final_messages = list(messages)
+            if validation_errors:
+                final_messages.append(
+                    HumanMessage(
+                        content=(
+                            "Corrige obligatoriamente estos errores de la salida anterior:\n"
+                            + "\n".join(f"- {issue}" for issue in validation_errors)
+                        )
+                    )
+                )
+            chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
+            tracker = TokenUsageLoggerCallback(
+                project_id=project_id,
+                user_id=user_id,
+                feature="code_generation",
+                stage="ContratoTecnico",
+                agent_role="Arquitecto",
+                provider=provider,
+                model=model,
+            )
+            return cls._invoke_with_continuation(
+                chat_model,
+                final_messages,
+                tracker,
+                json_mode=True,
+                max_continuations=max_continuations,
+            )
+        except Exception as exc:
+            logger.warning("[CodegenService] No se pudo generar contrato técnico para spec %s: %s", spec_id, exc)
             return None
 
     @classmethod
@@ -467,49 +593,160 @@ class CodegenService:
         incremental_context: str,
         validation_errors: list[str] | None = None,
     ) -> str | None:
-        try:
-            from app.modules.agents.common.content_sanitizers import (
-                extract_response_text,
-                strip_markdown_code_fences,
-            )
-            from app.modules.agents.common.model_factory import get_chat_model
-            from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
+        del architecture_contract
+        contract = ArchitectureContract.for_spec(spec_name, spec_id)
+        messages = build_technical_requirements_messages(
+            spec_name=spec_name,
+            requirements_text=requirements_text,
+            overview_text=overview_text,
+            design_files=design_files,
+            design_classes=design_classes,
+            steering_text=steering_text,
+            contract=contract,
+            incremental_context=incremental_context,
+        )
+        return cls._invoke_technical_messages(
+            project_id=project_id,
+            user_id=user_id,
+            spec_id=spec_id,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            messages=messages,
+            validation_errors=validation_errors,
+        )
 
-            contract = ArchitectureContract.for_spec(spec_name, spec_id)
-            messages = build_technical_requirements_messages(
+    @classmethod
+    def _generate_chunked_technical_contract(
+        cls,
+        *,
+        project_id: str,
+        user_id: str,
+        spec_id: str,
+        spec_name: str | None,
+        preamble: str,
+        sections: list[tuple[str, str]],
+        requirements_text: str,
+        overview_text: str,
+        design_files: str,
+        design_classes: str,
+        steering_text: str,
+        provider: str,
+        model: str,
+        api_key: str,
+        contract: ArchitectureContract,
+        incremental_context: str,
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Genera contrato técnico por lotes paralelos (metadatos globales + chunks de 4 REQ)."""
+        global_doc: dict[str, Any] | None = None
+        global_errors: list[str] = []
+        global_msgs = build_technical_global_messages(
+            spec_name=spec_name,
+            requirements_text=requirements_text,
+            overview_text=overview_text,
+            design_files=design_files,
+            design_classes=design_classes,
+            steering_text=steering_text,
+            contract=contract,
+            incremental_context=incremental_context,
+        )
+        for _ in range(2):
+            raw_global = cls._invoke_technical_messages(
+                project_id=project_id,
+                user_id=user_id,
+                spec_id=spec_id,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                messages=global_msgs,
+                validation_errors=global_errors or None,
+                max_continuations=1,
+            ) or ""
+            parsed_global = extract_technical_json(raw_global)
+            if isinstance(parsed_global, dict):
+                global_doc = parsed_global
+                break
+            global_errors = ["La respuesta global anterior no fue un JSON válido. Devuelve únicamente el JSON global."]
+
+        has_ui = bool(
+            global_doc
+            and (
+                (global_doc.get("quality") or {}).get("has_ui")
+                or (global_doc.get("ui") or {}).get("routes")
+            )
+        )
+        if global_doc is None:
+            has_ui = "src/frontend" in (design_files or "")
+
+        batches = chunk_requirement_sections(sections, batch_size=4)
+
+        def _process_batch(batch: list[tuple[str, str]]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+            expected_ids = {rid for rid, _ in batch}
+            collected: dict[str, dict[str, Any]] = {}
+            batch_issues: list[str] = []
+            batch_msgs = build_technical_batch_messages(
                 spec_name=spec_name,
-                requirements_text=requirements_text,
+                preamble=preamble,
+                batch_sections=batch,
                 overview_text=overview_text,
                 design_files=design_files,
                 design_classes=design_classes,
                 steering_text=steering_text,
                 contract=contract,
                 incremental_context=incremental_context,
+                has_ui=has_ui,
             )
-            if validation_errors:
-                messages.append(
-                    HumanMessage(
-                        content=(
-                            "Corrige obligatoriamente estos errores del contrato anterior:\n"
-                            + "\n".join(f"- {issue}" for issue in validation_errors)
-                        )
-                    )
+            for _ in range(3):
+                raw_batch = cls._invoke_technical_messages(
+                    project_id=project_id,
+                    user_id=user_id,
+                    spec_id=spec_id,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
+                    messages=batch_msgs,
+                    validation_errors=batch_issues or None,
+                ) or ""
+                by_id, batch_issues = validate_requirements_batch(
+                    raw_batch, expected_ids, has_ui=has_ui
                 )
-            chat_model = get_chat_model(provider, model, api_key, temperature=0.0)
-            tracker = TokenUsageLoggerCallback(
-                project_id=project_id,
-                user_id=user_id,
-                feature="code_generation",
-                stage="ContratoTecnico",
-                agent_role="Arquitecto",
-                provider=provider,
-                model=model,
+                for rid, item in by_id.items():
+                    if rid in expected_ids:
+                        collected[rid] = item
+                if not batch_issues:
+                    break
+            return collected, batch_issues
+
+        merged_reqs: dict[str, dict[str, Any]] = {}
+        unresolved_issues: list[str] = []
+        with ThreadPoolExecutor(max_workers=min(2, max(1, len(batches)))) as pool:
+            for batch_reqs, batch_issues in pool.map(_process_batch, batches):
+                merged_reqs.update(batch_reqs)
+                unresolved_issues.extend(batch_issues)
+
+        ordered_ids = [rid for rid, _ in sections]
+        missing_ids = [rid for rid in ordered_ids if rid not in merged_reqs]
+        if missing_ids:
+            fb_doc = technical_requirements_fallback(requirements_text, contract)
+            fb_map = {
+                str(item.get("id")): item
+                for item in fb_doc.get("requirements", [])
+                if isinstance(item, dict) and item.get("id")
+            }
+            for rid in missing_ids:
+                if rid in fb_map:
+                    merged_reqs[rid] = fb_map[rid]
+            unresolved_issues.append(
+                "Requisitos en recuperación tras lote: " + ", ".join(missing_ids)
             )
-            response = chat_model.invoke(messages, config={"callbacks": [tracker]})
-            return strip_markdown_code_fences(extract_response_text(response)).strip()
-        except Exception as exc:
-            logger.warning("[CodegenService] No se pudo generar contrato técnico para spec %s: %s", spec_id, exc)
-            return None
+
+        merged_doc = merge_technical_contract_parts(
+            global_doc, merged_reqs, ordered_ids, contract
+        )
+        validated_doc, final_issues = validate_technical_requirements(
+            json.dumps(merged_doc, ensure_ascii=False), requirements_text, contract
+        )
+        return (validated_doc or merged_doc), (final_issues or unresolved_issues)
 
     @classmethod
     def _ensure_technical_requirements(
@@ -581,14 +818,16 @@ class CodegenService:
         issues: list[str] = []
         value: dict[str, Any] | None = None
         raw = ""
+        preamble, req_sections = split_requirement_sections(requirements_text)
 
-        # Reintentos internos: el contrato técnico no debe bloquear el código.
-        for _attempt in range(5):
-            raw = cls._generate_technical_contract(
+        if len(req_sections) > 4:
+            value, issues = cls._generate_chunked_technical_contract(
                 project_id=project_id,
                 user_id=user_id,
                 spec_id=spec_id,
                 spec_name=spec_name,
+                preamble=preamble,
+                sections=req_sections,
                 requirements_text=requirements_text,
                 overview_text=overview_text,
                 design_files=design_files,
@@ -597,21 +836,54 @@ class CodegenService:
                 provider=provider,
                 model=model,
                 api_key=api_key,
-                architecture_contract=architecture_contract,
+                contract=contract,
                 incremental_context=incremental_context,
-                validation_errors=issues or None,
-            ) or ""
-            value, issues = validate_technical_requirements(raw, requirements_text, contract)
-            if not issues:
-                break
-
-        if not value or issues:
-            value = technical_requirements_fallback(requirements_text, contract)
-            logger.warning(
-                "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
-                spec_id,
-                "; ".join(issues[:6]) or "respuesta vacía",
             )
+            if issues:
+                logger.warning(
+                    "[CodegenService] Contrato técnico por lotes con observaciones para spec %s: %s",
+                    spec_id,
+                    "; ".join(issues[:6]),
+                )
+        else:
+            # Reintentos internos: máx. 3 intentos con guía explícita si el JSON se truncó.
+            for _attempt in range(3):
+                raw = cls._generate_technical_contract(
+                    project_id=project_id,
+                    user_id=user_id,
+                    spec_id=spec_id,
+                    spec_name=spec_name,
+                    requirements_text=requirements_text,
+                    overview_text=overview_text,
+                    design_files=design_files,
+                    design_classes=design_classes,
+                    steering_text=steering_text,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
+                    architecture_contract=architecture_contract,
+                    incremental_context=incremental_context,
+                    validation_errors=issues or None,
+                ) or ""
+                value, issues = validate_technical_requirements(raw, requirements_text, contract)
+                if not issues:
+                    break
+                stripped_raw = raw.strip()
+                if stripped_raw.startswith("{") and not stripped_raw.endswith("}"):
+                    issues = [
+                        "TU JSON ANTERIOR SE TRUNCÓ POR LÍMITE DE TOKENS DE SALIDA (8192/límite del modelo). "
+                        "Debes resumir de forma telegráfica (máx 10 palabras por ítem, máx 3 flujos E2E, "
+                        "sin texto narrativo) para que TODO el JSON quepa completo y cierre con '}'.",
+                        *issues,
+                    ]
+
+            if not value or issues:
+                value = technical_requirements_fallback(requirements_text, contract)
+                logger.warning(
+                    "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
+                    spec_id,
+                    "; ".join(issues[:6]) or "respuesta vacía",
+                )
 
         spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_classes}"
         value = with_generation_state(
@@ -742,11 +1014,20 @@ class CodegenService:
                 validation_errors=validation_errors,
             )
             if not tasks_content:
+                validation_errors = [
+                    "La respuesta anterior llegó vacía o truncada; consolida en 14-18 tareas muy breves (<=4 líneas c/u)."
+                ]
                 continue
             tasks_content = normalize_task_plan(tasks_content, contract)
             issues = validate_task_plan(tasks_content, requirements_text, contract)
             if not issues:
                 break
+            if len(tasks_content) >= 18000:
+                issues = [
+                    "EL PLAN ANTERIOR FUE DEMASIADO EXTENSO (riesgo de truncado en 8192 tokens). "
+                    "Reduce a máximo 18 tareas consolidadas y <=4 líneas breves por tarea.",
+                    *issues,
+                ]
             validation_errors = issues
 
         if not tasks_content:
@@ -1266,6 +1547,43 @@ class CodegenService:
                     self._publish(task, error_event("cancelled", "Generación cancelada"))
                     return
                 self._preflight(task)
+                if task._pending_synthesis:
+                    synth = task._pending_synthesis
+                    synth_kwargs = {
+                        k: v
+                        for k, v in synth.items()
+                        if k not in ("github_repo_name", "github_branch", "token")
+                    }
+                    if (
+                        synth["implemented_spec_ids"]
+                        and synth["github_repo_name"]
+                        and synth["api_keys"].get("github")
+                        and not (task.workspace_dir / "src").exists()
+                    ):
+                        self._publish(task, status_event("cloning", "analizando código previo del repositorio..."))
+                        with contextlib.suppress(Exception):
+                            await asyncio.to_thread(
+                                GitHubService().prepare_workspace_repo,
+                                synth["token"],
+                                synth["user_id"],
+                                synth["github_repo_name"],
+                                synth["github_branch"],
+                                str(task.workspace_dir),
+                                pull_if_present=True,
+                            )
+                    self._publish(task, status_event("queued", "Sintetizando contrato técnico..."))
+                    await asyncio.to_thread(self._ensure_technical_requirements, **synth_kwargs)
+                    if not task.cancel_requested:
+                        self._publish(task, status_event("queued", "Planificando tareas de implementación..."))
+                        await asyncio.to_thread(self._ensure_headless_tasks, **synth_kwargs)
+                    task._pending_synthesis = None
+                    if task.cancel_requested:
+                        outcome = "cancelled"
+                        self._safe_persist(
+                            task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+                        )
+                        self._publish(task, error_event("cancelled", "Generación cancelada"))
+                        return
                 self._publish(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
 
@@ -1350,6 +1668,7 @@ class CodegenService:
                 advisory_problems: list[str] = []
                 warnings: list[str] = []
                 environment_retried = False
+                adversarial_reviewed = False
                 attempt = 0
                 while attempt <= max_remediation_attempts:
                     if task.cancel_requested:
@@ -1366,6 +1685,17 @@ class CodegenService:
                     )
                     for warning in warnings:
                         self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
+
+                    if not fatal_problems and not adversarial_reviewed:
+                        adversarial_reviewed = True
+                        audit_gaps = await asyncio.to_thread(
+                            self._run_adversarial_requirements_audit, task
+                        )
+                        if audit_gaps:
+                            if not is_final_pass:
+                                fatal_problems.extend(audit_gaps)
+                            else:
+                                advisory_problems.extend(audit_gaps)
 
                     if not fatal_problems:
                         for adv in advisory_problems:
@@ -2064,7 +2394,11 @@ class CodegenService:
         checks.append(("smoke backend", "src/backend", [*py, "-c", static_gates.backend_smoke_script()]))
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
-                ("pytest backend", "src/backend", [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
+                (
+                    "pytest backend",
+                    "src/backend",
+                    [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=../../.kosmo/pytest-report.xml"],
+                )
             )
         if run_frontend and (frontend_dir / "package.json").exists():
             checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
@@ -2078,13 +2412,25 @@ class CodegenService:
             ]
             if frontend_tests:
                 package_json = frontend_dir / "package.json"
-                has_test_script = False
+                test_script = ""
                 if package_json.exists():
                     with contextlib.suppress(Exception):
-                        has_test_script = bool(
-                            json.loads(_read_generated_text(package_json)).get("scripts", {}).get("test")
+                        test_script = str(
+                            json.loads(_read_generated_text(package_json)).get("scripts", {}).get("test") or ""
                         )
-                test_command = ["bun", "run", "test"] if has_test_script else ["bun", "test"]
+                if "vitest" in test_script.lower():
+                    test_command = [
+                        "bunx",
+                        "vitest",
+                        "run",
+                        "--reporter=default",
+                        "--reporter=json",
+                        "--outputFile=../../.kosmo/vitest-report.json",
+                    ]
+                elif test_script:
+                    test_command = ["bun", "run", "test"]
+                else:
+                    test_command = ["bun", "test"]
                 checks.append(("test frontend", "src/frontend", test_command))
             checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
             if cls._has_eslint_setup(frontend_dir):
@@ -2277,6 +2623,109 @@ class CodegenService:
         )
         return any(marker in text for marker in markers)
 
+    @staticmethod
+    def _collect_spec_audit_snapshot(ws: Path, contract: ArchitectureContract, max_chars: int = 44000) -> str:
+        """Recolecta los archivos clave del módulo actual (backend + frontend) para auditoría."""
+        candidates: list[Path] = []
+        be_mod = ws / contract.backend_dir
+        if be_mod.is_dir():
+            candidates.extend(sorted(p for p in be_mod.rglob("*.py") if "__pycache__" not in p.parts))
+        fe_src = ws / "src" / "frontend" / "src"
+        if (fe_src / "App.tsx").is_file():
+            candidates.append(fe_src / "App.tsx")
+        fe_api = fe_src / "api"
+        if fe_api.is_dir():
+            candidates.extend(sorted(p for p in fe_api.glob("*.ts*") if p.name != "client.ts"))
+        fe_mod = ws / contract.frontend_dir
+        if fe_mod.is_dir():
+            candidates.extend(
+                sorted(
+                    p
+                    for p in fe_mod.rglob("*.ts*")
+                    if p.is_file() and ".test." not in p.name and ".spec." not in p.name
+                )
+            )
+        chunks: list[str] = []
+        total = 0
+        for path in candidates:
+            rel = path.relative_to(ws).as_posix()
+            text = _read_generated_text(path)
+            if not text:
+                continue
+            block = f"\n--- {rel} ---\n{text[:9000]}"
+            if total + len(block) > max_chars:
+                break
+            chunks.append(block)
+            total += len(block)
+        return "".join(chunks)
+
+    def _run_adversarial_requirements_audit(self, task: CodegenTask) -> list[str]:
+        """Auditoría adversarial independiente de requisitos EARS vs código backend/frontend."""
+        if task.level != "full" or not task.spec_id or task.publish_only:
+            return []
+        api_key = task.api_keys.get(task.provider, "")
+        if not api_key:
+            return []
+        spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+        requirements_text = str(spec_docs.get("requirements") or "").strip()
+        if not requirements_text:
+            return []
+        contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+        code_snapshot = self._collect_spec_audit_snapshot(task.workspace_dir, contract)
+        if not code_snapshot:
+            return []
+
+        self._publish(task, status_event("verifying", "Ejecutando auditoría adversarial de requisitos..."))
+        try:
+            from langchain_core.messages import SystemMessage
+
+            from app.modules.agents.common.content_sanitizers import extract_response_text
+            from app.modules.agents.common.model_factory import get_chat_model
+            from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
+            from app.modules.codegen.technical_requirements import _extract_json
+
+            sys_prompt = (
+                "Eres un auditor adversarial de QA y seguridad. Compara los Criterios de Aceptación EARS "
+                "contra el código REAL (backend + frontend). Reporta ÚNICAMENTE brechas demostrables: "
+                "(1) criterios o ramas faltantes (p. ej. dice 'tutor o estudiante' y solo valida uno), "
+                "(2) falta de protección de cuentas/roles críticos en endpoints hermanos, "
+                "(3) endpoints expuestos en backend sin UI ni botón conectado, o "
+                "(4) formularios/estados rotos tras errores 403/404/423. "
+                "NO inventes requisitos fuera del documento ni sugieras refactors de estilo. "
+                "Responde SOLO JSON válido: "
+                '{"compliant": bool, "gaps": [{"req_id": "REQ-XX", "issue": "descripción breve y archivo"}]}.'
+            )
+            human_prompt = (
+                f"=== REQUISITOS EARS ({task.spec_name}) ===\n{requirements_text[:12000]}\n\n"
+                f"=== CÓDIGO GENERADO ===\n{code_snapshot}"
+            )
+            chat_model = get_chat_model(task.provider, task.model, api_key, temperature=0.0)
+            tracker = TokenUsageLoggerCallback(
+                project_id=task.project_id,
+                user_id=task.user_id,
+                feature="code_generation",
+                stage="AuditoriaRequisitos",
+                agent_role="Auditor",
+                provider=task.provider,
+                model=task.model,
+            )
+            response = chat_model.invoke(
+                [SystemMessage(content=sys_prompt), HumanMessage(content=human_prompt)],
+                config={"callbacks": [tracker]},
+            )
+            parsed = _extract_json(extract_response_text(response))
+            if not isinstance(parsed, dict) or parsed.get("compliant") is True:
+                return []
+            gaps: list[str] = []
+            for entry in (parsed.get("gaps") or [])[:8]:
+                if isinstance(entry, dict) and entry.get("issue"):
+                    req_id = str(entry.get("req_id") or "REQ").strip()
+                    gaps.append(f"Auditoría requisitos ({req_id}): {str(entry['issue']).strip()}")
+            return gaps
+        except Exception as exc:
+            logger.warning("[CodegenService] Auditoría adversarial omitida: %s", exc)
+            return []
+
     def _collect_precheck_problems(self, task: CodegenTask) -> tuple[list[str], list[str], list[str]]:
         """Separa fallos estructurales de advertencias heurísticas en prechecks."""
         ws = task.workspace_dir
@@ -2410,6 +2859,13 @@ class CodegenService:
         """Ejecuta prechecks y toda la toolchain en 1 PostgresSandbox + 1 SandboxVerifier."""
         ws = task.workspace_dir
         _remove_symlinks(ws)
+        (ws / ".kosmo").mkdir(parents=True, exist_ok=True)
+        if not only_e2e:
+            for stale_rep in (
+                ws / ".kosmo" / "pytest-report.xml",
+                ws / ".kosmo" / "vitest-report.json",
+            ):
+                stale_rep.unlink(missing_ok=True)
         fatal_problems: list[str] = []
         warnings: list[str] = []
 
@@ -2518,6 +2974,13 @@ class CodegenService:
             _remove_symlinks(ws)
             if not only_e2e and not migration_guard_checked:
                 fatal_problems.extend(self._migration_guard(ws))
+            if not only_e2e and not fatal_problems and task.spec_id:
+                tech_raw = str(
+                    task.documents.get("specs", {}).get(task.spec_id, {}).get(TECHNICAL_REQUIREMENTS_DOC_KEY) or ""
+                )
+                if tech_raw:
+                    with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                        fatal_problems.extend(verify_executed_tests(ws, json.loads(tech_raw)))
         finally:
             _remove_symlinks(ws)
             self._active_verifiers.pop(task.run_id, None)

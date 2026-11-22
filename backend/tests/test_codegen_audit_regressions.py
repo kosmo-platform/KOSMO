@@ -469,3 +469,439 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
     CodegenService._clean_first_spec_workspace(tmp_path)
     assert not (tmp_path / "stale.txt").exists()
     assert (tmp_path / ".git" / "HEAD").exists()
+
+
+def test_acceptance_criteria_test_count_ui_obligations_and_subroute_parity(tmp_path: Path) -> None:
+    from app.modules.codegen.contracts import ArchitectureContract
+    from app.modules.codegen.technical_requirements import validate as validate_tr
+    from app.modules.codegen.traceability import verify_executed_tests
+
+    reqs = (
+        "### Requisito 1: Alta y Sync\n"
+        "1. When cree usuario.\n"
+        "2. When sincronice directorio.\n"
+        "3. If un dato falla en el lote.\n"
+    )
+    contract = ArchitectureContract.for_spec("Usuarios", "spec-1")
+    incomplete_json = json.dumps(
+        {
+            "module": "usuarios",
+            "requirements": [
+                {
+                    "id": "REQ-01",
+                    "business_goal": "Alta y sync",
+                    "acceptance_criteria": ["criterio 1", "criterio 2", "criterio 3"],
+                    "api_contracts": ["POST /users", "POST /users/sync"],
+                    "required_tests": ["test_req_01_pos", "test_req_01_neg"],
+                }
+            ],
+            "ui": {"routes": ["/users"], "flows": []},
+        }
+    )
+    _val, issues = validate_tr(incomplete_json, reqs, contract)
+    joined = "\n".join(issues)
+    assert "criterios en 'acceptance_criteria'" in joined
+    assert "ui_obligations" in joined
+
+    # Paridad sub-ruta por endpoint (POST /users/sync sin pantalla React -> detectado)
+    be_dir = tmp_path / "src" / "backend" / "backend" / "usuarios"
+    be_dir.mkdir(parents=True)
+    (be_dir / "routes.py").write_text(
+        "@router.get('/users')\ndef list_users(): pass\n"
+        "@router.post('/users/sync')\ndef sync_users(): pass\n",
+        encoding="utf-8",
+    )
+    fe_src = tmp_path / "src" / "frontend" / "src"
+    fe_src.mkdir(parents=True)
+    (fe_src / "App.tsx").write_text(
+        "export default function App() { apiRequest('/users'); return <div>Users</div>; }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".kosmo").mkdir()
+    (tmp_path / ".kosmo" / "spec_meta.json").write_text(
+        json.dumps({"spec_id": "spec-1", "spec_name": "Usuarios", "module_slug": "usuarios"}),
+        encoding="utf-8",
+    )
+    parity = static_gates.check_api_frontend_parity(tmp_path, "spec-1")
+    assert any("/sync" in p for p in parity)
+
+    # verify_executed_tests detecta test obligatorio ausente o fallido en reportes reales
+    (tmp_path / ".kosmo" / "pytest-report.xml").write_text(
+        '<testsuite><testcase name="test_req_01_ac1_positivo" /></testsuite>',
+        encoding="utf-8",
+    )
+    tech_doc = {
+        "requirements": [
+            {
+                "id": "REQ-01",
+                "required_tests": ["test_req_01_ac1_positivo", "test_req_01_ac3_lote"],
+            }
+        ]
+    }
+    exec_issues = verify_executed_tests(tmp_path, tech_doc)
+    assert any("test_req_01_ac3_lote" in msg for msg in exec_issues)
+
+
+def test_adversarial_requirements_audit_detects_gaps_and_degrades_safely(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from app.modules.codegen.contracts import ArchitectureContract
+
+    contract = ArchitectureContract.for_spec("Tutorias", "spec-1")
+    be_mod = tmp_path / contract.backend_dir
+    be_mod.mkdir(parents=True)
+    (be_mod / "routes.py").write_text("@router.get('/students/{id}/tutor')\ndef g(): pass\n", encoding="utf-8")
+
+    task = _task(tmp_path, spec_id="spec-1", spec_name="Tutorias")
+    task.level = "full"
+    task.provider = "deepseek"
+    task.model = "deepseek-flash"
+    task.api_keys = {"deepseek": "sk-test-fake"}
+    task.documents = {
+        "specs": {
+            "spec-1": {
+                "requirements": "### Requisito 8\n3. If la cuenta del tutor o estudiante esta suspendida...",
+            }
+        }
+    }
+
+    fake_model = MagicMock()
+    fake_model.invoke.return_value = SimpleNamespace(
+        content=json.dumps(
+            {
+                "compliant": False,
+                "gaps": [{"req_id": "REQ-08", "issue": "Falta validar tutor.account_status != activa"}],
+            }
+        )
+    )
+    with patch("app.modules.agents.common.model_factory.get_chat_model", return_value=fake_model):
+        gaps = CodegenService()._run_adversarial_requirements_audit(task)
+    assert len(gaps) == 1
+    assert "REQ-08" in gaps[0]
+    assert "tutor.account_status" in gaps[0]
+
+    with patch("app.modules.agents.common.model_factory.get_chat_model", side_effect=RuntimeError("timeout")):
+        assert CodegenService()._run_adversarial_requirements_audit(task) == []
+
+
+def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None:
+    from app.modules.auth.dependencies import CurrentUser
+    from app.modules.codegen.schemas import CodegenRequest
+
+    user_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
+    spec_id = str(uuid.uuid4())
+
+    session = MagicMock()
+    session.get.return_value = MagicMock(
+        owner_id=uuid.UUID(user_id),
+        deleted_at=None,
+        name="TutoriasYa",
+        github_repo_name=None,
+        github_branch="main",
+    )
+    specs_res = MagicMock()
+    specs_res.scalars.return_value.all.return_value = [
+        MagicMock(
+            id=uuid.UUID(spec_id),
+            name="Registro",
+            description="Modulo",
+            position=0,
+            dependencies=[],
+        )
+    ]
+    docs_res = MagicMock()
+    docs_res.all.return_value = [
+        ("requirements", uuid.UUID(spec_id), "### Requisito 1\n1. El sistema debe registrar usuarios.", False)
+    ]
+    session.execute.side_effect = [specs_res, docs_res]
+
+    call_order: list[str] = []
+    with (
+        patch("app.modules.codegen.service.get_sync_session") as ctx,
+        patch("app.modules.codegen.service.ApiKeysService") as keys_cls,
+        patch.object(CodegenService, "_resolve_slot", return_value=("deepseek", "deepseek-chat")),
+        patch("app.modules.codegen.lock.CodegenLock.assert_codegen_allowed"),
+        patch.object(CodegenService, "_ensure_technical_requirements") as mock_tr,
+        patch.object(CodegenService, "_ensure_headless_tasks") as mock_tasks,
+    ):
+        ctx.return_value.__enter__.return_value = session
+        keys_cls.return_value.get_keys.return_value = {"deepseek": "sk-test"}
+        svc = CodegenService()
+        task = svc.build_task(
+            CurrentUser(id=user_id, email="u@example.com", access_token="tok"),
+            project_id,
+            CodegenRequest(spec_id=spec_id),
+            defer_synthesis=True,
+        )
+        mock_tr.assert_not_called()
+        mock_tasks.assert_not_called()
+        assert task._pending_synthesis is not None
+
+        def _run_tr(**kwargs):
+            call_order.append("tr")
+
+        def _run_tasks(**kwargs):
+            call_order.append("tasks")
+            task.cancel_requested = True
+
+        mock_tr.side_effect = _run_tr
+        mock_tasks.side_effect = _run_tasks
+        with (
+            patch.object(svc, "_preflight"),
+            patch.object(svc, "_safe_persist"),
+            patch("app.modules.codegen.service.strategy_for", return_value=MagicMock()),
+        ):
+            asyncio.run(svc._pipeline(task))
+
+    assert call_order == ["tr", "tasks"]
+    assert task._pending_synthesis is None
+    details = [e["payload"].get("detail") for e in task.event_log if e["kind"] == "status"]
+    assert "Sintetizando contrato técnico..." in details
+    assert "Planificando tareas de implementación..." in details
+
+
+def test_ensure_technical_requirements_retries_at_most_3_and_warns_truncation(tmp_path: Path) -> None:
+    observed_errors: list[list[str] | None] = []
+
+    def _fake_generate(**kwargs):
+        observed_errors.append(kwargs.get("validation_errors"))
+        return '{"module": "tutorias", "requirements": ['
+
+    spec_id = str(uuid.uuid4())
+    docs = {
+        "project": {"brief": "Demo", "steering": ""},
+        "specs": {
+            spec_id: {
+                "requirements": "### Requisito 1\n1. The system shall register users.",
+                "overview": "",
+                "design_files": "{}",
+                "design": "{}",
+            }
+        },
+    }
+    specs = [{"id": spec_id, "name": "Tutorias", "description": "Registro", "dependencies": []}]
+    with (
+        patch.object(CodegenService, "_generate_technical_contract", side_effect=_fake_generate),
+        patch("app.modules.agents.tools._save_document"),
+    ):
+        CodegenService._ensure_technical_requirements(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id=spec_id,
+            spec_name="Tutorias",
+            spec_description="Registro",
+            spec_dependencies=[],
+            documents=docs,
+            provider="deepseek",
+            model="deepseek-chat",
+            api_keys={"deepseek": "sk-test"},
+            specs=specs,
+            implemented_spec_ids=[],
+            workspace=tmp_path,
+        )
+
+    assert len(observed_errors) == 3
+    assert observed_errors[0] is None
+    assert observed_errors[1] is not None
+    assert any("TRUNCÓ POR LÍMITE DE TOKENS" in err for err in observed_errors[1])
+
+
+def test_model_factory_cross_provider_limits_and_reasoning_params(monkeypatch) -> None:
+    from app.core.pricing.schemas import ModelRate
+    from app.modules.agents.common.model_factory import get_chat_model
+
+    fake_rates = {
+        ("openai", "gpt-4-turbo"): ModelRate("openai", "gpt-4-turbo", 10, 30, 10, 10, max_output_tokens=4096),
+        ("openai", "gpt-5.4"): ModelRate("openai", "gpt-5.4", 2.5, 15, 0.25, 2.5, max_output_tokens=128000),
+        ("google", "gemini-2.5-flash"): ModelRate("google", "gemini-2.5-flash", 0.3, 2.5, 0.03, 0.3, max_output_tokens=65536),
+        ("google", "gemini-2.5-pro"): ModelRate("google", "gemini-2.5-pro", 1.25, 10, 0.125, 1.25, max_output_tokens=65536),
+        ("anthropic", "claude-sonnet-4-6"): ModelRate("anthropic", "claude-sonnet-4-6", 3, 15, 0.3, 3.75, max_output_tokens=128000),
+        ("deepseek", "deepseek-flash"): ModelRate("deepseek", "deepseek-flash", 0.15, 0.6, 0.003, 0.15, max_output_tokens=8192),
+        ("deepseek", "deepseek-v4-pro"): ModelRate("deepseek", "deepseek-v4-pro", 0.66, 1.98, 0.022, 0.66, max_output_tokens=393216),
+    }
+    captured: list[tuple[str, dict]] = []
+
+    def _fake_init(target: str, **kwargs):
+        captured.append((target, kwargs))
+        return MagicMock()
+
+    monkeypatch.setattr(
+        "app.modules.agents.common.model_factory.PricingCatalogService.get_rate",
+        lambda p, m, **_kw: fake_rates.get((p, m)),
+    )
+    monkeypatch.setattr("app.modules.agents.common.model_factory.init_chat_model", _fake_init)
+
+    cases = [
+        ("openai", "gpt-4-turbo", 0.0),
+        ("openai", "gpt-5.4", 0.0),
+        ("google", "gemini-2.5-flash", None),
+        ("google", "gemini-2.5-pro", None),
+        ("anthropic", "claude-sonnet-4-6", 0.0),
+        ("deepseek", "deepseek-flash", 0.0),
+        ("deepseek", "deepseek-v4-pro", 0.0),
+    ]
+    for prov, mod, temp in cases:
+        get_chat_model.cache_clear()
+        get_chat_model(prov, mod, "sk-test-key", temperature=temp)
+
+    by_model = {t.split(":", 1)[1]: kw for t, kw in captured}
+    assert by_model["gpt-4-turbo"]["max_tokens"] == 4096
+    assert by_model["gpt-4-turbo"]["temperature"] == 0.0
+    assert by_model["gpt-5.4"]["max_tokens"] == 32768
+    assert "temperature" not in by_model["gpt-5.4"]
+    assert by_model["gemini-2.5-flash"]["max_output_tokens"] == 32768
+    assert by_model["gemini-2.5-flash"]["thinking_budget"] == 0
+    assert by_model["gemini-2.5-pro"]["max_output_tokens"] == 32768
+    assert "thinking_budget" not in by_model["gemini-2.5-pro"]
+    assert by_model["claude-sonnet-4-6"]["max_tokens"] == 16384
+    assert by_model["deepseek-flash"]["max_tokens"] == 8192
+    assert by_model["deepseek-flash"]["extra_body"]["thinking"]["type"] == "disabled"
+    assert by_model["deepseek-v4-pro"]["max_tokens"] == 32768
+    assert by_model["deepseek-v4-pro"]["extra_body"]["thinking"]["type"] == "enabled"
+    assert "temperature" not in by_model["deepseek-v4-pro"]
+
+
+def test_invoke_with_continuation_stitches_truncated_json_cleanly() -> None:
+    from types import SimpleNamespace
+
+    from langchain_core.messages import HumanMessage
+
+    part1 = SimpleNamespace(
+        content='```json\n{"module": "tutorias", "goal": "Registro ',
+        response_metadata={"finish_reason": "length"},
+    )
+    part2 = SimpleNamespace(
+        content='```json\ndocente y estudiante"}\n```',
+        response_metadata={"finish_reason": "stop"},
+    )
+    fake_model = MagicMock()
+    fake_model.invoke.side_effect = [part1, part2]
+
+    out = CodegenService._invoke_with_continuation(
+        fake_model,
+        [HumanMessage(content="genera json")],
+        MagicMock(),
+        json_mode=True,
+        max_continuations=2,
+    )
+    parsed = json.loads(out)
+    assert parsed == {"module": "tutorias", "goal": "Registro docente y estudiante"}
+    assert fake_model.invoke.call_count == 2
+
+
+def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_path: Path) -> None:
+    from app.modules.codegen.contracts import ArchitectureContract
+    from app.modules.codegen.technical_requirements import (
+        chunk_requirement_sections,
+        split_requirement_sections,
+    )
+    from app.modules.codegen.technical_requirements import (
+        validate as validate_tr,
+    )
+
+    reqs_md = "\n\n".join(
+        f"### Requisito {i}: Modulo {i}\n1. Cuando ocurre accion {i}, el sistema registra evento {i}."
+        for i in range(1, 9)
+    )
+    preamble, sections = split_requirement_sections(reqs_md)
+    assert preamble == ""
+    assert [rid for rid, _ in sections] == [f"REQ-{i:02d}" for i in range(1, 9)]
+    batches = chunk_requirement_sections(sections, batch_size=4)
+    assert len(batches) == 2
+
+    def _req_item(num: int) -> dict:
+        rid = f"REQ-{num:02d}"
+        return {
+            "id": rid,
+            "business_goal": f"Objetivo {num}",
+            "acceptance_criteria": [f"AC-{num}"],
+            "ui_obligations": [f"Vista (/m{num}): formulario para {rid}"],
+            "api_contracts": [f"POST /api/m{num} -> 201"],
+            "required_tests": [f"test_req_{num:02d}_ok", f"test_req_{num:02d}_err"],
+        }
+
+    def _fake_invoke_messages(*, messages, **_kw):
+        text = "\n".join(str(getattr(m, "content", "")) for m in messages)
+        if "SIN `requirements`" in text or "SIN el arreglo 'requirements'" in text:
+            return json.dumps(
+                {
+                    "module": "tutorias",
+                    "cross_cutting": ["PostgreSQL + Alembic"],
+                    "quality": {"has_ui": True, "has_api": True, "has_database": True},
+                    "ui": {"routes": ["/tutorias"], "api_mocks": [], "flows": [{"id": "main", "steps": []}]},
+                }
+            )
+        if "REQ-01" in text and "REQ-04" in text:
+            return json.dumps({"module": "tutorias", "requirements": [_req_item(i) for i in range(1, 5)]})
+        return json.dumps({"module": "tutorias", "requirements": [_req_item(i) for i in range(5, 9)]})
+
+    spec_id = str(uuid.uuid4())
+    docs = {
+        "project": {"brief": "Demo", "steering": ""},
+        "specs": {spec_id: {"requirements": reqs_md, "overview": "", "design_files": "src/frontend/src/App.tsx", "design": ""}},
+    }
+    with (
+        patch.object(CodegenService, "_invoke_technical_messages", side_effect=_fake_invoke_messages),
+        patch("app.modules.agents.tools._save_document"),
+    ):
+        CodegenService._ensure_technical_requirements(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id=spec_id,
+            spec_name="Tutorias",
+            spec_description="Modulo",
+            spec_dependencies=[],
+            documents=docs,
+            provider="deepseek",
+            model="deepseek-flash",
+            api_keys={"deepseek": "sk-test"},
+            specs=[{"id": spec_id, "name": "Tutorias", "description": "Modulo", "dependencies": []}],
+            implemented_spec_ids=set(),
+            workspace=tmp_path,
+        )
+
+    assert docs["specs"][spec_id]["technical_requirements_valid"] is True
+    saved_tr = docs["specs"][spec_id]["technical_requirements"]
+    parsed_tr, issues = validate_tr(saved_tr, reqs_md, ArchitectureContract.for_spec("Tutorias", spec_id))
+    assert issues == []
+    assert parsed_tr is not None
+    assert [r["id"] for r in parsed_tr["requirements"]] == [f"REQ-{i:02d}" for i in range(1, 9)]
+
+    # Recuperación parcial: si un lote falla, preserva el lote válido y recupera solo lo faltante
+    def _partial_fail(*, messages, **_kw):
+        text = "\n".join(str(getattr(m, "content", "")) for m in messages)
+        if "SIN `requirements`" in text or "SIN el arreglo 'requirements'" in text:
+            return json.dumps({"module": "tutorias", "ui": {"routes": ["/tutorias"], "flows": []}})
+        if "REQ-01" in text and "REQ-04" in text:
+            return json.dumps({"module": "tutorias", "requirements": [_req_item(i) for i in range(1, 5)]})
+        return "invalid-json"
+
+    docs_partial = {
+        "project": {"brief": "Demo", "steering": ""},
+        "specs": {spec_id: {"requirements": reqs_md, "overview": "", "design_files": "src/frontend/src/App.tsx", "design": ""}},
+    }
+    with (
+        patch.object(CodegenService, "_invoke_technical_messages", side_effect=_partial_fail),
+        patch("app.modules.agents.tools._save_document"),
+    ):
+        CodegenService._ensure_technical_requirements(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id=spec_id,
+            spec_name="Tutorias",
+            spec_description="Modulo",
+            spec_dependencies=[],
+            documents=docs_partial,
+            provider="deepseek",
+            model="deepseek-flash",
+            api_keys={"deepseek": "sk-test"},
+            specs=[{"id": spec_id, "name": "Tutorias", "description": "Modulo", "dependencies": []}],
+            implemented_spec_ids=set(),
+            workspace=tmp_path,
+        )
+    partial_doc = json.loads(docs_partial["specs"][spec_id]["technical_requirements"])
+    assert [r["id"] for r in partial_doc["requirements"]] == [f"REQ-{i:02d}" for i in range(1, 9)]
+    # REQ-01..04 conservaron sus contratos LLM reales (POST /api/m1 -> 201), no el texto fallback
+    assert partial_doc["requirements"][0]["api_contracts"] == ["POST /api/m1 -> 201"]
+

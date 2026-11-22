@@ -28,12 +28,14 @@ Formato obligatorio:
     {
       "id": "REQ-01",
       "business_goal": "objetivo de negocio en una frase",
+      "acceptance_criteria": ["criterio AC-1 literal o rama desglosada"],
+      "ui_obligations": ["Vista (/ruta): formulario/tabla/botón que consume POST /ruta"],
       "api_contracts": ["método ruta -> comportamiento y códigos"],
       "data_rules": ["tabla/campo, nulabilidad, unicidad, defaults"],
       "security_rules": ["autenticación/autorización/validación requerida"],
       "state_transitions": ["estado anterior -> evento -> estado nuevo"],
       "error_cases": [{"case": "condición", "expected": "respuesta esperada"}],
-      "required_tests": ["test_req_01_positivo", "test_req_01_negativo"]
+      "required_tests": ["test_req_01_ac1_positivo", "test_req_01_ac2_negativo", "test_ui_req_01_flujo"]
     }
   ],
   "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"],
@@ -62,11 +64,13 @@ Formato obligatorio:
 
 Reglas:
 - Incluye TODOS los REQ-XX del documento de requisitos, sin inventar ni omitir IDs.
-- Cada requisito debe tener **como mínimo dos tests obligatorios** con nombres ejecutables `test_...`: uno positivo y uno negativo. Ambos deben cubrir operaciones esenciales del requisito; no generes tests redundantes.
-- Test positivo: ejecuta la operación principal del requisito contra el endpoint/servicio real con datos válidos. Debe assertar como mínimo el resultado HTTP, el cuerpo/estado persistido y el efecto observable (creado, actualizado, vinculado, eliminado o auditado). No basta `assert response.status_code == 200`.
-- Test negativo: cubre el error de mayor riesgo del propio requisito (401, 403, 404, 409, 422, 423 o transición inválida). Debe assertar el código de error y que **no** se produjo el efecto persistente.
-- Puedes añadir un test adicional a `required_tests` solo si cubre una invariante crítica no cubierta por los dos anteriores: aislamiento por rol, idempotencia, concurrencia, inmutabilidad/auditoría, eliminación con vínculos o una transición de estado distinta. No agregues más por costumbre.
-- No generes tests redundantes: no repitas el mismo happy path en varios archivos, no pruebes cada verbo GET/POST/PATCH/DELETE si el positivo ya cubre la operación esencial, no pruebes `405`/tipos Pydantic triviales/framework y no repitas autenticación por cada endpoint; una prueba de autenticación por límite de rol es suficiente.
+- Incluye en `acceptance_criteria` TODOS los criterios de aceptación reales del requisito. Si un criterio menciona múltiples sujetos o condiciones ("si la cuenta del tutor o del estudiante está suspendida", "si está suspendida o desactivada"), desdóblalo en criterios separados explícitos (uno para el tutor, otro para el estudiante).
+- Si `quality.has_ui` es true, declara en `ui_obligations` qué vista, tabla, formulario o botón de React debe implementar ese requisito y qué endpoints de `api_contracts` consume (incluidos endpoints de lote `/sync`, cambio de rol, selector/token `/auth/token`, perfil y consulta). Usa `["backend_only"]` únicamente si el requisito no tiene interacción de usuario.
+- Cada criterio de `acceptance_criteria` y cada error crítico de `error_cases` debe tener su test ejecutable correspondiente en `required_tests` con nombre `test_...` (ya NO basta con 2 tests genéricos si hay 4 o 6 criterios). Además, si el requisito tiene `ui_obligations` reales (no `backend_only`), incluye al menos un test frontend (`test_ui_req_XX_...`).
+- CONCISIÓN CRÍTICA (límite de salida por llamada): escribe frases telegráficas (máximo 12 palabras por ítem) en `acceptance_criteria`, `ui_obligations`, `api_contracts`, `data_rules`, `security_rules` y `state_transitions`. En `ui.flows`, define entre 2 y 4 flujos E2E representativos y compactos (sin repetir pasos de alta en todos los flujos) para que el JSON cierre completo sin truncarse.
+- Test positivo: ejecuta la operación principal contra el endpoint/servicio real con datos válidos y aserta resultado HTTP, cuerpo/estado persistido y efecto observable. No basta `assert response.status_code == 200`.
+- Test negativo / borde: cubre cada error o rama condicional (`401`, `403`, `404`, `409`, `422`, `423`, tutor inactivo vs estudiante inactivo, protección de admin primario en rol y estado) asertando el código y la NO mutación persistente.
+- No generes tests vacíos ni redundantes de framework (`405`, tipos triviales); cada test en `required_tests` debe cubrir un criterio o invariante concreta (aislamiento por rol, idempotencia, concurrencia, auditoría, lote sin abortar por fallo individual).
 - Cada test debe ser independiente y determinista; usa fixtures compartidos, `example.com` para emails de prueba y `tmp_path`/`tempfile` para archivos. No dependas del orden de ejecución.
 - Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
 - Cada test obligatorio debe contener assertions significativas; los tests vacíos, con solo `pass` o con solo un status son inválidos.
@@ -258,6 +262,63 @@ def verify_required_tests(workspace: Path, value: dict[str, Any] | None) -> list
     return missing
 
 
+_REQ_SECTION_RE = re.compile(
+    r"(?mi)^###\s+(?:Requisito|Requirement)\s+(\d+)\b[^\n]*"
+)
+
+
+def split_requirement_sections(requirements_text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Divide `requirements.md` en (preámbulo, [(REQ-XX, sección), ...])."""
+    text = requirements_text or ""
+    matches = list(_REQ_SECTION_RE.finditer(text))
+    if not matches:
+        return text, []
+    preamble = text[: matches[0].start()].strip()
+    sections: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for idx, match in enumerate(matches):
+        req_id = f"REQ-{int(match.group(1)):02d}"
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        section_text = text[match.start() : end].strip()
+        if req_id in seen:
+            continue
+        seen.add(req_id)
+        sections.append((req_id, section_text))
+    return preamble, sections
+
+
+def chunk_requirement_sections(
+    sections: list[tuple[str, str]],
+    *,
+    batch_size: int = 4,
+) -> list[list[tuple[str, str]]]:
+    size = max(1, batch_size)
+    return [sections[i : i + size] for i in range(0, len(sections), size)]
+
+
+def _shared_context_text(
+    *,
+    spec_name: str | None,
+    overview_text: str,
+    design_files: str,
+    design_classes: str,
+    steering_text: str,
+    contract: ArchitectureContract,
+    incremental_context: str = "",
+) -> str:
+    return (
+        f"Módulo: {spec_name or 'Módulo'}\n"
+        f"Slug canónico: {contract.module_slug}\n"
+        f"Prefijo API: {contract.api_prefix}\n\n"
+        f"=== CONTRATO DE ARQUITECTURA ===\n{contract.render_for_prompt()}\n"
+        f"=== OVERVIEW ===\n{overview_text}\n\n"
+        f"=== DISEÑO / ARCHIVOS ===\n{design_files}\n\n"
+        f"=== CLASES / DIAGRAMA ===\n{design_classes}\n\n"
+        f"=== STEERING ===\n{steering_text}\n\n"
+        f"{incremental_context}\n"
+    )
+
+
 def build_messages(
     *,
     spec_name: str | None,
@@ -269,18 +330,105 @@ def build_messages(
     contract: ArchitectureContract,
     incremental_context: str = "",
 ) -> list[BaseMessage]:
+    shared = _shared_context_text(
+        spec_name=spec_name,
+        overview_text=overview_text,
+        design_files=design_files,
+        design_classes=design_classes,
+        steering_text=steering_text,
+        contract=contract,
+        incremental_context=incremental_context,
+    )
     human = (
-        f"Módulo: {spec_name or 'Módulo'}\n"
-        f"Slug canónico: {contract.module_slug}\n"
-        f"Prefijo API: {contract.api_prefix}\n\n"
-        f"=== CONTRATO DE ARQUITECTURA ===\n{contract.render_for_prompt()}\n"
+        f"{shared}"
         f"=== REQUISITOS EARS VISIBLES ===\n{requirements_text}\n\n"
-        f"=== OVERVIEW ===\n{overview_text}\n\n"
-        f"=== DISEÑO / ARCHIVOS ===\n{design_files}\n\n"
-        f"=== CLASES / DIAGRAMA ===\n{design_classes}\n\n"
-        f"=== STEERING ===\n{steering_text}\n\n"
-        f"{incremental_context}\n"
         "Genera el contrato técnico completo. No omitas ningún REQ-XX."
+    )
+    return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
+
+
+def build_global_metadata_messages(
+    *,
+    spec_name: str | None,
+    requirements_text: str,
+    overview_text: str,
+    design_files: str,
+    design_classes: str,
+    steering_text: str,
+    contract: ArchitectureContract,
+    incremental_context: str = "",
+) -> list[BaseMessage]:
+    """Prompt compacto que genera solo metadatos globales (`quality`, `ui`, `cross_cutting`)."""
+    system = (
+        "Eres un arquitecto de software senior. Devuelve ÚNICAMENTE un JSON válido (sin markdown ni ```), "
+        "solo con la estructura global del contrato técnico (SIN el arreglo 'requirements'):\n"
+        "{\n"
+        '  "module": "slug del módulo",\n'
+        '  "cross_cutting": ["reglas globales de seguridad/auditoría/persistencia <=12 palabras"],\n'
+        '  "quality": {"has_ui": true, "has_api": true, "has_database": true, "has_auth": true, "has_audit": true, '
+        '"strict_typescript": true, "frontend_component_tests": true, "backend_integration_tests": true, '
+        '"security": {"authority": "backend", "session": "signed_token_or_server_session", "forbid_client_authorization": true}, '
+        '"e2e": {"required": true, "flows": ["flujo-1"]}},\n'
+        '  "ui": {"routes": ["/"], "api_mocks": [], "flows": [{"id": "flujo-1", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}]}]}\n'
+        "}\n"
+        "Reglas: define entre 2 y 4 flujos E2E compactos cubriendo login/CRUD/errores principales sin datos falsos; "
+        "si la spec no tiene UI, usa has_ui=false y ui.routes=[]."
+    )
+    shared = _shared_context_text(
+        spec_name=spec_name,
+        overview_text=overview_text,
+        design_files=design_files,
+        design_classes=design_classes,
+        steering_text=steering_text,
+        contract=contract,
+        incremental_context=incremental_context,
+    )
+    human = (
+        f"{shared}"
+        f"=== REQUISITOS EARS VISIBLES ===\n{requirements_text}\n\n"
+        "Devuelve SOLO el objeto JSON global (`module`, `cross_cutting`, `quality`, `ui`), SIN `requirements`."
+    )
+    return [SystemMessage(content=system), HumanMessage(content=human)]
+
+
+def build_batch_messages(
+    *,
+    spec_name: str | None,
+    preamble: str,
+    batch_sections: list[tuple[str, str]],
+    overview_text: str,
+    design_files: str,
+    design_classes: str,
+    steering_text: str,
+    contract: ArchitectureContract,
+    incremental_context: str = "",
+    has_ui: bool = True,
+) -> list[BaseMessage]:
+    """Prompt acotado para generar el contrato técnico de un lote pequeño de requisitos."""
+    target_ids = [req_id for req_id, _ in batch_sections]
+    batch_text = "\n\n".join(sec for _, sec in batch_sections)
+    if preamble:
+        batch_text = f"{preamble}\n\n{batch_text}"
+    shared = _shared_context_text(
+        spec_name=spec_name,
+        overview_text=overview_text,
+        design_files=design_files,
+        design_classes=design_classes,
+        steering_text=steering_text,
+        contract=contract,
+        incremental_context=incremental_context,
+    )
+    ui_note = (
+        "Este módulo TIENE UI (`has_ui=true`): cada requisito con endpoints/interacción debe declarar `ui_obligations` reales (o `['backend_only']` si no tiene UI)."
+        if has_ui
+        else "Este módulo NO tiene UI (`has_ui=false`): usa `ui_obligations: ['backend_only']`."
+    )
+    human = (
+        f"{shared}"
+        f"=== REQUISITOS DEL LOTE ACTUAL ({', '.join(target_ids)}) ===\n{batch_text}\n\n"
+        f"{ui_note}\n"
+        f"Genera ÚNICAMENTE este JSON (NO devuelvas 'ui' ni 'quality', solo 'module' y 'requirements' con exactamente {', '.join(target_ids)}):\n"
+        '{"module": "' + contract.module_slug + '", "requirements": [...]}'
     )
     return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
 
@@ -301,16 +449,16 @@ def _extract_json(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def validate(text: str, requirements_text: str, contract: ArchitectureContract) -> tuple[dict[str, Any] | None, list[str]]:
-    value = _extract_json(text)
-    if value is None:
-        return None, ["La respuesta no es un objeto JSON válido."]
-    issues: list[str] = []
-    requirements = value.get("requirements")
+def _validate_requirement_items(
+    requirements: Any,
+    expected: set[str],
+    *,
+    has_ui_flag: bool,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
     if not isinstance(requirements, list) or not requirements:
-        return value, ["Debe existir una lista 'requirements' no vacía."]
-    expected = requirement_ids_from_text(requirements_text)
-    seen: set[str] = set()
+        return {}, ["Debe existir una lista 'requirements' no vacía."]
+    issues: list[str] = []
+    by_id: dict[str, dict[str, Any]] = {}
     for item in requirements:
         if not isinstance(item, dict):
             issues.append("Cada elemento de 'requirements' debe ser un objeto.")
@@ -319,25 +467,24 @@ def validate(text: str, requirements_text: str, contract: ArchitectureContract) 
         if not re.fullmatch(r"REQ-\d{2,3}", req_id):
             issues.append(f"ID de requisito inválido: {req_id or '(vacío)'}.")
             continue
-        if req_id in seen:
+        if req_id in by_id:
             issues.append(f"{req_id}: requisito duplicado.")
-        seen.add(req_id)
+            continue
+        normalized_item = dict(item)
+        normalized_item["id"] = req_id
+        by_id[req_id] = normalized_item
         technical_fields = (
-            item.get("api_contracts"),
-            item.get("data_rules"),
-            item.get("security_rules"),
-            item.get("state_transitions"),
-            item.get("error_cases"),
+            normalized_item.get("api_contracts"),
+            normalized_item.get("data_rules"),
+            normalized_item.get("security_rules"),
+            normalized_item.get("state_transitions"),
+            normalized_item.get("error_cases"),
         )
         if not any(isinstance(field, list) and field for field in technical_fields):
             issues.append(f"{req_id}: falta al menos una regla técnica.")
-        tests = item.get("required_tests")
+        tests = normalized_item.get("required_tests")
         test_names = (
-            {
-                name
-                for raw in tests
-                for name in TEST_NAME_RE.findall(str(raw))
-            }
+            {name for raw in tests for name in TEST_NAME_RE.findall(str(raw))}
             if isinstance(tests, list)
             else set()
         )
@@ -349,10 +496,84 @@ def validate(text: str, requirements_text: str, contract: ArchitectureContract) 
             issues.append(
                 f"{req_id}: debe declarar al menos dos tests: uno positivo y uno negativo."
             )
-    missing = sorted(expected - seen)
+        criteria = normalized_item.get("acceptance_criteria")
+        if isinstance(criteria, list):
+            clean_criteria = [str(c).strip() for c in criteria if str(c).strip()]
+            if clean_criteria and len(test_names) < max(2, len(clean_criteria)):
+                issues.append(
+                    f"{req_id}: declara {len(clean_criteria)} criterios en 'acceptance_criteria' "
+                    f"pero solo {len(test_names)} tests en 'required_tests'; agrega un test por cada criterio/rama."
+                )
+            ui_obs = normalized_item.get("ui_obligations")
+            if (
+                has_ui_flag
+                and normalized_item.get("api_contracts")
+                and (not isinstance(ui_obs, list) or not [x for x in ui_obs if str(x).strip()])
+            ):
+                issues.append(
+                    f"{req_id}: falta 'ui_obligations' para garantizar cobertura Frontend (o ['backend_only'] si no aplica UI)."
+                )
+    missing = sorted(expected - set(by_id))
     if missing:
         issues.append("Requisitos sin contrato técnico: " + ", ".join(missing))
-    value["quality"] = normalize_quality(value)
+    return by_id, issues
+
+
+def validate_requirements_batch(
+    text: str,
+    expected_ids: set[str],
+    *,
+    has_ui: bool,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Valida el JSON parcial de un lote de requisitos sin exigir los del resto del módulo."""
+    value = _extract_json(text)
+    if value is None:
+        return {}, ["La respuesta del lote no es un objeto JSON válido."]
+    return _validate_requirement_items(
+        value.get("requirements"),
+        expected_ids,
+        has_ui_flag=has_ui,
+    )
+
+
+def merge_technical_contract_parts(
+    global_doc: dict[str, Any] | None,
+    req_by_id: dict[str, dict[str, Any]],
+    ordered_ids: list[str],
+    contract: ArchitectureContract,
+) -> dict[str, Any]:
+    """Ensambla en Python el contrato técnico global con los lotes de requisitos validados."""
+    base = dict(global_doc) if isinstance(global_doc, dict) else {}
+    ordered_reqs = [req_by_id[rid] for rid in ordered_ids if rid in req_by_id]
+    for rid, item in sorted(req_by_id.items()):
+        if rid not in ordered_ids:
+            ordered_reqs.append(item)
+    merged: dict[str, Any] = {
+        "module": str(base.get("module") or contract.module_slug),
+        "requirements": ordered_reqs,
+        "cross_cutting": base.get("cross_cutting") if isinstance(base.get("cross_cutting"), list) else [],
+    }
+    if isinstance(base.get("ui"), dict):
+        merged["ui"] = base["ui"]
+    if isinstance(base.get("quality"), dict):
+        merged["quality"] = base["quality"]
+    merged["quality"] = normalize_quality(merged)
+    return merged
+
+
+def validate(text: str, requirements_text: str, contract: ArchitectureContract) -> tuple[dict[str, Any] | None, list[str]]:
+    value = _extract_json(text)
+    if value is None:
+        return None, ["La respuesta no es un objeto JSON válido."]
+    expected = requirement_ids_from_text(requirements_text)
+    has_ui_flag = bool((value.get("quality") or {}).get("has_ui") or (value.get("ui") or {}).get("routes"))
+    _by_id, issues = _validate_requirement_items(
+        value.get("requirements"),
+        expected,
+        has_ui_flag=has_ui_flag,
+    )
+    if isinstance(value.get("requirements"), list) and value.get("requirements"):
+        value["quality"] = normalize_quality(value)
     return value, issues
 
 
@@ -363,6 +584,8 @@ def render_markdown(value: dict[str, Any]) -> str:
             continue
         lines.append(f"## {item.get('id', 'REQ-?')}: {item.get('business_goal', '')}")
         for key, label in (
+            ("acceptance_criteria", "Criterios de aceptación (obligatorios)"),
+            ("ui_obligations", "Cobertura UI obligatoria"),
             ("api_contracts", "API"),
             ("data_rules", "Datos"),
             ("security_rules", "Seguridad"),
@@ -454,19 +677,27 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
         for index in range(1, len(chunks), 2):
             number = int(chunks[index])
             body = chunks[index + 1].strip() if index + 1 < len(chunks) else ""
+            ac_lines = [
+                re.sub(r"^\s*\d+\.\s+", "", ln).strip()
+                for ln in body.splitlines()
+                if re.match(r"^\s*\d+\.\s+\S+", ln)
+            ]
+            req_tests = [
+                f"test_req_{number:02d}_ac{idx}_{'positivo' if idx == 1 else 'caso'}"
+                for idx in range(1, max(2, len(ac_lines)) + 1)
+            ]
             requirements.append(
                 {
                     "id": f"REQ-{number:02d}",
                     "business_goal": body.splitlines()[0][:300] if body else "Requisito de negocio",
+                    "acceptance_criteria": ac_lines,
+                    "ui_obligations": [f"Vista e interacción en React para REQ-{number:02d}"],
                     "api_contracts": [f"Implementar el comportamiento de REQ-{number:02d} en {contract.api_prefix}"],
                     "data_rules": [],
                     "security_rules": [],
                     "state_transitions": [],
                     "error_cases": [],
-                    "required_tests": [
-                        f"test_req_{number:02d}_positivo",
-                        f"test_req_{number:02d}_negativo",
-                    ],
+                    "required_tests": req_tests,
                 }
             )
     if not requirements:

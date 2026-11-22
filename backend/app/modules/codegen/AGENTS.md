@@ -180,12 +180,19 @@ sequenceDiagram
   TypeScript estricto, tests de componentes, integración y E2E). Los gates de verificación lo leen
   para exigir únicamente las capacidades aplicables a cada spec.
 - **Contrato técnico oculto**: `technical_requirements.py` genera un JSON interno por spec con
-  contratos API, invariantes, seguridad, errores y tests obligatorios. Se persiste en el doc
-  `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se
-  inyecta en el planificador de tareas y en el prompt de codegen. Además, cada workspace genera
-  una copia legible en `specs/<spec_id>/technical_requirements.md` para revisión y respaldo en
-  GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Si el modelo falla, el
-  pipeline usa un contrato de recuperación determinista y continúa.
+  contratos API, criterios de aceptación, `ui_obligations`, invariantes, seguridad, errores y tests
+  obligatorios. Cuando la spec supera 4 requisitos (`split_requirement_sections`),
+  `_generate_chunked_technical_contract` sintetiza primero la cabecera global (`module`, `quality`, `ui`,
+  `cross_cutting`) y luego lotes paralelos de 4 `REQ-XX` (`validate_requirements_batch` + recuperación
+  individual por requisito, ensamblados en Python mediante `merge_technical_contract_parts`), evitando
+  truncamientos JSON en cualquier proveedor/modelo; para `<= 4` requisitos o `tasks.md`,
+  `_invoke_with_continuation` reanuda automáticamente si el modelo corta por `max_tokens`. Se persiste en
+  el doc `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se
+  inyecta en el planificador de tareas y en el prompt de codegen (`build_task(..., defer_synthesis=True)`
+  difiere la síntesis y pre-clonado a `_pipeline()` tras abrir el stream SSE para evitar timeouts de proxy).
+  Además, cada workspace genera una copia legible en `specs/<spec_id>/technical_requirements.md` para
+  revisión y respaldo en GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Si el modelo
+  falla, el pipeline usa un contrato de recuperación determinista y continúa.
 - **Contexto incremental de proyecto**: `project_context.py` resume los contratos de specs ya
   implementadas (APIs, datos, seguridad solo si `has_auth`, UI y tests) y añade las rutas, modelos
   y rutas frontend que existen realmente en el workspace. Ese resumen se inyecta en el prompt de
@@ -247,9 +254,12 @@ sequenceDiagram
     `CodegenError("deploy_check_failed")` si el contrato no pasa.
   - Toolchain: `ruff`, `import app`, `smoke backend` (`static_gates.backend_smoke_script`),
     migraciones PostgreSQL (`alembic upgrade head`, `revision --autogenerate`, `alembic check`),
-    `ruff backend (final)`, `pytest`, `bun install --offline`, `bun run test`, `bunx tsc`,
-    `eslint`, `bun run build`, `smoke frontend (playwright)` (`static_gates.playwright_smoke_script`)
-    y `e2e frontend (real)` (`.kosmo/e2e/run-real.sh`). Timeout por check de 10 min.
+    `ruff backend (final)`, `pytest` (`--junitxml=../../.kosmo/pytest-report.xml`), `bun install --offline`,
+    `vitest`/`test frontend` (`--outputFile=../../.kosmo/vitest-report.json`), `bunx tsc`,
+    `eslint`, `bun run build`, `smoke frontend (playwright)` (`static_gates.playwright_smoke_script`),
+    `e2e frontend (real)` (`.kosmo/e2e/run-real.sh`), verificación de ejecución real de `required_tests`
+    (`verify_executed_tests`) y 1 pasada de auditoría adversarial independiente de requisitos EARS
+    (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) cuando la toolchain pasa limpia. Timeout por check de 10 min.
 - **Reutilización**: el prompt instruye reutilizar `src/` si ya contiene una implementación previa
   de la misma spec; corrige lo que falte/falle, no reescribe desde cero.
 - **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el

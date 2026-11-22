@@ -91,6 +91,7 @@ class CodegenTask:
     _cost_accumulated: bool = False
     usage_recorded: bool = False
     session_id: str | None = None
+    _pending_synthesis: dict[str, Any] | None = field(default=None, repr=False)
 
     @property
     def env_extra(self) -> dict[str, str]:
