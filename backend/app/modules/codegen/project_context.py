@@ -169,9 +169,13 @@ def build_project_context_from_docs(
     ]
 
     sections: list[str] = []
-    code_summary = _code_summary(workspace)
-    if code_summary:
-        sections.append(code_summary)
+    # Solo resumimos el código en disco cuando existen specs previas aprobadas;
+    # si es la primera spec (p. ej. tras reset con restos previos), no inducir a
+    # reutilizar ni preservar código no aprobado.
+    if previous:
+        code_summary = _code_summary(workspace)
+        if code_summary:
+            sections.append(code_summary)
 
     for spec in previous:
         raw = str((docs.get(str(spec.get("id")), {}) or {}).get("technical_requirements") or "")

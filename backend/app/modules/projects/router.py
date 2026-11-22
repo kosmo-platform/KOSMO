@@ -13,7 +13,13 @@ from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.service import GitHubService
 from app.modules.projects.guards import get_authorized_project
-from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
+from app.modules.projects.models import (
+    HIDDEN_DOCUMENT_KEYS,
+    INTERNAL_DOCUMENT_KEYS,
+    Document,
+    Project,
+    Spec,
+)
 from app.modules.projects.schemas import (
     DocumentUpdateRequest,
     ProjectCreateRequest,
@@ -97,7 +103,7 @@ def list_documents(
     with get_sync_session() as session:
         stmt = select(Document.doc_key, Document.spec_id, Document.generated, Document.content).where(
             Document.project_id == p_uuid,
-            Document.doc_key.notin_(INTERNAL_DOCUMENT_KEYS),
+            Document.doc_key.notin_(HIDDEN_DOCUMENT_KEYS),
         )
         rows = session.execute(stmt).all()
         return [
@@ -180,7 +186,7 @@ def get_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get a document."""
-    if doc_key in INTERNAL_DOCUMENT_KEYS:
+    if doc_key in HIDDEN_DOCUMENT_KEYS:
         raise http_error("document_not_found", status_code=404)
     _assert_project_accessible(project_id)
     p_uuid = project.id

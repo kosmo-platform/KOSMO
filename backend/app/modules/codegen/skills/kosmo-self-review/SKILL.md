@@ -45,10 +45,11 @@ Verify each layer immediately after writing it so errors are caught in seconds i
    cd ../.. && python3 .kosmo/check.py --stage frontend
    ```
 3. Self-review checklist:
-   - No hardcoded `http://localhost` or `127.0.0.1`.
-   - Every backend business resource has real UI forms/tables/actions (no empty placeholder dashboards).
-   - Forms display server errors (`409`/`422`) and handle loading/empty states cleanly.
-   - Stable `data-testid` attributes exist on key pages, lists, forms, submit buttons, and feedback banners.
+   - No hardcoded `http://localhost` or `127.0.0.1`, and `API_BASE` preserves `/api` fallback (`|| '/api'`, never blank from empty env var).
+   - Every backend business resource and every exported function in `src/frontend/src/api/` is wired to real UI forms/tables/actions (no dead API client exports, no empty placeholder dashboards, no orphan routes in `App.tsx` without navigation links).
+   - Forms display server errors (`409`/`422`) and handle loading/empty/all lifecycle states cleanly (e.g. both suspended and deactivated reactivation, role-specific profile rendering).
+   - Stable `data-testid` attributes exist on key pages, lists (including empty initial state), forms, submit buttons, and feedback banners.
+   - Never mutate `process.env.NODE_ENV` inside `setup.ts` or test scripts.
 
 ### Layer 4 — Final Gate Before Response
 1. Run `python3 .kosmo/check.py --stage all && python3 .kosmo/check.py --stage smoke` from the workspace root.

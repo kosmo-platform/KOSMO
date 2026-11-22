@@ -247,6 +247,9 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
     for f in frontend_src.rglob("*.ts*"):
         if "tests" in f.parts or "node_modules" in f.parts:
             continue
+        rel_parts = f.relative_to(frontend_src).parts
+        if rel_parts and rel_parts[0] == "api":
+            continue
         frontend_texts.append(read_generated_text(f).lower())
     all_frontend = "\n".join(frontend_texts)
 
@@ -659,6 +662,161 @@ def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
     return issues
 
 
+def _is_test_or_vendor(path: Path) -> bool:
+    name = path.name
+    return (
+        "node_modules" in path.parts
+        or "tests" in path.parts
+        or ".test." in name
+        or ".spec." in name
+    )
+
+
+def _node_env_issues(workspace: Path) -> list[str]:
+    issues: list[str] = []
+    frontend_root = workspace / "src" / "frontend"
+    package_json = frontend_root / "package.json"
+    if package_json.exists():
+        try:
+            scripts = json.loads(read_generated_text(package_json)).get("scripts", {})
+        except (OSError, ValueError, TypeError, AttributeError):
+            scripts = {}
+        if isinstance(scripts, dict) and any(
+            "NODE_ENV=" in str(command) for command in scripts.values()
+        ):
+            issues.append(
+                "src/frontend/package.json: los scripts deben ser portables (evita prefijos POSIX NODE_ENV=)."
+            )
+    setup_candidates = (
+        [
+            p
+            for p in (frontend_root / "src").rglob("*.ts*")
+            if p.is_file() and (p.name == "setup.ts" or "test" in p.parts) and "node_modules" not in p.parts
+        ]
+        if (frontend_root / "src").exists()
+        else []
+    )
+    for candidate in [*frontend_root.glob("vitest.config.*"), *setup_candidates]:
+        if candidate.is_file() and re.search(
+            r"process\.env\.NODE_ENV\s*=", read_generated_text(candidate)
+        ):
+            issues.append(
+                f"{candidate.relative_to(workspace)}: no asignes `process.env.NODE_ENV` en setup o config; el runner ya define el entorno."
+            )
+            break
+    return issues
+
+
+def _dead_api_export_issues(workspace: Path) -> list[str]:
+    frontend_src = workspace / "src" / "frontend" / "src"
+    api_dir = frontend_src / "api"
+    if not api_dir.is_dir():
+        return []
+    consumer_texts: list[str] = []
+    for path in frontend_src.rglob("*.ts*"):
+        if not path.is_file() or _is_test_or_vendor(path):
+            continue
+        if path.relative_to(frontend_src).parts[0] == "api":
+            continue
+        consumer_texts.append(read_generated_text(path))
+    if not consumer_texts:
+        return []
+    combined_consumers = "\n".join(consumer_texts)
+    export_re = re.compile(
+        r"export\s+(?:async\s+)?function\s+([a-zA-Z_]\w*)|export\s+const\s+([a-zA-Z_]\w*)\s*=\s*(?:async\s*)?\("
+    )
+    unused: list[str] = []
+    for api_file in sorted(api_dir.glob("*.ts*")):
+        if api_file.name == "client.ts" or _is_test_or_vendor(api_file):
+            continue
+        text = read_generated_text(api_file)
+        for fn_name, const_name in export_re.findall(text):
+            symbol = fn_name or const_name
+            if symbol and not re.search(rf"\b{re.escape(symbol)}\b", combined_consumers):
+                unused.append(f"{api_file.name}:{symbol}")
+    if unused:
+        return [
+            "Funciones exportadas en src/frontend/src/api/ sin uso en ninguna vista o componente: "
+            + ", ".join(unused[:8])
+        ]
+    return []
+
+
+def _orphan_route_issues(workspace: Path) -> list[str]:
+    frontend_src = workspace / "src" / "frontend" / "src"
+    app_tsx = frontend_src / "App.tsx"
+    if not app_tsx.is_file():
+        return []
+    app_text = read_generated_text(app_tsx)
+    route_matches = re.findall(
+        r'<Route\b[^>]*\bpath\s*=\s*["\'](/[^"\']+)["\'][^>]*\belement\s*=\s*\{(?![^}]*<Navigate)',
+        app_text,
+    )
+    business_routes = [r for r in dict.fromkeys(route_matches) if r not in {"/", "*"}]
+    if len(business_routes) < 2:
+        return []
+    non_app_texts = [
+        read_generated_text(path)
+        for path in frontend_src.rglob("*.tsx")
+        if path.is_file() and not _is_test_or_vendor(path) and path != app_tsx
+    ]
+    combined = "\n".join(non_app_texts)
+    if not any(tok in combined for tok in ("<Link", "<NavLink", "navigate(")):
+        return []
+    orphans: list[str] = []
+    for route in business_routes:
+        static_prefix = route.split("/:", 1)[0]
+        if static_prefix and static_prefix not in combined:
+            orphans.append(route)
+    if orphans:
+        return [
+            "Rutas declaradas en App.tsx sin enlaces visibles ni navegación desde las vistas: "
+            + ", ".join(orphans[:6])
+        ]
+    return []
+
+
+def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> list[str]:
+    frontend_root = workspace / "src" / "frontend"
+    frontend_src = frontend_root / "src"
+    if not frontend_src.is_dir():
+        return []
+    source_texts = [
+        read_generated_text(p)
+        for p in frontend_src.rglob("*.ts*")
+        if p.is_file() and not _is_test_or_vendor(p)
+    ]
+    if (frontend_root / "index.html").is_file():
+        source_texts.append(read_generated_text(frontend_root / "index.html"))
+    combined = "\n".join(source_texts)
+    testid_re = re.compile(r"""data-testid\s*=\s*['"]?([A-Za-z0-9_.:@/-]+)['"]?""")
+    missing: list[str] = []
+    for flow in manifest_value.get("flows", []) or []:
+        if not isinstance(flow, dict):
+            continue
+        for step in flow.get("steps", []) or []:
+            if not isinstance(step, dict):
+                continue
+            selector = str(step.get("selector") or "")
+            for testid in testid_re.findall(selector):
+                if testid in combined:
+                    continue
+                parts = testid.split("-")
+                matched_dynamic = any(
+                    f"{'-'.join(parts[:idx])}-${{" in combined
+                    for idx in range(2, len(parts) + 1)
+                )
+                if not matched_dynamic:
+                    missing.append(testid)
+    if missing:
+        unique_missing = list(dict.fromkeys(missing))
+        return [
+            "Selectores `data-testid` exigidos por `.kosmo/e2e/manifest.json` no encontrados en el frontend: "
+            + ", ".join(unique_missing[:8])
+        ]
+    return []
+
+
 def quality_contract_issues(
     workspace: Path,
     spec_id: str | None,
@@ -711,18 +869,9 @@ def quality_contract_issues(
                     "src/frontend/src/: el contrato exige tests de componentes frontend con `render()`."
                 )
         if quality.get("has_ui"):
-            package_json = workspace / "src" / "frontend" / "package.json"
-            if package_json.exists():
-                try:
-                    scripts = json.loads(read_generated_text(package_json)).get("scripts", {})
-                except (OSError, ValueError, TypeError, AttributeError):
-                    scripts = {}
-                if isinstance(scripts, dict) and any(
-                    "NODE_ENV=" in str(command) for command in scripts.values()
-                ):
-                    issues.append(
-                        "src/frontend/package.json: los scripts deben ser portables (mueve NODE_ENV a vitest.config.ts, evita prefijos POSIX)."
-                    )
+            issues.extend(_node_env_issues(workspace))
+            issues.extend(_dead_api_export_issues(workspace))
+            issues.extend(_orphan_route_issues(workspace))
 
     if scope in ("all", "backend"):
         backend_tests = workspace / "src" / "backend" / "tests"
@@ -808,6 +957,8 @@ def quality_contract_issues(
                     })
                     if unknown:
                         issues.append(f"El flujo E2E {flow_id} usa acciones no soportadas: {', '.join(unknown)}.")
+                if isinstance(manifest_value, dict):
+                    issues.extend(_manifest_testid_issues(workspace, manifest_value))
     return issues
 
 

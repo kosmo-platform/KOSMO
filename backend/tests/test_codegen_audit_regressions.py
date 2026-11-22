@@ -287,3 +287,185 @@ def test_expired_cancel_scopes_only_matching_spec(tmp_path: Path) -> None:
         reset.assert_called_once_with(user_id, uuid.UUID(project_id), spec_id=spec_id)
     finally:
         app.dependency_overrides.clear()
+
+
+def test_code_document_readable_via_get_but_blocked_on_put_and_hidden_tech_req() -> None:
+    from contextlib import contextmanager
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.modules.auth.dependencies import CurrentUser, get_current_user
+    from app.modules.projects.guards import get_authorized_project
+
+    user_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
+    spec_id = str(uuid.uuid4())
+    mock_project = MagicMock(id=uuid.UUID(project_id), owner_id=uuid.UUID(user_id), deleted_at=None)
+
+    fake_session = MagicMock()
+    fake_session.execute.return_value.first.return_value = (
+        json.dumps({"status": "completed", "commit_sha": "abc1234"}),
+        True,
+    )
+    fake_session.execute.return_value.all.return_value = [
+        ("overview", uuid.UUID(spec_id), True, "# Overview"),
+        ("code", uuid.UUID(spec_id), True, json.dumps({"status": "completed"})),
+    ]
+
+    @contextmanager
+    def _fake_db():
+        yield fake_session
+
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(
+        id=user_id, email="u@example.com", access_token="token"
+    )
+    app.dependency_overrides[get_authorized_project] = lambda: mock_project
+    try:
+        with patch("app.modules.projects.router.get_sync_session", _fake_db):
+            client = TestClient(app)
+            list_resp = client.get(f"/api/v1/projects/{project_id}/documents")
+            assert list_resp.status_code == 200
+            keys = {row["doc_key"] for row in list_resp.json()}
+            assert "code" in keys
+
+            get_code = client.get(f"/api/v1/projects/{project_id}/documents/code?spec_id={spec_id}")
+            assert get_code.status_code == 200
+            assert get_code.json()["generated"] is True
+
+            get_tech = client.get(
+                f"/api/v1/projects/{project_id}/documents/technical_requirements?spec_id={spec_id}"
+            )
+            assert get_tech.status_code == 404
+
+            put_code = client.put(
+                f"/api/v1/projects/{project_id}/documents/code",
+                json={"content": "spoof", "spec_id": spec_id},
+            )
+            assert put_code.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_quality_gates_catch_dead_api_orphan_routes_missing_testid_and_node_env(tmp_path: Path) -> None:
+    from app.modules.codegen.templates import write_base_scaffold
+
+    task = _task(tmp_path, spec_id="spec-1", spec_name="Tutorias")
+    task.specs = [{"id": "spec-1", "name": "Tutorias"}]
+    task.documents = {
+        "specs": {
+            "spec-1": {
+                "technical_requirements": json.dumps(
+                    {
+                        "module": "tutorias",
+                        "requirements": [],
+                        "quality": {"has_ui": True, "e2e": {"required": True, "flows": ["f1"]}},
+                        "ui": {
+                            "routes": ["/usuarios", "/relaciones"],
+                            "flows": [
+                                {
+                                    "id": "f1",
+                                    "steps": [
+                                        {"action": "goto", "path": "/relaciones"},
+                                        {"action": "expect_visible", "selector": "[data-testid=relationship-list]"},
+                                        {"action": "expect_visible", "selector": "[data-testid=user-row-T-1001]"},
+                                    ],
+                                }
+                            ],
+                        },
+                    }
+                )
+            }
+        }
+    }
+    write_base_scaffold(tmp_path, task)
+    write_kosmo_verification_assets(tmp_path, task, task.documents, overwrite_manifest=True)
+
+    ci_yml = (tmp_path / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "if [ -f eslint.config.js ]" in ci_yml
+    client_ts = (tmp_path / "src" / "frontend" / "src" / "api" / "client.ts").read_text(encoding="utf-8")
+    assert "VITE_API_URL || '/api'" in client_ts
+
+    fe_src = tmp_path / "src" / "frontend" / "src"
+    (fe_src / "api" / "tutorias.ts").write_text(
+        "export async function listUsers() { return []; }\n"
+        "export async function syncDirectory() { return {}; }\n",
+        encoding="utf-8",
+    )
+    (fe_src / "App.tsx").write_text(
+        "import { Route, Routes } from 'react-router-dom';\n"
+        "import { listUsers } from './api/tutorias';\n"
+        "export default function App() {\n"
+        "  void listUsers;\n"
+        "  return <Routes><Route path='/usuarios' element={<div data-testid={`user-row-${'x'}`} />} />"
+        "<Route path='/huérfana' element={<div />} /></Routes>;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (fe_src / "Nav.tsx").write_text(
+        "import { Link } from 'react-router-dom';\n"
+        "export function Nav() { return <Link to='/usuarios'>Usuarios</Link>; }\n",
+        encoding="utf-8",
+    )
+    (fe_src / "test" / "setup.ts").write_text("process.env.NODE_ENV = 'test';\n", encoding="utf-8")
+
+    issues = static_gates.quality_contract_issues(tmp_path, "spec-1", scope="all")
+    joined = "\n".join(issues)
+    assert "NODE_ENV" in joined
+    assert "syncDirectory" in joined
+    assert "/huérfana" in joined
+    assert "relationship-list" in joined
+    assert "user-row-T-1001" not in joined
+
+
+def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_pg_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import asyncio
+
+    from app.modules.codegen.templates import write_base_scaffold
+    from app.modules.codegen.verification import PostgresSandbox
+
+    task = _task(tmp_path, spec_id="spec-1", spec_name="Tutorias")
+    write_base_scaffold(tmp_path, task)
+    backend_mod = tmp_path / "src" / "backend" / "backend" / "tutorias"
+    backend_mod.mkdir(parents=True)
+    (backend_mod / "models.py").write_text(
+        "from backend.database import Base\nclass Tutoria(Base):\n    __tablename__ = 'tutorias'\n",
+        encoding="utf-8",
+    )
+    assert any("Faltan migraciones Alembic" in m for m in CodegenService._migration_guard(tmp_path))
+
+    # Simula fallo de PostgresSandbox: _evaluate_verification_problems NO debe abortar antes de SandboxVerifier
+    monkeypatch.setattr(PostgresSandbox, "start", MagicMock(side_effect=RuntimeError("pg down")))
+    ran_checks: list[str] = []
+
+    class _FakeVerifier:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def start(self):
+            return self
+
+        def close(self):
+            pass
+
+        def run_check(self, name: str, _cwd: str, _cmd):
+            ran_checks.append(name)
+            return True, ""
+
+    monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
+    fatal, _warns = asyncio.run(
+        CodegenService()._evaluate_verification_problems(task, run_prechecks=False)
+    )
+    assert any("PostgreSQL de verificación no disponible" in f for f in fatal)
+    assert "ruff backend" in ran_checks
+    assert "migrations postgres" not in ran_checks
+
+    # Verifica limpieza del workspace de primera spec conservando .git
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (tmp_path / "stale.txt").write_text("old", encoding="utf-8")
+    CodegenService._clean_first_spec_workspace(tmp_path)
+    assert not (tmp_path / "stale.txt").exists()
+    assert (tmp_path / ".git" / "HEAD").exists()

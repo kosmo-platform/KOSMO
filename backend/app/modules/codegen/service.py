@@ -26,6 +26,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1268,6 +1269,7 @@ class CodegenService:
                 self._publish(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
 
+                was_cloned = False
                 if task.requires_github:
                     try:
                         was_cloned = await asyncio.to_thread(
@@ -1284,6 +1286,11 @@ class CodegenService:
                         raise CodegenError("github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}") from exc
                     if was_cloned:
                         self._publish(task, status_event("cloning", "restaurando código desde GitHub"))
+
+                # Si es la primera spec sin módulos aprobados y se clonó un repo previo,
+                # limpia restos anteriores conservando `.git/` para evitar heredar código roto.
+                if was_cloned and not task.implemented_spec_ids:
+                    self._clean_first_spec_workspace(task.workspace_dir)
 
                 prior_git_head = self._git_head_sha(task.workspace_dir)
 
@@ -1595,7 +1602,7 @@ class CodegenService:
                     self._active_postgres.pop(task.run_id, None)
                     with contextlib.suppress(Exception):
                         shared_postgres.close()
-                if preserve_prior_specs and prior_git_head and (
+                if handle is not None and retain and prior_git_head and (
                     should_purge or outcome not in ("completed", "push_failed")
                 ):
                     self._restore_git_baseline(handle.workspace_dir, prior_git_head)
@@ -1896,13 +1903,38 @@ class CodegenService:
         return static_gates.playwright_smoke_script()
 
     @staticmethod
+    def _clean_first_spec_workspace(workspace: Path) -> None:
+        """Limpia artefactos de intentos previos cuando aún no hay ninguna spec aprobada."""
+        if not workspace.exists():
+            return
+        for entry in list(workspace.iterdir()):
+            if entry.name == ".git":
+                continue
+            with contextlib.suppress(OSError):
+                if entry.is_symlink() or entry.is_file():
+                    entry.unlink(missing_ok=True)
+                elif entry.is_dir():
+                    shutil.rmtree(entry, ignore_errors=True)
+
+    @staticmethod
     def _migration_guard(workspace: Path) -> list[str]:
-        """Bloquea migraciones destructivas que requieren revisión o migración de datos."""
+        """Exige migraciones reales cuando hay modelos ORM y bloquea operaciones destructivas."""
         versions = workspace / "src" / "backend" / "migrations" / "versions"
-        if not versions.exists():
-            return []
+        alembic_ini = workspace / "src" / "backend" / "alembic.ini"
+        backend_pkg = workspace / "src" / "backend" / "backend"
         problems: list[str] = []
-        for path in sorted(versions.glob("*.py")):
+        version_files = sorted(versions.glob("*.py")) if versions.exists() else []
+        if alembic_ini.exists() and backend_pkg.exists() and not version_files:
+            has_models = any(
+                re.search(r"class\s+\w+\([^)]*\bBase\b", _read_generated_text(py_file))
+                for py_file in backend_pkg.rglob("*.py")
+                if "tests" not in py_file.parts
+            )
+            if has_models:
+                problems.append(
+                    "Faltan migraciones Alembic en src/backend/migrations/versions/ para los modelos SQLAlchemy declarados."
+                )
+        for path in version_files:
             text = _read_generated_text(path)
             # Las operaciones del downgrade no bloquean el upgrade; solo auditar upgrade.
             upgrade_text = text.split("def downgrade", 1)[0]
@@ -2417,6 +2449,7 @@ class CodegenService:
             ]
 
         owns_postgres = False
+        postgres_failed = False
         verifier = None
         try:
             if (ws / "src" / "backend" / "alembic.ini").exists():
@@ -2433,7 +2466,17 @@ class CodegenService:
                         )
                         postgres.close()
                         postgres = None
-                        return fatal_problems, warnings
+                        postgres_failed = True
+            if postgres_failed:
+                # Aun sin PostgresSandbox, ejecutar checks deterministas (ruff, pytest, tsc, build)
+                # para que OpenCode reciba el diagnóstico real del código y no oculte errores.
+                stage1_checks = [
+                    check
+                    for check in stage1_checks
+                    if check[0] not in {"migrations postgres", "e2e frontend (real)"}
+                ]
+                if not stage1_checks:
+                    return fatal_problems, warnings
             verifier = SandboxVerifier(
                 task,
                 stage1_checks,
@@ -2842,8 +2885,15 @@ class CodegenService:
                 stmt = stmt.where(Document.spec_id == spec_uuid)
             session.execute(stmt)
             session.commit()
+            remaining_code = session.scalars(
+                select(Document.id).where(
+                    Document.project_id == p_uuid,
+                    Document.doc_key == "code",
+                    Document.generated.is_(True),
+                )
+            ).first()
 
-        if spec_uuid is None:
+        if spec_uuid is None or remaining_code is None:
             ws = project_workspace(user_id, project_id)
             if ws.exists():
                 shutil.rmtree(ws, ignore_errors=True)

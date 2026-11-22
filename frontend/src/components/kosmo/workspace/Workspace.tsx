@@ -292,18 +292,8 @@ export function Workspace({
   useEffect(() => {
     if (!projectId) return;
     void resumeFromServer(projectId);
-    // El run seleccionado puede pertenecer a OTRO proyecto. Si no hay una generación
-    // activa para este proyecto, limpiar el seleccionado para no mostrar datos ajenos.
-    // Las generaciones activas de otros proyectos se conservan en el registro.
-    if (
-      !codeGen.runs.some((run) => run.projectId === projectId && run.isGenerating) &&
-      codeGen.status !== "generating" &&
-      codeGen.projectId &&
-      codeGen.projectId !== projectId
-    ) {
-      codeGen.clearSelection();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // No deseleccionamos runs de otros proyectos al navegar: mantiene visible
+    // el widget flotante si el usuario aún no lo cerró con el botón X.
   }, [projectId]);
 
   // Guard de modo bloqueante: si este proyecto está generando código, no permitir estar en el workspace

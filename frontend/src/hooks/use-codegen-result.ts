@@ -24,6 +24,16 @@ export function useCodegenResult(
     if (enabled)
       void qc.invalidateQueries({ queryKey: ["codegen_result", user?.id, projectId, specId] });
   }, [enabled, runStatus, qc, user?.id, projectId, specId]);
+  useEffect(() => {
+    const onRefresh = (ev: Event) => {
+      const targetId = (ev as CustomEvent<{ projectId?: string }>)?.detail?.projectId;
+      if (!targetId || targetId === projectId) {
+        void qc.invalidateQueries({ queryKey: ["codegen_result", user?.id, projectId, specId] });
+      }
+    };
+    window.addEventListener("kosmo:refresh-generated", onRefresh);
+    return () => window.removeEventListener("kosmo:refresh-generated", onRefresh);
+  }, [qc, user?.id, projectId, specId]);
   return useQuery({
     queryKey: ["codegen_result", user?.id, projectId, specId],
     enabled: enabled && !!token && !!projectId,

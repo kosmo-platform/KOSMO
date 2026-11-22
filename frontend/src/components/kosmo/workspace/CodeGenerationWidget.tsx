@@ -46,8 +46,7 @@ export function CodeGenerationWidget() {
     Boolean(projectId) && widgetOpen && (isGenerating || status === "completed");
   const { deployment } = useDeployment(projectId ?? "", { enabled: isWidgetActive });
 
-  // If widget was closed and we are not generating, don't show floating card
-  if (!widgetOpen && !isGenerating && status !== "completed") return null;
+  // If widget was closed, don't render the floating card
   if (!widgetOpen) return null;
 
   const isDone = status === "completed";

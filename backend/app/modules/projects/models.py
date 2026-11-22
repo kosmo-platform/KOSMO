@@ -26,6 +26,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.db.base import Base
 
 # Keep historical phase keys valid for already saved projects.
+# HIDDEN_DOCUMENT_KEYS: ocultos por completo (no se leen, no se escriben manualmente, no se traducen).
+HIDDEN_DOCUMENT_KEYS = frozenset({"technical_requirements"})
+# INTERNAL_DOCUMENT_KEYS: protegidos contra escritura manual (PUT) y traducción;
+# `code` sí es legible vía GET para rehidratar estado de Codegen y despliegue en la UI.
 INTERNAL_DOCUMENT_KEYS = frozenset({"technical_requirements", "code"})
 DOCUMENT_KEYS = (
     "brief", "roadmap", "specs", "overview", "requirements", "design",

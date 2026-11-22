@@ -108,35 +108,59 @@ class PostgresSandbox:
                 },
             )
             for _ in range(60):
+                # `-h 127.0.0.1` evita falso positivo con el Postgres temporal del
+                # docker-entrypoint.sh (que solo escucha por socket Unix durante initdb).
                 result = self.container.exec_run(
-                    ["pg_isready", "-U", "postgres", "-d", "kosmo_verify"]
+                    ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "kosmo_verify"]
                 )
                 if result.exit_code == 0:
                     self.container_name = container_name
                     self.database_url = (
                         f"postgresql://postgres:{verify_password}@{container_name}:5432/kosmo_verify"
                     )
-                    dev_sql = (
-                        f"CREATE USER kosmo_dev WITH PASSWORD '{dev_password}' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
-                        "CREATE DATABASE kosmo_dev OWNER kosmo_dev;"
-                        "REVOKE ALL ON DATABASE kosmo_verify FROM PUBLIC;"
+                    # En psql, múltiples sentencias en un único `-c` corren en transacción
+                    # implícita y CREATE DATABASE falla dentro de una transacción.
+                    role_sql = (
+                        f"DO $$ BEGIN CREATE USER kosmo_dev WITH PASSWORD '{dev_password}' "
+                        "NOSUPERUSER NOCREATEDB NOCREATEROLE; "
+                        "EXCEPTION WHEN duplicate_object THEN NULL; END $$;"
                     )
-                    dev_res = self.container.exec_run(
-                        [
-                            "psql",
-                            "-v",
-                            "ON_ERROR_STOP=1",
-                            "-U",
-                            "postgres",
-                            "-d",
-                            "postgres",
-                            "-c",
-                            dev_sql,
-                        ],
-                        environment={"PGPASSWORD": verify_password},
-                    )
+                    dev_res = None
+                    for _retry in range(4):
+                        dev_res = self.container.exec_run(
+                            [
+                                "psql",
+                                "-h",
+                                "127.0.0.1",
+                                "-v",
+                                "ON_ERROR_STOP=1",
+                                "-U",
+                                "postgres",
+                                "-d",
+                                "postgres",
+                                "-c",
+                                role_sql,
+                                "-c",
+                                "CREATE DATABASE kosmo_dev OWNER kosmo_dev;",
+                                "-c",
+                                "REVOKE ALL ON DATABASE kosmo_verify FROM PUBLIC;",
+                            ],
+                            environment={"PGPASSWORD": verify_password},
+                        )
+                        if getattr(dev_res, "exit_code", 1) == 0:
+                            break
+                        time.sleep(0.5)
                     if getattr(dev_res, "exit_code", 1) != 0:
-                        raise RuntimeError("No se pudo crear la base de datos kosmo_dev en PostgresSandbox")
+                        raw_out = getattr(dev_res, "output", b"")
+                        err_detail = (
+                            raw_out.decode("utf-8", "replace").strip()
+                            if isinstance(raw_out, bytes)
+                            else str(raw_out or "").strip()
+                        )
+                        suffix_err = f": {err_detail[-300:]}" if err_detail else ""
+                        raise RuntimeError(
+                            f"No se pudo crear la base de datos kosmo_dev en PostgresSandbox{suffix_err}"
+                        )
                     self.dev_database_url = (
                         f"postgresql://kosmo_dev:{dev_password}@{container_name}:5432/kosmo_dev"
                     )
