@@ -125,10 +125,19 @@ async function runFlow(page, flow, baseUrl) {
     } else if (action === 'uncheck') {
       await pickLocator(page, step).uncheck({ timeout: stepTimeout });
     } else if (action === 'expect_text') {
-      await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 8000 });
-      const text = await pickLocator(page, step).innerText();
-      if (!text.includes(String(step.expected ?? step.text ?? ''))) {
-        throw new Error(`Texto esperado no encontrado: ${step.expected ?? step.text}`);
+      const locator = pickLocator(page, step);
+      const timeout = step.timeout || 8000;
+      const expected = String(step.expected ?? step.text ?? '');
+      await locator.waitFor({ state: 'visible', timeout });
+      const deadline = Date.now() + timeout;
+      let text = '';
+      while (Date.now() < deadline) {
+        text = await locator.innerText().catch(() => '');
+        if (text.includes(expected)) break;
+        await page.waitForTimeout(50);
+      }
+      if (!text.includes(expected)) {
+        throw new Error(`Texto esperado no encontrado: ${expected} (actual: ${text.slice(0, 120)})`);
       }
     } else if (action === 'expect_visible') {
       await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 8000 });
@@ -200,22 +209,44 @@ async function main() {
   const page = await browser.newPage();
   page.on('pageerror', (err) => console.error('[E2E pageerror]', err.message));
 
+  let pendingApiCount = 0;
+  let idleWaiters = [];
+  const markIdle = () => {
+    if (pendingApiCount === 0 && idleWaiters.length) {
+      const copy = idleWaiters.splice(0, idleWaiters.length);
+      copy.forEach((resolve) => resolve());
+    }
+  };
+  const waitForPendingApi = (ms = 2500) => {
+    if (pendingApiCount === 0) return Promise.resolve();
+    return Promise.race([
+      new Promise((resolve) => idleWaiters.push(resolve)),
+      new Promise((resolve) => setTimeout(resolve, ms)),
+    ]);
+  };
+
   if (realApi) {
     // E2E real: proxya la API del frontend al backend levantado por run-real.sh.
     // No hay respuestas simuladas: si el backend falla, el flujo debe fallar.
     await page.route('**/api/**', async (route) => {
-      const req = route.request();
-      const source = new URL(req.url());
-      const target = `${realApi}${source.pathname}${source.search}`;
-      const response = await fetchWithRetry(route, req, target);
-      if (isMutation(req.method()) && response.ok()) {
-        mutations.push({
-          method: req.method().toUpperCase(),
-          path: source.pathname,
-          status: response.status(),
-        });
+      pendingApiCount += 1;
+      try {
+        const req = route.request();
+        const source = new URL(req.url());
+        const target = `${realApi}${source.pathname}${source.search}`;
+        const response = await fetchWithRetry(route, req, target);
+        if (isMutation(req.method()) && response.ok()) {
+          mutations.push({
+            method: req.method().toUpperCase(),
+            path: source.pathname,
+            status: response.status(),
+          });
+        }
+        await route.fulfill({ response });
+      } finally {
+        pendingApiCount = Math.max(0, pendingApiCount - 1);
+        markIdle();
       }
-      await route.fulfill({ response });
     });
   } else {
     await page.route('**/api/**', async (route) => {
@@ -279,6 +310,7 @@ async function main() {
         `${(ui.flows || []).length} flujos, ${mutations.length} mutaciones reales`,
     );
   } finally {
+    await waitForPendingApi(2500);
     await browser.close();
     server.stop();
   }

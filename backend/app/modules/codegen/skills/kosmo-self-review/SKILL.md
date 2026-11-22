@@ -21,9 +21,8 @@ Verify each layer immediately after writing it so errors are caught in seconds i
    ```
 3. Check:
    - All SQLAlchemy models inherit from `backend.database.Base` and can be imported cleanly.
-   - Use `lambda: datetime.now(UTC)` instead of `datetime.utcnow`. Match ORM `String(N)` lengths with Pydantic `Field(max_length=N)` / regex bounds, and add `postgresql_nulls_not_distinct=True` on unique `Index(...)` containing nullable columns.
-   - Creation/registration Pydantic schemas validate `password` with `min_length=8` (e.g. `password: str = Field(..., min_length=8)`) whenever auth/passwords exist.
-   - Do not write manual Alembic migration files or run Alembic against SQLite.
+   - Use `lambda: datetime.now(UTC)` instead of `datetime.utcnow`. Match ORM `String(N)` lengths strictly against total regex length (including optional prefixes like `\+?`) and Pydantic `Field(max_length=N)`, and add `postgresql_nulls_not_distinct=True` on unique `Index(...)` containing nullable columns.
+   - Do not write manual Alembic migration files, do not run temporary `alembic revision` / `upgrade` / `downgrade`, and do not launch long Postgres validation loops during generation — KOSMO runs `alembic` and PostgreSQL tests in SandboxVerifier.
 
 ### Layer 2 — Services, Routes & Contract Tests
 1. Write `services.py`, `routes.py`, register the router in `src/backend/backend/main.py`, and write compact positive + negative contract tests in `src/backend/tests/` using `TestClient` (use `@pytest.mark.parametrize` for sibling invalid states/roles while keeping every `required_tests` name declared).
@@ -35,7 +34,7 @@ Verify each layer immediately after writing it so errors are caught in seconds i
 3. Self-review checklist before moving to React:
    - `PUT`/`PATCH` updates use `payload.model_fields_set` so omitted fields are NEVER overwritten with `None`; expose `GET /.../me/perfil` if `PATCH /.../me/perfil` exists.
    - Duplicate records return semantic `409` (lock/singleton constraint + `try ... except IntegrityError` on setup/transitions and `get_or_create`); invalid payloads return `422` (validate `max_length` / catch `DataError` in batch/sync). Before closing/replacing/cancelling/reassigning an entity (`is_active = False`), verify `current.is_active` first; validate active status on BOTH sides of relations/queries.
-   - When `has_auth` is true: include real login (`password_hash` + `POST /auth/login` + `/login`) whenever multiple accounts/roles exist; apply setup guard (`423`) and real backend role `Depends(...)` symmetrically on ALL sibling business routes (authorize `403` before `404`), protect system/immutable records (`is_primary_admin`/`is_system`) in bulk/sync, never trust `X-Actor-*` headers, `localStorage`, or unguarded `/auth/dev-session` in production.
+   - When `has_auth` is true: if multiple accounts/roles exist, make initial admin `password` required in setup, support setting/activating passwords for created/synced users so all roles can sign in via `POST /auth/login` + `/login`, replicate `secure`/`samesite` flags in `delete_cookie` on logout, apply setup guard (`423`) and role `Depends(...)` symmetrically (authorize `403` before `404`), protect system records in bulk/sync, and ensure `tests/conftest.py` reads `TEST_DATABASE_URL` / `KOSMO_POSTGRES_DEV_URL` (falling back to SQLite only when unset).
    - Required `test_...` names from the technical contract exist and assert status + persisted effect (positive) and error status + no mutation (negative).
 
 ### Layer 3 — Frontend Views, Tests & Build
@@ -49,7 +48,7 @@ Verify each layer immediately after writing it so errors are caught in seconds i
    - No hardcoded `http://localhost` or `127.0.0.1`, and `API_BASE` preserves `/api` fallback (`|| '/api'`, never blank from empty env var). Do not retry non-idempotent mutations (`POST`/`PUT`/`PATCH`/`DELETE`) in `apiRequest`.
    - Every backend business resource and every exported function in `src/frontend/src/api/` is wired to real UI forms/tables/actions (no dead API client exports, no empty placeholder dashboards, no orphan routes in `App.tsx` without navigation links).
    - Never silently auto-call `/auth/dev-session` on anonymous production page load or seed demo records in production code. Configure session cookies for HTTPS cross-site (`samesite="none", secure=True` when `RENDER`/HTTPS, `samesite="lax"` local).
-   - Forms display server errors (`409`/`422`), never synthesize dummy field values on empty submit, never silence HTTP errors with `.catch(() => ...)` or show empty states alongside `403`/`404`, disable controls during async submit, verify backend session on mount even when `localStorage` is empty (HttpOnly cookies), include negative Vitest cases (`422`/`403`/`409`), and match every `input[name=...]`/`select[name=...]`/`data-testid` in `.kosmo/e2e/manifest.json`.
+   - Forms display server errors (`409`/`422`) with exact backend field keys (no raw `JSON.stringify` banners), send explicit `null`/`""` to clear optional fields on `PUT`/`PATCH`, redirect post-login by `role`, use route `:id` params on parameterized views (not `/me`), avoid rendering `*-empty` while an error is active, verify backend session on mount even with empty `localStorage` and clear stored tokens on `401`, disable controls during async submit, include negative Vitest cases (`422`/`403`/`409`), and keep `data-testid` targets mounted while saving.
    - Never mutate `process.env.NODE_ENV` inside `setup.ts` or test scripts.
 
 ### Layer 4 — Final Gate Before Response

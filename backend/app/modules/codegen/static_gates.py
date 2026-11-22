@@ -796,6 +796,31 @@ def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
     return issues
 
 
+def _regex_max_length(pattern_str: str) -> int | None:
+    """Estima la longitud máxima aceptada por un regex simple `^...$` con `{m,M}`."""
+    m = re.search(r"\{\s*\d+\s*,\s*(\d+)\s*\}", pattern_str)
+    if not m:
+        return None
+    main_max = int(m.group(1))
+    before = pattern_str[: m.start()]
+    # Quita delimitadores de clase/anclas iniciales y cuenta cuantificadores/prefijos previos (ej. `^\+?` -> +1)
+    stripped = before.lstrip("^")
+    # Remueve la clase `[...]` inmediatamente asociada al `{m,M}` principal
+    stripped = re.sub(r"(?:\[[^\]]*\]|\\.|[^\[])$", "", stripped)
+    extra = 0
+    for token_m in re.finditer(r"(?:\[[^\]]*\]|\\.|[^\\{}])(?:\{\s*\d+\s*(?:,\s*(\d+)\s*)?\}|([?+*]))?", stripped):
+        tok = token_m.group(0)
+        if not tok:
+            continue
+        if token_m.group(1):
+            extra += int(token_m.group(1))
+        elif token_m.group(2) in ("*", "+"):
+            return None
+        else:
+            extra += 1
+    return main_max + extra
+
+
 def _pydantic_column_length_issues(root: Path) -> list[str]:
     """Detecta desajustes donde schemas Pydantic permiten strings más largos que Column(String(N))."""
     col_lengths: dict[str, int] = {}
@@ -826,14 +851,20 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
         except SyntaxError:
             continue
 
-        # Mapa genérico de constantes regex `{min,max}` (PHONE_PATTERN, ISBN_RE, SKU_REGEX, etc.)
+        # Mapa genérico de constantes regex `X = r"..."` calculando longitud total (incluyendo prefijos como `\+?`)
         regex_max: dict[str, int] = {}
-        for m in re.finditer(
-            r"^\s*([A-Z][A-Z0-9_]*)\s*=.*\{\s*\d+\s*,\s*(\d+)\s*\}",
-            text,
-            re.MULTILINE,
-        ):
-            regex_max[m.group(1)] = int(m.group(2))
+        for stmt in tree.body:
+            if (
+                isinstance(stmt, ast.Assign)
+                and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+                and stmt.targets[0].id.isupper()
+                and isinstance(stmt.value, ast.Constant)
+                and isinstance(stmt.value.value, str)
+            ):
+                est = _regex_max_length(stmt.value.value)
+                if est is not None:
+                    regex_max[stmt.targets[0].id] = est
 
         validator_regex: dict[str, set[str]] = {}
         for cls_node in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
@@ -897,11 +928,11 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
                                 f"`max_length={kw.value.value}` mayor que `String({col_len})` en models.py."
                             )
                         if kw.arg == "pattern" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                            pm = re.search(r"\{\s*\d+\s*,\s*(\d+)\s*\}", kw.value.value)
-                            if pm and int(pm.group(1)) > col_len:
+                            est = _regex_max_length(kw.value.value)
+                            if est is not None and est > col_len:
                                 issues.append(
                                     f"{schema_file.relative_to(root)}:{node.lineno}: el patrón de `{field_name}` permite hasta "
-                                    f"{pm.group(1)} caracteres (> `String({col_len})` en models.py)."
+                                    f"{est} caracteres (> `String({col_len})` en models.py)."
                                 )
     return issues
 
@@ -1081,6 +1112,22 @@ def _backend_integrity_issues(root: Path) -> list[str]:
                                 f"{svc_file.relative_to(root)}:{s_node.lineno} (`{s_node.name}`): llamado desde un GET y ejecuta "
                                 "`add()` + `commit()` sin capturar `IntegrityError` ante peticiones concurrentes."
                             )
+
+    # 4) Cookies cross-site: si `set_cookie` usa `samesite`, `delete_cookie` debe incluir `samesite`/`secure`
+    for py_file in sorted(root.rglob("*.py")):
+        if "tests" in py_file.parts or py_file.name.startswith("test_"):
+            continue
+        p_text = read_generated_text(py_file)
+        if not p_text or "delete_cookie" not in p_text:
+            continue
+        if "samesite" in p_text:
+            for dc_m in re.finditer(r"\.delete_cookie\(([^)]*)\)", p_text, re.DOTALL):
+                if "samesite" not in dc_m.group(1) or "secure" not in dc_m.group(1):
+                    issues.append(
+                        f"{py_file.relative_to(root)}: `delete_cookie(...)` no replica `samesite`/`secure` usados en `set_cookie`, "
+                        "por lo que el logout puede fallar en cookies cross-origin HTTPS."
+                    )
+                    break
     return issues
 
 
@@ -1126,6 +1173,19 @@ def _frontend_hygiene_issues(workspace: Path, quality: dict[str, Any]) -> list[s
                 f"{path.relative_to(workspace)}: omite validar la sesión en el backend cuando `localStorage` está vacío, "
                 "rompiendo sesiones válidas por cookie `HttpOnly`."
             )
+        # 4) Limpieza de token almacenado al recibir error en refresh/401
+        if (
+            re.search(r"\bset(?:Auth|Session)?Token\b", text)
+            and re.search(r"catch\s*(?:\([^)]*\))?\s*\{[^}]*\bsetUser\s*\(\s*null\s*\)[^}]*\}", text, re.DOTALL)
+        ):
+            for c_m in re.finditer(r"catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}", text, re.DOTALL):
+                body = c_m.group(1)
+                if "setUser(null)" in body and not re.search(r"set(?:Auth|Session)?Token\s*\(\s*null\s*\)|removeItem\(", body):
+                    issues.append(
+                        f"{path.relative_to(workspace)}: limpia `user` en `catch` pero olvida limpiar el token almacenado "
+                        "(`setAuthToken(null)`), dejando tokens expirados activos."
+                    )
+                    break
 
     e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
     if quality.get("frontend_component_tests") and (quality.get("has_auth") or e2e.get("required")):
@@ -1394,6 +1454,16 @@ def quality_contract_issues(
             issues.extend(_backend_integrity_issues(backend_pkg))
         backend_tests = workspace / "src" / "backend" / "tests"
         if backend_tests.exists():
+            conftest_py = backend_tests / "conftest.py"
+            if (workspace / "src" / "backend" / "alembic.ini").exists() and conftest_py.exists():
+                conf_text = read_generated_text(conftest_py)
+                if "sqlite" in conf_text.lower() and not any(
+                    env_name in conf_text for env_name in ("TEST_DATABASE_URL", "KOSMO_POSTGRES_DEV_URL", "DATABASE_URL")
+                ):
+                    issues.append(
+                        "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`KOSMO_POSTGRES_DEV_URL`; "
+                        "lee la URL del entorno y usa SQLite solo como fallback."
+                    )
             for test_file in backend_tests.rglob("*.py"):
                 text = read_generated_text(test_file)
                 if "/tmp/" in text or "\\tmp\\" in text:
@@ -1670,6 +1740,7 @@ def backend_smoke_script() -> str:
         "        thread_err.append(exc)\n"
         "t = threading.Thread(target=_serve, daemon=True)\n"
         "t.start()\n"
+        "probe_origin = next((o.strip() for o in os.environ.get('BACKEND_CORS_ORIGINS', '').split(',') if o.strip()), 'http://localhost:5173')\n"
         "try:\n"
         "    last_err = None\n"
         "    for _ in range(50):\n"
@@ -1678,12 +1749,12 @@ def backend_smoke_script() -> str:
         "        try:\n"
         "            req = urllib.request.Request(\n"
         "                f'http://127.0.0.1:{port}/health',\n"
-        "                headers={'Origin': 'https://app-web.onrender.com'},\n"
+        "                headers={'Origin': probe_origin},\n"
         "            )\n"
         "            with urllib.request.urlopen(req, timeout=3) as resp:\n"
         "                assert resp.status == 200, f'status={resp.status}'\n"
         "                cors = resp.headers.get('Access-Control-Allow-Origin')\n"
-        "                assert cors in ('https://app-web.onrender.com', '*'), f'cors={cors}'\n"
+        "                assert cors in (probe_origin, '*'), f'cors={cors} (expected {probe_origin})'\n"
         "                last_err = None\n"
         "                break\n"
         "        except (AssertionError, urllib.error.HTTPError):\n"

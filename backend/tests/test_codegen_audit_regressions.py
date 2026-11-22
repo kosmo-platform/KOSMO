@@ -1175,3 +1175,55 @@ def test_static_gates_frontend_hygiene_and_skip_playwright_smoke_flag(tmp_path: 
     assert "build frontend" in names
     assert "smoke frontend (playwright)" not in names
 
+
+def test_regex_prefix_length_cookie_logout_conftest_and_smoke_cors(tmp_path: Path) -> None:
+    be = tmp_path / "src" / "backend"
+    pkg = be / "backend" / "pedidos"
+    tests_dir = be / "tests"
+    fe_src = tmp_path / "src" / "frontend" / "src"
+    pkg.mkdir(parents=True)
+    tests_dir.mkdir(parents=True)
+    fe_src.mkdir(parents=True)
+    (be / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
+    (tmp_path / ".kosmo" / "specs" / "spec-1").mkdir(parents=True)
+    (tmp_path / ".kosmo" / "specs" / "spec-1" / "quality.json").write_text(
+        json.dumps({"has_ui": True, "strict_typescript": False, "frontend_component_tests": False}),
+        encoding="utf-8",
+    )
+
+    # 1) Regex con prefijo opcional `\+?` suma 1 (31 > String(30))
+    (pkg / "models.py").write_text("class Cliente:\n    phone = Column(String(30))\n", encoding="utf-8")
+    (pkg / "schemas.py").write_text('PHONE_PATTERN = r"^\\+?[0-9 ()-]{7,30}$"\n', encoding="utf-8")
+    len_msgs = "\n".join(static_gates._pydantic_column_length_issues(be / "backend"))
+    assert "31" in len_msgs or "String(30)" in len_msgs
+
+    # 2) delete_cookie sin samesite/secure cuando set_cookie usa samesite
+    (pkg / "security.py").write_text(
+        "def set_c(resp): resp.set_cookie('s', 'v', samesite='none', secure=True)\n"
+        "def del_c(resp): resp.delete_cookie(key='s', path='/')\n",
+        encoding="utf-8",
+    )
+    int_msgs = "\n".join(static_gates._backend_integrity_issues(be / "backend"))
+    assert "delete_cookie" in int_msgs
+
+    # 3) conftest.py hardcodeado a sqlite ignorando TEST_DATABASE_URL
+    (tests_dir / "conftest.py").write_text('engine = create_engine("sqlite://")\n', encoding="utf-8")
+    q_msgs = "\n".join(static_gates.quality_contract_issues(tmp_path, "spec-1", scope="backend"))
+    assert "conftest.py" in q_msgs
+
+    # 4) AuthContext limpia user en catch sin limpiar token almacenado
+    (fe_src / "AuthContext.tsx").write_text(
+        "export async function refresh() {\n"
+        "  try { await getMe(); } catch { setUser(null); }\n"
+        "}\n"
+        "const reset = () => { setAuthToken('x'); };\n",
+        encoding="utf-8",
+    )
+    fe_msgs = "\n".join(static_gates._frontend_hygiene_issues(tmp_path, {"has_ui": True}))
+    assert "setAuthToken(null)" in fe_msgs
+
+    # 5) backend_smoke_script respeta BACKEND_CORS_ORIGINS y usa localhost:5173 por defecto
+    smoke = static_gates.backend_smoke_script()
+    assert "http://localhost:5173" in smoke
+    assert "BACKEND_CORS_ORIGINS" in smoke
+

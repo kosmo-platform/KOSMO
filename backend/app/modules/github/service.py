@@ -413,10 +413,13 @@ class GitHubService:
             _sanitize_git_workspace(ws)
 
             with contextlib.suppress(Exception):
-                _run_git(
-                    ["rm", "-r", "--cached", "--ignore-unmatch", "*.egg-info", "src/backend/*.egg-info"],
-                    cwd=ws,
-                )
+                tracked_egg = [
+                    p
+                    for p in _run_git(["ls-files"], cwd=ws).splitlines()
+                    if ".egg-info/" in p or p.endswith(".egg-info")
+                ]
+                if tracked_egg:
+                    _run_git(["rm", "-rf", "--cached", "--ignore-unmatch", "--", *tracked_egg], cwd=ws)
             _run_git(["add", "-A"], cwd=ws)
             no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
             if not no_changes:
