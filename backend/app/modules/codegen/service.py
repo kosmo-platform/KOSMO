@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -719,7 +720,7 @@ class CodegenService:
 
         merged_reqs: dict[str, dict[str, Any]] = {}
         unresolved_issues: list[str] = []
-        with ThreadPoolExecutor(max_workers=min(2, max(1, len(batches)))) as pool:
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(batches)))) as pool:
             for batch_reqs, batch_issues in pool.map(_process_batch, batches):
                 merged_reqs.update(batch_reqs)
                 unresolved_issues.extend(batch_issues)
@@ -1686,7 +1687,27 @@ class CodegenService:
                     for warning in warnings:
                         self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
 
-                    if not fatal_problems and not adversarial_reviewed:
+                    can_audit = (
+                        not adversarial_reviewed
+                        and not task.cancel_requested
+                        and (
+                            not fatal_problems
+                            or (
+                                not is_final_pass
+                                and not any(
+                                    m in "\n".join(fatal_problems)
+                                    for m in (
+                                        "ruff backend",
+                                        "import app",
+                                        "migrations postgres",
+                                        "sandbox_unavailable",
+                                        "PostgreSQL de verificación",
+                                    )
+                                )
+                            )
+                        )
+                    )
+                    if can_audit:
                         adversarial_reviewed = True
                         audit_gaps = await asyncio.to_thread(
                             self._run_adversarial_requirements_audit, task
@@ -1766,6 +1787,9 @@ class CodegenService:
                     )
 
                     remediation_started_ms = int(time.time() * 1000)
+                    if task.input_tokens > 10_000_000:
+                        # Evita reenviar >10M tokens de historial acumulado en --session.
+                        task.session_id = None
                     had_session = bool(task.session_id)
                     remediation_error = await self._consume_execution_stream(
                         handle,
@@ -2331,6 +2355,27 @@ class CodegenService:
                 return "eslint" in deps
         return False
 
+    @staticmethod
+    def _frontend_deps_hash(frontend_dir: Path) -> str:
+        hasher = hashlib.sha256()
+        for fname in ("package.json", "bun.lock", "bun.lockb"):
+            fpath = frontend_dir / fname
+            if fpath.exists():
+                hasher.update(fname.encode("utf-8"))
+                hasher.update(fpath.read_bytes())
+        return hasher.hexdigest()
+
+    @classmethod
+    def _frontend_deps_current(cls, workspace: Path, frontend_dir: Path) -> bool:
+        if not (frontend_dir / "node_modules" / ".bin" / "tsc").exists():
+            return False
+        stamp = workspace / ".kosmo" / ".fe-deps.sha256"
+        if not stamp.exists():
+            return False
+        with contextlib.suppress(OSError):
+            return stamp.read_text(encoding="utf-8").strip() == cls._frontend_deps_hash(frontend_dir)
+        return False
+
     @classmethod
     def _verification_checks(
         cls,
@@ -2340,6 +2385,7 @@ class CodegenService:
         *,
         include_e2e: bool = True,
         allow_missing_frontend_deps: bool = False,
+        skip_playwright_smoke: bool = False,
     ) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
         py = cls._workspace_python(workspace)
@@ -2400,8 +2446,10 @@ class CodegenService:
                     [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=../../.kosmo/pytest-report.xml"],
                 )
             )
+        has_build = False
         if run_frontend and (frontend_dir / "package.json").exists():
-            checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
+            if not cls._frontend_deps_current(workspace, frontend_dir):
+                checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
             frontend_tests = [
                 path
                 for path in frontend_dir.rglob("*")
@@ -2437,21 +2485,22 @@ class CodegenService:
                 checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
 
             pkg_json = frontend_dir / "package.json"
-            has_build = False
             if pkg_json.exists():
                 try:
                     data = json.loads(_read_generated_text(pkg_json))
                     has_build = bool(data.get("scripts", {}).get("build"))
                 except Exception:
                     pass
-            if has_build:
-                checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
-                checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
         runner_ready = run_frontend and include_e2e and (
             (workspace / ".kosmo" / "e2e" / "runner.mjs").exists()
             and (workspace / "src" / "frontend" / "dist" / "index.html").exists()
         )
-        if runner_ready and (workspace / ".kosmo" / "e2e" / "run-real.sh").exists():
+        has_real_e2e = runner_ready and (workspace / ".kosmo" / "e2e" / "run-real.sh").exists()
+        if has_build:
+            checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
+            if not has_real_e2e and not skip_playwright_smoke:
+                checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
+        if has_real_e2e:
             checks.append(
                 (
                     "e2e frontend (real)",
@@ -2821,6 +2870,14 @@ class CodegenService:
                 time.monotonic() - check_started,
                 "ok" if ok else "falló",
             )
+            if ok and name == "prepare frontend":
+                with contextlib.suppress(OSError):
+                    stamp = ws / ".kosmo" / ".fe-deps.sha256"
+                    stamp.parent.mkdir(parents=True, exist_ok=True)
+                    stamp.write_text(
+                        self._frontend_deps_hash(ws / "src" / "frontend"),
+                        encoding="utf-8",
+                    )
             if ok and name == "migrations postgres":
                 guard_issues = self._migration_guard(ws)
                 migration_guard_checked = True
@@ -2884,12 +2941,19 @@ class CodegenService:
             if structural and fail_fast:
                 return fatal_problems, warnings
 
+        will_run_real_e2e = (
+            include_e2e
+            and not only_e2e
+            and (ws / ".kosmo" / "e2e" / "runner.mjs").exists()
+            and (ws / ".kosmo" / "e2e" / "run-real.sh").exists()
+        )
         stage1_checks = self._verification_checks(
             ws,
             task.level,
             task.spec_id,
             include_e2e=False,
             allow_missing_frontend_deps=task.publish_only,
+            skip_playwright_smoke=will_run_real_e2e,
         )
         if only_e2e:
             stage1_checks = [
@@ -2933,13 +2997,18 @@ class CodegenService:
                 ]
                 if not stage1_checks:
                     return fatal_problems, warnings
+            if postgres is not None and postgres.dev_database_url and not only_e2e:
+                await asyncio.to_thread(postgres.reset_dev_database)
+            verifier_env = None
+            if postgres is not None:
+                verifier_env = {"DATABASE_URL": postgres.database_url}
+                if postgres.dev_database_url:
+                    verifier_env["TEST_DATABASE_URL"] = postgres.dev_database_url
             verifier = SandboxVerifier(
                 task,
                 stage1_checks,
                 network_name=postgres.network_name if postgres else None,
-                extra_environment=(
-                    {"DATABASE_URL": postgres.database_url} if postgres else None
-                ),
+                extra_environment=verifier_env,
             )
             try:
                 verifier.start()

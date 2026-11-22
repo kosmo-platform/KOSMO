@@ -111,26 +111,27 @@ function pickLocator(page, spec = {}) {
 async function runFlow(page, flow, baseUrl) {
   for (const step of flow.steps || []) {
     const action = step.action;
+    const stepTimeout = step.timeout || 5000;
     if (action === 'goto') {
       await page.goto(`${baseUrl}${step.path || '/'}`, { waitUntil: 'domcontentloaded' });
     } else if (action === 'fill') {
-      await pickLocator(page, step).fill(String(step.value ?? ''));
+      await pickLocator(page, step).fill(String(step.value ?? ''), { timeout: stepTimeout });
     } else if (action === 'click') {
-      await pickLocator(page, step).click();
+      await pickLocator(page, step).click({ timeout: stepTimeout });
     } else if (action === 'select') {
-      await pickLocator(page, step).selectOption(String(step.value ?? ''));
+      await pickLocator(page, step).selectOption(String(step.value ?? ''), { timeout: stepTimeout });
     } else if (action === 'check') {
-      await pickLocator(page, step).check();
+      await pickLocator(page, step).check({ timeout: stepTimeout });
     } else if (action === 'uncheck') {
-      await pickLocator(page, step).uncheck();
+      await pickLocator(page, step).uncheck({ timeout: stepTimeout });
     } else if (action === 'expect_text') {
-      await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 10000 });
+      await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 8000 });
       const text = await pickLocator(page, step).innerText();
       if (!text.includes(String(step.expected ?? step.text ?? ''))) {
         throw new Error(`Texto esperado no encontrado: ${step.expected ?? step.text}`);
       }
     } else if (action === 'expect_visible') {
-      await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 10000 });
+      await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 8000 });
     } else if (action === 'wait') {
       await page.waitForTimeout(step.ms || 500);
     } else if (action === 'api') {

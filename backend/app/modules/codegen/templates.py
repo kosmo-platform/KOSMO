@@ -88,7 +88,7 @@ DEPLOY_RULES_FASTAPI_REACT = (
     "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
     "1. backend/database.py: usa DATABASE_URL del entorno. En producción Render usa PostgreSQL; "
     "SQLite solo se usa en pruebas locales aisladas; PostgreSQL es el motor de producción y verificación. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
-    "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins, allow_origin_regex y allow_credentials=True. "
+    "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins desde BACKEND_CORS_ORIGINS y allow_credentials=True (nunca uses allow_origin_regex wildcard como https://.*\\.onrender\\.com con allow_credentials=True). "
     "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
     "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
     "4. frontend: ESTÁ ESTRICTAMENTE PROHIBIDO usar 'http://localhost' o 'http://127.0.0.1' en componentes, hooks o páginas. "
@@ -152,6 +152,8 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         f"        value: https://{slug}-web.onrender.com,http://localhost:5173,http://localhost:3000\n"
         "      - key: PYTHON_VERSION\n"
         "        value: 3.12.0\n"
+        "      - key: ENVIRONMENT\n"
+        "        value: production\n"
         "      - key: SECRET_KEY\n"
         "        generateValue: true\n"
         "  - type: web\n"
@@ -287,36 +289,28 @@ def verification_rules(level: str) -> str:
         "0. NO generes todos los archivos a ciegas ('al ojo') para verificar recién al final. Invoca la skill `kosmo-self-review` y verifica al cerrar CADA capa:",
         "   - Capa 1 (models.py + schemas.py): `cd src/backend && uv sync && uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` y luego `python3 .kosmo/check.py --stage schemas` desde la raíz.",
         "   - Capa 2 (services.py + routes.py + tests): `cd src/backend && uv run ruff check . && uv run python -c \"from backend.main import app\" && uv run pytest -q` y luego `python3 .kosmo/check.py --stage backend` desde la raíz.",
-        "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bun run test && bun run build` (y `bunx eslint .` si hay config de eslint en el proyecto) y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.",
-        "   - Capa 4 (cierre + smoke): `python3 .kosmo/check.py --stage all && python3 .kosmo/check.py --stage smoke` antes de emitir tu respuesta final (ejecuta smoke backend + Chromium headless de forma cerrada sin dejar servidores abiertos).",
+        "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bun run test && bun run build` (y `bunx eslint .` SOLO si existe config de eslint) y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.",
+        "   - Capa 4 (cierre rápido sin repetir herramientas): ejecuta `python3 .kosmo/check.py --stage all` desde la raíz; solo vuelve a correr `ruff`/`pytest`/`tsc`/`build` si modificaste archivos después de la Capa 2 o 3.",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
         "2. Verificación estática (siempre con el entorno del proyecto, no con el Python del sistema):",
         '   - backend: uv run python -m compileall backend && uv run python -c "from backend.main import app"',
         "   - backend: uv run ruff check .",
-        "   - frontend: bunx tsc --noEmit (y bunx eslint . si eslint está instalado en devDependencies).",
+        "   - frontend: bunx tsc --noEmit (y bunx eslint . solo si existe eslint config).",
     ]
     if level == "full":
         rules += [
             "3. Tests dinámicos (sin servidor): uv run pytest (backend) y bun run test / bun test (frontend). "
-            "Por requisito: un positivo que valide la operación esencial y un negativo que valide el error de mayor riesgo; "
-            "solo añade un tercero para una invariante crítica. No generes tests redundantes ni un test por cada endpoint.",
+            "Usa `@pytest.mark.parametrize` para casos equivalentes (ej. cuenta suspendida vs desactivada) manteniendo "
+            "todos los nombres `test_...` obligatorios del contrato sin repetir boilerplate innecesario.",
             "4. Build de producción: bun run build (valida el empaquetado sin dev server).",
             "5. PROHIBIDO TERMINANTEMENTE levantar servidores sueltos o en segundo plano (uvicorn &, vite dev,"
-            "   fastapi dev, python -m http.server): en Windows los procesos en segundo plano heredan los pipes del tool y"
-            "   cuelgan la generación para siempre. Para validar endpoints usa TestClient/httpx en pytest, y para smoke"
-            "   de arranque + Chromium usa únicamente `python3 .kosmo/check.py --stage smoke` (que cierra todo en finally).",
+            "   fastapi dev, python -m http.server): para validar endpoints usa TestClient/httpx en pytest. "
+            "NO necesitas correr `--stage smoke`: KOSMO ejecuta smoke, migraciones PostgreSQL y E2E real en contenedor aislado al terminar tu turno.",
             "6. SKILLS (cárgalas con la herramienta 'skill' cuando aplique):",
             "   - Al iniciar el módulo, invoca 'kosmo-self-review' para aplicar el ciclo capa-por-capa.",
             "   - Antes de construir la UI, invoca 'frontend-design' y mantén una estética coherente.",
             "   - Si el contrato técnico tiene auth/contraseñas/roles, invoca 'backend-security'.",
-            "   - Tests contractuales primero: antes de cerrar la implementación, escribe los tests positivos y negativos"
-            "     requeridos por cada requisito y verifica persistencia/estado, no solo status HTTP."
-            "     Usa 'test-driven-development' únicamente para corregir bugs o cambios pequeños;"
-            "     NO apliques su regla de borrar y reescribir módulos completos ya implementados."
-            "     Aplica los principios de la guía 'writing-good-tests.md' de 'test-driven-development': comportamiento real, sin mocks de la API propia.",
-            "   - Antes de declarar el trabajo terminado, invoca 'verification-before-completion'"
-            "     y corre de nuevo: ruff + pytest + tsc --noEmit + bun run build + python3 .kosmo/check.py --stage all + python3 .kosmo/check.py --stage smoke,"
-            "     mostrando la evidencia real (N passed, 0 errores).",
+            "   - Aplica los principios de comportamiento real (sin mocks de la API propia en E2E) en tests y verifica que `python3 .kosmo/check.py --stage all` cierre con 0 errores antes de emitir tu respuesta final.",
             "   - Ante cualquier bug o test rojo, invoca 'systematic-debugging'.",
         ]
     else:
@@ -504,7 +498,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"       1. Crea componentes de tabla o listado completos que consuman `GET /api/{module_name}` con datos reales, columnas claras, badges de estado y botones de acción.\n"
         f"       2. Crea formularios o modales de alta y edición que consuman `POST` y `PUT` con validación de campos.\n"
         f"       3. Conecta botones de acción (eliminar, cambiar estado, renovar, cambio de rol, sincronización masiva `/sync`, login o selector `/auth/token` si existe) hacia TODOS los endpoints de `routes.py` usando `apiRequest`. Prohibido dejar endpoints del backend sin interfaz, funciones exportadas en `src/frontend/src/api/` sin uso ni rutas en `App.tsx` sin enlace visible.\n"
-        f"       4. Cubre todas las transiciones de estado equivalentes en la UI (p. ej. reactivar tanto `suspendida` como `desactivada`), impide degradar rol/estado de cuentas protegidas (p. ej. `is_primary_admin`), y cuando falle la carga de un perfil (`404`/`403`/`423`) oculta el formulario editable y el estado vacío engañoso.\n"
+        f"       4. Cubre todas las transiciones de estado equivalentes en la UI (p. ej. reactivar tanto suspendida como desactivada, aprobar/rechazar/cerrar), deshabilita botones/selects durante peticiones async para evitar dobles envíos, oculta/bloquea acciones incompatibles con registros protegidos o inmutables, prohíbe fabricar datos dummy al enviar formularios vacíos, y cuando falle una petición (`403`/`404`/`409`/`423`) NUNCA la silencies con `.catch(() => null)` ni muestres estados vacíos engañosos junto al error.\n"
         f"       5. Prohibido terminantemente dejar 'dashboards vacíos' o solo mensajes de texto estático. Si creas un Dashboard o Home, debe incluir la navegación y tarjetas interactivas hacia las vistas funcionales de este módulo.\n"
         f"     * ESTILO PROFESIONAL CON TAILWIND CSS Y LUCIDE: Usa la skill `frontend-design`. El proyecto ya cuenta con Tailwind CSS v3, PostCSS y `lucide-react` preconfigurados en `package.json`, `tailwind.config.js` y `src/index.css`.\n"
         f"       PROHIBIDO usar estilos inline `style={{ ... }}`. Usa clases de Tailwind (`bg-white`, `rounded-xl`, `shadow-sm`, `border`, `border-slate-200`, `text-slate-800`).\n"
@@ -512,10 +506,10 @@ def build_prompt(task: CodegenTask) -> str:
         f"     * IMPORTANTE PARA LLAMADAS AL BACKEND: Importa SIEMPRE `apiRequest` desde `@/api/client` o `./api/client` / `../api/client`.\n"
         f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
         f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
-        f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library (importados desde `vitest.config.ts`). Cubre formularios, guards por rol, estados loading/empty/error y las acciones principales. Añade `data-testid` estables también en estados vacíos iniciales (p. ej. si E2E espera `*-list`, ese `data-testid` debe existir incluso con 0 registros). No uses mocks de la API propia en E2E.\n"
+        f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library (importados desde `vitest.config.ts`). Cubre formularios, guards por rol, estados loading/empty/error, acciones principales y al menos casos negativos (`422` por campo, `403`, `409`). Añade `data-testid` estables también en estados vacíos iniciales (p. ej. si E2E espera `*-list`, ese `data-testid` debe existir incluso con 0 registros). No uses mocks de la API propia en E2E.\n"
         f"     * E2E REAL: cada flujo prepara sus propios datos (segundo tutor para multi-tutor, duplicados para depuración, credenciales del rol correcto). PROHIBIDO usar placeholders o listas vacías para simular éxito, y PROHIBIDO convertir un 409/403/422 esperado en éxito en la UI para que pase el flujo. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). Usa `api` solo para precondiciones, nunca para simular la operación bajo prueba. Verifica un efecto persistido o una respuesta real, no solo un mensaje de éxito. No inventes endpoints de usuarios/roles solo para el E2E; cita testids con espacios/@ y espera el login antes de navegar.\n"
         f"     * PORTABILIDAD WINDOWS/MAC/LINUX: los scripts de `package.json` y archivos de test/setup (`setup.ts`, `vitest.config.ts`) NO deben asignar `NODE_ENV=...` ni usar `process.env.NODE_ENV = 'test'`. En pytest usa `tmp_path`/`tempfile`, nunca rutas fijas `/tmp`.\n"
-        f"     * SEGURIDAD ADAPTATIVA: si el contrato técnico tiene quality.has_auth=true, implementa autenticación real en el backend (password hash, token firmado o sesión server-side) y valida rol/permisos en cada request. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o el selector de rol de la UI. Incluye tests de 401, 403 y elevación por cabecera/localStorage. Si has_auth=false, no inventes autenticación ni roles. Si creas credenciales, implementa login y mínimo 8 caracteres; si el alcance es solo setup, no crees contraseñas inutilizables.\n"
+        f"     * SEGURIDAD, INTEGRIDAD DE DATOS Y CONCURRENCIA: si `quality.has_auth=true`, implementa autenticación real (`password_hash`, `POST /auth/login` y vista `/login` siempre que existan múltiples cuentas/roles o reingreso tras setup) y valida setup (`423`), rol y estado activo simétricamente en TODOS los endpoints hermanos de `routes.py` (autorizando `403` antes de buscar `404`), y en ambos extremos de cualquier relación o consulta entre entidades. `SessionProvider` debe validar la sesión con el backend al iniciar aunque `localStorage` esté vacío (cookies `HttpOnly`) y limpiar sesión ante `401`. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o selector de rol. Si existe `/auth/dev-session`, bloquéalo salvo `ALLOW_DEV_SESSION == '1'` o `ENVIRONMENT != 'production'`. Usa cookies `samesite=\"none\", secure=True` bajo HTTPS/Render y `samesite=\"lax\"` en local. En `PATCH` usa `payload.model_fields_set`; expón `GET .../me/...` junto a `PATCH .../me/...` si aplica. En `models.py`/`schemas.py` usa `lambda: datetime.now(UTC)` (nunca `datetime.utcnow`), sincroniza `String(N)` ORM con `Field(max_length=N)` y regex Pydantic, normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`) al consultar/guardar, y define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` si hay columnas nullable. Usa lock transaccional / constraint singleton en `/setup`, captura `IntegrityError` -> `409` (incluido en `get_or_create` bajo `GET`), valida que el registro siga activo (`is_active`) antes de cerrarlo/reasignarlo/cancelarlo, y en procesos lote/sync protege banderas del sistema (`is_primary_admin`/`is_system`/`is_protected`) y captura `DataError`/`IntegrityError` por fila con `db.begin_nested()`.\n"
         f"     * SERVICIOS EXTERNOS/IA: si la spec usa APIs de terceros o modelos de IA, las claves viven solo en backend/.env; nunca en frontend, logs, fixtures reales ni respuestas. Añade timeout, manejo de errores y tests con fakes. No inventes integraciones que la spec no pida.\n"
         f"     * IDENTIDAD/OPERACIONES DESTRUCTIVAS: usa solo las claves de identidad declaradas (email, teléfono, ISBN, etc.). No uses aproximaciones como primer nombre. Toda consolidación/borrado/purga debe validar pertenencia al grupo detectado, conservar vínculos y tener tests de falsos positivos e IDs ajenos.\n"
         f"     * ENTORNO BACKEND: verifica siempre con `uv run ...` dentro de `src/backend`; no uses el Python del sistema ni agregues fallbacks caseros de JWT/hash/EmailStr. PROHIBIDO modificar pyproject/uv.lock para sortear red/caché, guardar wheels en vendor/, usar no-index o quitar ruff/pytest/httpx del grupo dev.\n"
@@ -661,7 +655,7 @@ def _ensure_frontend_quality_tooling(frontend_root: Path) -> None:
             options = tsconfig.setdefault("compilerOptions", {})
             if isinstance(options, dict):
                 options["strict"] = True
-                options.setdefault("baseUrl", ".")
+                options.pop("baseUrl", None)
                 paths = options.get("paths")
                 if not isinstance(paths, dict):
                     paths = {}
@@ -705,10 +699,11 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "from fastapi.middleware.cors import CORSMiddleware\n\n"
             f'app = FastAPI(title={json.dumps(task.project_name)})\n\n'
             'origins = [o.strip() for o in os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",") if o.strip()]\n'
+            'origin_regex = os.getenv("BACKEND_CORS_ORIGIN_REGEX", "").strip() or None\n'
             "app.add_middleware(\n"
             "    CORSMiddleware,\n"
             "    allow_origins=origins,\n"
-            '    allow_origin_regex=r"https://.*\\.onrender\\.com",\n'
+            "    allow_origin_regex=origin_regex,\n"
             "    allow_credentials=True,\n"
             "    allow_methods=['*'],\n"
             "    allow_headers=['*'],\n"
@@ -770,6 +765,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10\n"
             "    env:\n"
             "      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/app_test\n"
+            "      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/app_test\n"
             "    steps:\n"
             "      - uses: actions/checkout@v4\n"
             "      - uses: actions/setup-python@v5\n"
@@ -815,11 +811,14 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "}\n\n"
             "export async function apiRequest<T>(endpoint: string, options: RequestInit = {}, retries = 3): Promise<T> {\n"
             "  const url = resolveApiUrl(endpoint);\n"
+            "  const method = String(options.method || 'GET').toUpperCase();\n"
+            "  const effectiveRetries = method === 'GET' || method === 'HEAD' ? retries : 0;\n"
             "  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;\n"
             "  const defaultHeaders: Record<string, string> = isFormData ? {} : { 'Content-Type': 'application/json' };\n"
-            "  for (let attempt = 0; attempt <= retries; attempt++) {\n"
+            "  for (let attempt = 0; attempt <= effectiveRetries; attempt++) {\n"
             "    try {\n"
             "      const res = await fetch(url, {\n"
+            "        credentials: 'include',\n"
             "        ...options,\n"
             "        headers: {\n"
             "          ...defaultHeaders,\n"
@@ -844,14 +843,14 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "      const rawText = await res.text();\n"
             "      return (rawText ? JSON.parse(rawText) : undefined) as T;\n"
             "    } catch (err: any) {\n"
-            "      if (attempt < retries && (err?.name === 'TypeError' || err?.message?.includes('fetch') || err?.message?.includes('NetworkError'))) {\n"
+            "      if (attempt < effectiveRetries && (err?.name === 'TypeError' || err?.message?.includes('fetch') || err?.message?.includes('NetworkError'))) {\n"
             "        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));\n"
             "        continue;\n"
             "      }\n"
             "      throw err;\n"
             "    }\n"
             "  }\n"
-            "  throw new Error(`Failed to fetch ${url} after ${retries} retries`);\n"
+            "  throw new Error(`Failed to fetch ${url} after ${effectiveRetries} retries`);\n"
             "}\n",
             encoding="utf-8",
         )
@@ -975,6 +974,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "import { fileURLToPath, URL } from 'node:url';\n\n"
             "export default defineConfig({\n"
             "  plugins: [react()],\n"
+            "  server: { proxy: { '/api': 'http://localhost:8000' } },\n"
             "  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },\n"
             "});\n",
             encoding="utf-8",
@@ -997,7 +997,6 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
                         "noEmit": True,
                         "jsx": "react-jsx",
                         "strict": True,
-                        "baseUrl": ".",
                         "paths": {"@/*": ["./src/*"]},
                         "types": ["vite/client", "vitest/globals"],
                     },
@@ -1142,7 +1141,7 @@ def _write_real_e2e_script(workspace: Path) -> None:
         'fi\n'
         'if [ -f alembic.ini ]; then py -m alembic -c alembic.ini upgrade head; fi\n'
         'LOG="${TMPDIR:-/tmp}/kosmo-e2e-api.log"\n'
-        'py -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 >"$LOG" 2>&1 &\n'
+        'ALLOW_DEV_SESSION=1 KOSMO_E2E=1 py -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 >"$LOG" 2>&1 &\n'
         'API_PID=$!\n'
         'cleanup() { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; }\n'
         'trap cleanup EXIT\n'
@@ -1184,6 +1183,7 @@ def write_workspace_gitignore(workspace: Path) -> None:
                 "*.db",
                 "*.sqlite",
                 "*.sqlite3",
+                "*.egg-info/",
                 ".opencode/",
                 ".kosmo/",
                 "",

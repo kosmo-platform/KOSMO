@@ -412,6 +412,11 @@ class GitHubService:
             gh_token = self._get_gh_token(access_token, user_id)
             _sanitize_git_workspace(ws)
 
+            with contextlib.suppress(Exception):
+                _run_git(
+                    ["rm", "-r", "--cached", "--ignore-unmatch", "*.egg-info", "src/backend/*.egg-info"],
+                    cwd=ws,
+                )
             _run_git(["add", "-A"], cwd=ws)
             no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
             if not no_changes:

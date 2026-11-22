@@ -80,6 +80,14 @@ def deploy_contract_fatal(workspace: Path, *, include_frontend: bool = True) -> 
             violations.append("src/backend/backend/main.py no expone GET /health (health check de Render)")
         if "CORSMiddleware" not in main_text:
             violations.append("src/backend/backend/main.py no configura CORSMiddleware (requerido para Render)")
+        if (
+            re.search(r"allow_origin_regex\s*=\s*[^,\n]*onrender\\?\.com", main_text)
+            and "allow_credentials=True" in main_text
+        ):
+            violations.append(
+                "src/backend/backend/main.py usa `allow_origin_regex` wildcard `*.onrender.com` con `allow_credentials=True`; "
+                "usa orígenes explícitos vía BACKEND_CORS_ORIGINS."
+            )
     else:
         violations.append("No existe src/backend/backend/main.py")
 
@@ -676,6 +684,74 @@ def password_minimum_issue(root: Path) -> str | None:
     return None
 
 
+def _sibling_route_auth_issues(root: Path) -> list[str]:
+    """Detecta rutas de negocio desprotegidas en `routes.py` cuando el módulo ya usa auth `Depends(...)`."""
+    auth_dep_re = re.compile(r"\b(?:require_[a-zA-Z0-9_]+|get_current_[a-zA-Z0-9_]+)\b")
+    exempt_prefix = ("/health", "/setup", "/auth", "/login", "/register", "/token", "/public", "/webhook")
+    issues: list[str] = []
+    for path in sorted(root.rglob("routes.py")):
+        if "tests" in path.parts:
+            continue
+        text = read_generated_text(path)
+        if not text or not auth_dep_re.search(text):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        # Si el router entero tiene `dependencies=[Depends(...)]`, no reportar falsos positivos.
+        if re.search(r"APIRouter\s*\([^)]*dependencies\s*=", text):
+            continue
+        unprotected: list[str] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            route_paths: list[str] = []
+            for dec in node.decorator_list:
+                if (
+                    isinstance(dec, ast.Call)
+                    and isinstance(dec.func, ast.Attribute)
+                    and dec.func.attr in {"get", "post", "put", "patch", "delete"}
+                    and dec.args
+                    and isinstance(dec.args[0], ast.Constant)
+                    and isinstance(dec.args[0].value, str)
+                ):
+                    route_paths.append(dec.args[0].value)
+            if not route_paths:
+                continue
+            if all(rp == "/" or rp.startswith(exempt_prefix) for rp in route_paths):
+                continue
+            fn_src = ast.unparse(node.args)
+            if not auth_dep_re.search(fn_src):
+                unprotected.append(f"{node.name} ({route_paths[0]})")
+        if unprotected:
+            issues.append(
+                f"{path.relative_to(root)}: endpoints de negocio sin dependencia de autenticación/rol "
+                f"({', '.join(unprotected[:5])}); agrega `Depends(get_current_user)` o `Depends(require_...)`."
+            )
+    return issues
+
+
+def _dev_session_env_gate_issues(root: Path) -> list[str]:
+    """Prohíbe endpoints `/auth/dev-session` abiertos en producción sin guard de entorno."""
+    for path in sorted(root.rglob("*.py")):
+        if "tests" in path.parts or path.name.startswith("test_"):
+            continue
+        text = read_generated_text(path)
+        if not text:
+            continue
+        if "/dev-session" in text or "dev_session" in text:
+            has_gate = bool(
+                re.search(r"ALLOW_DEV_SESSION|KOSMO_E2E|ENVIRONMENT|APP_ENV", text)
+            )
+            if not has_gate:
+                return [
+                    f"{path.relative_to(root)}: `/auth/dev-session` está expuesto sin restricción de entorno. "
+                    "Bloquéalo salvo que `ALLOW_DEV_SESSION == '1'` o entorno no productivo (`ENVIRONMENT != 'production'`)."
+                ]
+    return []
+
+
 def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
     """Si se crean credenciales, debe existir un login utilizable."""
     quality = _read_quality(workspace, spec_id)
@@ -715,6 +791,358 @@ def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
         pwd_issue = password_minimum_issue(root)
         if pwd_issue:
             issues.append(pwd_issue)
+    issues.extend(_sibling_route_auth_issues(root))
+    issues.extend(_dev_session_env_gate_issues(root))
+    return issues
+
+
+def _pydantic_column_length_issues(root: Path) -> list[str]:
+    """Detecta desajustes donde schemas Pydantic permiten strings más largos que Column(String(N))."""
+    col_lengths: dict[str, int] = {}
+    for model_file in sorted(root.rglob("models.py")):
+        if "tests" in model_file.parts:
+            continue
+        text = read_generated_text(model_file)
+        if not text:
+            continue
+        for m in re.finditer(
+            r"^\s*([a-zA-Z_]\w*)\s*=\s*(?:mapped_column|Column)\([^)]*\bString\(\s*(\d+)\s*\)",
+            text,
+            re.MULTILINE,
+        ):
+            col_lengths[m.group(1)] = int(m.group(2))
+    if not col_lengths:
+        return []
+
+    issues: list[str] = []
+    for schema_file in sorted(root.rglob("schemas.py")):
+        if "tests" in schema_file.parts:
+            continue
+        text = read_generated_text(schema_file)
+        if not text:
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+
+        # Mapa genérico de constantes regex `{min,max}` (PHONE_PATTERN, ISBN_RE, SKU_REGEX, etc.)
+        regex_max: dict[str, int] = {}
+        for m in re.finditer(
+            r"^\s*([A-Z][A-Z0-9_]*)\s*=.*\{\s*\d+\s*,\s*(\d+)\s*\}",
+            text,
+            re.MULTILINE,
+        ):
+            regex_max[m.group(1)] = int(m.group(2))
+
+        validator_regex: dict[str, set[str]] = {}
+        for cls_node in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+            for stmt in cls_node.body:
+                if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                target_fields: list[str] = []
+                for dec in stmt.decorator_list:
+                    if isinstance(dec, ast.Call):
+                        fn = getattr(dec.func, "id", "") or getattr(dec.func, "attr", "")
+                        if fn in {"field_validator", "validator"}:
+                            target_fields.extend(
+                                arg.value
+                                for arg in dec.args
+                                if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                            )
+                if not target_fields:
+                    continue
+                fn_src = ast.unparse(stmt)
+                used_pats = {pat for pat in regex_max if re.search(rf"\b{re.escape(pat)}\b", fn_src)}
+                for fld in target_fields:
+                    validator_regex.setdefault(fld, set()).update(used_pats)
+
+        for field_name, col_len in col_lengths.items():
+            # 1) Validators Pydantic que referencian cualquier patrón regex `{m,M}` con M > String(N)
+            for pat_name in sorted(validator_regex.get(field_name, set())):
+                pat_max = regex_max[pat_name]
+                if pat_max > col_len:
+                    issues.append(
+                        f"{schema_file.relative_to(root)}: `{pat_name}` aplicado a `{field_name}` permite hasta {pat_max} "
+                        f"caracteres pero en models.py es `String({col_len})` (causará DataError 500 en PostgreSQL)."
+                    )
+            # 2) Patrón con token semántico compartido con la columna (ej. SKU_PATTERN <-> product_sku, PHONE_RE <-> phone)
+            field_tokens = {tok for tok in field_name.lower().split("_") if len(tok) >= 3}
+            for pat_name, pat_max in regex_max.items():
+                if pat_name in validator_regex.get(field_name, set()):
+                    continue
+                pat_tokens = {tok for tok in pat_name.lower().split("_") if len(tok) >= 3 and tok not in {"pattern", "regex"}}
+                if (field_tokens & pat_tokens) and pat_max > col_len:
+                    issues.append(
+                        f"{schema_file.relative_to(root)}: `{pat_name}` permite hasta {pat_max} caracteres "
+                        f"pero `{field_name}` en models.py es `String({col_len})` (causará DataError 500 en PostgreSQL)."
+                    )
+            # 3) Field(max_length=M) > String(N) o inline pattern={m,M} con M > N
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.AnnAssign)
+                    and isinstance(node.target, ast.Name)
+                    and node.target.id == field_name
+                    and isinstance(node.value, ast.Call)
+                ):
+                    for kw in node.value.keywords:
+                        if (
+                            kw.arg == "max_length"
+                            and isinstance(kw.value, ast.Constant)
+                            and isinstance(kw.value.value, int)
+                            and kw.value.value > col_len
+                        ):
+                            issues.append(
+                                f"{schema_file.relative_to(root)}:{node.lineno}: `{field_name}` declara "
+                                f"`max_length={kw.value.value}` mayor que `String({col_len})` en models.py."
+                            )
+                        if kw.arg == "pattern" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            pm = re.search(r"\{\s*\d+\s*,\s*(\d+)\s*\}", kw.value.value)
+                            if pm and int(pm.group(1)) > col_len:
+                                issues.append(
+                                    f"{schema_file.relative_to(root)}:{node.lineno}: el patrón de `{field_name}` permite hasta "
+                                    f"{pm.group(1)} caracteres (> `String({col_len})` en models.py)."
+                                )
+    return issues
+
+
+def _backend_integrity_issues(root: Path) -> list[str]:
+    """Detecta fallos genéricos de concurrencia, unicidad con NULLs e invariantes en services/models."""
+    issues: list[str] = []
+    protected_flags = ("is_primary_admin", "is_system", "is_protected", "is_immutable", "is_locked")
+    detected_flags: set[str] = set()
+
+    for model_file in sorted(root.rglob("models.py")):
+        if "tests" in model_file.parts:
+            continue
+        text = read_generated_text(model_file)
+        if not text:
+            continue
+        for flag in protected_flags:
+            if flag in text:
+                detected_flags.add(flag)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        nullable_cols: set[str] = set()
+        for node in ast.walk(tree):
+            target_name: str | None = None
+            call_node: ast.Call | None = None
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)
+            ):
+                target_name = node.targets[0].id
+                call_node = node.value
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and isinstance(node.value, ast.Call)
+            ):
+                target_name = node.target.id
+                call_node = node.value
+            if target_name and call_node is not None:
+                fn = getattr(call_node.func, "id", "") or getattr(call_node.func, "attr", "")
+                if fn in {"Column", "mapped_column"} and any(
+                    kw.arg == "nullable" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                    for kw in call_node.keywords
+                ):
+                    nullable_cols.add(target_name)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = getattr(node.func, "id", "") or getattr(node.func, "attr", "")
+            if fn != "Index":
+                continue
+            is_unique = any(
+                kw.arg == "unique" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                for kw in node.keywords
+            )
+            has_nulls_nd = any(
+                kw.arg == "postgresql_nulls_not_distinct"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is True
+                for kw in node.keywords
+            )
+            if not is_unique or has_nulls_nd:
+                continue
+            idx_cols = {
+                arg.value
+                for arg in node.args
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+            }
+            if idx_cols & nullable_cols:
+                cols_list = ", ".join(sorted(idx_cols & nullable_cols))
+                issues.append(
+                    f"{model_file.relative_to(root)}:{node.lineno}: índice único con columnas nullable ({cols_list}) sin "
+                    "`postgresql_nulls_not_distinct=True` permite duplicados NULL en PostgreSQL."
+                )
+
+    for svc_file in sorted(root.rglob("services.py")):
+        if "tests" in svc_file.parts:
+            continue
+        text = read_generated_text(svc_file)
+        if not text:
+            continue
+        for flag in protected_flags:
+            if flag in text:
+                detected_flags.add(flag)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            fn_src = ast.unparse(node)
+            if_tests = [ast.unparse(n.test) for n in ast.walk(node) if isinstance(n, ast.If)]
+
+            # 1) Cualquier función de transición/desactivación que carga un registro existente y pone `*.is_active = False`
+            # debe validar previamente que ese registro siga activo (ya sea por `if ... is_active` o filtro SQL `.is_active`)
+            sets_inactive = bool(re.search(r"\b[a-zA-Z_]\w*\.is_active\s*=\s*False\b", fn_src))
+            has_where_active = bool(re.search(r"\.is_active\s*(?:==|\.is_\()", fn_src))
+            is_transition_fn = bool(
+                re.search(
+                    r"(?:reassign|reasign|replace|reemplaz|cancel|close|cerrar|complet|anular|deactivat|desactiv|suspend|archiv|return|devolv|renew|renov)",
+                    node.name,
+                    re.IGNORECASE,
+                )
+            )
+            if sets_inactive and is_transition_fn and not has_where_active and not any("is_active" in cond for cond in if_tests):
+                issues.append(
+                    f"{svc_file.relative_to(root)}:{node.lineno} (`{node.name}`): desactiva una entidad (`is_active = False`) "
+                    "sin validar que estuviera activa; impide operar sobre registros ya cerrados/inactivos."
+                )
+
+            # 2) Operaciones masivas/sync que mutan atributos críticos (`.role =`, `.status =`, `.account_status =`)
+            # sin verificar flags de registros protegidos presentes en el módulo
+            mutates_critical = bool(re.search(r"\.(?:role|status|account_status)\s*=", fn_src))
+            is_bulk_fn = bool(re.search(r"(?:sync|bulk|batch|import|upsert)", node.name, re.IGNORECASE))
+            if (
+                detected_flags
+                and is_bulk_fn
+                and mutates_critical
+                and not any(any(flag in cond for flag in detected_flags) for cond in if_tests)
+            ):
+                flags_str = "/".join(sorted(detected_flags))
+                issues.append(
+                    f"{svc_file.relative_to(root)}:{node.lineno} (`{node.name}`): modifica rol/estado en lote sin proteger "
+                    f"registros marcados con `{flags_str}`."
+                )
+
+    # 3) Detectar GET handlers que llaman servicios get_or_create con `db.add` + `db.commit` sin `IntegrityError`
+    for route_file in sorted(root.rglob("routes.py")):
+        if "tests" in route_file.parts:
+            continue
+        r_text = read_generated_text(route_file)
+        if not r_text:
+            continue
+        try:
+            r_tree = ast.parse(r_text)
+        except SyntaxError:
+            continue
+        get_called_funcs: set[str] = set()
+        for node in ast.walk(r_tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            is_get = any(
+                isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "get"
+                for d in node.decorator_list
+            )
+            if is_get:
+                for call in ast.walk(node):
+                    if isinstance(call, ast.Call):
+                        cname = getattr(call.func, "attr", "") or getattr(call.func, "id", "")
+                        if cname:
+                            get_called_funcs.add(cname)
+        if get_called_funcs:
+            for svc_file in sorted(route_file.parent.glob("*.py")):
+                if svc_file.name in {"models.py", "schemas.py", "routes.py"}:
+                    continue
+                s_text = read_generated_text(svc_file)
+                if not s_text:
+                    continue
+                try:
+                    s_tree = ast.parse(s_text)
+                except SyntaxError:
+                    continue
+                for s_node in ast.walk(s_tree):
+                    if (
+                        isinstance(s_node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and s_node.name in get_called_funcs
+                    ):
+                        s_src = ast.unparse(s_node)
+                        if ".add(" in s_src and ".commit(" in s_src and "IntegrityError" not in s_src:
+                            issues.append(
+                                f"{svc_file.relative_to(root)}:{s_node.lineno} (`{s_node.name}`): llamado desde un GET y ejecuta "
+                                "`add()` + `commit()` sin capturar `IntegrityError` ante peticiones concurrentes."
+                            )
+    return issues
+
+
+def _frontend_hygiene_issues(workspace: Path, quality: dict[str, Any]) -> list[str]:
+    """Detecta workarounds sintéticos, errores HTTP silenciados, bootstrap roto de cookies y tests sin negativos."""
+    frontend_src = workspace / "src" / "frontend" / "src"
+    if not frontend_src.exists():
+        return []
+    issues: list[str] = []
+    prod_files = [
+        p for p in sorted(frontend_src.rglob("*.ts*"))
+        if p.is_file() and not _is_test_or_vendor(p)
+    ]
+    for path in prod_files:
+        text = _strip_ts_comments(read_generated_text(path))
+        if not text:
+            continue
+        # 1) Síntesis falsa de campos obligatorios (ej. fabricar emails cuando el campo viene vacío)
+        if re.search(
+            r"\b(?:derive|fake|dummy|synth)[A-Z]\w*Email\b|@(?:institucional|demo|fake)\.edu\b|email\s*:\s*[^,\n]*\.trim\(\)\s*\|\|",
+            text,
+        ):
+            issues.append(
+                f"{path.relative_to(workspace)}: sintetiza valores dummy para un campo obligatorio vacío (`email`); "
+                "envía el valor ingresado para que aplique la validación real."
+            )
+        # 2) Silenciamiento genérico de errores HTTP con `.catch(() => null/[]/{})`
+        if re.search(r"\.\s*catch\(\s*\(\s*\)\s*=>\s*(?:null|undefined|\[\]|\(\{\}\))\s*\)", text):
+            issues.append(
+                f"{path.relative_to(workspace)}: silencia errores HTTP con `.catch(() => ...)` ocultando fallos reales "
+                "(`401`/`403`/`404`) detrás de un estado vacío engañoso."
+            )
+        # 3) Bootstrap de sesión que descarta cookies HttpOnly si no hay token en localStorage/sessionStorage
+        if (
+            ("/auth/session" in text or "/auth/me" in text or "session" in path.name.lower())
+            and re.search(
+                r"if\s*\(\s*!(?:get\w*Token|token)\s*(?:\(\s*\))?\s*\)\s*\{[^}]*return\s*;",
+                text,
+                re.DOTALL,
+            )
+        ):
+            issues.append(
+                f"{path.relative_to(workspace)}: omite validar la sesión en el backend cuando `localStorage` está vacío, "
+                "rompiendo sesiones válidas por cookie `HttpOnly`."
+            )
+
+    e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+    if quality.get("frontend_component_tests") and (quality.get("has_auth") or e2e.get("required")):
+        test_texts = [
+            read_generated_text(p)
+            for p in sorted(frontend_src.rglob("*.test.ts*"))
+            if p.is_file() and "node_modules" not in p.parts
+        ]
+        combined_tests = "\n".join(test_texts)
+        if test_texts and not re.search(
+            r"\b(?:401|403|409|422|mockRejectedValue|toBeDisabled|error|Error|denied|Denegado|invalid|inv[aá]lid)\b",
+            combined_tests,
+        ):
+            issues.append(
+                "src/frontend/src/: los tests de componentes solo prueban caminos felices; "
+                "agrega al menos casos negativos (`422`/`403`/`409` o botones deshabilitados)."
+            )
     return issues
 
 
@@ -846,7 +1274,11 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
         source_texts.append(read_generated_text(frontend_root / "index.html"))
     combined = "\n".join(source_texts)
     testid_re = re.compile(r"""data-testid\s*=\s*['"]?([A-Za-z0-9_.:@/-]+)['"]?""")
+    name_attr_re = re.compile(
+        r"""(?:input|select|textarea)\[name\s*=\s*['"]?([A-Za-z0-9_.:-]+)['"]?\]"""
+    )
     missing: list[str] = []
+    missing_names: list[str] = []
     for flow in manifest_value.get("flows", []) or []:
         if not isinstance(flow, dict):
             continue
@@ -864,13 +1296,28 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
                 )
                 if not matched_dynamic:
                     missing.append(testid)
+            for field_name in name_attr_re.findall(selector):
+                if (
+                    f'name="{field_name}"' not in combined
+                    and f"name='{field_name}'" not in combined
+                    and f"name={{'{field_name}'}}" not in combined
+                    and f'name={{"{field_name}"}}' not in combined
+                ):
+                    missing_names.append(field_name)
+    issues: list[str] = []
     if missing:
         unique_missing = list(dict.fromkeys(missing))
-        return [
+        issues.append(
             "Selectores `data-testid` exigidos por `.kosmo/e2e/manifest.json` no encontrados en el frontend: "
             + ", ".join(unique_missing[:8])
-        ]
-    return []
+        )
+    if missing_names:
+        unique_names = list(dict.fromkeys(missing_names))
+        issues.append(
+            "Atributos `name=` en inputs/selects exigidos por `.kosmo/e2e/manifest.json` no encontrados en el frontend: "
+            + ", ".join(unique_names[:8])
+        )
+    return issues
 
 
 def quality_contract_issues(
@@ -928,8 +1375,23 @@ def quality_contract_issues(
             issues.extend(_node_env_issues(workspace))
             issues.extend(_dead_api_export_issues(workspace))
             issues.extend(_orphan_route_issues(workspace))
+            issues.extend(_frontend_hygiene_issues(workspace, quality))
+            if scope == "frontend":
+                e2e_cfg = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+                manifest_file = workspace / ".kosmo" / "e2e" / "manifest.json"
+                if e2e_cfg.get("required") and manifest_file.exists():
+                    try:
+                        m_val = json.loads(read_generated_text(manifest_file))
+                    except (OSError, ValueError, TypeError):
+                        m_val = None
+                    if isinstance(m_val, dict):
+                        issues.extend(_manifest_testid_issues(workspace, m_val))
 
     if scope in ("all", "backend"):
+        backend_pkg = workspace / "src" / "backend" / "backend"
+        if backend_pkg.exists():
+            issues.extend(_pydantic_column_length_issues(backend_pkg))
+            issues.extend(_backend_integrity_issues(backend_pkg))
         backend_tests = workspace / "src" / "backend" / "tests"
         if backend_tests.exists():
             for test_file in backend_tests.rglob("*.py"):
@@ -1424,6 +1886,7 @@ def run_stage(
             pwd_issue = password_minimum_issue(backend_pkg)
             if pwd_issue:
                 errors.append(pwd_issue)
+            errors.extend(_pydantic_column_length_issues(backend_pkg))
         errors.extend(security_contract_issues(workspace, spec_id))
         errors.extend(legacy_path_issues(workspace, scope="schemas"))
     elif stage == "backend":

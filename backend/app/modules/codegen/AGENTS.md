@@ -183,7 +183,7 @@ sequenceDiagram
   contratos API, criterios de aceptación, `ui_obligations`, invariantes, seguridad, errores y tests
   obligatorios. Cuando la spec supera 4 requisitos (`split_requirement_sections`),
   `_generate_chunked_technical_contract` sintetiza primero la cabecera global (`module`, `quality`, `ui`,
-  `cross_cutting`) y luego lotes paralelos de 4 `REQ-XX` (`validate_requirements_batch` + recuperación
+  `cross_cutting`) y luego lotes paralelos de 4 `REQ-XX` (`max_workers` hasta 4, `validate_requirements_batch` + recuperación
   individual por requisito, ensamblados en Python mediante `merge_technical_contract_parts`), evitando
   truncamientos JSON en cualquier proveedor/modelo; para `<= 4` requisitos o `tasks.md`,
   `_invoke_with_continuation` reanuda automáticamente si el modelo corta por `max_tokens`. Se persiste en
@@ -254,12 +254,23 @@ sequenceDiagram
     `CodegenError("deploy_check_failed")` si el contrato no pasa.
   - Toolchain: `ruff`, `import app`, `smoke backend` (`static_gates.backend_smoke_script`),
     migraciones PostgreSQL (`alembic upgrade head`, `revision --autogenerate`, `alembic check`),
-    `ruff backend (final)`, `pytest` (`--junitxml=../../.kosmo/pytest-report.xml`), `bun install --offline`,
+    `ruff backend (final)`, `pytest` (`--junitxml=../../.kosmo/pytest-report.xml`, ejecutado contra `TEST_DATABASE_URL=kosmo_dev` en PostgreSQL real tras `reset_dev_database()`), `bun install --offline`
+    (`prepare frontend`, omitido si coincide `.kosmo/.fe-deps.sha256` y existe `tsc`),
     `vitest`/`test frontend` (`--outputFile=../../.kosmo/vitest-report.json`), `bunx tsc`,
-    `eslint`, `bun run build`, `smoke frontend (playwright)` (`static_gates.playwright_smoke_script`),
-    `e2e frontend (real)` (`.kosmo/e2e/run-real.sh`), verificación de ejecución real de `required_tests`
+    `eslint`, `bun run build`, `smoke frontend (playwright)` (omitido en `stage1_checks` cuando correrá `e2e frontend (real)`),
+    `e2e frontend (real)` (`.kosmo/e2e/run-real.sh` con `ALLOW_DEV_SESSION=1`), verificación de ejecución real de `required_tests`
     (`verify_executed_tests`) y 1 pasada de auditoría adversarial independiente de requisitos EARS
-    (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) cuando la toolchain pasa limpia. Timeout por check de 10 min.
+    (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) ejecutada antes de la primera
+    remediación (si compilación/migraciones/infra pasaron), reiniciando `--session` si `input_tokens > 10M`. Timeout por check de 10 min; pasos Playwright acotados a `5s`/`8s`.
+    Además, `static_gates.py` valida selectores `data-testid` y `[name=...]` del manifiesto también en
+    `--stage frontend`, rutas hermanas sin `Depends(...)` de auth/rol, compuertas de entorno en `/auth/dev-session`,
+    CORS sin regex wildcard `*.onrender.com`, coherencia genérica de longitudes `String(N)` vs Pydantic, índices únicos con
+    columnas nullable (`postgresql_nulls_not_distinct=True`), transiciones de estado (`is_active`), protección de registros
+    del sistema en procesos batch/sync, `get_or_create` bajo `GET` con `IntegrityError`, higiene frontend genérica
+    (sin datos dummy en envíos, `.catch(() => ...)` ni skip de cookies `HttpOnly`) y tests negativos;
+    y `templates.py`/`github/service.py` añaden proxy `/api` en `vite.config.ts`, `ENVIRONMENT=production` en `render.yaml`,
+    `BACKEND_CORS_ORIGIN_REGEX` opcional sin wildcard en `main.py`, `tsconfig.json` sin `baseUrl`, `TEST_DATABASE_URL`
+    en `ci.yml`, reintentos solo en `GET`/`HEAD` (`credentials: 'include'`) en `client.ts` y limpieza de `*.egg-info/` en git.
 - **Reutilización**: el prompt instruye reutilizar `src/` si ya contiene una implementación previa
   de la misma spec; corrige lo que falte/falle, no reescribe desde cero.
 - **Despliegue Blueprint (sin API de Render)**: tras el push, el usuario despliega con el

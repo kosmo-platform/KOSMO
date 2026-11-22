@@ -905,3 +905,273 @@ def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_
     # REQ-01..04 conservaron sus contratos LLM reales (POST /api/m1 -> 201), no el texto fallback
     assert partial_doc["requirements"][0]["api_contracts"] == ["POST /api/m1 -> 201"]
 
+
+def test_static_gates_sibling_auth_dev_session_and_manifest_name_selectors(tmp_path: Path) -> None:
+    be_mod = tmp_path / "src" / "backend" / "backend" / "usuarios"
+    be_mod.mkdir(parents=True)
+    (be_mod / "routes.py").write_text(
+        "@router.post('/setup')\ndef setup(): return {}\n"
+        "@router.get('/usuarios')\ndef list_users(): return []\n"
+        "@router.post('/usuarios')\ndef create_user(_=Depends(require_admin)): return {}\n"
+        "@router.post('/auth/dev-session')\ndef dev_sess(): return {}\n",
+        encoding="utf-8",
+    )
+    fe_src = tmp_path / "src" / "frontend" / "src"
+    fe_src.mkdir(parents=True)
+    (fe_src / "App.tsx").write_text(
+        '<form><input name="email" /></form>\n',
+        encoding="utf-8",
+    )
+    (tmp_path / ".kosmo").mkdir()
+    (tmp_path / ".kosmo" / "specs" / "spec-1").mkdir(parents=True)
+    (tmp_path / ".kosmo" / "specs" / "spec-1" / "quality.json").write_text(
+        json.dumps({"has_auth": True, "has_ui": True, "e2e": {"required": True, "flows": ["f1"]}}),
+        encoding="utf-8",
+    )
+    (tmp_path / ".kosmo" / "e2e").mkdir(parents=True)
+    (tmp_path / ".kosmo" / "e2e" / "runner.mjs").write_text("console.log('ok')", encoding="utf-8")
+    (tmp_path / ".kosmo" / "e2e" / "run-real.sh").write_text("#!/bin/sh\necho ok", encoding="utf-8")
+    (tmp_path / ".kosmo" / "e2e" / "manifest.json").write_text(
+        json.dumps(
+            {
+                "flows": [
+                    {
+                        "id": "f1",
+                        "steps": [
+                            {"action": "fill", "selector": "input[name=email]", "value": "a@b.com"},
+                            {"action": "fill", "selector": "input[name=contacto]", "value": "123"},
+                            {"action": "select", "selector": "select[name=tutor]", "value": "t1"},
+                            {"action": "expect_visible", "selector": "body"},
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    auth_msgs = "\n".join(static_gates.auth_contract_issues(tmp_path, "spec-1"))
+    assert "list_users (/usuarios)" in auth_msgs
+    assert "/auth/dev-session" in auth_msgs
+
+    # Si /auth/dev-session valida ALLOW_DEV_SESSION/ENVIRONMENT y los hermanos tienen Depends, pasa
+    (be_mod / "routes.py").write_text(
+        "import os\n"
+        "@router.post('/setup')\ndef setup(): return {}\n"
+        "@router.get('/usuarios')\ndef list_users(_=Depends(require_admin)): return []\n"
+        "@router.post('/usuarios')\ndef create_user(_=Depends(require_admin)): return {}\n"
+        "@router.post('/auth/dev-session')\n"
+        "def dev_sess():\n"
+        "    if not os.environ.get('ALLOW_DEV_SESSION'): raise HTTPException(403)\n"
+        "    return {}\n",
+        encoding="utf-8",
+    )
+    assert static_gates.auth_contract_issues(tmp_path, "spec-1") == []
+
+    # En stage=frontend también debe reportar atributos name= faltantes (contacto, tutor) y omitir email
+    fe_msgs = "\n".join(static_gates.quality_contract_issues(tmp_path, "spec-1", scope="frontend"))
+    assert "contacto" in fe_msgs
+    assert "tutor" in fe_msgs
+    assert "email" not in fe_msgs
+
+
+def test_verification_checks_skips_playwright_smoke_with_real_e2e_and_caches_fe_deps(tmp_path: Path) -> None:
+    fe = tmp_path / "src" / "frontend"
+    (fe / "node_modules" / ".bin").mkdir(parents=True)
+    (fe / "node_modules" / ".bin" / "tsc").write_text("", encoding="utf-8")
+    (fe / "dist").mkdir(parents=True)
+    (fe / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    (fe / "package.json").write_text(
+        json.dumps({"name": "fe", "scripts": {"build": "vite build"}}),
+        encoding="utf-8",
+    )
+    e2e = tmp_path / ".kosmo" / "e2e"
+    e2e.mkdir(parents=True)
+    (e2e / "runner.mjs").write_text("console.log('ok')", encoding="utf-8")
+    (e2e / "run-real.sh").write_text("#!/bin/sh\necho ok", encoding="utf-8")
+
+    # Sin sello .fe-deps.sha256 debe incluir prepare frontend; con real E2E debe omitir playwright smoke
+    checks_before = CodegenService._verification_checks(tmp_path, "full", include_e2e=True)
+    names_before = [name for name, _, _ in checks_before]
+    assert "prepare frontend" in names_before
+    assert "e2e frontend (real)" in names_before
+    assert "smoke frontend (playwright)" not in names_before
+
+    # Con sello actualizado, omite prepare frontend; si cambia package.json lo vuelve a incluir
+    (tmp_path / ".kosmo" / ".fe-deps.sha256").write_text(
+        CodegenService._frontend_deps_hash(fe),
+        encoding="utf-8",
+    )
+    names_cached = [name for name, _, _ in CodegenService._verification_checks(tmp_path, "full", include_e2e=True)]
+    assert "prepare frontend" not in names_cached
+
+    (fe / "package.json").write_text(
+        json.dumps({"name": "fe", "scripts": {"build": "vite build"}, "dependencies": {"react": "19"}}),
+        encoding="utf-8",
+    )
+    names_dirty = [name for name, _, _ in CodegenService._verification_checks(tmp_path, "full", include_e2e=True)]
+    assert "prepare frontend" in names_dirty
+
+
+def test_templates_scaffold_proxy_ci_client_and_gitignore(tmp_path: Path) -> None:
+    from app.modules.codegen import templates
+
+    fe_src = tmp_path / "src" / "frontend" / "src"
+    fe_src.mkdir(parents=True)
+    be = tmp_path / "src" / "backend"
+    be.mkdir(parents=True)
+    (tmp_path / "src" / "frontend" / "package.json").write_text('{"name":"fe"}', encoding="utf-8")
+
+    templates.write_workspace_gitignore(tmp_path)
+    templates.write_base_scaffold(tmp_path, _task(tmp_path))
+
+    vite_text = (tmp_path / "src" / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    assert "'/api': 'http://localhost:8000'" in vite_text
+
+    ci_text = (tmp_path / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "TEST_DATABASE_URL:" in ci_text
+
+    client_text = (fe_src / "api" / "client.ts").read_text(encoding="utf-8")
+    assert "credentials: 'include'" in client_text
+    assert "method === 'GET' || method === 'HEAD' ? retries : 0" in client_text
+
+    gitignore_text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert "*.egg-info/" in gitignore_text
+
+    # CORS seguro, ENVIRONMENT=production en render.yaml y tsconfig sin baseUrl
+    templates.write_deploy_files(tmp_path, _task(tmp_path))
+    main_text = (be / "backend" / "main.py").read_text(encoding="utf-8")
+    assert "onrender\\.com" not in main_text
+    assert 'BACKEND_CORS_ORIGIN_REGEX' in main_text
+    assert (be / "backend" / "main.py").exists()
+
+    render_text = (tmp_path / "render.yaml").read_text(encoding="utf-8")
+    assert "ENVIRONMENT" in render_text
+    assert "production" in render_text
+
+    tsconfig_data = json.loads((tmp_path / "src" / "frontend" / "tsconfig.json").read_text(encoding="utf-8"))
+    assert "baseUrl" not in tsconfig_data["compilerOptions"]
+
+
+def test_static_gates_catch_cors_wildcard_length_mismatch_null_index_and_service_invariants(tmp_path: Path) -> None:
+    be_pkg = tmp_path / "src" / "backend" / "backend"
+    mod = be_pkg / "tutorias"
+    mod.mkdir(parents=True)
+    (be_pkg / "__init__.py").write_text("", encoding="utf-8")
+    (be_pkg / "main.py").write_text(
+        'from fastapi import FastAPI\nfrom fastapi.middleware.cors import CORSMiddleware\n'
+        'app = FastAPI()\n'
+        'app.add_middleware(CORSMiddleware, allow_origins=[], allow_origin_regex=r"https://.*\\.onrender\\.com", allow_credentials=True)\n'
+        '@app.get("/health")\ndef h(): return {"status": "ok"}\n',
+        encoding="utf-8",
+    )
+    deploy_msgs = "\n".join(static_gates.deploy_contract_fatal(tmp_path, include_frontend=False))
+    assert "onrender.com" in deploy_msgs
+
+    (mod / "models.py").write_text(
+        "class Item:\n"
+        "    is_system = False\n"
+        "    sku = Column(String(12), nullable=True)\n"
+        "    warehouse_id = Column(String(36), nullable=False)\n"
+        "Index('uq_item', 'warehouse_id', 'sku', unique=True)\n",
+        encoding="utf-8",
+    )
+    (mod / "schemas.py").write_text(
+        'SKU_PATTERN = r"^[A-Z0-9]{3,25}$"\n'
+        "class ItemUpdate:\n"
+        "    sku: str | None = None\n",
+        encoding="utf-8",
+    )
+    (mod / "routes.py").write_text(
+        "@router.get('/items/{item_id}')\ndef read_item(item_id: str, db=None): return get_or_create_item(db, item_id)\n",
+        encoding="utf-8",
+    )
+    (mod / "services.py").write_text(
+        "def cancel_order(current):\n"
+        "    current.is_active = False\n"
+        "    return current\n\n"
+        "def bulk_import(existing, payload):\n"
+        "    existing.status = payload.status\n\n"
+        "def get_or_create_item(db, item_id):\n"
+        "    obj = {'id': item_id}\n"
+        "    db.add(obj)\n"
+        "    db.commit()\n"
+        "    return obj\n",
+        encoding="utf-8",
+    )
+
+    len_msgs = "\n".join(static_gates._pydantic_column_length_issues(be_pkg))
+    assert "String(12)" in len_msgs
+
+    int_msgs = "\n".join(static_gates._backend_integrity_issues(be_pkg))
+    assert "postgresql_nulls_not_distinct=True" in int_msgs
+    assert "cancel_order" in int_msgs
+    assert "bulk_import" in int_msgs
+    assert "get_or_create_item" in int_msgs
+
+    # Al corregir todos los invariantes, debe quedar limpio
+    (mod / "models.py").write_text(
+        "class Item:\n"
+        "    is_system = False\n"
+        "    sku = Column(String(12), nullable=True)\n"
+        "    warehouse_id = Column(String(36), nullable=False)\n"
+        "Index('uq_item', 'warehouse_id', 'sku', unique=True, postgresql_nulls_not_distinct=True)\n",
+        encoding="utf-8",
+    )
+    (mod / "schemas.py").write_text('SKU_PATTERN = r"^[A-Z0-9]{3,12}$"\n', encoding="utf-8")
+    (mod / "services.py").write_text(
+        "def cancel_order(current):\n"
+        "    if not current.is_active: raise ValueError('inactivo')\n"
+        "    current.is_active = False\n"
+        "    return current\n\n"
+        "def bulk_import(existing, payload):\n"
+        "    if existing.is_system: raise ValueError('409')\n"
+        "    existing.status = payload.status\n\n"
+        "def get_or_create_item(db, item_id):\n"
+        "    try:\n"
+        "        db.add(item_id)\n"
+        "        db.commit()\n"
+        "    except IntegrityError:\n"
+        "        db.rollback()\n"
+        "    return item_id\n",
+        encoding="utf-8",
+    )
+    assert static_gates._pydantic_column_length_issues(be_pkg) == []
+    assert static_gates._backend_integrity_issues(be_pkg) == []
+
+
+def test_static_gates_frontend_hygiene_and_skip_playwright_smoke_flag(tmp_path: Path) -> None:
+    fe = tmp_path / "src" / "frontend"
+    fe_src = fe / "src"
+    fe_src.mkdir(parents=True)
+    (fe / "package.json").write_text(json.dumps({"scripts": {"build": "vite build"}}), encoding="utf-8")
+    (fe_src / "UsersPage.tsx").write_text(
+        "const fakeEmail = (id: string) => `${id}@demo.edu`;\n"
+        "export const p = { email: raw.trim() || fakeEmail('a') };\n",
+        encoding="utf-8",
+    )
+    (fe_src / "OrdersPage.tsx").write_text(
+        "export async function load() { return Promise.all([api.listOrders().catch(() => [])]); }\n",
+        encoding="utf-8",
+    )
+    (fe_src / "session.tsx").write_text(
+        "export async function refresh() { if (!getSessionToken()) { setUser(null); return; } }\n",
+        encoding="utf-8",
+    )
+    (fe_src / "flows.test.tsx").write_text(
+        "it('solo happy path', () => { expect(1).toBe(1); });\n",
+        encoding="utf-8",
+    )
+    quality = {"has_ui": True, "has_auth": True, "frontend_component_tests": True, "e2e": {"required": True}}
+    hyg_msgs = "\n".join(static_gates._frontend_hygiene_issues(tmp_path, quality))
+    assert "dummy" in hyg_msgs
+    assert ".catch(() => ...)" in hyg_msgs
+    assert "HttpOnly" in hyg_msgs
+    assert "solo prueban caminos felices" in hyg_msgs
+
+    # Con skip_playwright_smoke=True en stage1, omitirá smoke frontend (playwright) incluso con include_e2e=False
+    checks = CodegenService._verification_checks(tmp_path, "full", include_e2e=False, skip_playwright_smoke=True)
+    names = [name for name, _, _ in checks]
+    assert "build frontend" in names
+    assert "smoke frontend (playwright)" not in names
+

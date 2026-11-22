@@ -1,6 +1,6 @@
 # `backend/tests` — pruebas de comportamiento y calidad
 
-La suite con `pytest` (**39** archivos `test_*.py`) cubre propagación, Quality Gates, CodegenLock (`lock_mode`), `static_gates` (`.kosmo/check.py` / `--stage smoke` / entrega no-bloqueante), contenedor persistente y `PostgresSandbox` dual, `project_context`, `citizen_developer_refactor`, `headless_tasks_planner`, `technical_requirements`, `traceability`, regresiones de auditoría (`test_codegen_audit_regressions.py`), OAuth GitHub, chat, traducción de proyectos, seguridad de codegen, auth/JWT, rate limiting, migraciones y monitoreo/pricing dinámico (`models.dev`, `test_dynamic_pricing.py`). Estado verificado en local: **371 passed / 25 skipped** (las 25 omitidas requieren `KOSMO_TEST_DATABASE_URL` o BD descartable configurada).
+La suite con `pytest` (**39** archivos `test_*.py`) cubre propagación, Quality Gates, CodegenLock (`lock_mode`), `static_gates` (`.kosmo/check.py` / `--stage smoke` / entrega no-bloqueante), contenedor persistente y `PostgresSandbox` dual, `project_context`, `citizen_developer_refactor`, `headless_tasks_planner`, `technical_requirements`, `traceability`, regresiones de auditoría (`test_codegen_audit_regressions.py`), OAuth GitHub, chat, traducción de proyectos, seguridad de codegen, auth/JWT, rate limiting, migraciones y monitoreo/pricing dinámico (`models.dev`, `test_dynamic_pricing.py`). Estado verificado en local: **376 passed / 25 skipped** (las 25 omitidas requieren `KOSMO_TEST_DATABASE_URL` o BD descartable configurada).
 
 ## Reglas
 
