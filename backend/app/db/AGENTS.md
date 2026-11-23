@@ -34,7 +34,7 @@ El esquema tiene dos capas compatibles:
 Nunca apliques SQL manual a una base existente; usa una revisión Alembic nueva.
 
 1. **Configuración (`backend/alembic.ini`):** Plantilla de nombres con timestamp (`YYYYMMDD_HHMM_rev_slug.py`) y zona horaria UTC.
-2. **Runner (`backend/alembic/env.py`):** Importa `app.db.models` para cargar `target_metadata = Base.metadata`; resuelve la URL con `resolve_sync_database_url()`. La cadena actual tras `20261111_0001` y `20261111_0002` (`users.token_version`) llega hasta **`20261119_2330`** (`model_pricing_rates`, precedida por `20261111_2030` `technical_requirements` y `f8d7007fb0cb` `admitir_specs_en_documentos`).
+2. **Runner (`backend/alembic/env.py`):** Importa `app.db.models` para cargar `target_metadata = Base.metadata`; resuelve la URL con `resolve_sync_database_url()`. La cadena actual tras `20261111_0001` y `20261111_0002` (`users.token_version`) llega hasta **`20261120_0001`** (`ensure_provider_models`, precedida por `20261119_2330` `model_pricing_rates`, `20261111_2030` `technical_requirements` y `f8d7007fb0cb` `admitir_specs_en_documentos`).
 3. **Generación de Migraciones:**
    Tras modificar o agregar cualquier columna, relación o modelo en `app/modules/*/models.py`, ejecuta:
    ```bash

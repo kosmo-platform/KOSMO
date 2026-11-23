@@ -21,7 +21,7 @@ Revisa las guías de `core/`, `db/` y el submódulo de `modules/` afectado. Para
 
 1. **Gestión Centralizada de Excepciones y Fuga de Información:**
    - *Amenaza:* Divulgación involuntaria de trazas de ejecución, cadenas de conexión de base de datos o lógica interna mediante excepciones no atrapadas en endpoints HTTP.
-   - *Prevención:* En `main.py`, el manejador global de excepciones registra la traza completa internamente mediante el logger del sistema y responde al cliente con un identificador de error opaco `error_id` (UUIDv4) con código 500 y un mensaje de soporte genérico, sin reflejar `str(exc)`.
+   - *Prevención:* En `main.py`, el manejador global de excepciones registra la traza completa internamente mediante el logger del sistema y responde al cliente con código 500, un identificador opaco `error_id` (primeros 8 caracteres de un UUIDv4) y un mensaje genérico en producción (cuando `app_env != "production"`, incluye `: {exc}` en `detail`).
 2. **Defensa en Profundidad Multi-Inquilino:**
    - *Amenaza:* Elusión de controles de acceso si un endpoint se registra sin autenticación o sin verificar el propietario del proyecto.
    - *Prevención:* Cada router en `modules/` debe exigir `Depends(get_current_user)` en rutas protegidas y validar la pertenencia de proyectos mediante `assert_project_owner` o `get_authorized_project`.

@@ -4,7 +4,7 @@ Esta área edita preferencias de proveedor/modelo/prompt para fases SDD, traduct
 
 ## Archivos y Componentes Reales
 
-- **Flujo y Configuración:** `FlowCanvas.tsx` (grafo de 6 tarjetas activas: `discovery`, `roadmap`, `specs`, `overview`, `requirements`, `code` — el flujo Citizen Developer oculta `design`/`tasks`), `PhaseNodeCard.tsx`, `PhaseConfigModal.tsx`, `PromptEditorModal.tsx`, `CodingAgentsTab.tsx` (incluye `PhaseInspector.tsx` heredado en export), `AgentConfigCard.tsx`, `AgentPicker.tsx`, `AgentRow.tsx`, `AgentArchitectureModal.tsx`, `TranslatorConfigCard.tsx`, `ProviderIcons.tsx` (consume `src/icons/*`).
+- **Flujo y Configuración:** `FlowCanvas.tsx` (grafo de 6 tarjetas activas: `discovery`, `roadmap`, `specs`, `overview`, `requirements`, `code` — el flujo Citizen Developer oculta `design`/`tasks`), `PhaseNodeCard.tsx`, `PhaseConfigModal.tsx`, `PromptEditorModal.tsx`, `CodingAgentsTab.tsx`, `PhaseInspector.tsx` (re-exportado en `../agents.tsx`), `AgentConfigCard.tsx`, `AgentPicker.tsx`, `AgentRow.tsx`, `AgentArchitectureModal.tsx`, `TranslatorConfigCard.tsx`, `ProviderIcons.tsx` (consume `src/icons/*`).
 - **Selector y Monitoreo:** `ModelSelector.tsx`, `ProviderPricingCatalog.tsx` (tabla filtrable de modelos y tarifas USD/1M), `GlobalMonitoringTab.tsx`, `ProjectMonitoringTab.tsx`, `PricingNotice.tsx` (enlaces oficiales de precios por proveedor, fecha `verified_at` y botón desplegable de tarifas por modelo).
 
 ## Reglas

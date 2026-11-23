@@ -61,7 +61,7 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
   garantiza `.git` en el workspace (clone `--depth 1` si está vacío; `init` + `remote add origin` si
   ya tiene archivos; fetch + reset --mixed a la rama remota conserva sus archivos y su
   historia). Devuelve True si clonó/creó (para el estado SSE "cloning").
-- `commit_and_push_workspace(...)`: sanea el workspace, ejecuta `git add -A` +
+- `commit_and_push_workspace(...)`: sanea el workspace, des-rastreando directorios `*.egg-info` previamente versionados (`git ls-files` + `git rm -rf --cached`), ejecuta `git add -A` +
   commit con identidad fija (`-c user.name=KOSMO -c user.email=kosmo@kosmo.local`,
   `--no-verify`) + `push --no-verify origin HEAD:{branch}`.
   Sin cambios → no crea commit (`no_changes: true`), pero siempre intenta subir HEAD

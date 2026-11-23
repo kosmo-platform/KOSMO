@@ -65,7 +65,7 @@ app/modules/
 - **Seguridad**: Todas las claves se almacenan cifradas en reposo con `Fernet` derivado por inquilino mediante `PBKDF2HMAC` con `user_id` como sal (`app.core.crypto`).
 
 ### 8. `github/` — Integración con Repositorios Git
-- **Responsabilidad**: Flujo de autorización OAuth 2.0 con GitHub, creación de repositorios, clonación, ramas y apertura de Pull Requests con el código generado.
+- **Responsabilidad**: Flujo de autorización OAuth 2.0 (Device Flow) con GitHub, consulta de repositorios/ramas, creación de repositorios, clonación, commits, pull y push nativo (`prepare_workspace_repo` / `commit_and_push_workspace`).
 
 ---
 

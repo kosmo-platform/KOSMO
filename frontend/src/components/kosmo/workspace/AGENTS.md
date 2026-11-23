@@ -2,7 +2,7 @@
 
 ## Responsabilidad
 
-`Workspace.tsx` y sus colaboradores (`SpecsOverview.tsx`, `PhaseEditor.tsx`, `DesignPhaseView.tsx`, `ApollonDesignEditor.tsx`, `CodeGenView.tsx`, `VibeChat.tsx`, `AgentWorkingModal.tsx`, `ClarifyModal.tsx`, `AnalyzeReportModal.tsx`, `ChecklistPanel.tsx`, `DocumentStructureModal.tsx`, `DiffViewerModal.tsx`, `ApplyingProposalModal.tsx`, `DocOutline.tsx`, `CodeGenerationWidget.tsx`, `CodeGenDetailModal.tsx`) conectan al usuario con los endpoints SSE y datos del proyecto.
+`Workspace.tsx` y sus colaboradores (`SpecsOverview.tsx`, `PhaseEditor.tsx`, `DesignPhaseView.tsx`, `ApollonDesignEditor.tsx`, `CodeGenView.tsx`, `VibeChat.tsx`, `AgentWorkingModal.tsx`, `ClarifyModal.tsx`, `AnalyzeReportModal.tsx`, `ArchitecturalAuditModal.tsx`, `ChecklistPanel.tsx`, `DocumentStructureModal.tsx`, `DiffViewerModal.tsx`, `ApplyingProposalModal.tsx`, `DocOutline.tsx`, `CodeGenerationWidget.tsx`, `CodeGenDetailModal.tsx`) conectan al usuario con los endpoints SSE y datos del proyecto.
 
 ```mermaid
 flowchart TD
@@ -24,7 +24,7 @@ flowchart TD
 - Conserva la navegación por `projectId`, `specId` y fase; no asumas que la primera spec o documento existe.
 - `PhaseEditor`, `VibeChat`, `DesignPhaseView` y `CodeGenView` tienen contratos de datos distintos: actualiza su hook/API y tipos de forma coordinada.
 - `CodeGenView` genera código real vía `useCodeGen` → `streamCodegenEvents`/`attachCodegenStream`
-  (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). La política
+  (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). En estado inicial (`showReadyState`, sin run activo, resultado ni error/falta de GitHub) muestra una tarjeta limpia orientada a *Citizen Developer* con guía en 3 pasos usando el término **"apartado"** (`es.json` / `en.json` **"section"**), sin exponer stack técnico (`autonomousStack`), retención de archivos ni nivel de verificación. La política
   (retention/sync_github/level) la define el sistema (`useCodegenSettings`) — NO hay toggles de
   retención/GitHub en la UI. Si `sync_github=true` y falta cuenta de GitHub o repo → banner ámbar de advertencia
   con CTAs (Conectar GitHub / Vincular repositorio); si `sync_github=false` (modo local), el banner se omite por completo
@@ -37,8 +37,8 @@ flowchart TD
   hardcodeadas de localhost ni bloques con rutas del servidor.
 - **Integridad durante codegen y Modo Bloqueante** (`CODEGEN_LOCK_MODE`, default: `blocking`):
   - Con `CODEGEN_LOCK_MODE=blocking`: al iniciar la generación de código (`target.doc === "code"`),
-    Workspace inicia el run y redirige de inmediato al usuario a la vista de proyectos ("Mis Proyectos" / `HomeView`).
-    El widget flotante global continúa streameando el progreso. En las vistas de proyectos y en el
+    Workspace inicia el run y llama a `onHome()` para salir a `HomeView` (`routes/index.tsx` expulsa además a `my-workspace` si se intenta entrar por URL/recarga).
+    El widget flotante global continúa streameando el progreso (y `Workspace.tsx` no llama a `clearSelection()` al cambiar de proyecto para mantener visible el widget hasta cerrarlo con `X`). En las vistas de proyectos y en el
     sidebar (`SidebarProjectRow`/`ProjectTree`), el proyecto en generación muestra un badge ámbar
     pulsante con spinner (`Loader2`), y la navegación hacia el proyecto queda deshabilitada con un
     toast informativo. Si el usuario intenta entrar al workspace por URL o recarga la página (`F5`, `Ctrl+Shift+R`),
@@ -64,8 +64,7 @@ flowchart TD
   botones propios de generación (se quitaron "Generar Código"/"Iniciar Generación"): el botón de
   la barra inferior (etiqueta con prefijo: "Generar Visión", "Generar Requerimientos", "Generar Código", etc.) pasa por TODO el gating de
   `Workspace.startGenerate` (orden + busy + lock) — no reintroducir botones de generación dentro
-  de CodeGenView (se saltarían los guards del front). Los textos de fase son cortos (i18n
-  `workspace.*_sub`: "código", "requisitos", "diseño", "tareas", "visión general").
+  de CodeGenView (se saltarían los guards del front). Los textos de subtítulo por fase (`workspace.*_sub`) muestran descripciones breves en `es.json` (excepto `design_sub` y `tasks_sub`).
 - **Reanudación robusta**: al montar Workspace se llama `resumeFromServer(projectId)` (consulta
   `GET /codegen/runs`): rehidrata TODOS los runs activos, selecciona el del proyecto actual si
   existe y reconecta cada stream — el widget reaparece incluso tras Ctrl+Shift+R o localStorage
@@ -75,7 +74,7 @@ flowchart TD
   muestra un contador `Generando (N)` y permite alternar entre runs sin abortar los demás.
   Un run de otro proyecto nunca contamina el commit/repo/estado mostrado en la vista actual.
 - `CodeGenerationWidget`/`CodeGenDetailModal` se montan GLOBALES en `src/routes/__root.tsx`
-  (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). Muestran
+  (visibles en cualquier vista; NO montarlos de nuevo en Workspace u otras páginas). `CodeGenerationWidget` se oculta únicamente cuando `!widgetOpen`. Muestran
   SOLO datos reales del run (fases, logs del terminal, tools, `files_count`/commit/duración,
   estado de despliegue, errores). El hook `useDeployment` se activa condicionalmente solo si el
   widget está abierto o en ejecución (`enabled: isWidgetActive`), evitando consultas de red en segundo plano cuando está cerrado.
@@ -95,7 +94,7 @@ flowchart TD
 - Una propuesta solo se marca aplicada cuando el backend/persistencia lo confirma.
 - Para contenido Markdown/UML, usa `mdToHtml()`/`DOMPurify` y `ApollonDesignEditor.tsx` (no existe renderer Mermaid).
 - `DocumentStructureModal.tsx` apoya la validación de estructura documental al importar/editar documentos.
-- En `CodeGenView.tsx`, `"Generar de nuevo"` ejecuta `resetCodegen` y `"Publicar código en GitHub"` usa `publishOnly`; además maneja estado `push_failed`, errores de saldo insuficiente (`402`) y advertencias de entrega (`warnings`).
+- En `CodeGenView.tsx`, `"Generar nuevamente"` ejecuta `resetCodegen` (disparando `kosmo:refresh-generated` y toast con el término `"apartado"`) y `"Publicar código en GitHub"` usa `publishOnly`; además maneja estado `push_failed`, errores de saldo insuficiente (`402`) y advertencias de entrega (`warnings`).
 - El filtro de etiquetas del listado de proyectos está oculto por producto; las etiquetas siguen editándose en Project Settings → General.
 - El stream de codegen limita reconexiones (máximo 5) y trata 4xx/auth como terminal; el chat aborta al desmontar y un EOF sin `complete`/`error` se reporta como error.
 
@@ -112,7 +111,7 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
    - _Prevención:_ Se eliminó cualquier excepción de texto crudo en `formatChatMessage`. Todo mensaje se formatea con `mdToHtml()` y se pasa por `DOMPurify.sanitize()`. Si el parser falla, se ejecuta `escapeHtml()` transformando caracteres reservados en entidades HTML seguras (`&lt;`, `&gt;`).
 2. **Aislamiento ante 404 / 423 (Anti-IDOR / Bloqueo Codegen):**
    - _Amenaza:_ Acceso a proyectos ajenos (`404`) o edición concurrente durante generación activa (`423`).
-   - _Prevención:_ `Workspace`/`MyWorkspaceView` consumen `useProjectLock` y el guard de `routes/index.tsx` expulsa al listado de proyectos cuando hay generación bloqueante; `Workspace.tsx` no implementa redirección automática genérica con toast ante 404 en subconsultas.
+   - _Prevención:_ `Workspace`, `GitPanelModal` y `StandardsTab` consumen `useProjectLock` (mientras `MyWorkspaceView` usa `useCodeGen` y `useCodegenSettings`) y el guard de `routes/index.tsx` expulsa al listado de proyectos cuando hay generación bloqueante; `Workspace.tsx` no implementa redirección automática genérica con toast ante 404 en subconsultas.
 3. **Respeto a Cuotas de Rate Limiting en la UI:**
    - _Amenaza:_ Reintentos automáticos en bucle ante `429`.
    - _Prevención:_ `transport.ts` y `use-github-oauth.ts` leen `Retry-After`; `VibeChat.tsx` y `AgentWorkingModal.tsx` no deshabilitan automáticamente botones con cuenta regresiva global `Retry-After` ante `429` y propagan el error estándar.
@@ -125,7 +124,7 @@ Verifica navegación entre specs, carga de documento, envío/recepción de chat,
 
 ## Resultado durable y publicación
 
-`CodeGenView` consulta `useCodegenResult` por usuario/proyecto/spec; el registro
+`CodeGenView` consulta `useCodegenResult` por usuario/proyecto/spec (y reacciona al evento `kosmo:refresh-generated`); el registro
 multi-run solo aporta datos cuando coinciden proyecto y spec. Código local sin commit muestra
 "Publicar código en GitHub", que usa `publishOnly` en `useCodeGen`, sin generar de
 nuevo ni consumir IA. Un commit confirmado habilita Render y sobrevive recargas.

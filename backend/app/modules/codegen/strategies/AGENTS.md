@@ -44,6 +44,7 @@ CODEGEN_CONTAINER_IMAGE=kosmo-codegen-runner:latest
 CODEGEN_CONTAINER_CPUS=2.5
 CODEGEN_CONTAINER_MEMORY=2.5g
 CODEGEN_MAX_CONCURRENT=5
+CODEGEN_MAX_CONCURRENT_PER_USER=2
 CODEGEN_MAX_REMEDIATION_ATTEMPTS=2
 
 # En Docker-out-of-Docker es obligatorio; el runner solo ve el subdirectorio del proyecto.
@@ -56,5 +57,5 @@ CODEGEN_HOST_WORKSPACE_ROOT=/ruta/en/el/host/a/generated_projects
 - `base.py`: Clase base abstracta `CodegenStrategy`.
 - `local.py`: Implementación de ejecución local en host.
 - `container.py`: Implementación de ejecución en contenedor Docker.
-- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, `build_persistent_container_config`, `build_opencode_command`, `FORBIDDEN_ENV_KEYS`, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
+- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, `build_persistent_container_config`, `build_opencode_command` (pasa `--variant low` en remediaciones `deepseek/` cuando `prompt_override` está activo), `FORBIDDEN_ENV_KEYS`, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
 - `cloud.py`: Contrato placeholder; no usar como estrategia de producción hasta implementarlo.

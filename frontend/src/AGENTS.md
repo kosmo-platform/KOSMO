@@ -35,4 +35,4 @@ flowchart LR
    - _Prevención:_ El backend responde `404` ante proyectos ajenos e HTTP `423 Locked` (`project_blocked_generating`) cuando `CODEGEN_LOCK_MODE=blocking`. La vista de proyectos/workspace maneja errores visibles y bloquea la entrada al proyecto en generación.
 3. **Manejo de Limitación de Tasa (`Retry-After` / HTTP 429):**
    - _Amenaza:_ Bucles de reintento al exceder cuotas (`10-60 req/min`, traducción `5/min`).
-   - _Prevención:_ `transport.ts` (`parseRetryAfterMs`) y `use-github-oauth.ts` leen `Retry-After` en 429/polling; los botones de chat/agentes no deshabilitan automáticamente con cuenta regresiva global y dependen del feedback de error estándar del cliente.
+   - _Prevención:_ `transport.ts` (`retryAfterSeconds`) y `use-github-oauth.ts` leen `Retry-After` en 429/polling; los botones de chat/agentes no deshabilitan automáticamente con cuenta regresiva global y dependen del feedback de error estándar del cliente.

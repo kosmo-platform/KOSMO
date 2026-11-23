@@ -27,13 +27,13 @@ app/modules/agents/propagation/
 - **Detección y Prevención de Ciclos**: Valida la aciclicidad del grafo para evitar bucles infinitos de propagación.
 
 ### 2. `downstream_analyzer.py` (Evaluación de Impacto con LLM)
-- **Comparación Semántica**: Compara el contenido modificado (antiguo vs. nuevo) contra documentos downstream (cargando prompts de `framework-*-assistant-kit/prompts/*-propagation-system.md`, usando `document_language.py` y reportando progreso vía `chat/progress.py::progress_message`).
+- **Comparación Semántica**: Compara el contenido modificado (antiguo vs. nuevo) contra documentos downstream (cargando prompts de `framework-*-assistant-kit/prompts/*-propagation-system.md` y usando `document_language.py`, mientras `parallel_propagation.py` reporta progreso vía `chat/progress.py::progress_message`).
 - **Clasificación de Severidad**: Clasifica `impact_level` en tres valores literales exactos (`schemas.py:15`):
   - `sin_cambio`: La modificación no altera contratos ni dependencias del módulo downstream.
   - `cambio_menor`: Ajustes menores de nomenclatura o parámetros conciliables sin rehacer la arquitectura.
   - `cambio_mayor`: Ruptura de interfaces, eliminación de entidades o cambios de flujo relevantes.
 - **Generación de Propuestas Estructuradas**: Retorna instancias validadas de `DownstreamImpact` con justificación, fragmentos afectados y propuesta. Registra `feature="propagation"` copiando `ContextVar` entre hilos.
-- **Aislamiento**: `read_spec_info` y `read_upstream_*` filtran por `project_id`; un `spec_id` ajeno no debe leerse desde agentes.
+- **Aislamiento**: `read_spec_info` y `read_upstream_*` (definidos en `agents/common/persistence_helpers.py`) filtran por `project_id`; un `spec_id` ajeno no debe leerse desde agentes.
 
 ### 3. `parallel_propagation.py` (Coordinación y Aplicación)
 ```mermaid

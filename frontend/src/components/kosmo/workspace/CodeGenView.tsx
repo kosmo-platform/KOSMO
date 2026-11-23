@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
   Terminal,
-  Cpu,
   Rocket,
   FileWarning,
   Loader2,
   ExternalLink,
+  Sparkles,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -169,7 +169,7 @@ export function CodeGenView({
       toast.success(
         t(
           "codegen.resetSuccess",
-          "Estado de generación reiniciado exitosamente. Ahora puedes volver a generar código para este módulo.",
+          "Estado de generación reiniciado exitosamente. Ahora puedes volver a generar código para este apartado.",
         ),
       );
     } catch (err: unknown) {
@@ -190,6 +190,18 @@ export function CodeGenView({
       publishOnly: true,
       onDone: onGenerated,
     });
+
+  const showErrorBanner =
+    status === "error" &&
+    isThisSpec &&
+    !!lastError &&
+    !isPushFailed &&
+    !(
+      !githubRequired &&
+      (lastErrorCode === "github_repo_missing" || lastErrorCode === "github_not_linked")
+    );
+  const showReadyState =
+    !(isGenerating && isThisSpec) && !completed && !showErrorBanner && !githubMissing;
 
   return (
     <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden space-y-6">
@@ -526,114 +538,127 @@ export function CodeGenView({
           </div>
         )}
 
-        {/* Error banner (preflight o fallo del agente) */}
-        {status === "error" &&
-          isThisSpec &&
-          lastError &&
-          !isPushFailed &&
-          !(
-            !githubRequired &&
-            (lastErrorCode === "github_repo_missing" || lastErrorCode === "github_not_linked")
-          ) && (
-            <div className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />
-                  <span className="text-xs font-bold text-red-900 dark:text-red-200">
-                    {t("codegen.generationCouldNotRun")}
-                  </span>
-                </div>
-                <button
-                  onClick={resetState}
-                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer px-2 py-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/30"
-                  title={t("codegen.dismissError")}
-                >
-                  {t("common.close")}
-                </button>
+        {/* Estado inicial listo para generar (orientado a citizen developer) */}
+        {showReadyState && (
+          <div className="rounded-2xl border border-border bg-muted/20 p-6 space-y-5">
+            <div className="flex items-start gap-3.5">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-100 dark:bg-violet-950/80 text-violet-600 dark:text-violet-400">
+                <Sparkles className="h-5 w-5" />
               </div>
-              <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
-                {lastErrorCode ? t(`codegen.errors.${lastErrorCode}`, lastError) : lastError}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {lastErrorCode === "agent_code_not_configured" && onOpenAgents && (
-                  <button
-                    onClick={onOpenAgents}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    {t("codegen.configureCodeAgent")}
-                  </button>
-                )}
-                {lastErrorCode === "llm_key_missing" && onOpenApiKeys && (
-                  <button
-                    onClick={onOpenApiKeys}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    {t("workspace.goToApiKeys")}
-                  </button>
-                )}
-                {lastErrorCode === "github_repo_missing" && onOpenRepository && (
-                  <button
-                    onClick={onOpenRepository}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    {t("projectSettings.linkRepository")}
-                  </button>
-                )}
-                {lastErrorCode === "github_not_linked" && onOpenApiKeys && (
-                  <button
-                    onClick={onOpenApiKeys}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    {t("globalSettings.connectWithGithub")}
-                  </button>
-                )}
-                {lastErrorCode === "github_push_failed" && (
-                  <>
-                    {!patConfigured && onOpenApiKeys && (
-                      <button
-                        onClick={onOpenApiKeys}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                      >
-                        {t("globalSettings.connectWithGithub")}
-                      </button>
-                    )}
-                    {onOpenRepository && (
-                      <button
-                        onClick={onOpenRepository}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                      >
-                        {t("codegen.reviewRepository")}
-                      </button>
-                    )}
-                  </>
-                )}
-                {onOpenSettings && (
-                  <button
-                    onClick={onOpenSettings}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-                  >
-                    {t("sidebar.settings")}
-                  </button>
-                )}
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-foreground">{t("codegen.readyTitle")}</h3>
+                <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
+                  {displaySpecName || specName
+                    ? t("codegen.readyDescription", { name: displaySpecName || specName })
+                    : t("codegen.readyDescriptionDefault")}
+                </p>
               </div>
             </div>
-          )}
 
-        {/* Política de generación del sistema + advertencia de GitHub */}
-        <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-3">
-          <p className="text-xs text-slate-700">
-            Al terminar: los archivos{" "}
-            <span className="font-semibold">
-              {!settings.sync_github && settings.retention !== "delete"
-                ? t("codegen.localRetention")
-                : settings.retention === "delete"
-                  ? t("codegen.deleteRetention")
-                  : t("codegen.serverRetention")}
-            </span>
-            {t("codegen.verificationLevel", { level: settings.level })}
-          </p>
+            <div className="grid gap-3 md:grid-cols-3">
+              {[1, 2, 3].map((step) => (
+                <div key={step} className="rounded-xl border border-border bg-card p-3.5 space-y-1">
+                  <div className="text-xs font-semibold text-foreground">
+                    {t(`codegen.readyStep${step}Title`)}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    {t(`codegen.readyStep${step}Desc`)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
-          {githubMissing && (
+        {/* Error banner (preflight o fallo del agente) */}
+        {showErrorBanner && (
+          <div className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <FileWarning className="h-4 w-4 text-red-600 dark:text-red-400" />
+                <span className="text-xs font-bold text-red-900 dark:text-red-200">
+                  {t("codegen.generationCouldNotRun")}
+                </span>
+              </div>
+              <button
+                onClick={resetState}
+                className="text-xs text-muted-foreground hover:text-foreground cursor-pointer px-2 py-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/30"
+                title={t("codegen.dismissError")}
+              >
+                {t("common.close")}
+              </button>
+            </div>
+            <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
+              {lastErrorCode ? t(`codegen.errors.${lastErrorCode}`, lastError) : lastError}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {lastErrorCode === "agent_code_not_configured" && onOpenAgents && (
+                <button
+                  onClick={onOpenAgents}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  {t("codegen.configureCodeAgent")}
+                </button>
+              )}
+              {lastErrorCode === "llm_key_missing" && onOpenApiKeys && (
+                <button
+                  onClick={onOpenApiKeys}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  {t("workspace.goToApiKeys")}
+                </button>
+              )}
+              {lastErrorCode === "github_repo_missing" && onOpenRepository && (
+                <button
+                  onClick={onOpenRepository}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  {t("projectSettings.linkRepository")}
+                </button>
+              )}
+              {lastErrorCode === "github_not_linked" && onOpenApiKeys && (
+                <button
+                  onClick={onOpenApiKeys}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  {t("globalSettings.connectWithGithub")}
+                </button>
+              )}
+              {lastErrorCode === "github_push_failed" && (
+                <>
+                  {!patConfigured && onOpenApiKeys && (
+                    <button
+                      onClick={onOpenApiKeys}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      {t("globalSettings.connectWithGithub")}
+                    </button>
+                  )}
+                  {onOpenRepository && (
+                    <button
+                      onClick={onOpenRepository}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      {t("codegen.reviewRepository")}
+                    </button>
+                  )}
+                </>
+              )}
+              {onOpenSettings && (
+                <button
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                >
+                  {t("sidebar.settings")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Advertencia de GitHub si falta configuración */}
+        {githubMissing && (
+          <div className="rounded-2xl border border-border bg-muted/20 p-5">
             <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-2">
               <div className="flex items-center gap-2">
                 <FileWarning className="h-4 w-4 text-amber-600 dark:text-amber-400" />
@@ -666,52 +691,8 @@ export function CodeGenView({
                 )}
               </div>
             </div>
-          )}
-        </div>
-
-        {/* Tech Stack Specs */}
-        <div className="rounded-2xl border border-border bg-card p-5">
-          <div className="flex items-start gap-4">
-            <div className="grid h-11 w-11 place-items-center rounded-xl bg-violet-100 dark:bg-violet-950/80 text-violet-600 dark:text-violet-400">
-              <Cpu className="h-5 w-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <h3 className="text-sm font-bold text-foreground">{t("codegen.autonomousStack")}</h3>
-              <p className="mt-1 text-xs text-muted-foreground max-w-xl">
-                {t("codegen.stackDescriptionPrefix")} (
-                <span className="font-medium text-foreground">requirements.md</span> y{" "}
-                <span className="font-medium text-foreground">design.md</span>){" "}
-                {t("codegen.stackDescriptionSuffix")}
-              </p>
-              <div className="mt-4 grid gap-3 md:grid-cols-3">
-                <div className="rounded-xl border border-border bg-muted/30 p-3.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    {t("codegen.frontend")}
-                  </div>
-                  <div className="mt-1 text-xs font-semibold text-foreground">
-                    React 18 · Vite 5 · TypeScript · Tailwind 3
-                  </div>
-                </div>
-                <div className="rounded-xl border border-border bg-muted/30 p-3.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    {t("codegen.backend")}
-                  </div>
-                  <div className="mt-1 text-xs font-semibold text-foreground">
-                    FastAPI · Python 3.12 · SQLAlchemy 2.x
-                  </div>
-                </div>
-                <div className="rounded-xl border border-border bg-muted/30 p-3.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    {t("codegen.database")}
-                  </div>
-                  <div className="mt-1 text-xs font-semibold text-foreground">
-                    PostgreSQL · Alembic
-                  </div>
-                </div>
-              </div>
-            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

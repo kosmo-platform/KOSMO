@@ -19,18 +19,18 @@ flowchart LR
    Interfaz abstracta que define `build_request(api_key) -> RequestConfig` y `parse_models(payload) -> list[DiscoveredModel]`.
 3. **`adapters/`**:
    Implementaciones concretas que consumen los endpoints oficiales:
-   - `openai.py`: Consulta `https://api.openai.com/v1/models` y filtra familias de inferencia activa (`gpt-4*`, `gpt-5*`, `o1*`, `o3*`, `chatgpt-*`), descartando embeddings, audio (`transcribe`, `diarize`), imagen (`image`), búsquedas en vista previa (`preview-search`) y snapshots cerrados (`0314`).
+   - `openai.py`: Consulta `https://api.openai.com/v1/models` y filtra familias de inferencia activa (`gpt-4*`, `gpt-5*`, `gpt-6*`, `o1*`, `o3*`, `o4*`, `chatgpt-*`), descartando embeddings, audio (`transcribe`, `diarize`), imagen (`image`), búsquedas en vista previa (`preview-search`) y snapshots cerrados (`0314`); marca `o1`/`o3`/`o4` y `gpt-5`/`gpt-6` (salvo `chat-latest`) como razonadores.
    - `google.py`: Consulta `v1beta/models`, valida el método `generateContent`, limpia el prefijo `models/` y excluye modelos discontinuados (`gemini-1.0*`, `imagen-*`) y snapshots fijos (`*-001`).
    - `anthropic.py`: Consulta `v1/models` de Anthropic y extrae los modelos conversacionales `claude-*`.
-   - `deepseek.py`: Consulta `/models` de DeepSeek y extrae los modelos oficiales (`deepseek-chat`, `deepseek-reasoner`).
+   - `deepseek.py`: Consulta `/models` de DeepSeek, acepta prefijos `deepseek-*` y marca `is_reasoning=True` cuando el ID contiene `reasoner`, `r1` o `pro`.
 
-3. **`registry.py`**:
+4. **`registry.py`**:
    Registro central que asocia cada identificador de proveedor (`openai`, `google`, `anthropic`, `deepseek`) con su adaptador correspondiente mediante `get_model_adapter()`.
 
-4. **`models.py` (`ProviderModel`)**:
+5. **`models.py` (`ProviderModel`)**:
    Modelo SQLAlchemy que persiste en PostgreSQL los modelos descubiertos en la tabla `provider_models` (`model_id: String(120)`, asegurada vía Alembic `20261120_0001`) con unicidad `(provider, model_id)`.
 
-5. **`service.py` (`ProviderCatalogService`)**:
+6. **`service.py` (`ProviderCatalogService`)**:
    Servicio unificado que actúa como **Sola Fuente de Verdad (Single Source of Truth)**:
    - `default_catalog.json`: Contiene la estructura base de proveedores (`openai`, `google`, `anthropic`, `deepseek`, más `github`) con `models: []` (cero modelos quemados).
    - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`), disparando `PricingCatalogService.refresh_if_needed(force=False)` si L1 dinámica está vacía en arranque en frío y enriqueciendo `model_details` desde memoria con las tarifas de `PricingCatalogService` (`app/core/pricing/`).

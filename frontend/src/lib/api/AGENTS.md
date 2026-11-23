@@ -1,6 +1,6 @@
 # `lib/api` — transporte hacia FastAPI
 
-`transport.ts` y `session.ts` gestionan sesión SPA (`kosmo_auth_session`), refresh en 401 y backoff `Retry-After`; `client.ts` expone `apiClient` autenticado; `generation-stream.ts` provee el parser SSE compartido; y `api.ts` tipa endpoints de proyectos, agentes, traducción (`streamTranslation`) y codegen.
+`transport.ts` y `session.ts` gestionan sesión SPA (`kosmo_auth_session`), refresh en 401 y backoff `Retry-After`; `client.ts` expone `apiClient` autenticado; `generation-stream.ts` provee el parser SSE compartido; y `api.ts` tipa endpoints de proyectos, agentes y codegen (`streamTranslation` reside en `src/lib/translation.ts`).
 
 ```mermaid
 sequenceDiagram

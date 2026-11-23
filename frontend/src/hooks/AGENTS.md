@@ -14,8 +14,7 @@ Los 18 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-
 - **Proveedores/modelos**: `useProviderCatalog` consume `GET /providers/catalog` (público) y es la
   única fuente de listas/labels de proveedores; `constants.ts` PROVIDERS es solo fallback de carga.
 - **Política de codegen**: `useCodegenSettings` consume `GET /codegen/settings` (público:
-  retention/sync_github/level/stack). El front la usa SOLO para UX (banner de GitHub,
-  texto informativo); la autoridad real es el preflight del backend. No hardcodear la política en componentes.
+  `retention`, `sync_github`, `level`, `stack`, `strict_spec_order`, `lock_mode`). El front la usa SOLO para UX (banner de GitHub y reglas de bloqueo); la autoridad real es el preflight del backend. No hardcodear la política en componentes.
 - **Despliegue**: `useDeployment(projectId, options?)` consume `GET /projects/{id}/deployment`
   (`{deployment, deploy_url, expected_urls}`) y `PUT /projects/{id}/deployment`
   (`openDeploy` → awaiting_blueprint; `confirmUrls` → live). Sin API de Render y SIN polling:
@@ -33,12 +32,12 @@ Los 18 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-
   Al cerrar sesión (`signOut`) o cambiar de cuenta en `useAuth`, se ejecuta `cleanupSession`: purga selectiva de
   `localStorage` (`clearUserSessionStorage` preservando solo `kosmo_lang`, `kosmo_theme`, `kosmo_sidebar_collapsed` y `sb-*`),
   reseteo del registro de runs en memoria (`resetCodeGenState`) y vaciado completo de la caché de TanStack Query (`queryClient.clear()`).
-- **Bloqueos y resultado durable:** `use-project-lock.ts` sincroniza bloqueos de generación y `use-codegen-result.ts` lee el resultado persistido en BD (incluyendo `push_failed` y `warnings`).
-- **Configuración de traducción:** `use-translator-config.ts` gestiona proveedor/modelo para `ProjectTranslationModal`.
   Reglas del motor de reconexión: NUNCA abortar el stream POST inicial cuando llega `runId`
   (flag `initialStreamOpen`); cierre sin frame terminal → `stream_closed` → consulta `getCodegenRun`
   y backoff limitado a 5 intentos; `run_not_found` (404 HTTP o frame error) → fallback al documento
   durable `documents/code`; 4xx/auth son terminales. El estado `done` lleva `durationMinutes`.
+- **Bloqueos y resultado durable:** `use-project-lock.ts` sincroniza bloqueos de generación y `use-codegen-result.ts` lee el resultado persistido en BD (incluyendo `push_failed` y `warnings`, e invalidándose ante el evento `kosmo:refresh-generated`).
+- **Configuración de traducción:** `use-translator-config.ts` gestiona proveedor/modelo para `ProjectTranslationModal`.
 - **Prompt por ámbito**: `usePromptTemplate` usa `project_<id>.<slot>` y `GET /agents/configs?project_id=` para proyectos; no escribas siempre el prompt global.
 - **Aplicar propuesta**: no marques la propuesta como aplicada de forma optimista; espera al PUT principal y a los downstream. Si falla el principal, no se aplican downstream.
 - **Etiquetas**: el filtro “Todas las etiquetas” está oculto; no reintroduzcas el selector sin decisión de producto. Las etiquetas siguen editándose en Project Settings → General.

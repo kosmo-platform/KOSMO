@@ -11,7 +11,7 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 - **`models.py`**:
   - `Checklist`: entidad ORM (`checklists`) para resultados de listas de comprobación y remediaciones sugeridas.
   - `AnalysisReport`: entidad ORM (`analysis_reports`) para informes de consistencia entre artefactos upstream y downstream.
-  - `ClarifySession`: entidad ORM (`clarify_sessions`) para sesiones conversacionales de clarificación. Cuenta con un índice único parcial en base de datos (`idx_active_clarify_session`) que garantiza como máximo 1 sesión activa por combinación de proyecto, documento y módulo.
+  - `ClarifySession`: entidad ORM (`clarify_sessions`) para sesiones conversacionales de clarificación. Cuenta con dos índices únicos parciales en base de datos (`idx_clarify_sessions_single_active_root` para `spec_id IS NULL` e `idx_clarify_sessions_single_active_spec` para `spec_id IS NOT NULL`) que garantizan como máximo 1 sesión activa por combinación de proyecto, documento y módulo.
 - **`repository.py`**:
   - `QualityGateRepository`: encapsula todas las operaciones de consulta, creación, actualización de estado y guardado atómico de checklists, reportes y clarificaciones vía SQLAlchemy ORM.
 
@@ -43,5 +43,5 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
      - Actualizaciones manuales y resets: limitados a **30 peticiones por minuto**.
      - Consultas de checklists y reportes existentes: limitadas a **60 peticiones por minuto**.
 4. **Resiliencia de Concurrencia e Indexación (`clarify_service.py` & `checklist_service.py`):**
-   - *Manejo de Condiciones de Carrera en Sesiones:* Al crear una `ClarifySession` activa bajo peticiones concurrentes, cualquier `IntegrityError` provocado por el índice único parcial `idx_active_clarify_session` realiza rollback y recupera la sesión ya persistida por la petición simultánea.
+   - *Manejo de Condiciones de Carrera en Sesiones:* Al crear una `ClarifySession` activa bajo peticiones concurrentes, cualquier `IntegrityError` provocado por los índices únicos parciales (`idx_clarify_sessions_single_active_root` / `idx_clarify_sessions_single_active_spec`) realiza rollback y recupera la sesión ya persistida por la petición simultánea.
    - *Alineación con Índices Compuestos:* Las consultas en `get_latest_checklist` ordenan por `desc(Checklist.updated_at)` para aprovechar directamente el índice compuesto `idx_checklists_lookup (project_id, doc_key, spec_id, updated_at)`.

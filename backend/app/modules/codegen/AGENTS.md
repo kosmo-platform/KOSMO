@@ -149,12 +149,7 @@ sequenceDiagram
   `CODEGEN_STRICT_SPEC_ORDER`). Las escrituras de `doc_key=code` del propio pipeline NO pasan por
   esos guards (persiste directo vía SQLAlchemy ORM) — un run nunca se bloquea a sí mismo.
 
-- **Política de tests**: mínimo dos por requisito: un positivo que ejecute la operación esencial y
-  verifique persistencia/estado, y un negativo que cubra el error de mayor riesgo y verifique que no
-  hubo efecto persistente. Un tercer test solo se justifica por una invariante crítica (rol,
-  concurrencia/idempotencia, auditoría/inmutabilidad, eliminación con vínculos o transición adicional).
-  No se permiten happy paths duplicados, pruebas de cada verbo CRUD, `405`/framework o autenticación
-  repetida por endpoint.
+- **Política de tests**: cobertura por cada `acceptance_criteria` y error o rama crítica declarada en `technical_requirements.py` (`tasks_prompts.py`), más al menos un test frontend Vitest (`test_ui_req_XX_...`) cuando existen `ui_obligations`. Se evita duplicar happy paths equivalentes, verbos CRUD triviales, `405`/framework o autenticación repetida por endpoint.
 - **Tests técnicos ejecutables**: los `required_tests` del contrato técnico deben existir como funciones
   `test_...` en el workspace generado y contener assertions reales; el verificador falla si falta alguno
   o si el test es vacío/tautológico. Si el contrato no produce nombres de test válidos, se regenera o se
@@ -243,7 +238,7 @@ sequenceDiagram
   **1 `SandboxVerifier` persistente** (`exec_run` por etapas con `fail_fast`, `cap_drop=ALL`,
   `no-new-privileges`, `pids_limit`, `read_only`):
   - Si hay fallos y `attempt < CODEGEN_MAX_REMEDIATION_ATTEMPTS` (default **`2`**), re-ejecuta
-    OpenCode dentro del **mismo contenedor persistente** (`--session` + caches `/tmp` intactos)
+    OpenCode dentro del **mismo contenedor persistente** (`--session` + caches `/tmp` intactos, pasando `--variant low` en modelos `deepseek/` cuando `prompt_override` está activo)
     y vuelve a sellar `write_deploy_files` + `write_base_scaffold`. Los fallos puros de entorno
     (Docker/Playwright/DooD) reintentan la verificación 1 vez sin consumir intento de IA.
   - **Entrega no-bloqueante en `_pipeline`:** al llegar a la pasada final (`is_final_pass`),
@@ -260,19 +255,18 @@ sequenceDiagram
     `eslint`, `bun run build`, `smoke frontend (playwright)` (omitido en `stage1_checks` cuando correrá `e2e frontend (real)`),
     `e2e frontend (real)` (`.kosmo/e2e/run-real.sh` con `ALLOW_DEV_SESSION=1`), verificación de ejecución real de `required_tests`
     (`verify_executed_tests`) y 1 pasada de auditoría adversarial independiente de requisitos EARS
-    (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) ejecutada antes de la primera
-    remediación (si compilación/migraciones/infra pasaron), con lotes dinámicos por `context_window` real
+    (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) ejecutada **en paralelo** con las ramas backend/frontend de `SandboxVerifier` inmediatamente después de `prefix_checks` (usando `ThreadPoolExecutor` de hasta 4 workers; si fallan los checks base de backend/infra sus hallazgos se descartan), con lotes dinámicos por `context_window` real
     (`PricingCatalogService`/`ProviderModel`), índice global de símbolos, partición AST sin corte `[:9000]`
     y halving automático ante `context_length`/`413`/`TPM`, reiniciando `--session` si `input_tokens > 10M`. Timeout por check de 10 min; pasos Playwright acotados a `5s`/`8s` con polling reactivo en `expect_text` y drenado de red en vuelo al cerrar.
     Además, `static_gates.py` valida selectores `data-testid` y `[name=...]` del manifiesto también en
-    `--stage frontend`, rutas hermanas sin `Depends(...)` de auth/rol, compuertas de entorno en `/auth/dev-session`,
+    `--stage frontend`, rutas hermanas sin `Depends(...)` de auth/rol, compuertas de entorno en `/auth/dev-session` y `_frontend_dev_session_issues` (bloquea el fallback automático del frontend a `/auth/dev-session` ante `401`/`403` si existe login real),
     CORS sin regex wildcard `*.onrender.com` (y `backend_smoke_script` validando `BACKEND_CORS_ORIGINS` / `localhost:5173`),
     coherencia genérica de longitudes `String(N)` vs Pydantic (incluyendo prefijos regex y `Field(pattern=CONST)`), índices únicos con
     columnas nullable (`postgresql_nulls_not_distinct=True`), transiciones de estado (`is_active`), protección de registros
     del sistema en procesos batch/sync, `get_or_create` bajo `GET` con `IntegrityError`, `delete_cookie` con `samesite`/`secure`,
     `conftest.py` leyendo `TEST_DATABASE_URL`, UUIDs tipados en `db.get` cuando hay `as_uuid=True`, higiene frontend genérica (sin datos dummy, `.catch(() => ...)`, skip de cookies
     `HttpOnly` ni fuga de token en `catch`) y tests negativos;
-    y `templates.py`/`github/service.py` añaden proxy `/api` en `vite.config.ts`, `ENVIRONMENT=production` en `render.yaml`,
+    y `alembic_templates.py`/`templates.py`/`github/service.py` limpian migraciones con `ruff check --fix` (`per-file-ignores` en `pyproject.toml`, sin `# ruff: noqa: F401`), añaden proxy `/api` en `vite.config.ts`, `ENVIRONMENT=production` en `render.yaml`,
     `BACKEND_CORS_ORIGIN_REGEX` opcional sin wildcard en `main.py`, `tsconfig.json` sin `baseUrl`, `TEST_DATABASE_URL`
     en `ci.yml`, reintentos solo en `GET`/`HEAD` (`credentials: 'include'`) en `client.ts` y limpieza de `*.egg-info/` en git.
 - **Reutilización**: el prompt instruye reutilizar `src/` si ya contiene una implementación previa
@@ -285,8 +279,8 @@ sequenceDiagram
 - **Skills integradas y vendored** (`skills/`, ver `skills/NOTICE.md`): `frontend-design`
   (anthropics/skills), `test-driven-development`, `verification-before-completion` y
   `systematic-debugging` (obra/superpowers), más las skills propias **`backend-security`** y
-  **`kosmo-self-review`** (protocolo por micro-ciclos `schemas -> backend -> frontend -> all + smoke`
-  usando `.kosmo/check.py`). `write_workspace` las copia a `{workspace}/.opencode/skills/` en
+  **`kosmo-self-review`** (protocolo por micro-ciclos `schemas -> backend -> frontend -> all`
+  usando `.kosmo/check.py`, sin `--stage smoke` ni lectura de `.kosmo/`). `write_workspace` las copia a `{workspace}/.opencode/skills/` en
   cada run; `level_config` permite el tool `skill` sin prompt (`{"*": "allow"}`).
 - **Workspace POR PROYECTO** (`{GENERATED_CODE_ROOT}/{user_id}/{project_id}/`): un único `src/`
   compartido; `specs/` se regenera desde la BD en cada run. `opencode.json` NO se pushea.
@@ -356,7 +350,7 @@ sequenceDiagram
 - **Modelos/proveedores**: el slot `code` se resuelve con el catálogo único
   (`app/core/provider_catalog.py`: `default_model_for`, `models_for`, `LLM_PROVIDERS`). Modelo
   inválido para opencode → se omite `--model` (default del proveedor).
-- **Verificación dentro de OpenCode (`.kosmo/check.py`) y sin servidores sueltos** (`templates.py::verification_rules`): el prompt instruye al agente a validar por capas con `uv run python -c "import ..."`, `compileall`, `ruff`, `pytest` (usando `KOSMO_POSTGRES_DEV_URL`/`TEST_DATABASE_URL` si existe), `tsc --noEmit`, `eslint`, `bun run build`, y **`python3 .kosmo/check.py --stage schemas|backend|frontend|all|smoke`**. PROHIBIDO levantar servidores manuales en segundo plano (`uvicorn &`, `vite dev`): `--stage smoke` ejecuta `uvicorn /health + CORS` y `Bun.serve() + Chromium` de forma cerrada y con `finally`. El workspace incluye `README.md` y `AGENTS.md` autogenerados con esos comandos.
+- **Verificación dentro de OpenCode (`.kosmo/check.py`) y sin servidores sueltos** (`templates.py::verification_rules`): el prompt instruye al agente a validar por capas con `uv run python -c "import ..."`, `compileall`, `ruff`, `pytest` (usando `KOSMO_POSTGRES_DEV_URL`/`TEST_DATABASE_URL` si existe), `tsc --noEmit`, `eslint`, `bun run build`, y **`python3 .kosmo/check.py --stage schemas|backend|frontend|all`**. Se prohíbe explícitamente leer `.kosmo/check.py`/`.kosmo/e2e/runner.mjs`, ejecutar `--stage smoke` o levantar servidores manuales en segundo plano (`uvicorn &`, `vite dev`): `--stage smoke` (`uvicorn /health + CORS` y `Bun.serve() + Chromium`) y el E2E real los ejecuta únicamente `SandboxVerifier` al finalizar el turno. El workspace incluye `README.md` y `AGENTS.md` autogenerados con esos comandos.
 - **Incrementalidad, prompts y limpieza**: `build_task` calcula `implemented_spec_ids` (`doc_key="code"` generados) e invalida contratos/tareas vía `spec_inputs_hash` (`requirements + overview + design`); bajo `retention="delete"`, pre-clona el repositorio antes de sintetizar contrato/tareas para leer el código existente. `project_context.py` prioriza `_code_summary(workspace)` antes de contratos previos, `materialize_cli_prompt` escribe prompts >4000 caracteres en `.kosmo/prompt.txt` para evitar límites `ARG_MAX`/`cmd.exe`, y `write_kosmo_verification_assets(..., overwrite_manifest=False)` preserva ajustes a `.kosmo/e2e/manifest.json` durante remediaciones. En Spec 2+ con `retention="keep"`, errores o cancelaciones restauran el commit base limpio (`_restore_git_baseline`).
 - **Cancelación y concurrencia**: cancelar ejecuta el kill de `task.process` / contenedor (fuera del event loop cuando aplica), cierra `SandboxVerifier` y `PostgresSandbox` activos (`_active_postgres`) y termina subprocesos Git (`_active_git_procs`). La cancelación de un `run_id` expirado en RAM se acota únicamente al `spec_id` asociado (`find_spec_id_for_run`) sin borrar otras specs ni el workspace completo. Si ya existe otro run activo o limpieza pendiente (`_cleanup_pending`), bloquea inicios concurrentes sobre el proyecto.
 - **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `container` | `docker` | `cloud`) → `strategy_for()`. En modo contenedor (`CODEGEN_STRATEGY=container` o `docker`), OpenCode corre dentro de la imagen `kosmo-codegen-runner:latest`, aislando el sistema de archivos del host y garantizando compatibilidad multiplataforma (Linux, Windows, macOS y entornos Docker-out-of-Docker).
@@ -393,15 +387,16 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   "run expirado" y cae al documento durable.
 - `GET /codegen/runs/{run_id}` / `GET /codegen/runs?project_id=` — estado (gracia 10 min post-fin).
 - `POST /codegen/projects/{id}/cancel` — cancelación por `run_id` (ownership check).
+- `POST /codegen/projects/{id}/reset` — reinicio del estado de generación (`reset_project_code`, con `spec_id` y `from_phase` opcionales).
 
 ## Estructura de archivos
 
-- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía attach), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `GET /settings` (política pública; sin lógica de negocio).
+- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía attach), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `POST .../reset`, `GET /settings` (política pública; sin lógica de negocio).
 - `schemas.py` — `CodegenRequest` (campos opcionales → se resuelven contra settings), `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
 - `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, `start()`/
   `_pipeline()` en background, broadcast/replay (`_publish`/`attach`), `reap_orphans()`, pipeline GitHub git-native, `doc_key="code"`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
-  (`Popen`+`readline`, drenado de stderr; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+  (`Popen`+`readline`, drenado de stderr, `--variant low` en remediaciones `deepseek/`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**

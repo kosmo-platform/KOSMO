@@ -36,8 +36,7 @@ erDiagram
 - `steering` es la Constitución Técnica **por proyecto**; se edita en Project Settings → Constitution. No hay constitución global en la UI. Al guardar documentos con `spec_id`, valida que la spec pertenezca al proyecto.
 - Las etiquetas se editan en Project Settings → General y se persisten en `projects.tags`. El filtro de etiquetas del listado está oculto por producto; no lo reactives sin revisar UX.
 - Cambios de métricas o consumo deben partir de datos persistidos mediante SQLAlchemy; no introduzcas valores simulados en endpoints de monitoreo.
-- **Documentos internos**: `technical_requirements` es un documento oculto de codegen. Se excluye
-  de `GET /documents`, `GET/PUT /documents/{doc_key}` y de la traducción; no se muestra al citizen.
+- **Documentos internos**: `HIDDEN_DOCUMENT_KEYS = {"technical_requirements"}` se excluye de `GET /documents` y `GET/PUT /documents/{doc_key}`; `INTERNAL_DOCUMENT_KEYS = {"technical_requirements", "code"}` protege ambos contra `PUT` y traducción (`translation_service.py`), aunque `doc_key="code"` sí es legible en `GET /documents` y `GET /documents/{doc_key}`.
 - **Integridad durante codegen**: `_assert_project_accessible` (`router.py`) responde **423 Locked** (`project_blocked_generating`) cuando `CODEGEN_LOCK_MODE=blocking` y hay generación activa; además `PUT /documents/{doc_key}` y `POST /specs/sync` pasan por `app/modules/codegen/lock.py` (409 si la spec está en curso/implementada/upstream). Además, `assert_phase_order`
   (`CODEGEN_STRICT_SPEC_ORDER`, default true) bloquea escribir docs de una spec hasta que TODAS
   las specs anteriores están terminadas (orden spec-por-spec). No agregues escrituras nuevas de

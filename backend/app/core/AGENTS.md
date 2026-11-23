@@ -29,7 +29,7 @@
 
 1. **Derivación Criptográfica Aislada por Inquilino (`crypto.py`):**
    - *Amenaza:* El compromiso de la clave simétrica de cifrado o de la base de datos permite descifrar todas las credenciales de los usuarios indiscriminadamente.
-   - *Prevención:* `_derive_user_key(master_key, user_id)` genera una subclave única para cada usuario mediante `PBKDF2HMAC` (SHA-256, 100.000 iteraciones) usando el `user_id` como sal única. El descifrado intenta primero la clave del inquilino y solo recurre a la clave maestra para textos cifrados heredados (backward-compatible).
+   - *Prevención:* `_user_fernet(user_id)` deriva una subclave única para cada usuario mediante `PBKDF2HMAC` (SHA-256, 100.000 iteraciones) usando `user_id` como sal única. El descifrado intenta primero la clave del inquilino y solo recurre a la clave maestra para textos cifrados heredados (backward-compatible).
 2. **Limitador de Tasa Centralizado y No Bloqueante (`limiter.py`):**
    - *Amenaza:* Saturación por fuerza bruta en endpoints críticos o denegación de servicio (DoS) por peticiones concurrentes masivas.
    - *Prevención:* `SlidingWindowLimiter` usa ventanas deslizantes en memoria. Para usuarios autenticados la clave es el SHA-256 completo del bearer; para login/registro se combinan IP y cuenta; `X-Forwarded-For` solo se acepta desde `TRUSTED_PROXY_IPS`. Rechaza con HTTP 429 y `Retry-After`. Es estado por proceso: no escala a múltiples workers sin un backend compartido.

@@ -38,7 +38,7 @@ KOSMO/
 │   ├── framework-*-kit/          # Prompts y esquemas de asistentes SDD, diseño y quality gates
 │   ├── app/
 │   │   ├── core/                 # Config Pydantic, crypto BYOK, limiter, workspace, catálogo de modelos
-│   │   ├── db/AGENTS.md          # SQLAlchemy 2.0 ORM (15 modelos), sesiones y Alembic
+│   │   ├── db/AGENTS.md          # SQLAlchemy 2.0 ORM (16 modelos), sesiones y Alembic
 │   │   └── modules/
 │   │       ├── auth/AGENTS.md    # Autenticación local PostgreSQL, JWT HS256 y refresh rotativo
 │   │       ├── api_keys/         # Cifrado PBKDF2HMAC y pruebas/sync de claves LLM

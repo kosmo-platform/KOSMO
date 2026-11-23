@@ -7,7 +7,7 @@ Aquí viven tipos (`types.ts`), constantes (`constants.ts`), transporte API (`ap
 - La URL base, headers, serialización y tratamiento de errores HTTP se centralizan en `lib/api/`.
 - Mantén tipos compartidos congruentes con los esquemas Pydantic y respuestas reales; no uses `any` para ocultar desalineamientos.
 - Sanitiza/renderiza Markdown de forma segura y no conviertas contenido de usuario/agente en HTML ejecutable.
-- Cero datos mock en flujos reales (el antiguo `mock-data.ts` fue eliminado; solo persisten nombres de clave `kosmo.mock.*` legacy para migración en `storage.ts`).
+- Cero datos mock en flujos reales (el antiguo `mock-data.ts` fue eliminado; solo persisten claves `kosmo.mock.*` legacy en `use-project.ts`, `generated-design.ts`, `Workspace.tsx`, `PhaseEditor.tsx` y componentes relacionados para caché/estado local).
 
 ---
 
