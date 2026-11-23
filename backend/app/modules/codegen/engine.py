@@ -147,14 +147,54 @@ _AUTH_ERROR_PHRASES = (
     "incorrect api key",
     "invalid x-api-key",
     "api key not valid",
+    "api_key_invalid",
     "invalid_api_key",
     "unauthorized api key",
+    "your api key has expired",
+    "expired api key",
 )
+_BALANCE_ERROR_PHRASES = (
+    "insufficient balance",
+    "credit balance is too low",
+    "billing hard limit",
+)
+_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 
 
-def _classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str, str] | None:
+def remediation_variant_args(model_flag: str, prompt_override: str | None) -> list[str]:
+    """Devuelve `--variant low` en remediaciones acotadas para modelos que soportan esfuerzo bajo."""
+    if not prompt_override or not model_flag:
+        return []
+    lower = model_flag.strip().lower()
+    if lower.startswith("deepseek/"):
+        return ["--variant", "low"]
+    if lower.startswith("openai/"):
+        model_id = lower.split("/", 1)[1]
+        if model_id.startswith(_OPENAI_REASONING_PREFIXES) and "chat-latest" not in model_id:
+            return ["--variant", "low"]
+    return []
+
+
+def _extract_error_status_code(exc: BaseException) -> Any:
+    for attr in ("status_code", "code"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int):
+            return val
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        sc = getattr(resp, "status_code", None)
+        if isinstance(sc, int):
+            return sc
+    return None
+
+
+def classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str, str] | None:
     msg_lower = (raw_msg or "").lower()
-    if status_code == 402 or "insufficient balance" in msg_lower or _HTTP_402_RE.search(raw_msg or ""):
+    if (
+        status_code == 402
+        or any(phrase in msg_lower for phrase in _BALANCE_ERROR_PHRASES)
+        or _HTTP_402_RE.search(raw_msg or "")
+    ):
         return (
             "insufficient_balance",
             "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
@@ -169,6 +209,9 @@ def _classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str
             "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
         )
     return None
+
+
+_classify_provider_error = classify_provider_error
 
 
 def _has_symlink(path: Path, stop_at: Path | None = None) -> bool:
@@ -353,8 +396,9 @@ class OpenCodeEngine:
         if prompt_override and task.session_id:
             args[1:1] = ["--session", task.session_id]
         model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
-        if prompt_override and model_flag.startswith("deepseek/"):
-            args[1:1] = ["--variant", "low"]
+        variant_args = remediation_variant_args(model_flag, prompt_override)
+        if variant_args:
+            args[1:1] = variant_args
         if model_flag:
             args = ["--model", model_flag, *args]
         raw_prompt = prompt_override or build_prompt(task)

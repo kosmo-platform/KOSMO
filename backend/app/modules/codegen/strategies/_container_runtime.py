@@ -15,7 +15,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.config import settings
-from app.modules.codegen.engine import build_prompt, normalize_opencode_model
+from app.modules.codegen.engine import (
+    build_prompt,
+    normalize_opencode_model,
+    remediation_variant_args,
+)
 from app.modules.codegen.schemas import CodegenTask
 
 logger = logging.getLogger("kosmo.codegen.container")
@@ -221,9 +225,10 @@ def build_opencode_command(
     if prompt_override and task.session_id:
         command[1:1] = ["--session", task.session_id]
     model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
-    if prompt_override and model_flag.startswith("deepseek/"):
+    variant_args = remediation_variant_args(model_flag, prompt_override)
+    if variant_args:
         # En remediaciones puntuales el diagnóstico ya viene acotado: esfuerzo bajo acelera la corrección.
-        command[1:1] = ["--variant", "low"]
+        command[1:1] = variant_args
     if task.provider and task.model:
         if model_flag:
             command = ["--model", model_flag, *command]

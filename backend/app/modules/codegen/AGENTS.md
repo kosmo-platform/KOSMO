@@ -186,8 +186,7 @@ sequenceDiagram
   inyecta en el planificador de tareas y en el prompt de codegen (`build_task(..., defer_synthesis=True)`
   difiere la síntesis y pre-clonado a `_pipeline()` tras abrir el stream SSE para evitar timeouts de proxy).
   Además, cada workspace genera una copia legible en `specs/<spec_id>/technical_requirements.md` para
-  revisión y respaldo en GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Si el modelo
-  falla, el pipeline usa un contrato de recuperación determinista y continúa.
+  revisión y respaldo en GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Errores fatales de proveedor (`401` `invalid_api_key` / `402` `insufficient_balance`) en síntesis de `ContratoTecnico` o `Tareas` abortan de inmediato vía `_raise_if_fatal_provider_error` sin persistir contratos degradados; ante fallos transitorios de formato JSON, el fallback marca `fallback=True` (también en `merge_technical_contract_parts`) y `is_fallback_contract` impide reutilizarlo como contrato válido en corridas posteriores.
 - **Contexto incremental de proyecto**: `project_context.py` resume los contratos de specs ya
   implementadas (APIs, datos, seguridad solo si `has_auth`, UI y tests) y añade las rutas, modelos
   y rutas frontend que existen realmente en el workspace. Ese resumen se inyecta en el prompt de
@@ -238,7 +237,7 @@ sequenceDiagram
   **1 `SandboxVerifier` persistente** (`exec_run` por etapas con `fail_fast`, `cap_drop=ALL`,
   `no-new-privileges`, `pids_limit`, `read_only`):
   - Si hay fallos y `attempt < CODEGEN_MAX_REMEDIATION_ATTEMPTS` (default **`2`**), re-ejecuta
-    OpenCode dentro del **mismo contenedor persistente** (`--session` + caches `/tmp` intactos, pasando `--variant low` en modelos `deepseek/` cuando `prompt_override` está activo)
+    OpenCode dentro del **mismo contenedor persistente** (`--session` + caches `/tmp` intactos, pasando `--variant low` vía `remediation_variant_args` en modelos `deepseek/` y razonadores `openai/` cuando `prompt_override` está activo)
     y vuelve a sellar `write_deploy_files` + `write_base_scaffold`. Los fallos puros de entorno
     (Docker/Playwright/DooD) reintentan la verificación 1 vez sin consumir intento de IA.
   - **Entrega no-bloqueante en `_pipeline`:** al llegar a la pasada final (`is_final_pass`),
@@ -396,7 +395,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
 - `service.py` — `CodegenService` (Façade): preflight, resolución de credenciales/slot, `start()`/
   `_pipeline()` en background, broadcast/replay (`_publish`/`attach`), `reap_orphans()`, pipeline GitHub git-native, `doc_key="code"`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
-  (`Popen`+`readline`, drenado de stderr, `--variant low` en remediaciones `deepseek/`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+  (`Popen`+`readline`, drenado de stderr, `remediation_variant_args` y `classify_provider_error`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
@@ -436,7 +435,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   - `_container_runtime.py` — Detección de SO, resolución de volúmenes host/DooD (host root obligatorio), `build_persistent_container_config`, `build_opencode_command`, cliente Docker y sanitización de env.
   - `cloud.py` — `CloudSandboxStrategy` (firma para proveedores sandbox remotos).
 - `runner/` — Activos de empaquetado del contenedor runner de ejecución (`OPENCODE_VERSION=1.18.34`). Ver [runner/AGENTS.md](runner/AGENTS.md).
-  - `Dockerfile` — `python:3.12-slim-bookworm` con Node 22 LTS, Bun 1.4.2, uv, Ruff, pytest/httpx/FastAPI/Alembic/psycopg, Playwright/Chromium y OpenCode CLI; Bun se copia a `/usr/local/bin` para ejecución no-root.
+  - `Dockerfile` — `python:3.12-slim-bookworm` con Node 22 LTS, Bun 1.4.2, uv, `ripgrep`, Ruff, pytest/httpx/FastAPI/Alembic/psycopg, Playwright/Chromium y OpenCode CLI; Bun se copia a `/usr/local/bin` para ejecución no-root.
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
 - `contracts.py` — contrato canónico de arquitectura y resumen del workspace para planificación incremental.
 - `tasks_contract.py` — parser/validador determinista del plan de tareas y verificación de archivos declarados.

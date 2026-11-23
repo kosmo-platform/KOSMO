@@ -1455,15 +1455,146 @@ def test_remediation_variant_and_no_smoke_contradiction_in_agents_md(tmp_path: P
     rem_cmd = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
     assert "--variant" in rem_cmd and "low" in rem_cmd
 
-    task.provider = "anthropic"
-    task.model = "claude-sonnet-4-5"
-    other_rem = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
-    assert "--variant" not in other_rem
+    task.provider = "openai"
+    task.model = "gpt-6.1-terra"
+    openai_reasoning_rem = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
+    assert "--variant" in openai_reasoning_rem and "low" in openai_reasoning_rem
+
+    task.model = "gpt-4o"
+    openai_non_reasoning = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
+    assert "--variant" not in openai_non_reasoning
+
+    for p, m in (("anthropic", "claude-sonnet-4-5"), ("google", "gemini-2.5-pro")):
+        task.provider = p
+        task.model = m
+        other_rem = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
+        assert "--variant" not in other_rem
 
     write_workspace(tmp_path, task, docs={"project": {"steering": ""}, "specs": {}})
     agents_md = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
     assert "ni correr `--stage smoke`" in agents_md
     assert "usa `python3 .kosmo/check.py --stage smoke`" not in agents_md
     assert "Playwright" in verification_rules("full")
+
+
+def test_fatal_provider_errors_abort_synthesis_and_fallback_never_reused(tmp_path: Path) -> None:
+    import pytest
+
+    from app.modules.codegen.engine import classify_provider_error
+    from app.modules.codegen.service import CodegenError
+    from app.modules.codegen.technical_requirements import (
+        is_fallback_contract,
+        normalize_quality,
+    )
+
+    assert classify_provider_error("Your API key has expired. Create a new API key to continue.", 401)[0] == "invalid_api_key"
+    assert classify_provider_error("API_KEY_INVALID: API key not valid.", 400)[0] == "invalid_api_key"
+    assert classify_provider_error("Your credit balance is too low to access the Anthropic API.", 400)[0] == "insufficient_balance"
+
+    reqs_md = "### Requisito 1: Setup\n1. When primer arranque, sistema crea empresa.\n"
+    broken_saved = json.dumps(
+        {
+            "module": "erp",
+            "requirements": [
+                {
+                    "id": "REQ-01",
+                    "business_goal": "Setup",
+                    "ui_obligations": ["Vista (/setup)"],
+                    "api_contracts": ["Implementar el comportamiento de REQ-01 en /api/erp"],
+                    "required_tests": ["test_req_01_ac1_positivo"],
+                }
+            ],
+            "cross_cutting": [],
+        }
+    )
+    assert is_fallback_contract(json.loads(broken_saved)) is True
+    q = normalize_quality(json.loads(broken_saved))
+    assert q["has_ui"] is True
+
+    # 1) Un 401 en ContratoTecnico aborta de inmediato con CodegenError y NO guarda fallback en BD
+    docs_auth_fail = {
+        "project": {},
+        "specs": {"spec-1": {"requirements": reqs_md, "overview": "OV", "design": "", "design_files": ""}},
+    }
+
+    class _ExpiredChat:
+        def invoke(self, *_a, **_kw):
+            raise RuntimeError("Error code: 401 - Your API key has expired.")
+
+    with (
+        patch("app.modules.agents.common.model_factory.get_chat_model", return_value=_ExpiredChat()),
+        patch("app.modules.agents.tools._save_document") as save_mock,
+        pytest.raises(CodegenError) as exc_info,
+    ):
+        CodegenService._ensure_technical_requirements(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id="spec-1",
+            spec_name="ERP",
+            spec_description="Desc",
+            spec_dependencies=[],
+            documents=docs_auth_fail,
+            provider="openai",
+            model="gpt-6.1-terra",
+            api_keys={"openai": "sk-expired"},
+            specs=[],
+            implemented_spec_ids=set(),
+            workspace=tmp_path,
+        )
+    assert exc_info.value.code == "invalid_api_key"
+    save_mock.assert_not_called()
+
+    # 2) Un contrato fallback legacy guardado en BD NO se reutiliza cuando ya hay clave válida
+    docs_poisoned = {
+        "project": {},
+        "specs": {
+            "spec-1": {
+                "requirements": reqs_md,
+                "overview": "OV",
+                "design": "",
+                "design_files": "",
+                "technical_requirements": broken_saved,
+            }
+        },
+    }
+    valid_llm = json.dumps(
+        {
+            "module": "erp",
+            "ui": {"routes": ["/setup"], "flows": [{"id": "setup", "steps": []}]},
+            "quality": {"has_ui": True, "has_api": True, "has_database": True},
+            "requirements": [
+                {
+                    "id": "REQ-01",
+                    "business_goal": "Setup",
+                    "ui_obligations": ["Vista (/setup)"],
+                    "api_contracts": ["POST /api/erp/setup -> 201"],
+                    "data_rules": ["Tabla empresas"],
+                    "required_tests": ["test_setup_ok", "test_setup_duplicate"],
+                }
+            ],
+        }
+    )
+    with (
+        patch.object(CodegenService, "_generate_technical_contract", return_value=valid_llm) as gen_mock,
+        patch("app.modules.agents.tools._save_document"),
+    ):
+        CodegenService._ensure_technical_requirements(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id="spec-1",
+            spec_name="ERP",
+            spec_description="Desc",
+            spec_dependencies=[],
+            documents=docs_poisoned,
+            provider="openai",
+            model="gpt-6.1-terra",
+            api_keys={"openai": "sk-valid"},
+            specs=[],
+            implemented_spec_ids=set(),
+            workspace=tmp_path,
+        )
+    gen_mock.assert_called_once()
+    refreshed = json.loads(docs_poisoned["specs"]["spec-1"]["technical_requirements"])
+    assert refreshed["requirements"][0]["api_contracts"] == ["POST /api/erp/setup -> 201"]
 
 

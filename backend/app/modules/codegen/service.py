@@ -523,8 +523,18 @@ class CodegenService:
                 return sanitized_content
             return None
         except Exception as exc:
+            cls._raise_if_fatal_provider_error(exc)
             logger.warning("[CodegenService] No se pudo derivar tareas para spec %s: %s", spec_id, exc)
             return None
+
+    @staticmethod
+    def _raise_if_fatal_provider_error(exc: Exception) -> None:
+        from app.modules.codegen.engine import _extract_error_status_code, classify_provider_error
+
+        classified = classify_provider_error(str(exc), _extract_error_status_code(exc))
+        if classified:
+            err_code, err_msg = classified
+            raise CodegenError(err_code, err_msg, 400) from exc
 
     @classmethod
     def _invoke_technical_messages(
@@ -572,6 +582,7 @@ class CodegenService:
                 max_continuations=max_continuations,
             )
         except Exception as exc:
+            cls._raise_if_fatal_provider_error(exc)
             logger.warning("[CodegenService] No se pudo generar contrato técnico para spec %s: %s", spec_id, exc)
             return None
 
@@ -743,7 +754,11 @@ class CodegenService:
             )
 
         merged_doc = merge_technical_contract_parts(
-            global_doc, merged_reqs, ordered_ids, contract
+            global_doc,
+            merged_reqs,
+            ordered_ids,
+            contract,
+            fallback=bool(missing_ids),
         )
         validated_doc, final_issues = validate_technical_requirements(
             json.dumps(merged_doc, ensure_ascii=False), requirements_text, contract
@@ -775,8 +790,10 @@ class CodegenService:
         contract = ArchitectureContract.for_spec(spec_name, spec_id)
         existing = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
         if existing:
+            from app.modules.codegen.technical_requirements import is_fallback_contract
+
             _value, issues = validate_technical_requirements(existing, requirements_text, contract)
-            if not issues and _value is not None and not _value.get("fallback"):
+            if not issues and _value is not None and not is_fallback_contract(_value):
                 state = with_generation_state(
                     _value,
                     requirements_text=requirements_text,

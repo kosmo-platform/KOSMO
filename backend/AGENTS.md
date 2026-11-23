@@ -42,7 +42,7 @@ backend/
 ├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
 ├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
-└── tests/                        # Suite automatizada (39 archivos, 380 passed / 25 skipped en BD descartable)
+└── tests/                        # Suite automatizada (39 archivos, 381 passed / 25 skipped en BD descartable)
 ```
 
 ---

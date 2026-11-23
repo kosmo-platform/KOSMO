@@ -160,11 +160,21 @@ def normalize_quality(value: dict[str, Any]) -> dict[str, Any]:
         isinstance(item, dict) and item.get("api_contracts")
         for item in value.get("requirements", [])
     )))
-    has_database = bool(raw.get("has_database", any(
-        isinstance(item, dict) and item.get("data_rules")
+    has_database = bool(
+        raw.get(
+            "has_database",
+            any(
+                isinstance(item, dict) and item.get("data_rules")
+                for item in value.get("requirements", [])
+            )
+            or any(word in text for word in ("postgresql", "sqlalchemy", "alembic", "base de datos")),
+        )
+    )
+    has_ui_obligations = any(
+        isinstance(item, dict) and item.get("ui_obligations")
         for item in value.get("requirements", [])
-    )))
-    has_ui = bool(raw.get("has_ui", bool(ui.get("routes") or ui.get("flows"))))
+    )
+    has_ui = bool(raw.get("has_ui", bool(ui.get("routes") or ui.get("flows") or has_ui_obligations)))
     e2e_raw = raw.get("e2e") if isinstance(raw.get("e2e"), dict) else {}
     raw_flows = e2e_raw.get("flows") or flows
     e2e_flows = [
@@ -536,11 +546,33 @@ def validate_requirements_batch(
     )
 
 
+def is_fallback_contract(value: dict[str, Any] | None) -> bool:
+    """True si el contrato técnico provino de recuperación determinista sin LLM válido."""
+    if not isinstance(value, dict):
+        return True
+    if value.get("fallback"):
+        return True
+    cross = " ".join(str(item) for item in (value.get("cross_cutting") or [])).lower()
+    if "modo de recuperación" in cross:
+        return True
+    reqs = [item for item in (value.get("requirements") or []) if isinstance(item, dict)]
+    return bool(
+        not value.get("ui")
+        and reqs
+        and all(
+            any("Implementar el comportamiento de REQ-" in str(c) for c in (item.get("api_contracts") or []))
+            for item in reqs
+        )
+    )
+
+
 def merge_technical_contract_parts(
     global_doc: dict[str, Any] | None,
     req_by_id: dict[str, dict[str, Any]],
     ordered_ids: list[str],
     contract: ArchitectureContract,
+    *,
+    fallback: bool = False,
 ) -> dict[str, Any]:
     """Ensambla en Python el contrato técnico global con los lotes de requisitos validados."""
     base = dict(global_doc) if isinstance(global_doc, dict) else {}
@@ -558,6 +590,8 @@ def merge_technical_contract_parts(
     if isinstance(base.get("quality"), dict):
         merged["quality"] = base["quality"]
     merged["quality"] = normalize_quality(merged)
+    if fallback or base.get("fallback"):
+        merged["fallback"] = True
     return merged
 
 

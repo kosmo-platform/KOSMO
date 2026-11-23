@@ -57,5 +57,5 @@ CODEGEN_HOST_WORKSPACE_ROOT=/ruta/en/el/host/a/generated_projects
 - `base.py`: Clase base abstracta `CodegenStrategy`.
 - `local.py`: Implementación de ejecución local en host.
 - `container.py`: Implementación de ejecución en contenedor Docker.
-- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, `build_persistent_container_config`, `build_opencode_command` (pasa `--variant low` en remediaciones `deepseek/` cuando `prompt_override` está activo), `FORBIDDEN_ENV_KEYS`, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
+- `_container_runtime.py`: Detección de SO, cliente Docker (DooD vía socket Unix dedicado), resolución de volúmenes con `CODEGEN_HOST_WORKSPACE_ROOT` obligatorio, `build_persistent_container_config`, `build_opencode_command` (pasa `--variant low` vía `remediation_variant_args` en remediaciones `deepseek/` y razonadores `openai/` cuando `prompt_override` está activo), `FORBIDDEN_ENV_KEYS`, límites/caps del runner y allowlist de credenciales. No monta el volumen completo de workspaces.
 - `cloud.py`: Contrato placeholder; no usar como estrategia de producción hasta implementarlo.
