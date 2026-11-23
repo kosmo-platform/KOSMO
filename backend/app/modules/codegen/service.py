@@ -36,7 +36,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1678,41 +1678,26 @@ class CodegenService:
 
                     is_final_pass = attempt >= max_remediation_attempts
                     advisory_problems = []
+                    audit_out: dict[str, Any] = {"reviewed": False, "gaps": []}
                     fatal_problems, warnings = await self._evaluate_verification_problems(
                         task,
                         include_e2e=True,
                         ignore_advisory=is_final_pass,
                         advisory_out=advisory_problems,
                         postgres=shared_postgres,
+                        audit_fn=(
+                            (lambda: self._run_adversarial_requirements_audit(task))
+                            if not adversarial_reviewed and not task.cancel_requested
+                            else None
+                        ),
+                        audit_out=audit_out,
                     )
                     for warning in warnings:
                         self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
 
-                    can_audit = (
-                        not adversarial_reviewed
-                        and not task.cancel_requested
-                        and (
-                            not fatal_problems
-                            or (
-                                not is_final_pass
-                                and not any(
-                                    m in "\n".join(fatal_problems)
-                                    for m in (
-                                        "ruff backend",
-                                        "import app",
-                                        "migrations postgres",
-                                        "sandbox_unavailable",
-                                        "PostgreSQL de verificación",
-                                    )
-                                )
-                            )
-                        )
-                    )
-                    if can_audit:
+                    if audit_out.get("reviewed"):
                         adversarial_reviewed = True
-                        audit_gaps = await asyncio.to_thread(
-                            self._run_adversarial_requirements_audit, task
-                        )
+                        audit_gaps = list(audit_out.get("gaps") or [])
                         if audit_gaps:
                             if not is_final_pass:
                                 fatal_problems.extend(audit_gaps)
@@ -2319,6 +2304,9 @@ class CodegenService:
             'if ! "$PY" -m alembic -c alembic.ini check; then\n'
             '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_spec\n'
             '  "$PY" -m alembic -c alembic.ini upgrade head\n'
+            "fi\n"
+            'if command -v ruff >/dev/null 2>&1 && [ -d migrations/versions ]; then\n'
+            '  ruff check --fix --quiet migrations/versions >/dev/null 2>&1 || true\n'
             "fi\n"
             '"$PY" -m alembic -c alembic.ini check\n'
             'test "$("$PY" -m alembic -c alembic.ini heads | wc -l)" -eq 1\n'
@@ -3011,7 +2999,7 @@ class CodegenService:
             )
 
             all_gaps: list[str] = []
-            with ThreadPoolExecutor(max_workers=min(2, len(batches))) as pool:
+            with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
                 futures = [
                     pool.submit(
                         self._invoke_audit_batch,
@@ -3180,6 +3168,8 @@ class CodegenService:
         ignore_advisory: bool = False,
         advisory_out: list[str] | None = None,
         postgres: PostgresSandbox | None = None,
+        audit_fn: Callable[[], list[str]] | None = None,
+        audit_out: dict[str, Any] | None = None,
     ) -> tuple[list[str], list[str]]:
         """Ejecuta prechecks y toda la toolchain en 1 PostgresSandbox + 1 SandboxVerifier."""
         ws = task.workspace_dir
@@ -3285,28 +3275,80 @@ class CodegenService:
                 fatal_problems.append(f"sandbox_unavailable: {exc}")
                 return fatal_problems, warnings
 
-            migration_guard_checked = await self._run_check_list(
-                task, verifier, stage1_checks, fatal_problems, warnings, fail_fast=fail_fast
-            )
-
-            # Si Stage 1 pasó y se pidió E2E, evaluar E2E en el MISMO Postgres + SandboxVerifier
-            # (aquí dist/index.html ya fue generado por build frontend).
-            if not fatal_problems and include_e2e and not only_e2e:
-                e2e_checks = [
-                    check
-                    for check in self._verification_checks(
-                        ws,
-                        task.level,
-                        task.spec_id,
-                        include_e2e=True,
-                        allow_missing_frontend_deps=task.publish_only,
-                    )
-                    if "e2e frontend" in check[0]
+            audit_task: asyncio.Task[list[str]] | None = None
+            if only_e2e:
+                migration_guard_checked = await self._run_check_list(
+                    task, verifier, stage1_checks, fatal_problems, warnings, fail_fast=fail_fast
+                )
+            else:
+                prefix_names = {"prepare backend", "ruff backend", "import app"}
+                prefix_checks = [c for c in stage1_checks if c[0] in prefix_names]
+                backend_checks = [
+                    c for c in stage1_checks if c[0] not in prefix_names and c[1] == "src/backend"
                 ]
-                if e2e_checks:
-                    await self._run_check_list(
-                        task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
+                frontend_checks = [
+                    c for c in stage1_checks if c[0] not in prefix_names and c[1] != "src/backend"
+                ]
+
+                pre_prefix_fatal_count = len(fatal_problems)
+                migration_guard_checked = await self._run_check_list(
+                    task, verifier, prefix_checks, fatal_problems, warnings, fail_fast=fail_fast
+                )
+                prefix_failed = len(fatal_problems) > pre_prefix_fatal_count
+                if prefix_failed and fail_fast:
+                    _remove_symlinks(ws)
+                    return fatal_problems, warnings
+
+                if audit_fn is not None and not prefix_failed:
+                    audit_task = asyncio.create_task(asyncio.to_thread(audit_fn))
+
+                be_fatal: list[str] = []
+                be_warnings: list[str] = []
+                fe_fatal: list[str] = []
+                fe_warnings: list[str] = []
+
+                async def _run_backend_branch() -> bool:
+                    if not backend_checks:
+                        return False
+                    return await self._run_check_list(
+                        task, verifier, backend_checks, be_fatal, be_warnings, fail_fast=fail_fast
                     )
+
+                async def _run_frontend_branch() -> bool:
+                    if not frontend_checks:
+                        return False
+                    return await self._run_check_list(
+                        task, verifier, frontend_checks, fe_fatal, fe_warnings, fail_fast=fail_fast
+                    )
+
+                be_guard_checked, _ = await asyncio.gather(
+                    _run_backend_branch(),
+                    _run_frontend_branch(),
+                )
+                migration_guard_checked = migration_guard_checked or be_guard_checked
+                fatal_problems.extend(be_fatal)
+                fatal_problems.extend(fe_fatal)
+                warnings.extend(be_warnings)
+                warnings.extend(fe_warnings)
+
+                # Si Stage 1 pasó y se pidió E2E, evaluar E2E en el MISMO Postgres + SandboxVerifier
+                # (aquí dist/index.html ya fue generado por build frontend).
+                if not fatal_problems and include_e2e:
+                    e2e_checks = [
+                        check
+                        for check in self._verification_checks(
+                            ws,
+                            task.level,
+                            task.spec_id,
+                            include_e2e=True,
+                            allow_missing_frontend_deps=task.publish_only,
+                        )
+                        if "e2e frontend" in check[0]
+                    ]
+                    if e2e_checks:
+                        await self._run_check_list(
+                            task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
+                        )
 
             _remove_symlinks(ws)
             if not only_e2e and not migration_guard_checked:
@@ -3318,7 +3360,26 @@ class CodegenService:
                 if tech_raw:
                     with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
                         fatal_problems.extend(verify_executed_tests(ws, json.loads(tech_raw)))
+
+            if not only_e2e and audit_task is not None:
+                joined_fatal = "\n".join(fatal_problems)
+                blocked_audit = any(
+                    m in joined_fatal
+                    for m in (
+                        "ruff backend",
+                        "import app",
+                        "migrations postgres",
+                        "sandbox_unavailable",
+                        "PostgreSQL de verificación",
+                    )
+                )
+                audit_gaps = await audit_task
+                if audit_out is not None and not blocked_audit:
+                    audit_out["reviewed"] = True
+                    audit_out["gaps"] = audit_gaps
         finally:
+            if "audit_task" in locals() and audit_task is not None and not audit_task.done():
+                audit_task.cancel()
             _remove_symlinks(ws)
             self._active_verifiers.pop(task.run_id, None)
             if verifier is not None:

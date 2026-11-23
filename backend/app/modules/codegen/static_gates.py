@@ -752,6 +752,27 @@ def _dev_session_env_gate_issues(root: Path) -> list[str]:
     return []
 
 
+def _frontend_dev_session_issues(workspace: Path, *, has_login: bool) -> list[str]:
+    """Evita auto-login silencioso vía `/auth/dev-session` en frontend cuando existe login real o tras 403."""
+    fe_src = workspace / "src" / "frontend" / "src"
+    if not fe_src.is_dir():
+        return []
+    issues: list[str] = []
+    for path in sorted(fe_src.rglob("*.ts*")):
+        if not path.is_file() or _is_test_or_vendor(path):
+            continue
+        text = read_generated_text(path)
+        if not text or "/dev-session" not in text:
+            continue
+        if has_login or re.search(r"\b403\b", text):
+            issues.append(
+                f"{path.relative_to(workspace)}: el frontend llama a `/auth/dev-session` automáticamente "
+                "cuando existe login real o ante un 401/403 (anula el cierre de sesión y eleva cuentas suspendidas). "
+                "Elimina el fallback a `/auth/dev-session` y usa `/login` ante 401 o estado bloqueado ante 403."
+            )
+    return issues
+
+
 def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
     """Si se crean credenciales, debe existir un login utilizable."""
     quality = _read_quality(workspace, spec_id)
@@ -793,6 +814,7 @@ def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
             issues.append(pwd_issue)
     issues.extend(_sibling_route_auth_issues(root))
     issues.extend(_dev_session_env_gate_issues(root))
+    issues.extend(_frontend_dev_session_issues(workspace, has_login=has_login))
     return issues
 
 

@@ -101,10 +101,13 @@ def test_slugify_alembic_templates_and_client_ts(tmp_path: Path) -> None:
     assert _slugify("---", salt="123456") == "123456"
     assert not deploy_slugify("???", salt="abc999").startswith("-")
     assert ".models." in ALEMBIC_ENV
-    assert "# ruff: noqa: F401" in SCRIPT_PY_MAKO
+    assert "# ruff: noqa: F401" not in SCRIPT_PY_MAKO
+    assert "from __future__ import annotations\n\nfrom collections.abc import Sequence\n\nimport sqlalchemy as sa\nfrom alembic import op\n" in SCRIPT_PY_MAKO
 
     task = _task(tmp_path)
     write_base_scaffold(tmp_path, task)
+    pyproject = (tmp_path / "src" / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"migrations/**" = ["I001", "F401", "RUF100"]' in pyproject
     client_ts = (tmp_path / "src" / "frontend" / "src" / "api" / "client.ts").read_text(encoding="utf-8")
     assert "res.status === 204" in client_ts
     assert "FormData" in client_ts
@@ -1340,4 +1343,101 @@ def test_adversarial_audit_dynamic_budget_no_truncation_and_halving(tmp_path: Pa
     assert gaps == []
     # 1 llamada backend rechazada -> 2 sub-lotes backend + 1 lote frontend = >= 4 llamadas totales
     assert len(calls) >= 4
+
+
+def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # 1) Gate frontend bloquea fallback automático a /auth/dev-session cuando existe login real o 403
+    be_mod = tmp_path / "src" / "backend" / "backend" / "auth"
+    be_mod.mkdir(parents=True)
+    (be_mod / "routes.py").write_text(
+        "@router.post('/auth/login')\n"
+        "def login(): return {'access_token': 'x'}\n",
+        encoding="utf-8",
+    )
+    (be_mod / "schemas.py").write_text(
+        "from pydantic import BaseModel, Field\n"
+        "class UserCreate(BaseModel):\n"
+        "    password: str = Field(..., min_length=8)\n",
+        encoding="utf-8",
+    )
+    fe_views = tmp_path / "src" / "frontend" / "src" / "views" / "auth"
+    fe_views.mkdir(parents=True)
+    session_tsx = fe_views / "session.tsx"
+    session_tsx.write_text(
+        "export async function bootstrap(status: number) {\n"
+        "  if (status === 401 || status === 403) {\n"
+        "    return fetch('/api/auth/dev-session', { method: 'POST' });\n"
+        "  }\n"
+        "  return null;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".kosmo" / "specs" / "spec-auth").mkdir(parents=True)
+    (tmp_path / ".kosmo" / "specs" / "spec-auth" / "quality.json").write_text(
+        json.dumps({"has_auth": True}), encoding="utf-8"
+    )
+    issues = static_gates.auth_contract_issues(tmp_path, "spec-auth")
+    assert any("/auth/dev-session" in msg for msg in issues)
+
+    # Al quitar el fallback /auth/dev-session, el gate queda limpio
+    session_tsx.write_text(
+        "export async function bootstrap(status: number) {\n"
+        "  if (status === 401 || status === 403) return null;\n"
+        "  return null;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert static_gates.auth_contract_issues(tmp_path, "spec-auth") == []
+
+    # 2) Verificación paralela backend/frontend + auditoría concurrente sin doble vuelta
+    fe_pkg = tmp_path / "src" / "frontend"
+    (fe_pkg / "package.json").write_text(
+        json.dumps({"name": "fe", "scripts": {"build": "vite build"}}), encoding="utf-8"
+    )
+    (fe_pkg / "node_modules" / ".bin").mkdir(parents=True)
+    (fe_pkg / "node_modules" / ".bin" / "tsc").write_text("", encoding="utf-8")
+    stamp = tmp_path / ".kosmo" / ".fe-deps.sha256"
+    stamp.write_text(CodegenService._frontend_deps_hash(fe_pkg), encoding="utf-8")
+    (tmp_path / "src" / "backend" / "pyproject.toml").write_text('[project]\nname="b"\n', encoding="utf-8")
+    (tmp_path / "src" / "backend" / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / "src" / "backend" / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+
+    task = _task(tmp_path, spec_id="spec-auth", spec_name="Auth")
+    task.level = "full"
+    ran: list[str] = []
+
+    class _FakeVerifier:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def start(self):
+            return self
+
+        def close(self):
+            pass
+
+        def run_check(self, name: str, _cwd: str, _cmd):
+            ran.append(name)
+            return True, ""
+
+    monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
+    audit_out: dict[str, object] = {}
+    fatal, _warns = asyncio.run(
+        CodegenService()._evaluate_verification_problems(
+            task,
+            run_prechecks=False,
+            include_e2e=False,
+            audit_fn=lambda: ["Auditoría requisitos (REQ-06): brecha real"],
+            audit_out=audit_out,
+        )
+    )
+    assert fatal == []
+    assert "ruff backend" in ran
+    assert "tsc frontend" in ran
+    assert "build frontend" in ran
+    assert audit_out["reviewed"] is True
+    assert audit_out["gaps"] == ["Auditoría requisitos (REQ-06): brecha real"]
+
 
