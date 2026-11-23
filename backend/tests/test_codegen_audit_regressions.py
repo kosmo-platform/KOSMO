@@ -1441,3 +1441,29 @@ def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
     assert audit_out["gaps"] == ["Auditoría requisitos (REQ-06): brecha real"]
 
 
+def test_remediation_variant_and_no_smoke_contradiction_in_agents_md(tmp_path: Path) -> None:
+    from app.modules.codegen.strategies._container_runtime import build_opencode_command
+    from app.modules.codegen.templates import verification_rules, write_workspace
+
+    task = _task(tmp_path, spec_id="spec-1", spec_name="Tutorias")
+    task.provider = "deepseek"
+    task.model = "deepseek-flash"
+
+    pass0_cmd = build_opencode_command(task, "/workspace")
+    assert "--variant" not in pass0_cmd
+
+    rem_cmd = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
+    assert "--variant" in rem_cmd and "low" in rem_cmd
+
+    task.provider = "anthropic"
+    task.model = "claude-sonnet-4-5"
+    other_rem = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
+    assert "--variant" not in other_rem
+
+    write_workspace(tmp_path, task, docs={"project": {"steering": ""}, "specs": {}})
+    agents_md = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+    assert "ni correr `--stage smoke`" in agents_md
+    assert "usa `python3 .kosmo/check.py --stage smoke`" not in agents_md
+    assert "Playwright" in verification_rules("full")
+
+

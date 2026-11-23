@@ -8,7 +8,8 @@ description: Use on every KOSMO codegen run to build and verify layer by layer (
 ## Principle
 
 Never generate the entire backend and frontend blindly ("al ojo") and verify only at the end.
-Verify each layer immediately after writing it so errors are caught in seconds inside this session.
+Verify each layer immediately ONCE after writing its files in parallel batches, so errors are caught without wasting exploration or re-run turns.
+Never inspect `.kosmo/check.py` or `.kosmo/e2e/runner.mjs`, never run `find` over `.kosmo/`/`node_modules`/`.venv`, and never write standalone Playwright/Chromium/proxy or Alembic/DB inspection scripts.
 
 ## Micro-Cycle Workflow
 

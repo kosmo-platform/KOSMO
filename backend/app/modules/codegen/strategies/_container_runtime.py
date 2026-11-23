@@ -220,8 +220,11 @@ def build_opencode_command(
     ]
     if prompt_override and task.session_id:
         command[1:1] = ["--session", task.session_id]
+    model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
+    if prompt_override and model_flag.startswith("deepseek/"):
+        # En remediaciones puntuales el diagnóstico ya viene acotado: esfuerzo bajo acelera la corrección.
+        command[1:1] = ["--variant", "low"]
     if task.provider and task.model:
-        model_flag = normalize_opencode_model(task.provider, task.model)
         if model_flag:
             command = ["--model", model_flag, *command]
         else:

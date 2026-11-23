@@ -352,10 +352,11 @@ class OpenCodeEngine:
         ]
         if prompt_override and task.session_id:
             args[1:1] = ["--session", task.session_id]
-        if task.provider and task.model:
-            model_flag = normalize_opencode_model(task.provider, task.model)
-            if model_flag:
-                args = ["--model", model_flag, *args]
+        model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
+        if prompt_override and model_flag.startswith("deepseek/"):
+            args[1:1] = ["--variant", "low"]
+        if model_flag:
+            args = ["--model", model_flag, *args]
         raw_prompt = prompt_override or build_prompt(task)
         args.append(materialize_cli_prompt(task.workspace_dir, raw_prompt))
 

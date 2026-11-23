@@ -286,7 +286,7 @@ def verification_rules(level: str) -> str:
 
     rules = [
         "VERIFICACIÓN INCREMENTAL Y RÁPIDA (capa por capa, sin lecturas ni re-ejecuciones redundantes):",
-        "0. NO leas `.kosmo/check.py` ni los archivos de infraestructura base (`database.py`, `alembic.ini`, `migrations/env.py`, `pyproject.toml`, `vite.config.ts`, `tsconfig.json`, `vitest.config.ts`, `package.json`, `render.yaml`, `Dockerfile`) salvo que falle un build; lee una sola vez los requisitos de `specs/` y `.kosmo/e2e/manifest.json` y empieza a escribir código de inmediato.",
+        "0. PROHIBIDO leer `.kosmo/check.py`, `.kosmo/e2e/runner.mjs`, `.kosmo/e2e/run-real.sh` o archivos base (`database.py`, `alembic.ini`, `migrations/env.py`, `pyproject.toml`, `vite.config.ts`, `tsconfig.json`, `vitest.config.ts`, `package.json`, `render.yaml`, `Dockerfile`) salvo que falle un build; NUNCA ejecutes `find` sin excluir `.kosmo`/`.venv`/`node_modules`, ni escribas scripts manuales de Playwright/Chromium/proxy o inspección `alembic`/`Base.metadata` en bash (KOSMO ya corre migraciones, smoke y E2E real al terminar). Lee una sola vez `specs/` y `.kosmo/e2e/manifest.json` y empieza a escribir código agrupando archivos independientes en lotes paralelos por turno.",
         "   - Resumen de `.kosmo/check.py`: `--stage schemas` valida `min_length>=8` en password, `String(N)` >= max regex y rutas canónicas; `--stage backend` valida `/health`, CORS, `Depends` de auth simétrico en rutas hermanas, cero `X-Actor-*`, no auto-llamar `/auth/dev-session` en frontend si hay login real y trazabilidad; `--stage frontend` valida `VITE_API_URL`, cero `localhost`, paridad API-UI y `data-testid`/`name=` del manifiesto E2E.",
         "   - Agrupa los tests backend en **2 a 4 archivos** (p. ej. por área o bloque) usando `@pytest.mark.parametrize` y los tests frontend en **1 a 2 archivos** `*.test.tsx` (evita crear 15+ micro-archivos de tests ni partir servicios sin necesidad).",
         "   - Capa 1 (models.py + schemas.py): `cd src/backend && uv sync && uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` y luego `python3 .kosmo/check.py --stage schemas` desde la raíz.",
@@ -468,7 +468,9 @@ def build_prompt(task: CodegenTask) -> str:
         "El esqueleto base ya viene listo y NO necesitas perder turnos inspeccionando su boilerplate: "
         "`src/backend/backend/database.py` exporta `Base`, `SessionLocal` y `get_db`; "
         "`src/backend/backend/main.py` crea `app = FastAPI(...)`, configura CORS y `GET /health`; "
-        "`src/frontend/src/api/client.ts` exporta `apiRequest` y `setAuthToken`; "
+        "`src/frontend/src/api/client.ts` exporta `apiRequest` (con `credentials: 'include'` y `VITE_API_URL || '/api'`); "
+        "`src/frontend/vite.config.ts` configura alias `@ -> ./src` y proxy `/api -> localhost:8000`; "
+        "`src/frontend/vitest.config.ts` configura `jsdom`, `globals: true` y `setupFiles: ['./src/test/setup.ts']`; "
         "`src/frontend/src/App.tsx` monta el router React raíz. "
         "Si existen módulos upstream declarados abajo (spec incremental), lee únicamente sus `models.py`/`routes.py` y `App.tsx` para integrarte.\n\n"
         "3. REGLA DE REUTILIZACIÓN:\n"
@@ -1439,7 +1441,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Cierre final: `python3 .kosmo/check.py --stage all` antes de emitir el resumen (sin ejecutar `--stage smoke`: lo corre SandboxVerifier).\n"
         "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto y prepara sus propios datos. Los flujos de solo lectura declaran `read_only: true`; el resto debe producir una mutación real. Nunca simules éxito ni conviertas 409/403/422 en éxito.\n"
         "- No agregues fallbacks caseros de JWT/hash/EmailStr para compensar un intérprete equivocado; corrige el entorno con uv.\n"
-        "- PROHIBIDO levantar servidores manuales en segundo plano (uvicorn &, vite dev): usa TestClient en pytest y `python3 .kosmo/check.py --stage smoke` para arranque + Chromium cerrado.\n\n"
+        "- PROHIBIDO levantar servidores manuales en segundo plano (`uvicorn &`, `vite dev`) ni correr `--stage smoke` o scripts ad-hoc de Playwright/Chromium/Alembic en bash: usa TestClient en pytest; KOSMO ejecuta migraciones, smoke y E2E real tras tu turno.\n\n"
         "## Skills disponibles (invócalas con la herramienta 'skill')\n"
         "- kosmo-self-review: protocolo obligatorio por micro-ciclos (schemas -> backend -> frontend -> all) con .kosmo/check.py.\n"
         "- frontend-design: directiva de diseño profesional adaptada al dominio con Tailwind CSS y Lucide Icons (evita monocromos y AI-slop).\n"
