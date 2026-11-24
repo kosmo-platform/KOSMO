@@ -124,3 +124,4 @@ class PricingFetchResult:
     verified_at: str = ""
     opencode_models: dict[str, frozenset[str]] | None = None
     opencode_provider_blocks: dict[str, Any] | None = None
+    temperature_unsupported: dict[str, frozenset[str]] | None = None

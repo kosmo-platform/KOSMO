@@ -142,7 +142,7 @@ except Exception:
     pass
 
 
-_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
+_OPENAI_REASONING_PATTERN = r"^(?:o[1-9]\d*|gpt-(?:[5-9]|\d{2,}))(?:$|[.-])"
 _GOOGLE_THINKING_PRO_MARKERS = ("pro", "thinking", "deep-research")
 
 
@@ -169,13 +169,231 @@ def _resolve_output_token_cap(
 
 
 def _is_reasoning_model(provider: str, model_name: str) -> bool:
+    import re
+
     p = (provider or "").strip().lower()
     lower = (model_name or "").strip().lower()
     if any(k in lower for k in ("o1", "o3", "o4", "reasoner")):
         return True
-    if p == "openai" and lower.startswith(_OPENAI_REASONING_PREFIXES) and "chat-latest" not in lower:
+    if p == "openai" and re.match(_OPENAI_REASONING_PATTERN, lower) and "chat-latest" not in lower:
         return True
-    return p == "deepseek" and any(k in lower for k in ("pro", "reasoner", "r1"))
+    if p == "deepseek" and any(k in lower for k in ("pro", "reasoner", "r1")):
+        return True
+    with contextlib.suppress(Exception):
+        if not PricingCatalogService.supports_temperature(p, model_name):
+            return True
+    return False
+
+
+def _detect_rejected_parameter(
+    exc: BaseException,
+    present_params: set[str] | frozenset[str] = frozenset({"temperature", "thinking_budget"}),
+) -> str | None:
+    """Detecta parámetros de muestreo/thinking rechazados (400/422) sin confundir errores de auth/cuota."""
+    import re
+
+    status: int | None = None
+    messages: list[str] = []
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    for _ in range(5):
+        if cur is None or id(cur) in seen:
+            break
+        seen.add(id(cur))
+        sc = getattr(cur, "status_code", None)
+        if sc is None:
+            resp = getattr(cur, "response", None)
+            sc = getattr(resp, "status_code", None)
+        if isinstance(sc, int) and status is None:
+            status = sc
+        messages.append(str(cur))
+        cur = cur.__cause__ or cur.__context__
+
+    if status is not None and status not in (400, 422):
+        return None
+
+    lower = "\n".join(messages).lower()
+    rejection_pattern = (
+        r"extra inputs are not permitted"
+        r"|unsupported parameter"
+        r"|unsupported value"
+        r"|not supported"
+        r"|does not support"
+        r"|only the default(?:\s*\([^)]+\))?\s+value is supported"
+        r"|cannot be set"
+        r"|not allowed"
+        r"|not permitted"
+        r"|unknown field"
+        r"|unrecognized"
+        r"|invalid_request_error"
+        r"|invalid argument"
+    )
+    if not re.search(rejection_pattern, lower):
+        return None
+    if "temperature" in present_params and re.search(r"\btemperature\b", lower):
+        return "temperature"
+    if "thinking_budget" in present_params and (
+        "thinking_budget" in lower or "thinking budget" in lower or re.search(r"\bthinking\b", lower)
+    ):
+        return "thinking_budget"
+    return None
+
+
+class _AdaptiveRunnable:
+    """Wrapper para llamadas derivadas (structured output / tools) con autodescarte de parámetros."""
+
+    def __init__(self, owner: "_AdaptiveChatModel", method_name: str, args: tuple, kwargs: dict):
+        self._owner = owner
+        self._method_name = method_name
+        self._args = args
+        self._kwargs = kwargs
+
+    def _build(self):
+        return getattr(self._owner._chat, self._method_name)(*self._args, **self._kwargs)
+
+    def invoke(self, *args, **kwargs):
+        return self._owner._call_with_param_healing(
+            lambda call_kw: self._build().invoke(*args, **call_kw),
+            kwargs,
+        )
+
+    async def ainvoke(self, *args, **kwargs):
+        return await self._owner._acall_with_param_healing(
+            lambda call_kw: self._build().ainvoke(*args, **call_kw),
+            kwargs,
+        )
+
+    def __getattr__(self, name: str):
+        return getattr(self._build(), name)
+
+
+class _AdaptiveChatModel:
+    """Wrapper transparente para modelos LangChain que autodescarta parámetros rechazados en runtime."""
+
+    def __init__(
+        self,
+        *,
+        chat,
+        provider: str,
+        model_name: str,
+        lc_provider: str,
+        init_kwargs: dict,
+    ):
+        import threading
+
+        self._chat = chat
+        self._provider = provider
+        self._model_name = model_name
+        self._lc_provider = lc_provider
+        self._init_kwargs = dict(init_kwargs)
+        self._lock = threading.Lock()
+
+    def _present_params(self, call_kwargs: dict) -> set[str]:
+        present: set[str] = set()
+        for key in ("temperature", "thinking_budget"):
+            if key in self._init_kwargs or key in call_kwargs:
+                present.add(key)
+        return present
+
+    def _heal_rejected_param(self, exc: BaseException, call_kwargs: dict) -> bool:
+        import logging
+
+        with self._lock:
+            present = self._present_params(call_kwargs)
+            rejected = _detect_rejected_parameter(exc, present)
+            if not rejected:
+                return False
+            changed = False
+            if rejected in call_kwargs:
+                call_kwargs.pop(rejected, None)
+                changed = True
+            if rejected in self._init_kwargs:
+                self._init_kwargs.pop(rejected, None)
+                self._chat = init_chat_model(
+                    f"{self._lc_provider}:{self._model_name}",
+                    **self._init_kwargs,
+                )
+                changed = True
+            if rejected == "temperature":
+                with contextlib.suppress(Exception):
+                    PricingCatalogService.mark_temperature_unsupported(self._provider, self._model_name)
+                with contextlib.suppress(Exception):
+                    get_chat_model.cache_clear()
+            if changed:
+                logging.getLogger(__name__).warning(
+                    "[ModelFactory] %s/%s rechazó '%s'; aprendiendo restricción y reintentando sin ese parámetro.",
+                    self._provider,
+                    self._model_name,
+                    rejected,
+                )
+            return changed
+
+    def _call_with_param_healing(self, fn, call_kwargs: dict):
+        mutable_kw = dict(call_kwargs)
+        for _ in range(3):
+            try:
+                return fn(mutable_kw)
+            except Exception as exc:
+                if not self._heal_rejected_param(exc, mutable_kw):
+                    raise
+        return fn(mutable_kw)
+
+    async def _acall_with_param_healing(self, fn, call_kwargs: dict):
+        mutable_kw = dict(call_kwargs)
+        for _ in range(3):
+            try:
+                return await fn(mutable_kw)
+            except Exception as exc:
+                if not self._heal_rejected_param(exc, mutable_kw):
+                    raise
+        return await fn(mutable_kw)
+
+    def invoke(self, *args, **kwargs):
+        return self._call_with_param_healing(
+            lambda call_kw: self._chat.invoke(*args, **call_kw),
+            kwargs,
+        )
+
+    async def ainvoke(self, *args, **kwargs):
+        return await self._acall_with_param_healing(
+            lambda call_kw: self._chat.ainvoke(*args, **call_kw),
+            kwargs,
+        )
+
+    def stream(self, *args, **kwargs):
+        mutable_kw = dict(kwargs)
+        for _ in range(3):
+            yielded = False
+            try:
+                for chunk in self._chat.stream(*args, **mutable_kw):
+                    yielded = True
+                    yield chunk
+                return
+            except Exception as exc:
+                if yielded or not self._heal_rejected_param(exc, mutable_kw):
+                    raise
+
+    async def astream(self, *args, **kwargs):
+        mutable_kw = dict(kwargs)
+        for _ in range(3):
+            yielded = False
+            try:
+                async for chunk in self._chat.astream(*args, **mutable_kw):
+                    yielded = True
+                    yield chunk
+                return
+            except Exception as exc:
+                if yielded or not self._heal_rejected_param(exc, mutable_kw):
+                    raise
+
+    def with_structured_output(self, *args, **kwargs):
+        return _AdaptiveRunnable(self, "with_structured_output", args, kwargs)
+
+    def bind_tools(self, *args, **kwargs):
+        return _AdaptiveRunnable(self, "bind_tools", args, kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self._chat, name)
 
 
 @lru_cache(maxsize=32)
@@ -219,7 +437,7 @@ def get_chat_model(
             model_name = default_model_for("anthropic")
         # Tope <= 16384 evita el umbral non-streaming (21333) del SDK de Anthropic.
         extra_kwargs["max_tokens"] = _resolve_output_token_cap(
-            "anthropic", model_name, cap=16384, default=16384
+            "anthropic", model_name, cap=16384, default=8192
         )
     elif lc_provider == "deepseek":
         lc_provider = "openai"
@@ -246,12 +464,17 @@ def get_chat_model(
     if not is_reasoning:
         init_kwargs["temperature"] = 0.2 if temperature is None else temperature
 
-    return init_chat_model(
+    chat = init_chat_model(
         f"{lc_provider}:{model_name}",
         **init_kwargs,
     )
-
-
+    return _AdaptiveChatModel(
+        chat=chat,
+        provider=provider,
+        model_name=model_name,
+        lc_provider=lc_provider,
+        init_kwargs=init_kwargs,
+    )
 
 
 _resolve_model = get_chat_model

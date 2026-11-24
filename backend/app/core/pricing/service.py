@@ -77,6 +77,7 @@ class PricingCatalogService:
     _dynamic_rates: ClassVar[dict[str, dict[str, ModelRate]]] = {}
     _opencode_models: ClassVar[dict[str, frozenset[str]]] = {}
     _opencode_provider_blocks: ClassVar[dict[str, Any]] = {}
+    _temperature_unsupported: ClassVar[dict[str, set[str]]] = {}
     _opencode_synced: bool = False
     _static_cache: dict[str, dict[str, ModelRate]] | None = None
     _etag: str | None = None
@@ -110,12 +111,22 @@ class PricingCatalogService:
                         )
             raw_blocks = data.get("provider_blocks")
             parsed_blocks = raw_blocks if isinstance(raw_blocks, dict) else {}
-            if parsed_models:
+            raw_temp_off = data.get("temperature_unsupported")
+            parsed_temp_off: dict[str, set[str]] = {}
+            if isinstance(raw_temp_off, dict):
+                for prov, items in raw_temp_off.items():
+                    if isinstance(prov, str) and isinstance(items, list):
+                        parsed_temp_off[prov.lower()] = {
+                            str(x).strip().lower() for x in items if str(x).strip()
+                        }
+            if parsed_models or parsed_temp_off:
                 with cls._lock:
-                    if not cls._opencode_models:
+                    if parsed_models and not cls._opencode_models:
                         cls._opencode_models = parsed_models
                     if not cls._opencode_provider_blocks and parsed_blocks:
                         cls._opencode_provider_blocks = parsed_blocks
+                    for prov, items in parsed_temp_off.items():
+                        cls._temperature_unsupported.setdefault(prov, set()).update(items)
         except Exception as exc:
             logger.debug("[pricing] Lectura caché disco OpenCode omitida: %s", exc)
 
@@ -124,14 +135,18 @@ class PricingCatalogService:
         cls,
         opencode_models: dict[str, frozenset[str]],
         provider_blocks: dict[str, Any] | None,
+        temperature_unsupported: dict[str, set[str]] | None = None,
     ) -> None:
-        if _is_test_environment() or not opencode_models:
+        if _is_test_environment() or (not opencode_models and not temperature_unsupported):
             return
         cache_path = cls._opencode_disk_cache_path()
         try:
             payload = {
                 "opencode_models": {p: sorted(ids) for p, ids in opencode_models.items()},
                 "provider_blocks": provider_blocks or {},
+                "temperature_unsupported": {
+                    p: sorted(ids) for p, ids in (temperature_unsupported or {}).items()
+                },
             }
             tmp_path = cache_path.with_suffix(".tmp")
             tmp_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -153,6 +168,7 @@ class PricingCatalogService:
             cls._dynamic_rates = {}
             cls._opencode_models = {}
             cls._opencode_provider_blocks = {}
+            cls._temperature_unsupported = {}
             cls._opencode_synced = False
             cls._static_cache = None
             cls._etag = None
@@ -421,6 +437,41 @@ class PricingCatalogService:
             return json.dumps(cls._opencode_provider_blocks, ensure_ascii=False)
 
     @classmethod
+    def supports_temperature(cls, provider: str, model: str) -> bool:
+        """Indica si el modelo admite `temperature` según `models.dev` y aprendizaje en runtime."""
+        p = _canonical_provider(provider)
+        requested = (model or "").strip().lower()
+        if "/" in requested:
+            requested = requested.split("/", 1)[-1].strip()
+        if not p or not requested:
+            return True
+        cls._load_l2_once()
+        with cls._lock:
+            disabled = cls._temperature_unsupported.get(p)
+            if not disabled:
+                return True
+            if requested in disabled:
+                return False
+            canonical_target = _CANONICAL_ALIASES.get(p, {}).get(requested)
+            return not (canonical_target and canonical_target in disabled)
+
+    @classmethod
+    def mark_temperature_unsupported(cls, provider: str, model: str) -> None:
+        """Registra dinámicamente en caché L1/disco un modelo que rechazó `temperature` en vivo."""
+        p = _canonical_provider(provider)
+        requested = (model or "").strip().lower()
+        if "/" in requested:
+            requested = requested.split("/", 1)[-1].strip()
+        if not p or not requested:
+            return
+        with cls._lock:
+            cls._temperature_unsupported.setdefault(p, set()).add(requested)
+            snapshot_models = dict(cls._opencode_models)
+            snapshot_blocks = dict(cls._opencode_provider_blocks)
+            snapshot_temp = {k: set(v) for k, v in cls._temperature_unsupported.items()}
+        cls._persist_opencode_disk_cache(snapshot_models, snapshot_blocks, snapshot_temp)
+
+    @classmethod
     def refresh_if_needed(
         cls,
         *,
@@ -435,7 +486,7 @@ class PricingCatalogService:
         cls._load_l2_once()
         with cls._lock:
             missing_opencode_feed = (
-                not cls._opencode_models
+                (not cls._opencode_models or not cls._temperature_unsupported)
                 and not cls._opencode_synced
                 and not _is_test_environment()
                 and source is None
@@ -468,7 +519,7 @@ class PricingCatalogService:
             active_source = source or cls._source_override or ModelsDevPricingSource()
             with cls._lock:
                 bypass_etag = force or (
-                    not cls._opencode_models
+                    (not cls._opencode_models or not cls._temperature_unsupported)
                     and not cls._opencode_synced
                     and not _is_test_environment()
                     and source is None
@@ -496,7 +547,7 @@ class PricingCatalogService:
                 return True
 
             total = sum(len(v) for v in result.rates.values()) if result.rates else 0
-            if total > 0 or result.opencode_models:
+            if total > 0 or result.opencode_models or result.temperature_unsupported:
                 with cls._lock:
                     if total > 0:
                         cls._dynamic_rates = result.rates
@@ -504,16 +555,21 @@ class PricingCatalogService:
                         cls._opencode_models = result.opencode_models
                     if result.opencode_provider_blocks:
                         cls._opencode_provider_blocks = result.opencode_provider_blocks
+                    if result.temperature_unsupported:
+                        for prov, disabled_ids in result.temperature_unsupported.items():
+                            cls._temperature_unsupported[prov] = set(disabled_ids)
                     cls._etag = result.etag
                     cls._last_synced_utc = now_dt
                     cls._last_error_mono = None
                     cls._opencode_synced = True
+                    temp_snapshot = {k: set(v) for k, v in cls._temperature_unsupported.items()}
                 if total > 0:
                     cls._persist_l2(result.rates, result.etag, now_dt)
-                if result.opencode_models:
+                if result.opencode_models or result.temperature_unsupported:
                     cls._persist_opencode_disk_cache(
-                        result.opencode_models,
-                        result.opencode_provider_blocks,
+                        result.opencode_models or cls._opencode_models,
+                        result.opencode_provider_blocks or cls._opencode_provider_blocks,
+                        temp_snapshot,
                     )
                 logger.info("[pricing] Tarifas sincronizadas (%d modelos desde %s)", total, active_source.source_name)
                 return True

@@ -196,6 +196,32 @@ class ModelsDevPricingSource(BasePricingSource):
             if isinstance(payload.get(key), dict)
         }
 
+    @staticmethod
+    def parse_temperature_unsupported(payload: dict[str, Any]) -> dict[str, frozenset[str]]:
+        """Extrae dinámicamente por proveedor los modelos donde `models.dev` declara `temperature: false`."""
+        parsed: dict[str, frozenset[str]] = {}
+        if not isinstance(payload, dict):
+            return parsed
+
+        for provider in ALLOWED_PROVIDERS:
+            provider_block = payload.get(provider)
+            if not isinstance(provider_block, dict):
+                continue
+            raw_models = provider_block.get("models")
+            if not isinstance(raw_models, dict):
+                continue
+
+            disabled: set[str] = set()
+            for model_id, model_obj in raw_models.items():
+                if not isinstance(model_id, str) or not isinstance(model_obj, dict):
+                    continue
+                clean_id = model_id.strip().lower()
+                if clean_id and model_obj.get("temperature") is False:
+                    disabled.add(clean_id)
+            parsed[provider] = frozenset(disabled)
+
+        return parsed
+
     def fetch(self, *, etag: str | None = None, timeout: float = 10.0) -> PricingFetchResult:
         feed_url = _validate_feed_url(self._url or settings.pricing_models_dev_url)
         headers = {
@@ -222,6 +248,7 @@ class ModelsDevPricingSource(BasePricingSource):
         rates = self.parse_payload(payload, verified_at=stamp)
         opencode_models = self.parse_opencode_models(payload)
         provider_blocks = self.extract_opencode_provider_blocks(payload)
+        temperature_unsupported = self.parse_temperature_unsupported(payload)
         return PricingFetchResult(
             rates=rates,
             etag=new_etag,
@@ -229,4 +256,5 @@ class ModelsDevPricingSource(BasePricingSource):
             verified_at=stamp,
             opencode_models=opencode_models,
             opencode_provider_blocks=provider_blocks,
+            temperature_unsupported=temperature_unsupported,
         )

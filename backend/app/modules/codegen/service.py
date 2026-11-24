@@ -790,6 +790,54 @@ class CodegenService:
         return (validated_doc or merged_doc), (final_issues or unresolved_issues)
 
     @classmethod
+    def _candidate_synthesis_models(
+        cls,
+        *,
+        user_id: str,
+        project_id: str,
+        primary_provider: str,
+        primary_model: str,
+        api_keys: dict[str, str],
+    ) -> list[tuple[str, str, str]]:
+        """Ordena modelos LangChain para síntesis oculta: primario, slots del usuario y otros proveedores."""
+        candidates: list[tuple[str, str, str]] = []
+        seen: set[tuple[str, str]] = set()
+
+        def _add(prov: str, mod: str) -> None:
+            p = (prov or "").strip().lower()
+            m = (mod or "").strip()
+            key = api_keys.get(p, "")
+            if not p or not m or not key or (p, m) in seen:
+                return
+            seen.add((p, m))
+            candidates.append((p, m, key))
+
+        _add(primary_provider, primary_model)
+
+        with contextlib.suppress(Exception):
+            configs = AgentConfigService().get_or_default("", user_id, project_id)
+            for slot_key in (
+                "requirements.creator",
+                "roadmap.creator",
+                "overview.creator",
+                "discovery.creator",
+            ):
+                slot_cfg = configs.get(slot_key) if isinstance(configs, dict) else None
+                if isinstance(slot_cfg, dict):
+                    _add(str(slot_cfg.get("provider") or ""), str(slot_cfg.get("model") or ""))
+
+        with contextlib.suppress(Exception):
+            primary_p = (primary_provider or "").strip().lower()
+            for p in api_keys:
+                if (p or "").strip().lower() == primary_p:
+                    continue
+                fallback_model = default_model_for(p)
+                if fallback_model:
+                    _add(p, fallback_model)
+
+        return candidates
+
+    @classmethod
     def _ensure_technical_requirements(
         cls,
         *,
@@ -862,6 +910,13 @@ class CodegenService:
         value: dict[str, Any] | None = None
         raw = ""
         preamble, req_sections = split_requirement_sections(requirements_text)
+        candidates = cls._candidate_synthesis_models(
+            user_id=user_id,
+            project_id=project_id,
+            primary_provider=provider,
+            primary_model=model,
+            api_keys=api_keys,
+        )
 
         if len(req_sections) > 4:
             value, issues = cls._generate_chunked_technical_contract(
@@ -882,6 +937,41 @@ class CodegenService:
                 contract=contract,
                 incremental_context=incremental_context,
             )
+            if not value or issues:
+                from app.modules.codegen.technical_requirements import is_fallback_contract
+
+                for backup_provider, backup_model, backup_key in candidates[1:]:
+                    if value and not issues and not is_fallback_contract(value):
+                        break
+                    b_value, b_issues = cls._generate_chunked_technical_contract(
+                        project_id=project_id,
+                        user_id=user_id,
+                        spec_id=spec_id,
+                        spec_name=spec_name,
+                        preamble=preamble,
+                        sections=req_sections,
+                        requirements_text=requirements_text,
+                        overview_text=overview_text,
+                        design_files=design_files,
+                        design_classes=design_classes,
+                        steering_text=steering_text,
+                        provider=backup_provider,
+                        model=backup_model,
+                        api_key=backup_key,
+                        contract=contract,
+                        incremental_context=incremental_context,
+                    )
+                    if b_value and (
+                        not b_issues
+                        or (not is_fallback_contract(b_value) and (not value or is_fallback_contract(value)))
+                    ):
+                        value, issues = b_value, b_issues
+                        logger.info(
+                            "[CodegenService] Contrato técnico por lotes recuperado con respaldo %s/%s para spec %s.",
+                            backup_provider,
+                            backup_model,
+                            spec_id,
+                        )
             if issues:
                 logger.warning(
                     "[CodegenService] Contrato técnico por lotes con observaciones para spec %s: %s",
@@ -919,6 +1009,36 @@ class CodegenService:
                         "sin texto narrativo) para que TODO el JSON quepa completo y cierre con '}'.",
                         *issues,
                     ]
+
+            if not value or issues:
+                for backup_provider, backup_model, backup_key in candidates[1:]:
+                    b_raw = cls._generate_technical_contract(
+                        project_id=project_id,
+                        user_id=user_id,
+                        spec_id=spec_id,
+                        spec_name=spec_name,
+                        requirements_text=requirements_text,
+                        overview_text=overview_text,
+                        design_files=design_files,
+                        design_classes=design_classes,
+                        steering_text=steering_text,
+                        provider=backup_provider,
+                        model=backup_model,
+                        api_key=backup_key,
+                        architecture_contract=architecture_contract,
+                        incremental_context=incremental_context,
+                        validation_errors=issues or None,
+                    ) or ""
+                    b_value, b_issues = validate_technical_requirements(b_raw, requirements_text, contract)
+                    if b_value and not b_issues:
+                        value, issues = b_value, b_issues
+                        logger.info(
+                            "[CodegenService] Contrato técnico recuperado con respaldo %s/%s para spec %s.",
+                            backup_provider,
+                            backup_model,
+                            spec_id,
+                        )
+                        break
 
             if not value or issues:
                 value = technical_requirements_fallback(requirements_text, contract)
@@ -1034,6 +1154,13 @@ class CodegenService:
         )
         validation_errors: list[str] | None = issues or None
         tasks_content = existing_tasks
+        candidates = cls._candidate_synthesis_models(
+            user_id=user_id,
+            project_id=project_id,
+            primary_provider=provider,
+            primary_model=model,
+            api_keys=api_keys,
+        )
 
         for _attempt in range(3):
             tasks_content = cls._generate_tasks_plan(
@@ -1072,6 +1199,46 @@ class CodegenService:
                     *issues,
                 ]
             validation_errors = issues
+
+        if not tasks_content or issues:
+            for backup_provider, backup_model, backup_key in candidates[1:]:
+                b_tasks = cls._generate_tasks_plan(
+                    project_id=project_id,
+                    user_id=user_id,
+                    spec_id=spec_id,
+                    spec_name=spec_name,
+                    spec_description=spec_description,
+                    spec_dependencies=spec_dependencies,
+                    overview_text=overview_text,
+                    requirements_text=requirements_text,
+                    steering_text=steering_text,
+                    provider=backup_provider,
+                    model=backup_model,
+                    api_key=backup_key,
+                    design_files=design_files,
+                    design_classes=design_classes,
+                    architecture_contract=architecture_contract,
+                    incremental_context=incremental_context,
+                    technical_requirements=technical_requirements,
+                    validation_errors=validation_errors,
+                )
+                if not b_tasks:
+                    continue
+                b_tasks = normalize_task_plan(b_tasks, contract)
+                b_issues = validate_task_plan(b_tasks, requirements_text, contract)
+                if not b_issues:
+                    tasks_content = b_tasks
+                    issues = []
+                    logger.info(
+                        "[CodegenService] Plan de tareas generado con respaldo %s/%s para spec %s.",
+                        backup_provider,
+                        backup_model,
+                        spec_id,
+                    )
+                    break
+                if not tasks_content:
+                    tasks_content = b_tasks
+                    issues = b_issues
 
         if not tasks_content:
             spec_documents["tasks_valid"] = False
@@ -3095,7 +3262,12 @@ class CodegenService:
                     technical_value = json.loads(technical_raw)
                     trace = build_traceability(ws, technical_value, tasks_text)
                     self._persist_traceability(task, technical_value, trace)
-                    advisory.extend(f"Trazabilidad: {issue}" for issue in trace.issues)
+                    has_tasks = bool((tasks_text or "").strip())
+                    for issue in trace.issues:
+                        if not has_tasks and issue.endswith("sin tarea asociada"):
+                            warnings.append(f"Trazabilidad: {issue}")
+                        else:
+                            advisory.append(f"Trazabilidad: {issue}")
                 except (TypeError, ValueError, json.JSONDecodeError):
                     structural.append("El contrato técnico oculto no es un JSON válido.")
 
