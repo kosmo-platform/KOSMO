@@ -107,12 +107,12 @@ ROADMAP_CREATOR_TEMPLATE = """## Formato Requerido del Roadmap
 ROADMAP_RUBRIC = """
 - El documento comienza con el título "# Roadmap: [Nombre]"
 - Existe una sección "## 2. Áreas Funcionales del Sistema (Specs)" o "## 2. Áreas Funcionales"
-- Se definen 2 o más áreas funcionales numeradas con nombres específicos del dominio de negocio
-- Cada área tiene un campo "**Propósito:**" y "**Usuarios Clave:**"
-- Cada área tiene un campo "**Flujos de Trabajo Principales:**" claro y adaptado al dominio
-- Cada área tiene un campo "**Dependencias:**" explícito con su justificación de negocio
-- No existen dependencias circulares (un área solo puede depender de áreas anteriores en la lista)
-- Se incluye la tabla de secuencia de hitos de implementación
+- Se definen 2 o más áreas funcionales numeradas con granularidad equilibrada y proporcional al Discovery Brief (habitualmente 3 a 7 áreas cohesionadas; sin sobrecargar el Área 1 con múltiples dominios inconexos ni fragmentar catálogos triviales en micro-áreas)
+- Cada área tiene fronteras claras de responsabilidad y cubre en conjunto todas las capacidades clave y casos de uso del Discovery Brief sin solapamientos ambiguos ni vacíos
+- Cada área representa un incremento operativo utilizable de extremo a extremo y cuenta con "**Propósito:**", "**Usuarios Clave:**" y "**Flujos de Trabajo Principales:**" claros y adaptados al dominio
+- Cada área tiene un campo "**Dependencias:**" explícito con su justificación de negocio (pudiendo depender de una o varias áreas previas cuando el flujo lo requiera)
+- No existen dependencias circulares ni hacia adelante (un área solo puede depender de áreas numeradas antes en la lista)
+- Se incluye la tabla completa de secuencia de hitos de implementación en la sección 3
 """
 
 SPECS_CREATOR_TEMPLATE = """Extrae un JSON estructurado con todos los módulos y sus dependencias."""

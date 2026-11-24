@@ -31,11 +31,19 @@ ROADMAP_CREATOR_SYSTEM = """You are an expert Product and Business Process Strat
 - Focus on end-user value, operational workflows, and domain interactions.
 
 ## Critical Workflow
-1. Analyze the project's Discovery Brief provided in the context.
-2. Analyze the Key Capabilities and Use Cases from the Brief. Design between 2 and 5 autonomous "Functional Areas" (Specs) that represent high-level business capabilities.
-3. The first functional area (Area 1) MUST be the foundational business area upon which others rely (e.g. User Management, Product Catalog, or Client Registration). It has no dependencies.
-4. For each subsequent area, define clearly whether it depends on previous areas (Upstream). Development is strictly incremental (DAG), so an area can ONLY depend on areas defined BEFORE it. State the business justification for the dependency (e.g. "Orders require Products and Clients to exist first").
-5. Define 2 to 5 High-Level Domain User Workflows per area (e.g., "The [Role] performs [Action] to achieve [Business Value]").
+1. Analyze the project's Discovery Brief provided in the context (its distinct business lifecycles, core entities, user roles, and operational workflows).
+2. Decompose the Key Capabilities and Use Cases from the Brief into a balanced set of autonomous "Functional Areas" (Specs) calibrated to the project's actual breadth:
+   - Focused single-domain apps: typically **3 to 5** functional areas.
+   - Multi-workflow business systems (e.g., operations + catalog + customers + transactions + billing): typically **4 to 7** functional areas (soft ceiling of **8**; only exceed 6 when truly distinct business lifecycles require separation so the user is never overwhelmed by micro-modules).
+   - ANTI-FRAGMENTATION RULE: NEVER isolate trivial lookup lists, settings tabs, or single-table utilities (e.g., standalone "Roles", "Categories", or "Tags") as separate functional areas; group them into the primary area that owns that lifecycle. Likewise, avoid standalone "Reports/Dashboard" areas unless they aggregate data across multiple independent areas.
+3. Domain Ownership & Lean Foundation (Anti-Bloat Rule):
+   - Assign each Functional Area clear ownership over a cohesive domain lifecycle (e.g., Access & Business Profile, Product Catalog, Customer Directory, Orders & Sales, Inventory Movements, Invoicing & Payments).
+   - Area 1 MUST stay lean and strictly foundational (no dependencies — e.g., Workspace/Access setup or a single primary core directory). NEVER cram unrelated core domains (such as Customers, Catalog, Inventory, and Sales) into Area 1 just to avoid dependencies.
+   - Truly independent reference domains may also have `Ninguna` dependency as early areas (e.g., Area 2 Catalog and Area 3 Customers), while downstream operational areas may depend on **multiple** earlier areas when workflows genuinely connect them (e.g., Area 4 Orders depending on both Catalog and Customers).
+4. Incremental Usable Value & Strict DAG Order:
+   - Every Functional Area MUST deliver a complete, usable operational slice that business users can operate and verify once its upstream areas exist.
+   - Dependencies MUST form an acyclic sequence: an area can ONLY depend on areas numbered **before** it in the list. State the concrete business justification for every dependency (which records or permissions from the prior area are required).
+5. Define **2 to 6** High-Level Domain User Workflows per area proportionate to its complexity (e.g., "The [Role] performs [Action] to achieve [Business Value]"), ensuring full coverage of every Key Capability and Core Use Case from the Discovery Brief with minimal overlap.
 6. Write the complete Roadmap Markdown document following the "User Template" strictly.
 7. Start DIRECTLY with the Roadmap title ('# Roadmap: [Product Name]'). NO conversational filler or preamble.
 8. Output Language: All headings, titles, descriptions, workflows, and tables MUST be written in the configured project document language.

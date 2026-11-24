@@ -3,6 +3,8 @@ Context builder for Quality Gates (Clarify, Checklist, Analyze).
 Extracts and formats relevant upstream and target documents from PostgreSQL.
 """
 
+from typing import Any
+
 from app.modules.agents.tools import DEFAULT_STEERING
 
 DOC_LABELS = {
@@ -66,6 +68,31 @@ class QualityGatesContext:
             return f"{base_label} — {self.spec_name}"
         return base_label
 
+    def _format_dependencies(self, raw_deps: Any) -> str:
+        """Resolves spec UUIDs in dependencies against specs_catalog into readable module names."""
+        if not raw_deps:
+            return "Ninguna"
+
+        id_to_name = {
+            str(s["id"]): str(s["name"])
+            for s in self.specs_catalog
+            if s.get("id") and s.get("name")
+        }
+
+        if isinstance(raw_deps, list):
+            items = [str(item).strip() for item in raw_deps if str(item).strip()]
+        else:
+            text = str(raw_deps).strip()
+            if not text or text.lower() in ("ninguna", "ninguno", "none"):
+                return "Ninguna"
+            items = [part.strip() for part in text.split(",") if part.strip()]
+
+        if not items:
+            return "Ninguna"
+
+        resolved = list(dict.fromkeys(id_to_name.get(item, item) for item in items))
+        return ", ".join(resolved)
+
     @property
     def target_doc_content(self) -> str:
         if self.doc_key in ("brief", "discovery"):
@@ -76,8 +103,7 @@ class QualityGatesContext:
             if self.specs_catalog:
                 lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
                 for idx, s in enumerate(self.specs_catalog, start=1):
-                    deps_raw = s.get("dependencies", "Ninguna")
-                    deps_str = ", ".join(deps_raw) if isinstance(deps_raw, list) else str(deps_raw or "Ninguna")
+                    deps_str = self._format_dependencies(s.get("dependencies"))
                     lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n- **Dependencias:** {deps_str}\n")
                 return "\n".join(lines)
             return ""
@@ -122,7 +148,9 @@ class QualityGatesContext:
         if self.specs_catalog and self.doc_key in ("overview", "requirements", "design", "tasks"):
             spec_summary = []
             for s in self.specs_catalog:
-                spec_summary.append(f"- **{s.get('name', '')}**: {s.get('description', '')}")
+                deps_str = self._format_dependencies(s.get("dependencies"))
+                deps_suffix = f" (Dependencias: {deps_str})" if deps_str != "Ninguna" else ""
+                spec_summary.append(f"- **{s.get('name', '')}**: {s.get('description', '')}{deps_suffix}")
             upstream_parts.append("### Catálogo Global de Módulos (Specs):\n" + "\n".join(spec_summary))
 
         if self.spec_info and self.spec_id:
@@ -130,7 +158,7 @@ class QualityGatesContext:
                 f"### Ficha del Módulo Evaluado:\n"
                 f"- **Nombre:** {self.spec_info.get('name', '')}\n"
                 f"- **Descripción:** {self.spec_info.get('description', '')}\n"
-                f"- **Dependencias:** {self.spec_info.get('dependencies', 'Ninguna')}"
+                f"- **Dependencias:** {self._format_dependencies(self.spec_info.get('dependencies'))}"
             )
 
         if self.overview and self.doc_key in ("requirements", "design", "tasks"):

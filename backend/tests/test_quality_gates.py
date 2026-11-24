@@ -111,6 +111,43 @@ class TestQualityGatesContext(unittest.TestCase):
         self.assertIn("Requerimientos Funcionales y No Funcionales", formatted)
         self.assertIn("Overview de Módulo", formatted)
 
+    def test_context_resolves_dependency_uuids_to_module_names(self):
+        catalog = [
+            {"id": "uuid-cat", "name": "Catálogo de Productos", "description": "SKUs y precios", "dependencies": []},
+            {"id": "uuid-cli", "name": "Directorio de Clientes", "description": "Clientes", "dependencies": []},
+            {
+                "id": "uuid-ord",
+                "name": "Órdenes y Ventas",
+                "description": "Pedidos",
+                "dependencies": ["uuid-cat", "uuid-cli", "uuid-cat"],
+            },
+        ]
+        ctx_req = QualityGatesContext(
+            project_id="proj-1",
+            doc_key="requirements",
+            spec_id="uuid-ord",
+            project_name="Tienda",
+            specs_catalog=catalog,
+            spec_info=catalog[2],
+            overview="# Overview",
+            requirements="# Requisitos",
+        )
+        formatted = ctx_req.to_formatted_context(skill_type="analyze")
+        self.assertIn("**Dependencias:** Catálogo de Productos, Directorio de Clientes", formatted)
+        self.assertIn("(Dependencias: Catálogo de Productos, Directorio de Clientes)", formatted)
+        self.assertNotIn("uuid-cat", formatted)
+        self.assertNotIn("uuid-cli", formatted)
+
+        ctx_specs = QualityGatesContext(
+            project_id="proj-1",
+            doc_key="specs",
+            project_name="Tienda",
+            specs_catalog=catalog,
+        )
+        specs_doc = ctx_specs.target_doc_content
+        self.assertIn("- **Dependencias:** Catálogo de Productos, Directorio de Clientes", specs_doc)
+        self.assertNotIn("uuid-cat", specs_doc)
+
 
 if __name__ == "__main__":
     unittest.main()

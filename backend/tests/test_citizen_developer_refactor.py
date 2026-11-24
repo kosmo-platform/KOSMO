@@ -118,3 +118,16 @@ def test_downstream_fetcher_requirements_propagates_to_dependent_specs():
     assert 'if dk == "requirements" and source_spec_id:' in source
     assert 'source_spec_id in (s.get("dependencies") or [])' in source
     assert '"design"' not in source.split('if dk == "requirements"')[1]
+
+
+def test_roadmap_prompt_uses_balanced_domain_partitioning():
+    """Roadmap prompt and rubric must guide adaptive domain-owned specs without bloating Area 1."""
+    from app.modules.agents.prompts.templates import ROADMAP_RUBRIC
+
+    assert "between 2 and 5" not in ROADMAP_CREATOR_SYSTEM
+    assert "3 to 5" in ROADMAP_CREATOR_SYSTEM
+    assert "4 to 7" in ROADMAP_CREATOR_SYSTEM
+    assert "Domain Ownership & Lean Foundation" in ROADMAP_CREATOR_SYSTEM
+    assert "ANTI-FRAGMENTATION RULE" in ROADMAP_CREATOR_SYSTEM
+    assert "granularidad equilibrada" in ROADMAP_RUBRIC
+    assert "sobrecargar el Área 1" in ROADMAP_RUBRIC
