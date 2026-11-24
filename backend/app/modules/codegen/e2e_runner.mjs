@@ -62,7 +62,34 @@ async function readSessionToken(page) {
   }
 }
 
-async function runApiStep(page, step) {
+const vars = Object.create(null);
+
+function resolveTemplate(value) {
+  if (typeof value === 'string') {
+    return value.replace(/\$\{([A-Za-z0-9_.-]+)\}/g, (match, key) =>
+      Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match,
+    );
+  }
+  if (Array.isArray(value)) return value.map((item) => resolveTemplate(item));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = resolveTemplate(v);
+    return out;
+  }
+  return value;
+}
+
+function readJsonPath(obj, dotPath) {
+  let cur = obj;
+  for (const part of String(dotPath || '').split('.').filter(Boolean)) {
+    if (cur == null) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+async function runApiStep(page, rawStep) {
+  const step = resolveTemplate(rawStep);
   if (!realApi) {
     console.log(`[INFO] paso api '${step.path}' omitido: E2E en modo mock`);
     return;
@@ -89,6 +116,15 @@ async function runApiStep(page, step) {
   } else if (!response.ok()) {
     throw new Error(`API seed ${method} ${step.path} falló: HTTP ${response.status()}`);
   }
+  if (step.capture && typeof step.capture === 'object') {
+    const payload = await response.json().catch(() => null);
+    if (payload !== null) {
+      for (const [varName, jsonPath] of Object.entries(step.capture)) {
+        const extracted = readJsonPath(payload, jsonPath);
+        if (extracted !== undefined) vars[varName] = extracted;
+      }
+    }
+  }
 }
 
 function loadManifest() {
@@ -109,44 +145,52 @@ function pickLocator(page, spec = {}) {
 }
 
 async function runFlow(page, flow, baseUrl) {
-  for (const step of flow.steps || []) {
+  for (const rawStep of flow.steps || []) {
+    const step = resolveTemplate(rawStep);
     const action = step.action;
     const stepTimeout = step.timeout || 5000;
-    if (action === 'goto') {
-      await page.goto(`${baseUrl}${step.path || '/'}`, { waitUntil: 'domcontentloaded' });
-    } else if (action === 'fill') {
-      await pickLocator(page, step).fill(String(step.value ?? ''), { timeout: stepTimeout });
-    } else if (action === 'click') {
-      await pickLocator(page, step).click({ timeout: stepTimeout });
-    } else if (action === 'select') {
-      await pickLocator(page, step).selectOption(String(step.value ?? ''), { timeout: stepTimeout });
-    } else if (action === 'check') {
-      await pickLocator(page, step).check({ timeout: stepTimeout });
-    } else if (action === 'uncheck') {
-      await pickLocator(page, step).uncheck({ timeout: stepTimeout });
-    } else if (action === 'expect_text') {
-      const locator = pickLocator(page, step);
-      const timeout = step.timeout || 8000;
-      const expected = String(step.expected ?? step.text ?? '');
-      await locator.waitFor({ state: 'visible', timeout });
-      const deadline = Date.now() + timeout;
-      let text = '';
-      while (Date.now() < deadline) {
-        text = await locator.innerText().catch(() => '');
-        if (text.includes(expected)) break;
-        await page.waitForTimeout(50);
+    try {
+      if (action === 'goto') {
+        await page.goto(`${baseUrl}${step.path || '/'}`, { waitUntil: 'domcontentloaded' });
+      } else if (action === 'fill') {
+        await pickLocator(page, step).fill(String(step.value ?? ''), { timeout: stepTimeout });
+      } else if (action === 'click') {
+        await pickLocator(page, step).click({ timeout: stepTimeout });
+      } else if (action === 'select') {
+        await pickLocator(page, step).selectOption(String(step.value ?? ''), { timeout: stepTimeout });
+      } else if (action === 'check') {
+        await pickLocator(page, step).check({ timeout: stepTimeout });
+      } else if (action === 'uncheck') {
+        await pickLocator(page, step).uncheck({ timeout: stepTimeout });
+      } else if (action === 'expect_text') {
+        const locator = pickLocator(page, step);
+        const timeout = step.timeout || 8000;
+        const expected = String(step.expected ?? step.text ?? '');
+        await locator.waitFor({ state: 'visible', timeout });
+        const deadline = Date.now() + timeout;
+        let text = '';
+        while (Date.now() < deadline) {
+          text = await locator.innerText().catch(() => '');
+          if (text.includes(expected)) break;
+          await page.waitForTimeout(50);
+        }
+        if (!text.includes(expected)) {
+          throw new Error(`Texto esperado no encontrado: ${expected} (actual: ${text.slice(0, 120)})`);
+        }
+      } else if (action === 'expect_visible') {
+        await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 8000 });
+      } else if (action === 'wait') {
+        await page.waitForTimeout(step.ms || 500);
+      } else if (action === 'api') {
+        await runApiStep(page, step);
+      } else {
+        throw new Error(`Acción E2E desconocida: ${action}`);
       }
-      if (!text.includes(expected)) {
-        throw new Error(`Texto esperado no encontrado: ${expected} (actual: ${text.slice(0, 120)})`);
-      }
-    } else if (action === 'expect_visible') {
-      await pickLocator(page, step).waitFor({ state: 'visible', timeout: step.timeout || 8000 });
-    } else if (action === 'wait') {
-      await page.waitForTimeout(step.ms || 500);
-    } else if (action === 'api') {
-      await runApiStep(page, step);
-    } else {
-      throw new Error(`Acción E2E desconocida: ${action}`);
+    } catch (err) {
+      const currentUrl = page.url();
+      const targetDesc = step.selector || step.path || step.testId || action;
+      const errMsg = err?.message || String(err);
+      throw new Error(`Flujo '${flow.id}' falló en paso ${action} (${targetDesc}) [url=${currentUrl}]: ${errMsg}`);
     }
   }
 }

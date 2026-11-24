@@ -1319,6 +1319,18 @@ def _dead_api_export_issues(workspace: Path) -> list[str]:
     return []
 
 
+def _current_module_slug(workspace: Path) -> str | None:
+    meta_file = workspace / ".kosmo" / "spec_meta.json"
+    if not meta_file.is_file():
+        return None
+    try:
+        data = json.loads(read_generated_text(meta_file))
+    except (OSError, ValueError, TypeError):
+        return None
+    slug = data.get("module_slug") if isinstance(data, dict) else None
+    return str(slug).strip() if slug else None
+
+
 def _orphan_route_issues(workspace: Path) -> list[str]:
     frontend_src = workspace / "src" / "frontend" / "src"
     app_tsx = frontend_src / "App.tsx"
@@ -1345,12 +1357,73 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
         static_prefix = route.split("/:", 1)[0]
         if static_prefix and static_prefix not in combined:
             orphans.append(route)
+    issues: list[str] = []
     if orphans:
-        return [
+        issues.append(
             "Rutas declaradas en App.tsx sin enlaces visibles ni navegación desde las vistas: "
             + ", ".join(orphans[:6])
-        ]
-    return []
+        )
+
+    # En proyectos multi-módulo, al menos una ruta principal del módulo actual debe ser alcanzable
+    # desde fuera de su propia carpeta (p. ej. AppShell, Navbar, Sidebar o DashboardPage).
+    module_slug = _current_module_slug(workspace)
+    views_dir = frontend_src / "views"
+    if module_slug and views_dir.is_dir():
+        module_dirs = [d for d in views_dir.iterdir() if d.is_dir()]
+        module_views = views_dir / module_slug
+        if len(module_dirs) >= 2 and module_views.is_dir():
+            imported_from_module = set(
+                re.findall(
+                    rf"""import\s+([A-Za-z_]\w*)\s+from\s+['"][^'"]*views/{re.escape(module_slug)}/[^'"]+['"]""",
+                    app_text,
+                )
+            )
+            if imported_from_module:
+                auth_prefixes = ("/setup", "/login", "/restablecer", "/register", "/forgot-password")
+                entry_routes: list[str] = []
+                for path, elem in re.findall(
+                    r'<Route\b[^>]*\bpath\s*=\s*["\'](/[^"\']+)["\'][^>]*\belement\s*=\s*\{([^}]+)\}',
+                    app_text,
+                ):
+                    if "/:" in path or path in {"/", "*"} or any(path.startswith(a) for a in auth_prefixes):
+                        continue
+                    if any(re.search(rf"\b{re.escape(comp)}\b", elem) for comp in imported_from_module):
+                        entry_routes.append(path)
+                if entry_routes:
+                    external_texts = [
+                        read_generated_text(p)
+                        for p in frontend_src.rglob("*.tsx")
+                        if p.is_file()
+                        and not _is_test_or_vendor(p)
+                        and p != app_tsx
+                        and module_views not in p.parents
+                    ]
+                    external_combined = "\n".join(external_texts)
+                    if any(tok in external_combined for tok in ("<Link", "<NavLink", "navigate(")) and not any(
+                        r in external_combined for r in entry_routes
+                    ):
+                        issues.append(
+                            "El módulo actual no tiene enlace de entrada desde la navegación global ni el Dashboard "
+                            f"(AppShell/Navbar/Sidebar/DashboardPage); enlaza al menos: {', '.join(entry_routes[:3])}"
+                        )
+    return issues
+
+
+def _has_name_attr_in_source(combined: str, field_name: str) -> bool:
+    if (
+        f'name="{field_name}"' in combined
+        or f"name='{field_name}'" in combined
+        or f"name={{'{field_name}'}}" in combined
+        or f'name={{"{field_name}"}}' in combined
+    ):
+        return True
+    # Acepta componentes wrapper que propagan `name={prop}` o `...register('campo')`.
+    has_dynamic_name_prop = bool(
+        re.search(r"\bname=\{(?!['\"])[^}]+\}|\{\s*\.\.\.\s*register\s*\(", combined)
+    )
+    return has_dynamic_name_prop and (
+        f'"{field_name}"' in combined or f"'{field_name}'" in combined
+    )
 
 
 def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> list[str]:
@@ -1390,12 +1463,7 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
                 if not matched_dynamic:
                     missing.append(testid)
             for field_name in name_attr_re.findall(selector):
-                if (
-                    f'name="{field_name}"' not in combined
-                    and f"name='{field_name}'" not in combined
-                    and f"name={{'{field_name}'}}" not in combined
-                    and f'name={{"{field_name}"}}' not in combined
-                ):
+                if not _has_name_attr_in_source(combined, field_name):
                     missing_names.append(field_name)
     issues: list[str] = []
     if missing:

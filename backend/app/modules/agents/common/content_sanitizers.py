@@ -89,12 +89,43 @@ sanitize_roadmap_content = sanitize_roadmap_text
 _extract_design_artifacts = extract_design_payloads
 
 
+_NON_TEXT_BLOCK_TYPES = frozenset({
+    "thinking",
+    "redacted_thinking",
+    "reasoning",
+    "reasoning_content",
+    "tool_use",
+    "tool_call",
+    "server_tool_use",
+})
+
+
 def extract_response_text(model_response) -> str:
-    raw_content = getattr(model_response, "content", "")
+    raw_content = getattr(model_response, "content", None)
+    if raw_content is None and isinstance(model_response, str):
+        return model_response
     if isinstance(raw_content, list):
-        return "".join(
-            str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_content
-        )
+        parts: list[str] = []
+        for block in raw_content:
+            if isinstance(block, str):
+                parts.append(block)
+                continue
+            if isinstance(block, dict):
+                block_type = str(block.get("type") or "").strip().lower()
+                if block_type in _NON_TEXT_BLOCK_TYPES or block.get("thought") is True:
+                    continue
+                text_val = block.get("text")
+                if isinstance(text_val, str) and text_val:
+                    parts.append(text_val)
+                elif block_type in ("text", "output_text") and text_val is not None:
+                    parts.append(str(text_val))
+                continue
+            if getattr(block, "thought", False):
+                continue
+            text_attr = getattr(block, "text", None)
+            if isinstance(text_attr, str) and text_attr:
+                parts.append(text_attr)
+        return "".join(parts)
     return str(raw_content or "")
 
 
