@@ -7,7 +7,13 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.core.crypto import decrypt_keys
-from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
+from app.core.provider_catalog import (
+    LLM_PROVIDERS,
+    default_model_for,
+    is_opencode_model_supported,
+    opencode_default_model_for,
+    opencode_models_for,
+)
 from app.db.session import get_sync_session
 from app.modules.agents.models import AgentConfig
 from app.modules.agents.prompts import (
@@ -141,7 +147,11 @@ class AgentConfigService:
                 if slot == "translator":
                     continue
                 cfg["provider"] = provider
-                cfg["model"] = default_model_for(provider)
+                cfg["model"] = (
+                    opencode_default_model_for(provider)
+                    if slot == "code"
+                    else default_model_for(provider)
+                )
         local_overrides = []
 
         for row in rows:
@@ -154,7 +164,12 @@ class AgentConfigService:
             if sk in merged:
                 if row.provider and row.provider in LLM_PROVIDERS:
                     merged[sk]["provider"] = row.provider
-                    merged[sk]["model"] = row.model if sk == "translator" else row.model or default_model_for(row.provider)
+                    default_slot_model = (
+                        opencode_default_model_for(row.provider)
+                        if sk == "code"
+                        else default_model_for(row.provider)
+                    )
+                    merged[sk]["model"] = row.model if sk == "translator" else row.model or default_slot_model
                     if sk == "translator":
                         merged[sk]["source"] = "global"
                 merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
@@ -168,7 +183,14 @@ class AgentConfigService:
                 if base_sk in merged:
                     if row.provider and row.provider in LLM_PROVIDERS:
                         merged[base_sk]["provider"] = row.provider
-                        merged[base_sk]["model"] = row.model if base_sk == "translator" else row.model or default_model_for(row.provider)
+                        default_slot_model = (
+                            opencode_default_model_for(row.provider)
+                            if base_sk == "code"
+                            else default_model_for(row.provider)
+                        )
+                        merged[base_sk]["model"] = (
+                            row.model if base_sk == "translator" else row.model or default_slot_model
+                        )
                         if base_sk == "translator":
                             merged[base_sk]["source"] = "project"
                     if row.system_prompt:
@@ -187,14 +209,20 @@ class AgentConfigService:
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
         clean_prompt = system_prompt.strip() if system_prompt is not None else None
+        base_slot = slot_key.rsplit(".", 1)[-1]
 
-        from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
         if provider and provider not in LLM_PROVIDERS:
-            if slot_key.rsplit(".", 1)[-1] == "translator":
+            if base_slot == "translator":
                 from fastapi import HTTPException
                 raise HTTPException(400, detail="translation_invalid_provider")
             provider = "deepseek"
-            model = default_model_for(provider)
+            model = opencode_default_model_for(provider) if base_slot == "code" else default_model_for(provider)
+
+        if base_slot == "code" and provider and model:
+            available_opencode = opencode_models_for(provider)
+            if available_opencode and not is_opencode_model_supported(provider, model):
+                from fastapi import HTTPException
+                raise HTTPException(400, detail="opencode_unsupported_model")
 
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(

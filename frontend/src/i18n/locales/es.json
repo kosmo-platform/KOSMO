@@ -1372,7 +1372,8 @@
     "fullstackEngine": "Motor OpenCode",
     "codeDesc": "Genera el código de la solución completa, ejecuta hard-gates de verificación y comitea al repositorio.",
     "missingKeyNotice": "Requiere API Key de {{provider}} para activarse.",
-    "addKey": "Agregar"
+    "addKey": "Agregar",
+    "opencodeUnsupportedNotice": "El modelo \"{{model}}\" no es compatible con OpenCode; elige un modelo compatible de la lista."
   },
   "agentModal": {
     "title": "¿Cómo funciona la arquitectura de agentes en KOSMO?",
@@ -1425,6 +1426,7 @@
     "session_expired": "Tu sesión ha expirado. Por favor, vuelve a iniciar sesión.",
     "unauthorized_token": "Token inválido o expirado.",
     "unsupported_provider": "Proveedor no soportado.",
+    "opencode_unsupported_model": "El modelo seleccionado no es compatible con el motor OpenCode.",
     "profile_not_found": "Perfil no encontrado."
   },
   "githubDevice": {

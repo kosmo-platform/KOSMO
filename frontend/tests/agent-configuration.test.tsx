@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_AGENTS, DEFAULT_KEYS } from "../src/lib/constants";
 import { mergeBackendToAgents } from "../src/hooks/use-agents";
+import { catalogEntryForSlot } from "../src/hooks/use-provider-catalog";
 import { ModelSelector } from "../src/components/kosmo/agents/ModelSelector";
 import { ProviderPricingCatalog } from "../src/components/kosmo/agents/ProviderPricingCatalog";
 
@@ -179,5 +180,26 @@ describe("Agent inheritance and model guidance", () => {
     expect(html).toContain("$0.25");
     expect(html).toContain("<table");
     expect(html).not.toContain("input_price_usd_1m");
+  });
+
+  test("catalogEntryForSlot restricts code slot to OpenCode models while preserving full catalog for LangChain", () => {
+    const catalog = {
+      openai: {
+        label: "OpenAI",
+        keyUrl: "",
+        keyPrefix: "sk-",
+        models: ["gpt-5-chat-latest", "gpt-5.4"],
+        defaultModel: "gpt-5-chat-latest",
+        opencodeModels: ["gpt-5.4"],
+        opencodeDefaultModel: "gpt-5.4",
+      },
+    };
+    const langchainEntry = catalogEntryForSlot(catalog, "openai", false);
+    expect(langchainEntry?.models).toEqual(["gpt-5-chat-latest", "gpt-5.4"]);
+    expect(langchainEntry?.defaultModel).toBe("gpt-5-chat-latest");
+
+    const opencodeEntry = catalogEntryForSlot(catalog, "openai", true);
+    expect(opencodeEntry?.models).toEqual(["gpt-5.4"]);
+    expect(opencodeEntry?.defaultModel).toBe("gpt-5.4");
   });
 });

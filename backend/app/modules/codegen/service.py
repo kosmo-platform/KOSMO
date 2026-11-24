@@ -48,7 +48,14 @@ from sqlalchemy import delete, select
 
 from app.core.config import settings
 from app.core.crypto import redact_secrets
-from app.core.provider_catalog import LLM_PROVIDERS, default_model_for, models_for
+from app.core.provider_catalog import (
+    LLM_PROVIDERS,
+    default_model_for,
+    is_opencode_model_supported,
+    models_for,
+    opencode_default_model_for,
+    opencode_models_for,
+)
 from app.core.workspace import project_workspace
 from app.db.session import get_sync_session
 from app.modules.agents.config_service import AgentConfigService
@@ -384,11 +391,28 @@ class CodegenService:
         if not provider:
             return "", ""
 
-        available_models = models_for(provider)
-        if available_models and model and model not in available_models:
-            model = default_model_for(provider)
+        catalog_models = models_for(provider)
+        catalog_default = default_model_for(provider)
+        if not catalog_models and not catalog_default:
+            available_models: list[str] = []
+            default_choice = ""
+        else:
+            available_models = [
+                m for m in catalog_models if is_opencode_model_supported(provider, m)
+            ] or opencode_models_for(provider)
+            default_choice = (
+                catalog_default
+                if catalog_default and is_opencode_model_supported(provider, catalog_default)
+                else (available_models[0] if available_models else opencode_default_model_for(provider))
+            )
+
+        if model and (
+            (available_models and model not in available_models)
+            or not is_opencode_model_supported(provider, model)
+        ):
+            model = default_choice
         if not model:
-            model = default_model_for(provider) or CodegenService._COLD_START_DEFAULT_MODELS.get(provider, "")
+            model = default_choice or CodegenService._COLD_START_DEFAULT_MODELS.get(provider, "")
         return provider, model
 
     @classmethod

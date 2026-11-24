@@ -1,13 +1,16 @@
 """Servicio único de tarifas LLM (caché L1 RAM + caché L2 PostgreSQL + fallback estático)."""
 from __future__ import annotations
 
+import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, ClassVar
 
 from sqlalchemy import select, update
@@ -72,12 +75,69 @@ class PricingCatalogService:
     _refresh_lock = threading.Lock()
     _l2_loaded: bool = False
     _dynamic_rates: ClassVar[dict[str, dict[str, ModelRate]]] = {}
+    _opencode_models: ClassVar[dict[str, frozenset[str]]] = {}
+    _opencode_provider_blocks: ClassVar[dict[str, Any]] = {}
+    _opencode_synced: bool = False
     _static_cache: dict[str, dict[str, ModelRate]] | None = None
     _etag: str | None = None
     _last_synced_utc: datetime | None = None
     _last_error_mono: float | None = None
     _last_miss_refresh_mono: float | None = None
     _source_override: BasePricingSource | None = None
+
+    @staticmethod
+    def _opencode_disk_cache_path() -> Path:
+        return Path(tempfile.gettempdir()) / "kosmo_models_dev_opencode_cache.json"
+
+    @classmethod
+    def _load_opencode_disk_cache(cls) -> None:
+        if _is_test_environment():
+            return
+        cache_path = cls._opencode_disk_cache_path()
+        try:
+            if not cache_path.exists():
+                return
+            data = json.loads(cache_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return
+            raw_models = data.get("opencode_models")
+            parsed_models: dict[str, frozenset[str]] = {}
+            if isinstance(raw_models, dict):
+                for prov, items in raw_models.items():
+                    if isinstance(prov, str) and isinstance(items, list):
+                        parsed_models[prov.lower()] = frozenset(
+                            str(x).strip().lower() for x in items if str(x).strip()
+                        )
+            raw_blocks = data.get("provider_blocks")
+            parsed_blocks = raw_blocks if isinstance(raw_blocks, dict) else {}
+            if parsed_models:
+                with cls._lock:
+                    if not cls._opencode_models:
+                        cls._opencode_models = parsed_models
+                    if not cls._opencode_provider_blocks and parsed_blocks:
+                        cls._opencode_provider_blocks = parsed_blocks
+        except Exception as exc:
+            logger.debug("[pricing] Lectura caché disco OpenCode omitida: %s", exc)
+
+    @classmethod
+    def _persist_opencode_disk_cache(
+        cls,
+        opencode_models: dict[str, frozenset[str]],
+        provider_blocks: dict[str, Any] | None,
+    ) -> None:
+        if _is_test_environment() or not opencode_models:
+            return
+        cache_path = cls._opencode_disk_cache_path()
+        try:
+            payload = {
+                "opencode_models": {p: sorted(ids) for p, ids in opencode_models.items()},
+                "provider_blocks": provider_blocks or {},
+            }
+            tmp_path = cache_path.with_suffix(".tmp")
+            tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+            tmp_path.replace(cache_path)
+        except Exception as exc:
+            logger.debug("[pricing] Escritura caché disco OpenCode omitida: %s", exc)
 
     @classmethod
     def _static_rates(cls) -> dict[str, dict[str, ModelRate]]:
@@ -91,6 +151,9 @@ class PricingCatalogService:
         with cls._lock:
             cls._l2_loaded = False
             cls._dynamic_rates = {}
+            cls._opencode_models = {}
+            cls._opencode_provider_blocks = {}
+            cls._opencode_synced = False
             cls._static_cache = None
             cls._etag = None
             cls._last_synced_utc = None
@@ -156,15 +219,15 @@ class PricingCatalogService:
 
         with cls._lock:
             cls._l2_loaded = True
-            if not loaded:
-                return
-            cls._dynamic_rates = loaded
-            if latest_etag:
-                cls._etag = latest_etag
-            if latest_sync is not None:
-                cls._last_synced_utc = (
-                    latest_sync if latest_sync.tzinfo is not None else latest_sync.replace(tzinfo=UTC)
-                )
+            if loaded:
+                cls._dynamic_rates = loaded
+                if latest_etag:
+                    cls._etag = latest_etag
+                if latest_sync is not None:
+                    cls._last_synced_utc = (
+                        latest_sync if latest_sync.tzinfo is not None else latest_sync.replace(tzinfo=UTC)
+                    )
+        cls._load_opencode_disk_cache()
 
     @classmethod
     def _persist_l2(
@@ -316,6 +379,48 @@ class PricingCatalogService:
         return hit
 
     @classmethod
+    def opencode_models_for(cls, provider: str) -> frozenset[str] | None:
+        """Devuelve el conjunto dinámico de IDs compatibles con OpenCode para `provider`, o `None` si no hay feed."""
+        p = _canonical_provider(provider)
+        if not p:
+            return None
+        cls._load_l2_once()
+        with cls._lock:
+            if p not in cls._opencode_models:
+                return None
+            return cls._opencode_models[p]
+
+    @classmethod
+    def is_opencode_supported(cls, provider: str, model: str) -> bool:
+        """Indica si `(provider, model)` está soportado por OpenCode según el feed vivo (`models.dev`).
+
+        Si aún no se ha sincronizado ningún feed de capacidades OpenCode para el proveedor, degrada a `True`
+        para no bloquear arranques offline ni pruebas unitarias sin red.
+        """
+        p = _canonical_provider(provider)
+        requested = (model or "").strip().lower()
+        if "/" in requested:
+            requested = requested.split("/", 1)[-1].strip()
+        if not p or not requested:
+            return False
+        supported = cls.opencode_models_for(p)
+        if supported is None:
+            return True
+        if requested in supported:
+            return True
+        canonical_target = _CANONICAL_ALIASES.get(p, {}).get(requested)
+        return bool(canonical_target and canonical_target in supported)
+
+    @classmethod
+    def get_opencode_models_cache_json(cls) -> str | None:
+        """Serializa los bloques de proveedor de `models.dev` para sembrar la caché de OpenCode CLI."""
+        cls._load_l2_once()
+        with cls._lock:
+            if not cls._opencode_provider_blocks:
+                return None
+            return json.dumps(cls._opencode_provider_blocks, ensure_ascii=False)
+
+    @classmethod
     def refresh_if_needed(
         cls,
         *,
@@ -328,7 +433,15 @@ class PricingCatalogService:
             return False
 
         cls._load_l2_once()
-        needs_sync = force or cls._ttl_expired()
+        with cls._lock:
+            missing_opencode_feed = (
+                not cls._opencode_models
+                and not cls._opencode_synced
+                and not _is_test_environment()
+                and source is None
+                and cls._source_override is None
+            )
+        needs_sync = force or cls._ttl_expired() or missing_opencode_feed
         if not needs_sync and missing_models:
             for prov, mod in missing_models:
                 p = _canonical_provider(prov)
@@ -354,7 +467,14 @@ class PricingCatalogService:
         try:
             active_source = source or cls._source_override or ModelsDevPricingSource()
             with cls._lock:
-                etag = None if force else cls._etag
+                bypass_etag = force or (
+                    not cls._opencode_models
+                    and not cls._opencode_synced
+                    and not _is_test_environment()
+                    and source is None
+                    and cls._source_override is None
+                )
+                etag = None if bypass_etag else cls._etag
             result = active_source.fetch(
                 etag=etag,
                 timeout=max(1.0, settings.pricing_request_timeout_seconds),
@@ -365,6 +485,7 @@ class PricingCatalogService:
                 with cls._lock:
                     cls._last_synced_utc = now_dt
                     cls._last_error_mono = None
+                    cls._opencode_synced = True
                 if _allow_l2_db():
                     try:
                         with get_sync_session() as session:
@@ -375,13 +496,25 @@ class PricingCatalogService:
                 return True
 
             total = sum(len(v) for v in result.rates.values()) if result.rates else 0
-            if total > 0:
+            if total > 0 or result.opencode_models:
                 with cls._lock:
-                    cls._dynamic_rates = result.rates
+                    if total > 0:
+                        cls._dynamic_rates = result.rates
+                    if result.opencode_models:
+                        cls._opencode_models = result.opencode_models
+                    if result.opencode_provider_blocks:
+                        cls._opencode_provider_blocks = result.opencode_provider_blocks
                     cls._etag = result.etag
                     cls._last_synced_utc = now_dt
                     cls._last_error_mono = None
-                cls._persist_l2(result.rates, result.etag, now_dt)
+                    cls._opencode_synced = True
+                if total > 0:
+                    cls._persist_l2(result.rates, result.etag, now_dt)
+                if result.opencode_models:
+                    cls._persist_opencode_disk_cache(
+                        result.opencode_models,
+                        result.opencode_provider_blocks,
+                    )
                 logger.info("[pricing] Tarifas sincronizadas (%d modelos desde %s)", total, active_source.source_name)
                 return True
 

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.core.catalog.base_adapter import BaseModelAdapter
 from app.core.catalog.schemas import DiscoveredModel, RequestConfig
+
+_OPENAI_CHAT_MODEL_RE = re.compile(r"^(?:gpt-[4-9]\d*|gpt-\d{2,}|o[1-9]\d*|chatgpt-)")
+_OPENAI_REASONING_PREFIX_RE = re.compile(r"^(?:o[1-9]\d*|gpt-[5-9]\d*|gpt-\d{2,})")
 
 
 class OpenAIModelAdapter(BaseModelAdapter):
@@ -39,8 +43,6 @@ class OpenAIModelAdapter(BaseModelAdapter):
             "preview-search",
             "0314",
         )
-        allowed_prefixes = ("gpt-4", "gpt-5", "gpt-6", "o1", "o3", "o4", "chatgpt-")
-
         models: list[DiscoveredModel] = []
         for item in data:
             if not isinstance(item, dict):
@@ -50,11 +52,11 @@ class OpenAIModelAdapter(BaseModelAdapter):
                 continue
 
             lowered = model_id.lower()
-            if any(lowered.startswith(p) for p in allowed_prefixes) and not any(
+            if _OPENAI_CHAT_MODEL_RE.match(lowered) and not any(
                 token in lowered for token in excluded_substrings
             ):
-                is_reasoning = lowered.startswith(("o1", "o3", "o4")) or (
-                    lowered.startswith(("gpt-5", "gpt-6")) and "chat-latest" not in lowered
+                is_reasoning = bool(_OPENAI_REASONING_PREFIX_RE.match(lowered)) and (
+                    "chat-latest" not in lowered
                 )
                 context = 200000 if is_reasoning else 128000
                 models.append(

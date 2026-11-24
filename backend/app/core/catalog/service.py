@@ -119,6 +119,7 @@ class ProviderCatalogService:
             # Enriquecer metadata de cada modelo descubierto con tarifas L1/L2 (sin latencia HTTP)
             details: dict[str, dict[str, Any]] = {}
             discovered_by_id = {m.id: m for m in discovered}
+            opencode_models: list[str] = []
             for m_id in entry.get("models", []):
                 disc = discovered_by_id.get(m_id)
                 is_reasoning = (
@@ -126,16 +127,37 @@ class ProviderCatalogService:
                     if disc is not None
                     else any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
                 )
+                opencode_supported = (
+                    PricingCatalogService.is_opencode_supported(provider, m_id)
+                    if provider != "github"
+                    else False
+                )
                 model_detail: dict[str, Any] = {
                     "is_reasoning": is_reasoning,
                     "display_name": (disc.display_name if disc and disc.display_name else m_id),
+                    "opencode_supported": opencode_supported,
                 }
                 rate = PricingCatalogService.get_rate(provider, m_id, allow_miss_refresh=False)
                 if rate is not None:
                     model_detail.update(rate.to_model_details())
                 details[m_id] = model_detail
+                if opencode_supported:
+                    opencode_models.append(m_id)
             entry["model_details"] = details
             entry["is_llm"] = provider != "github"
+            if entry["is_llm"]:
+                entry["opencode_models"] = opencode_models
+                if opencode_models:
+                    opencode_candidates = insignia_map.get(provider, [])
+                    entry["opencode_default_model"] = next(
+                        (c for c in opencode_candidates if c in opencode_models),
+                        opencode_models[0],
+                    )
+                else:
+                    entry["opencode_default_model"] = ""
+            else:
+                entry["opencode_models"] = []
+                entry["opencode_default_model"] = ""
 
         return base_catalog
 
@@ -263,6 +285,34 @@ class ProviderCatalogService:
         full_catalog = cls.get_catalog()
         entry = full_catalog.get((provider or "").strip().lower())
         return list(entry.get("models", [])) if entry else []
+
+    @classmethod
+    def opencode_models_for(cls, provider: str) -> list[str]:
+        """Devuelve la intersección dinámica entre los modelos del proveedor y OpenCode (`models.dev`)."""
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        if not entry:
+            return []
+        if "opencode_models" in entry:
+            return list(entry.get("opencode_models", []))
+        return list(entry.get("models", []))
+
+    @classmethod
+    def opencode_default_model_for(cls, provider: str) -> str:
+        full_catalog = cls.get_catalog()
+        entry = full_catalog.get((provider or "").strip().lower())
+        if not entry:
+            return ""
+        if entry.get("opencode_default_model"):
+            return entry["opencode_default_model"]
+        opencode_models = entry.get("opencode_models")
+        if opencode_models:
+            return opencode_models[0]
+        return cls.default_model_for(provider)
+
+    @classmethod
+    def is_opencode_model_supported(cls, provider: str, model: str) -> bool:
+        return PricingCatalogService.is_opencode_supported(provider, model)
 
     @classmethod
     def resolve_model(cls, provider: str, requested_model: str) -> str:

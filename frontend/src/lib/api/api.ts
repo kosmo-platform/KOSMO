@@ -824,6 +824,7 @@ export type ModelDetails = {
   tier?: "basic" | "balanced" | "advanced";
   is_reasoning?: boolean;
   display_name?: string;
+  opencode_supported?: boolean;
   input_price?: number;
   output_price?: number;
   cached_input_price?: number;
@@ -843,10 +844,12 @@ export type ModelDetails = {
 export type ProviderCatalogEntry = {
   label: string;
   models: string[];
+  opencode_models?: string[];
   key_url: string;
   key_prefix: string;
   is_llm?: boolean;
   default_model?: string;
+  opencode_default_model?: string;
   model_details?: Record<string, ModelDetails>;
 };
 

@@ -27,6 +27,18 @@ def models_for(provider: str) -> list[str]:
     return ProviderCatalogService.models_for(provider)
 
 
+def opencode_models_for(provider: str) -> list[str]:
+    return ProviderCatalogService.opencode_models_for(provider)
+
+
+def opencode_default_model_for(provider: str) -> str:
+    return ProviderCatalogService.opencode_default_model_for(provider)
+
+
+def is_opencode_model_supported(provider: str, model: str) -> bool:
+    return ProviderCatalogService.is_opencode_model_supported(provider, model)
+
+
 def catalog_public() -> dict[str, dict[str, Any]]:
     """Public catalog payload exposed via GET /providers/catalog."""
     return ProviderCatalogService.get_catalog()

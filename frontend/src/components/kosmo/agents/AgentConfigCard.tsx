@@ -1,7 +1,11 @@
 import type { LucideIcon } from "lucide-react";
 import { FileCode2, AlertCircle, ExternalLink, ChevronDown } from "lucide-react";
 import type { AgentSpec, ApiKeys, ProviderKey } from "@/lib/types";
-import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
+import {
+  useProviderCatalog,
+  getModelProviderKeys,
+  catalogEntryForSlot,
+} from "@/hooks/use-provider-catalog";
 import { ProviderIcon } from "./ProviderIcons";
 import { useTranslation } from "react-i18next";
 import { ModelSelector } from "./ModelSelector";
@@ -13,6 +17,7 @@ interface AgentConfigCardProps {
   description: string;
   spec?: AgentSpec;
   keys: ApiKeys;
+  filterOpenCode?: boolean;
   onChange?: (patch: Partial<AgentSpec>) => void;
   onOpenApiKeys?: () => void;
   onEditPrompt?: () => void;
@@ -25,6 +30,7 @@ export function AgentConfigCard({
   description,
   spec,
   keys,
+  filterOpenCode = false,
   onChange,
   onOpenApiKeys,
   onEditPrompt,
@@ -36,6 +42,14 @@ export function AgentConfigCard({
   const isLlm = currentProvider && currentProvider !== "github";
   const hasKey = isLlm ? Boolean(keys[currentProvider]?.trim()) : false;
   const providerKeys = getModelProviderKeys(catalog);
+  const activeEntry = catalogEntryForSlot(catalog, currentProvider, filterOpenCode);
+  const isUnsupportedOpenCodeModel = Boolean(
+    filterOpenCode &&
+    hasKey &&
+    spec?.model &&
+    activeEntry?.models?.length &&
+    !activeEntry.models.includes(spec.model),
+  );
 
   return (
     <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-card p-4 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all">
@@ -83,7 +97,8 @@ export function AgentConfigCard({
                   value={currentProvider}
                   onChange={(e) => {
                     const p = e.target.value as ProviderKey;
-                    const nextModel = catalog[p]?.defaultModel ?? catalog[p]?.models?.[0] ?? "";
+                    const nextEntry = catalogEntryForSlot(catalog, p, filterOpenCode);
+                    const nextModel = nextEntry?.defaultModel ?? nextEntry?.models?.[0] ?? "";
                     onChange({ provider: p, model: nextModel });
                   }}
                   className={`w-full appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-xs text-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 transition-colors cursor-pointer shadow-2xs ${
@@ -109,12 +124,23 @@ export function AgentConfigCard({
 
             {/* Column 2: Modelo */}
             <ModelSelector
-              entry={catalog[currentProvider]}
+              entry={activeEntry}
               value={spec.model || ""}
               disabled={!hasKey}
               onChange={(model) => onChange({ model })}
             />
           </div>
+
+          {isUnsupportedOpenCodeModel && (
+            <div className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/40 p-2 text-[11px] text-amber-800 dark:text-amber-200">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                {t("agentCard.opencodeUnsupportedNotice", {
+                  model: spec.model,
+                })}
+              </span>
+            </div>
+          )}
 
           {/* Missing Key Warning */}
           {Boolean(currentProvider) && isLlm && !hasKey && (

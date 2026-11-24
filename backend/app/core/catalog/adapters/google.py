@@ -34,8 +34,10 @@ class GoogleModelAdapter(BaseModelAdapter):
             clean_lower = clean_id.lower()
             if (
                 not clean_id
-                or clean_lower.startswith(("imagen-", "gemini-1.0"))
-                or clean_lower.endswith("-001")
+                or clean_lower.startswith(("imagen-", "gemini-1.0", "lyria-", "veo-", "deep-research-"))
+                or clean_lower.endswith(("-001", "-image", "-tts"))
+                or "-image-" in clean_lower
+                or "-tts-" in clean_lower
             ):
                 continue
 

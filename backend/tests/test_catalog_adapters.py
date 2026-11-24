@@ -144,3 +144,40 @@ def test_provider_catalog_service_dynamic():
         assert "gpt-4o" in catalog["openai"]["models"]
         assert ProviderCatalogService.resolve_model("openai", "") == "gpt-4o"
         assert ProviderCatalogService.resolve_model("openai", "custom-model") == "custom-model"
+
+
+def test_openai_and_google_adapters_handle_future_and_non_text_models():
+    openai_adapter = OpenAIModelAdapter()
+    oai_models = [
+        m.id
+        for m in openai_adapter.parse_models(
+            {
+                "data": [
+                    {"id": "gpt-7"},
+                    {"id": "o5-mini"},
+                    {"id": "gpt-7-image"},
+                ]
+            }
+        )
+    ]
+    assert "gpt-7" in oai_models
+    assert "o5-mini" in oai_models
+    assert "gpt-7-image" not in oai_models
+
+    google_adapter = GoogleModelAdapter()
+    g_models = [
+        m.id
+        for m in google_adapter.parse_models(
+            {
+                "models": [
+                    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-2.5-flash-image", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.1-flash-tts-preview", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/lyria-3-clip-preview", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/veo-3.1-generate-preview", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/deep-research-preview-04-2026", "supportedGenerationMethods": ["generateContent"]},
+                ]
+            }
+        )
+    ]
+    assert g_models == ["gemini-2.5-flash"]

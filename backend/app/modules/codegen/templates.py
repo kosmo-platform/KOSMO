@@ -1309,7 +1309,19 @@ def materialize_cli_prompt(workspace_dir: Path | None, prompt_text: str, thresho
 def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) -> None:
     _remove_symlinks(workspace)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
-    (workspace / ".kosmo" / "opencode-home").mkdir(parents=True, exist_ok=True)
+    opencode_home = workspace / ".kosmo" / "opencode-home"
+    opencode_home.mkdir(parents=True, exist_ok=True)
+    # Sembrar la caché viva de models.dev para que OpenCode reconozca modelos recientes sin reconstruir la imagen.
+    try:
+        from app.core.pricing import PricingCatalogService
+
+        opencode_cache_json = PricingCatalogService.get_opencode_models_cache_json()
+        if opencode_cache_json:
+            opencode_cache_dir = opencode_home / ".cache" / "opencode"
+            opencode_cache_dir.mkdir(parents=True, exist_ok=True)
+            (opencode_cache_dir / "models.json").write_text(opencode_cache_json, encoding="utf-8")
+    except Exception:
+        pass
 
     # Limpieza preventiva de subentornos y cachés efímeros residuales:
     # NUNCA se tocan archivos de código fuente (src/backend/backend, src/frontend/src, etc.),

@@ -468,3 +468,156 @@ def test_warm_provider_catalog_syncs_existing_accounts_keys(monkeypatch):
     finally:
         engine.dispose()
 
+
+def test_opencode_dynamic_intersection_preserves_langchain_catalog_and_guards_code_slot(
+    tmp_path, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from app.core.provider_catalog import (
+        is_opencode_model_supported,
+        opencode_default_model_for,
+        opencode_models_for,
+    )
+    from app.modules.agents.config_service import AgentConfig, AgentConfigService
+    from app.modules.api_keys.models import ApiKey
+    from app.modules.codegen.templates import write_workspace
+
+    models_dev_payload = {
+        "openai": {
+            "id": "openai",
+            "models": {
+                "gpt-5.4": {
+                    "id": "gpt-5.4",
+                    "tool_call": True,
+                    "modalities": {"output": ["text"]},
+                    "cost": {"input": 2.5, "output": 15.0},
+                },
+                "gpt-5.1": {
+                    "id": "gpt-5.1",
+                    "status": "deprecated",
+                    "tool_call": True,
+                    "modalities": {"output": ["text"]},
+                    "cost": {"input": 1.25, "output": 10.0},
+                },
+                "gpt-image-1.5": {
+                    "id": "gpt-image-1.5",
+                    "tool_call": False,
+                    "modalities": {"output": ["text", "image"]},
+                },
+                "gpt-text-only-no-tools": {
+                    "id": "gpt-text-only-no-tools",
+                    "tool_call": False,
+                    "modalities": {"output": ["text"]},
+                },
+            },
+        },
+        "deepseek": {
+            "id": "deepseek",
+            "models": {
+                "deepseek-flash": {
+                    "id": "deepseek-flash",
+                    "tool_call": True,
+                    "modalities": {"output": ["text"]},
+                    "cost": {"input": 0.15, "output": 0.6},
+                }
+            },
+        },
+    }
+
+    opencode_caps = ModelsDevPricingSource.parse_opencode_models(models_dev_payload)
+    assert opencode_caps["openai"] == frozenset({"gpt-5.4", "gpt-5.1"})
+    assert opencode_caps["deepseek"] == frozenset({"deepseek-flash"})
+
+    class _FakeSource:
+        source_name = "models.dev"
+
+        def fetch(self, *, etag=None, timeout=10.0):
+            return PricingFetchResult(
+                rates=ModelsDevPricingSource.parse_payload(models_dev_payload),
+                etag='"etag-1"',
+                opencode_models=opencode_caps,
+                opencode_provider_blocks=ModelsDevPricingSource.extract_opencode_provider_blocks(
+                    models_dev_payload
+                ),
+            )
+
+    assert PricingCatalogService.refresh_if_needed(force=True, source=_FakeSource())
+
+    # Al menos gpt-5.4 + gpt-5-chat-latest en DB del proveedor
+    engine = create_engine("sqlite://")
+    ProviderModel.__table__.create(engine)
+    AgentConfig.__table__.create(engine)
+    ApiKey.__table__.create(engine)
+
+    @contextmanager
+    def db_session():
+        with Session(engine, expire_on_commit=False) as db:
+            try:
+                yield db
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    with db_session() as db:
+        db.add_all(
+            [
+                ProviderModel(provider="openai", model_id="gpt-5-chat-latest", display_name="gpt-5-chat-latest", is_active=True),
+                ProviderModel(provider="openai", model_id="gpt-5.4", display_name="gpt-5.4", is_active=True),
+                ProviderModel(provider="deepseek", model_id="deepseek-chat", display_name="deepseek-chat", is_active=True),
+            ]
+        )
+
+    monkeypatch.setattr("app.core.catalog.service.get_sync_session", db_session)
+    monkeypatch.setattr("app.modules.agents.config_service.get_sync_session", db_session)
+    try:
+        catalog = ProviderCatalogService.get_catalog()
+        # LangChain conserva todos los modelos descubiertos del proveedor
+        assert set(catalog["openai"]["models"]) == {"gpt-5-chat-latest", "gpt-5.4"}
+        # OpenCode filtra dinámicamente con models.dev
+        assert catalog["openai"]["opencode_models"] == ["gpt-5.4"]
+        assert catalog["openai"]["opencode_default_model"] == "gpt-5.4"
+        assert catalog["openai"]["model_details"]["gpt-5.4"]["opencode_supported"] is True
+        assert catalog["openai"]["model_details"]["gpt-5-chat-latest"]["opencode_supported"] is False
+
+        # DeepSeek alias conserva deepseek-chat en opencode_models
+        assert opencode_models_for("deepseek") == ["deepseek-chat"]
+        assert is_opencode_model_supported("deepseek", "deepseek-chat") is True
+        assert opencode_default_model_for("openai") == "gpt-5.4"
+
+        cfg_svc = AgentConfigService()
+        uid = "a1111111-2222-3333-4444-555555555599"
+        # En fase LangChain sí permite gpt-5-chat-latest
+        assert cfg_svc.save("", uid, "discovery.creator", "openai", "gpt-5-chat-latest", "")["status"] == "saved"
+        # En slot code rechaza modelo no soportado por OpenCode
+        with pytest.raises(HTTPException) as exc_info:
+            cfg_svc.save("", uid, "code", "openai", "gpt-5-chat-latest", "")
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == "opencode_unsupported_model"
+
+        # En runtime Codegen hace fallback al modelo compatible si había uno obsoleto guardado
+        with db_session() as db:
+            db.add(
+                AgentConfig(
+                    user_id=__import__("uuid").UUID(uid),
+                    slot_key="code",
+                    provider="openai",
+                    model="gpt-5-chat-latest",
+                    system_prompt="",
+                )
+            )
+        resolved_provider, resolved_model = CodegenService._resolve_slot("", uid, "proj-1", {"openai": "sk-test"})
+        assert resolved_provider == "openai"
+        assert resolved_model == "gpt-5.4"
+
+        # write_workspace siembra la caché viva de models.dev para OpenCode CLI
+        ws = tmp_path / "ws"
+        task = _make_codegen_task("openai", "gpt-5.4")
+        write_workspace(ws, task, {"project": {}, "specs": {}})
+        seeded_cache = ws / ".kosmo" / "opencode-home" / ".cache" / "opencode" / "models.json"
+        assert seeded_cache.exists()
+        assert "gpt-5.4" in seeded_cache.read_text(encoding="utf-8")
+    finally:
+        engine.dispose()
+

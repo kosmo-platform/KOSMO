@@ -8,10 +8,12 @@ import type { ProviderKey } from "@/lib/types";
 export type CatalogEntry = {
   label: string;
   models?: string[];
+  opencodeModels?: string[];
   keyUrl: string;
   keyPrefix: string;
   isLlm?: boolean;
   defaultModel?: string;
+  opencodeDefaultModel?: string;
   modelDetails?: Record<string, ModelDetails>;
 };
 
@@ -21,10 +23,12 @@ function toCatalog(raw: ProviderCatalog) {
     merged[provider] = {
       label: entry.label,
       models: entry.models ?? [],
+      opencodeModels: entry.opencode_models,
       keyUrl: entry.key_url,
       keyPrefix: entry.key_prefix,
       isLlm: entry.is_llm ?? provider !== "github",
       defaultModel: entry.default_model,
+      opencodeDefaultModel: entry.opencode_default_model,
       modelDetails: entry.model_details,
     };
   }
@@ -71,4 +75,24 @@ export function modelsForProvider(
 ): string[] {
   if (provider === "github") return [];
   return catalog[provider]?.models ?? [];
+}
+
+/**
+ * Returns the effective catalog entry for an agent slot.
+ * For the OpenCode code generator slot, exposes only models dynamically verified as OpenCode-compatible.
+ */
+export function catalogEntryForSlot(
+  catalog: Record<string, CatalogEntry>,
+  provider: string,
+  filterOpenCode?: boolean,
+): CatalogEntry | undefined {
+  const entry = catalog[provider];
+  if (!entry || !filterOpenCode || entry.opencodeModels === undefined) {
+    return entry;
+  }
+  return {
+    ...entry,
+    models: entry.opencodeModels,
+    defaultModel: entry.opencodeDefaultModel ?? entry.opencodeModels[0] ?? "",
+  };
 }

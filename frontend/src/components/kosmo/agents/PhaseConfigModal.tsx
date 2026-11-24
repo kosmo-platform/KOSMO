@@ -220,6 +220,7 @@ export function PhaseConfigModal({
               description={t("agentFlow.codeCreatorDescription")}
               spec={agents.code}
               keys={keys}
+              filterOpenCode
               onChange={updateCode}
               onOpenApiKeys={onOpenApiKeys}
               onEditPrompt={() => onEditPrompt("code")}

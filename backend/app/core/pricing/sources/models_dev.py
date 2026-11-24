@@ -152,6 +152,50 @@ class ModelsDevPricingSource(BasePricingSource):
 
         return parsed
 
+    @staticmethod
+    def parse_opencode_models(payload: dict[str, Any]) -> dict[str, frozenset[str]]:
+        """Extrae dinámicamente por proveedor los modelos compatibles con OpenCode (`tool_call` + texto)."""
+        parsed: dict[str, frozenset[str]] = {}
+        if not isinstance(payload, dict):
+            return parsed
+
+        for provider in ALLOWED_PROVIDERS:
+            provider_block = payload.get(provider)
+            if not isinstance(provider_block, dict):
+                continue
+            raw_models = provider_block.get("models")
+            if not isinstance(raw_models, dict):
+                continue
+
+            supported: set[str] = set()
+            for model_id, model_obj in raw_models.items():
+                if not isinstance(model_id, str) or not isinstance(model_obj, dict):
+                    continue
+                clean_id = model_id.strip().lower()
+                if not clean_id or model_obj.get("tool_call") is not True:
+                    continue
+                modalities = model_obj.get("modalities")
+                if isinstance(modalities, dict) and isinstance(modalities.get("output"), list):
+                    outputs = {str(item).strip().lower() for item in modalities["output"]}
+                    if "text" not in outputs:
+                        continue
+                supported.add(clean_id)
+            parsed[provider] = frozenset(supported)
+
+        return parsed
+
+    @staticmethod
+    def extract_opencode_provider_blocks(payload: dict[str, Any]) -> dict[str, Any]:
+        """Conserva únicamente los bloques de proveedor útiles para la caché de OpenCode CLI."""
+        if not isinstance(payload, dict):
+            return {}
+        kept_keys = (*ALLOWED_PROVIDERS, "opencode")
+        return {
+            key: payload[key]
+            for key in kept_keys
+            if isinstance(payload.get(key), dict)
+        }
+
     def fetch(self, *, etag: str | None = None, timeout: float = 10.0) -> PricingFetchResult:
         feed_url = _validate_feed_url(self._url or settings.pricing_models_dev_url)
         headers = {
@@ -176,9 +220,13 @@ class ModelsDevPricingSource(BasePricingSource):
         stamp = datetime.now(UTC).date().isoformat()
         payload = response.json()
         rates = self.parse_payload(payload, verified_at=stamp)
+        opencode_models = self.parse_opencode_models(payload)
+        provider_blocks = self.extract_opencode_provider_blocks(payload)
         return PricingFetchResult(
             rates=rates,
             etag=new_etag,
             not_modified=False,
             verified_at=stamp,
+            opencode_models=opencode_models,
+            opencode_provider_blocks=provider_blocks,
         )

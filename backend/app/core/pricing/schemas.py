@@ -122,3 +122,5 @@ class PricingFetchResult:
     etag: str | None = None
     not_modified: bool = False
     verified_at: str = ""
+    opencode_models: dict[str, frozenset[str]] | None = None
+    opencode_provider_blocks: dict[str, Any] | None = None
