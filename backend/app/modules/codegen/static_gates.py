@@ -1638,7 +1638,7 @@ def quality_contract_issues(
                     )
                 allowed_actions = {
                     "goto", "fill", "click", "select", "check", "uncheck",
-                    "expect_text", "expect_visible", "wait", "api",
+                    "expect_text", "expect_visible", "expect_url", "expect_path", "wait", "api",
                 }
                 for flow in flows:
                     if not isinstance(flow, dict):

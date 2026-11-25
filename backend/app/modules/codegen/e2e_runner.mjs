@@ -144,7 +144,30 @@ function pickLocator(page, spec = {}) {
   throw new Error(`Paso sin selector: ${JSON.stringify(spec)}`);
 }
 
-async function runFlow(page, flow, baseUrl) {
+function matchesExpectedPath(currentUrl, expected) {
+  const raw = String(expected || '').trim();
+  if (!raw) return false;
+  let pathname = '';
+  try {
+    pathname = new URL(currentUrl).pathname;
+  } catch {
+    pathname = String(currentUrl || '');
+  }
+  const normalizedTarget = raw.startsWith('http') ? raw : (raw.startsWith('/') ? raw : `/${raw}`);
+  if (raw.startsWith('http')) {
+    return currentUrl === raw || currentUrl.startsWith(raw);
+  }
+  if (pathname === normalizedTarget) return true;
+  if (normalizedTarget.includes(':')) {
+    const pattern = normalizedTarget
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\\:([A-Za-z0-9_]+)/g, '[^/]+');
+    if (new RegExp(`^${pattern}/?$`).test(pathname)) return true;
+  }
+  return false;
+}
+
+async function runFlow(page, flow, baseUrl, flowPageErrors) {
   for (const rawStep of flow.steps || []) {
     const step = resolveTemplate(rawStep);
     const action = step.action;
@@ -162,6 +185,20 @@ async function runFlow(page, flow, baseUrl) {
         await pickLocator(page, step).check({ timeout: stepTimeout });
       } else if (action === 'uncheck') {
         await pickLocator(page, step).uncheck({ timeout: stepTimeout });
+      } else if (action === 'expect_url' || action === 'expect_path') {
+        const expected = step.path ?? step.url ?? step.value ?? step.expected ?? '';
+        const deadline = Date.now() + (step.timeout || 8000);
+        let matched = false;
+        while (Date.now() < deadline) {
+          if (matchesExpectedPath(page.url(), expected)) {
+            matched = true;
+            break;
+          }
+          await page.waitForTimeout(50);
+        }
+        if (!matched) {
+          throw new Error(`Ruta esperada no alcanzada: ${expected} (actual: ${page.url()})`);
+        }
       } else if (action === 'expect_text') {
         const locator = pickLocator(page, step);
         const timeout = step.timeout || 8000;
@@ -192,6 +229,9 @@ async function runFlow(page, flow, baseUrl) {
       const errMsg = err?.message || String(err);
       throw new Error(`Flujo '${flow.id}' falló en paso ${action} (${targetDesc}) [url=${currentUrl}]: ${errMsg}`);
     }
+  }
+  if (flowPageErrors && flowPageErrors.length > 0) {
+    throw new Error(`Flujo '${flow.id}' lanzó excepción JS en runtime: ${flowPageErrors[0]}`);
   }
 }
 
@@ -251,7 +291,11 @@ async function main() {
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   const page = await browser.newPage();
-  page.on('pageerror', (err) => console.error('[E2E pageerror]', err.message));
+  let activeFlowPageErrors = [];
+  page.on('pageerror', (err) => {
+    console.error('[E2E pageerror]', err.message);
+    activeFlowPageErrors.push(err.message || String(err));
+  });
 
   let pendingApiCount = 0;
   let idleWaiters = [];
@@ -331,7 +375,8 @@ async function main() {
     }
     for (const flow of ui.flows || []) {
       const before = mutations.length;
-      await runFlow(page, flow, baseUrl);
+      activeFlowPageErrors = [];
+      await runFlow(page, flow, baseUrl, activeFlowPageErrors);
       const flowMutations = mutations.slice(before);
       const businessMutations = flowMutations.filter((item) => !isAuthPath(item.path));
       if (realApi && flow.read_only && businessMutations.length > 0) {

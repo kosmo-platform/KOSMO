@@ -82,7 +82,7 @@ Reglas:
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
 - `quality` debe ser coherente con las capacidades reales: no marques UI/E2E si el módulo no tiene interfaz; si hay UI, define flujos E2E completos que cubran setup/login/CRUD/errores relevantes. Incluye nombres de tests de componentes en `quality.frontend_component_tests` cuando aplique.
 - Los flujos E2E deben tener datos completos y selectores estables (role/testId/label o IDs existentes) y ser ESTRICTAMENTE COHERENTES EN SECUENCIA: un flujo NO puede mutar estado o eliminar un registro (`REC-001`) que otro flujo posterior necesita en su estado original (crea o usa IDs dedicados para cada flujo destructivo/de transición, p. ej. `REC-TRANS-01`). Incluye TODOS los campos obligatorios en formularios. No dependas de mocks de la API propia ni uses UUIDs estáticos en paths: navega desde listados o usa IDs creados por el propio flujo.
-- Cada página, listado, formulario, estado vacío y mensaje de éxito debe exponer un `data-testid` estable; si un flujo espera un listado (`*-list`), el contenedor debe existir también cuando la lista esté vacía. Usa `select` para `<select>`, `fill` para inputs/textarea, `check`/`uncheck` para checkboxes y `click` para botones. Un flujo debe crear sus propios datos y no asumir registros semilla mágicos salvo los que él mismo cree por UI o `api`.
+- Cada página, listado, formulario, estado vacío y mensaje de éxito debe exponer un `data-testid` estable; si un flujo espera un listado (`*-list`), el contenedor debe existir también cuando la lista esté vacía. En `ui.flows`, usa EXCLUSIVAMENTE acciones soportadas: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, `expect_url`, `expect_path`, `wait`, `api` (y todo flujo debe incluir al menos un `expect_visible` o `expect_text`). Un flujo debe crear sus propios datos y no asumir registros semilla mágicos salvo los que él mismo cree por UI o `api`.
 - ENTORNO E2E DESDE CERO (CRÍTICO EN MÚLTIPLES MÓDULOS): el E2E real SIEMPRE resetea la BD tras migraciones (`alembic upgrade head`). Si la app ya implementa `/setup` inicial o autenticación de módulos previos, el primer flujo E2E debe completar `/setup` (vía UI o paso `api`) y/o crear/iniciar sesión con ese usuario real ANTES de visitar `/login` o rutas protegidas; PROHIBIDO inventar credenciales mágicas (`usuario@empresa.com`) o IDs estáticos (`/articulos/1`, `/items/2`) que no hayan sido creados antes en ese mismo manifiesto (puedes usar `"capture": {"idVar": "id"}` en pasos `api` y `${idVar}` en pasos posteriores).
 - Cada flujo E2E debe preparar el estado real que necesita: para multi-tutor crea un segundo tutor; para depuración crea registros duplicados o incompletos; para un rol usa credenciales/sesión de ese rol. Prohibido usar placeholders, listas vacías o estados "sin datos" para simular un éxito. Usa pasos `api` solo como precondición/seed; la operación bajo prueba debe ejecutarse por la UI.
 - Nunca conviertas en éxito un 409/403/422 esperado para que pase un flujo. Un duplicado debe mostrarse como error y cubrirse con un test negativo. Un flujo E2E debe verificar un efecto persistido o una respuesta real, no solo un mensaje de éxito.
@@ -610,6 +610,82 @@ def validate(text: str, requirements_text: str, contract: ArchitectureContract) 
     if isinstance(value.get("requirements"), list) and value.get("requirements"):
         value["quality"] = normalize_quality(value)
     return value, issues
+
+
+_E2E_ALLOWED_ACTIONS = frozenset({
+    "goto", "fill", "click", "select", "check", "uncheck",
+    "expect_text", "expect_visible", "expect_url", "expect_path", "wait", "api",
+})
+
+_E2E_ACTION_ALIASES = {
+    "expect_route": "expect_path",
+    "assert_url": "expect_url",
+    "verify_url": "expect_url",
+    "check_url": "expect_url",
+    "assert_path": "expect_path",
+    "verify_path": "expect_path",
+    "assert_text": "expect_text",
+    "verify_text": "expect_text",
+    "assert_visible": "expect_visible",
+    "verify_visible": "expect_visible",
+    "navigate": "goto",
+    "visit": "goto",
+}
+
+
+def sanitize_e2e_ui_flows(
+    value: dict[str, Any] | None,
+    *,
+    incremental_context: str = "",
+) -> list[str]:
+    """Normaliza alias comunes en `ui.flows` y detecta incoherencias de arranque desde BD vacía."""
+    if not isinstance(value, dict):
+        return []
+    ui = value.get("ui")
+    if not isinstance(ui, dict):
+        return []
+    flows = ui.get("flows")
+    if not isinstance(flows, list) or not flows:
+        return []
+
+    issues: list[str] = []
+    project_has_setup = "/setup" in (incremental_context or "").lower() or any(
+        str(r).startswith("/setup") for r in (ui.get("routes") or [])
+    )
+    saw_setup = False
+
+    for flow in flows:
+        if not isinstance(flow, dict):
+            continue
+        flow_id = str(flow.get("id") or "(sin id)")
+        steps = flow.get("steps")
+        if not isinstance(steps, list) or not steps:
+            continue
+        has_visible_check = False
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            raw_action = str(step.get("action") or "").strip().lower()
+            mapped = _E2E_ACTION_ALIASES.get(raw_action, raw_action)
+            if mapped != step.get("action"):
+                step["action"] = mapped
+            if mapped in {"expect_visible", "expect_text"}:
+                has_visible_check = True
+            elif mapped not in _E2E_ALLOWED_ACTIONS:
+                issues.append(f"E2E '{flow_id}' usa acción no soportada '{raw_action}'.")
+            path_val = str(step.get("path") or step.get("url") or "").strip().lower()
+            if "/setup" in path_val:
+                saw_setup = True
+            elif project_has_setup and not saw_setup and path_val.startswith("/login"):
+                issues.append(
+                    f"E2E '{flow_id}' entra a /login antes de ejecutar /setup sobre BD vacía; "
+                    "añade primero un paso 'api' POST /setup (o flujo de setup) antes de /login."
+                )
+        if not has_visible_check:
+            issues.append(
+                f"E2E '{flow_id}' debe incluir al menos un paso 'expect_visible' o 'expect_text'."
+            )
+    return list(dict.fromkeys(issues))
 
 
 def render_markdown(value: dict[str, Any]) -> str:

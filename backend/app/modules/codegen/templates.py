@@ -33,18 +33,30 @@ from app.modules.codegen.technical_requirements import (
     render_markdown as render_technical_requirements,
 )
 
+_SYMLINK_SKIP_DIRS = frozenset({"node_modules", ".venv", ".git", "__pycache__"})
+
 
 def _remove_symlinks(root: Path) -> None:
-    """Remove symlinks from an untrusted workspace before KOSMO writes into it."""
+    """Remove symlinks from an untrusted workspace before KOSMO writes into it.
+
+    Prunes vendor/env directories (node_modules, .venv, .git) after checking that
+    the directory entry itself is not a symlink, so toolchains like `.bin/*` and
+    `.venv/bin/python` remain intact across verification and remediation passes.
+    """
     if not root.exists():
         return
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         current_path = Path(current)
-        for name in list(dirs):
+        kept_dirs: list[str] = []
+        for name in dirs:
             candidate = current_path / name
             if candidate.is_symlink():
                 candidate.unlink(missing_ok=True)
-                dirs.remove(name)
+                continue
+            if name in _SYMLINK_SKIP_DIRS:
+                continue
+            kept_dirs.append(name)
+        dirs[:] = kept_dirs
         for name in files:
             candidate = current_path / name
             if candidate.is_symlink():
@@ -288,9 +300,9 @@ def verification_rules(level: str) -> str:
         "VERIFICACIÓN INCREMENTAL Y RÁPIDA (capa por capa, sin lecturas ni re-ejecuciones redundantes):",
         "0. PROHIBIDO leer `.kosmo/check.py`, `.kosmo/e2e/runner.mjs`, `.kosmo/e2e/run-real.sh` o archivos base (`database.py`, `alembic.ini`, `migrations/env.py`, `pyproject.toml`, `vite.config.ts`, `tsconfig.json`, `vitest.config.ts`, `package.json`, `render.yaml`, `Dockerfile`) salvo que falle un build; NUNCA ejecutes `find` sin excluir `.kosmo`/`.venv`/`node_modules`, ni escribas scripts manuales de Playwright/Chromium/proxy o inspección `alembic`/`Base.metadata` en bash (KOSMO ya corre migraciones, smoke y E2E real al terminar). Lee una sola vez `specs/` y `.kosmo/e2e/manifest.json` y empieza a escribir código agrupando archivos independientes en lotes paralelos por turno.",
         "   - Resumen de `.kosmo/check.py`: `--stage schemas` valida `min_length>=8` en password, `String(N)` >= max regex y rutas canónicas; `--stage backend` valida `/health`, CORS, `Depends` de auth simétrico en rutas hermanas, cero `X-Actor-*`, no auto-llamar `/auth/dev-session` en frontend si hay login real y trazabilidad; `--stage frontend` valida `VITE_API_URL`, cero `localhost`, paridad API-UI y `data-testid`/`name=` del manifiesto E2E.",
-        "   - Agrupa los tests backend en **2 a 4 archivos** (p. ej. por área o bloque) usando `@pytest.mark.parametrize` y los tests frontend en **1 a 2 archivos** `*.test.tsx` (evita crear 15+ micro-archivos de tests ni partir servicios sin necesidad).",
+        "   - Agrupa los tests backend en **2 a 4 archivos** (p. ej. por área o bloque) usando `@pytest.mark.parametrize` y los tests frontend en **1 a 2 archivos** `*.test.tsx` (evita crear 7+ micro-archivos de tests ni partir servicios sin necesidad). NO crees un `e2e-manifest.json` duplicado dentro de `src/frontend/`; el único manifiesto E2E ejecutado es `.kosmo/e2e/manifest.json`.",
         "   - Capa 1 (models.py + schemas.py): `cd src/backend && uv sync && uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` y luego `python3 .kosmo/check.py --stage schemas` desde la raíz.",
-        "   - Capa 2 (services.py + routes.py + tests): `cd src/backend && uv run ruff check . && uv run python -c \"from backend.main import app\" && uv run pytest -q` y luego `python3 .kosmo/check.py --stage backend` desde la raíz.",
+        "   - Capa 2 (services.py + routes.py + tests): durante iteraciones ejecuta primero solo los tests del módulo nuevo (`uv run pytest tests/test_<modulo>*.py -q`); al cerrar backend corre `uv run ruff check . && uv run python -c \"from backend.main import app\" && uv run pytest -q` y luego `python3 .kosmo/check.py --stage backend` desde la raíz.",
         "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bun run test && bun run build` (y `bunx eslint .` SOLO si existe config de eslint) y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.",
         "   - Capa 4 (cierre único sin repetir herramientas ni simular E2E por script): ejecuta `python3 .kosmo/check.py --stage all` desde la raíz; solo vuelve a correr `ruff`/`pytest`/`tsc`/`build` si modificaste archivos después de Capa 2 o 3.",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
@@ -496,7 +508,8 @@ def build_prompt(task: CodegenTask) -> str:
         f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
         f"   - Frontend e Integración en la UI (PARIDAD TOTAL CON BACKEND Y COBERTURA DE UI OBLIGATORIA):\n"
         f"     * UBICACIÓN CANÓNICA: Crea las vistas y componentes interactivos del módulo en `src/frontend/src/views/{module_name}/` y vincúlalos en `src/frontend/src/App.tsx` con su ruta correspondiente.\n"
-        f"       Si ya existe un shell/navbar/sidebar o `DashboardPage` compartido de un módulo anterior, AGREGA también allí el enlace/tarjeta visible hacia la ruta principal de este módulo respetando roles/permisos para que no quede huérfano.\n"
+        f"       Si ya existe un shell/navbar/sidebar o `DashboardPage` compartido de un módulo anterior, AGREGA también allí el enlace/tarjeta visible hacia la ruta principal de este módulo respetando roles/permisos para que no quede huérfano. PROHIBIDO alterar la redirección post-login de módulos previos (`destinoPorPermisos`) solo para favorecer un E2E: el flujo E2E debe navegar explícitamente a la ruta deseada.\n"
+        f"     * PAGINACIÓN E INTEGRIDAD: si un listado consume un endpoint paginado (`total`, `page`/`page_size` o `limite`/`desplazamiento`), renderiza controles reales de paginación o buscador server-side cuando `total` supere el tamaño de página. En relaciones jerárquicas (p. ej. BOM o categorías padre-hijo), valida unicidad case-insensitive de códigos y ciclos transitivos (`A -> B -> A`), no solo autoinclusión directa.\n"
         f"     * DISTRIBUCIÓN DE ESFUERZO 50/50: Distribuye tu tiempo equitativamente: 50% Backend y 50% Frontend. Un backend con decenas de endpoints no tiene valor si el frontend solo tiene una pantalla de bienvenida o un dashboard vacío. Los verificadores de KOSMO rechazarán la entrega si los endpoints de la API no tienen vista en React.\n"
         f"     * COBERTURA TOTAL DE RECURSOS EN UI: Por cada entidad o recurso gestionado en el backend de este módulo (ej. {module_name}, usuarios, etc.):\n"
         f"       1. Crea componentes de tabla o listado completos que consuman `GET /api/{module_name}` con datos reales, columnas claras, badges de estado y botones de acción.\n"

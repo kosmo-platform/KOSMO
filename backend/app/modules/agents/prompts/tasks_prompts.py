@@ -15,6 +15,59 @@ def _are_design_artifacts_swapped(design_files: str, design_classes: str) -> boo
     return "{" in (design_files or "") and "src/" in (design_classes or "")
 
 
+def _compact_technical_requirements_for_tasks(raw: str) -> str:
+    """Compacta el contrato técnico eliminando campos narrativos redundantes con requirements.md."""
+    import json
+
+    text = (raw or "").strip()
+    if not text or len(text) <= 12000:
+        return text or "No disponible."
+    try:
+        data = json.loads(text)
+    except Exception:
+        return text
+    if not isinstance(data, dict):
+        return text
+
+    compact_reqs: list[dict[str, Any]] = []
+    for item in data.get("requirements") or []:
+        if not isinstance(item, dict):
+            continue
+        slim: dict[str, Any] = {"id": item.get("id")}
+        for key in (
+            "expected_files",
+            "api_contracts",
+            "data_rules",
+            "security_rules",
+            "ui_obligations",
+            "required_tests",
+        ):
+            val = item.get(key)
+            if val:
+                slim[key] = val
+        compact_reqs.append(slim)
+
+    compact_doc: dict[str, Any] = {
+        "module": data.get("module"),
+        "requirements": compact_reqs,
+    }
+    if data.get("cross_cutting"):
+        compact_doc["cross_cutting"] = data["cross_cutting"]
+    if isinstance(data.get("quality"), dict):
+        compact_doc["quality"] = data["quality"]
+    ui = data.get("ui")
+    if isinstance(ui, dict):
+        compact_doc["ui"] = {
+            "routes": ui.get("routes") or [],
+            "flows": [
+                {"id": f.get("id"), "requirement_id": f.get("requirement_id")}
+                for f in (ui.get("flows") or [])
+                if isinstance(f, dict)
+            ],
+        }
+    return json.dumps(compact_doc, ensure_ascii=False, separators=(",", ":"))
+
+
 def _format_design_context(design_files: str, design_classes: str) -> str:
     if not (design_files or design_classes):
         return ""
@@ -58,6 +111,7 @@ def build_tasks_prompt_messages(
         if custom_template
         else TASKS_CREATOR_SYSTEM
     )
+    compact_tech = _compact_technical_requirements_for_tasks(technical_requirements)
     human_content = (
         f"Información del módulo funcional a planificar:\n"
         f"- Nombre del Módulo: {spec_name}\n"
@@ -73,18 +127,18 @@ def build_tasks_prompt_messages(
         f"{architecture_contract}\n"
         f"{incremental_context}\n"
         f"=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
-        f"```json\n{technical_requirements or 'No disponible.'}\n```\n\n"
+        f"```json\n{compact_tech}\n```\n\n"
         f"{validation_section}"
         f"INSTRUCCIONES DIRECTIVAS:\n"
         f"1. Analiza cada requisito EARS y tradúcelo en tareas técnicas prescriptivas organizadas en 4 Fases lógicas:\n"
         f"   - Fase 1: Persistencia y Modelos (SQLAlchemy heredando de Base, llaves foráneas y restricciones)\n"
         f"   - Fase 2: Lógica de Negocio y Endpoints API (Esquemas Pydantic v2, routers FastAPI en main.py)\n"
-        f"   - Fase 3: Vistas y Componentes Frontend (React + Vite, apiRequest con VITE_API_URL): cada `REQ-XX` con `ui_obligations` (y TODOS sus endpoints en `api_contracts`, incluidos `/sync`, `/role`, `/status`, `/auth/token`) DEBE tener tareas concretas de interfaz conectadas a rutas de `App.tsx`.\n"
-        f"   - Fase 4: Pruebas Automatizadas y Verificación (Pytest con TestClient para backend cubriendo cada Criterio de Aceptación y rama condicional; Vitest + Testing Library para cada flujo/acción UI por REQ-XX; build y flujos E2E reales)\n"
+        f"   - Fase 3: Vistas y Componentes Frontend (React + Vite, apiRequest con VITE_API_URL): cada `REQ-XX` con `ui_obligations` (y TODOS sus endpoints en `api_contracts`, incluidos `/sync`, `/role`, `/status`, `/auth/token`) DEBE tener tareas concretas de interfaz conectadas a rutas de `App.tsx` y enlazadas en la navegación/Dashboard compartido.\n"
+        f"   - Fase 4: Pruebas Automatizadas y Verificación (Pytest agrupado en 2-4 archivos cohesivos cubriendo cada Criterio de Aceptación; Vitest + Testing Library en 1-2 archivos `*.test.tsx` por vista/flujo; build). NO incluyas una tarea para crear `e2e-manifest.json` dentro de `src/frontend/` (KOSMO usa `.kosmo/e2e/manifest.json`).\n"
         f"2. Cada tarea DEBE declarar explícitamente qué requisito satisface: `[Satisface REQ-XX]`.\n"
         f"3. FLEXIBILIDAD CONTROLADA: Puedes proponer archivos auxiliares solo dentro de las carpetas canónicas indicadas en el CONTRATO DE ARQUITECTURA. No crees wrappers, rutas de compatibilidad ni dupliques routers.\n"
         f"4. Usa EXACTAMENTE todos los nombres `test_...` de `required_tests` del contrato técnico. Planifica al menos un test por cada Criterio de Aceptación (y por cada rama: p. ej. tutor inactivo vs estudiante inactivo) más pruebas frontend Vitest + Testing Library para cada vista/acción requerida; no uses mocks de la API propia en E2E ni repitas tests triviales de framework (`405`).\n"
-        f"4.b CONCISIÓN OBLIGATORIA (evita truncamiento): agrupa el plan en máximo 16-20 tareas (máximo 4 líneas cortas por tarea, sin copiar párrafos completos de `requirements.md`), asegurando que el archivo completo termine limpiamente.\n"
+        f"4.b CONCISIÓN OBLIGATORIA (evita truncamiento en 16k tokens): consolida el plan en **12 a 16 tareas** telegráficas (2-3 líneas cortas por tarea, sin repetir párrafos de `requirements.md`), asegurando que el documento cierre limpio.\n"
         f"5. Persistencia: PostgreSQL es el motor de producción y verificación; Alembic gestiona el esquema. No crees migraciones manualmente ni verifiques migraciones contra SQLite; KOSMO ejecutará autogenerate y validará con PostgreSQL.\n"
         f"5.b PORTABILIDAD: el proyecto debe funcionar en Linux, Windows y macOS. No uses rutas fijas `/tmp` en tests, no uses `NODE_ENV=...` en scripts de package.json y usa APIs multiplataforma.\n"
         f"5.c SEGURIDAD ADAPTATIVA: si `quality.has_auth` es true, planifica autenticación real en backend (hash, token firmado o sesión server-side), autorización por rol en cada endpoint, y tests 401/403/elevación con cabeceras o localStorage. Prohibido usar X-Actor-Rol/X-Actor-Id o localStorage como autoridad. Si creas credenciales/contraseña, incluye login real y tests; si el alcance es solo setup, no crees contraseñas inutilizables. Si has_auth es false, no inventes auth.\n"

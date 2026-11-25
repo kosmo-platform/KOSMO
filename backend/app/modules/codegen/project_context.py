@@ -106,14 +106,17 @@ def _code_summary(workspace: Path | None) -> str:
     frontend = workspace / "src" / "frontend" / "src"
     routes: list[str] = []
     models: list[str] = []
+    auth_deps: list[str] = []
+    role_consts: list[str] = []
     ui_routes: list[str] = []
+    ui_shared: list[str] = []
 
     route_re = re.compile(
         r"@(?:router|app)\.(get|post|put|patch|delete|options|head)\(\s*[\"']([^\"']+)",
         re.IGNORECASE,
     )
     if backend.exists():
-        for path in backend.rglob("*.py"):
+        for path in sorted(backend.rglob("*.py")):
             if path.is_symlink() or "tests" in path.parts or "__pycache__" in path.parts:
                 continue
             try:
@@ -122,11 +125,34 @@ def _code_summary(workspace: Path | None) -> str:
                 continue
             for method, route in route_re.findall(text):
                 routes.append(f"{method.upper()} {route}")
-            for match in re.finditer(r"class\s+(\w+)\s*\(\s*Base\s*\)", text):
-                models.append(match.group(1))
+            if path.name == "models.py":
+                cls_matches = list(re.finditer(r"class\s+(\w+)\s*\(\s*Base\s*\)\s*:", text))
+                for idx, match in enumerate(cls_matches):
+                    cls_name = match.group(1)
+                    end = cls_matches[idx + 1].start() if idx + 1 < len(cls_matches) else len(text)
+                    block = text[match.end() : end]
+                    tbl_m = re.search(r"__tablename__\s*=\s*[\"']([^\"']+)[\"']", block)
+                    cols = re.findall(r"^\s+([a-zA-Z_]\w*)\s*:\s*Mapped\[", block, re.MULTILINE)[:12]
+                    tbl_label = f"[{tbl_m.group(1)}]" if tbl_m else ""
+                    cols_label = f"({', '.join(cols)})" if cols else ""
+                    models.append(f"{cls_name}{tbl_label}{cols_label}")
+            if path.name in ("security.py", "dominio.py", "dependencies.py"):
+                mod_name = path.parent.name
+                for fn in re.findall(
+                    r"^def\s+(get_[a-zA-Z0-9_]+|autorizar[a-zA-Z0-9_]*|requerir_[a-zA-Z0-9_]+)\s*\(",
+                    text,
+                    re.MULTILINE,
+                ):
+                    auth_deps.append(f"backend.{mod_name}.{path.stem}:{fn}")
+                for const, val in re.findall(
+                    r"^(ROL_[A-Z0-9_]+)\b[^=\n]*=\s*[\"']([^\"']+)[\"']",
+                    text,
+                    re.MULTILINE,
+                ):
+                    role_consts.append(f"{const}='{val}'")
 
     if frontend.exists():
-        for path in frontend.rglob("*.tsx"):
+        for path in sorted(frontend.rglob("*.tsx")):
             if path.is_symlink() or "tests" in path.parts or ".test." in path.name:
                 continue
             try:
@@ -135,8 +161,16 @@ def _code_summary(workspace: Path | None) -> str:
                 continue
             for match in re.finditer(r"path=[\"']([^\"']+)[\"']", text):
                 ui_routes.append(match.group(1))
+            if any(k in path.name for k in ("componentes", "AuthContext", "guardas", "Dashboard", "Layout", "Shell")):
+                rel = path.relative_to(frontend).as_posix()
+                exported = re.findall(
+                    r"export\s+(?:default\s+)?(?:function|const)\s+([A-Za-z_]\w*)",
+                    text,
+                )[:8]
+                if exported:
+                    ui_shared.append(f"{rel}: {', '.join(exported)}")
 
-    if not routes and not models and not ui_routes:
+    if not routes and not models and not ui_routes and not auth_deps and not ui_shared:
         return ""
 
     lines = ["### Estado real del código"]
@@ -144,8 +178,14 @@ def _code_summary(workspace: Path | None) -> str:
         lines.append("- Endpoints existentes: " + "; ".join(_unique(routes, limit=50)))
     if models:
         lines.append("- Modelos existentes: " + "; ".join(_unique(models, limit=30)))
+    if auth_deps:
+        lines.append("- Auth/Dependencias compartidas: " + "; ".join(_unique(auth_deps, limit=12)))
+    if role_consts:
+        lines.append("- Roles definidos: " + ", ".join(_unique(role_consts, limit=12)))
     if ui_routes:
         lines.append("- Rutas frontend existentes: " + "; ".join(_unique(ui_routes, limit=30)))
+    if ui_shared:
+        lines.append("- UI compartida reutilizable: " + "; ".join(_unique(ui_shared, limit=12)))
     return "\n".join(lines)
 
 

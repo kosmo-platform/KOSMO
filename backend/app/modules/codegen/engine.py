@@ -163,6 +163,8 @@ _OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 
 def remediation_variant_args(model_flag: str, prompt_override: str | None) -> list[str]:
     """Devuelve `--variant low` en remediaciones acotadas para modelos que soportan esfuerzo bajo."""
+    import re
+
     if not prompt_override or not model_flag:
         return []
     lower = model_flag.strip().lower()
@@ -170,7 +172,7 @@ def remediation_variant_args(model_flag: str, prompt_override: str | None) -> li
         return ["--variant", "low"]
     if lower.startswith("openai/"):
         model_id = lower.split("/", 1)[1]
-        if model_id.startswith(_OPENAI_REASONING_PREFIXES) and "chat-latest" not in model_id:
+        if re.match(r"^(?:o[1-9]\d*|gpt-(?:[5-9]|\d{2,}))(?:$|[.-])", model_id) and "chat-latest" not in model_id:
             return ["--variant", "low"]
     return []
 

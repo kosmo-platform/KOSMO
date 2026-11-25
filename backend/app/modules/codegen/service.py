@@ -1048,6 +1048,44 @@ class CodegenService:
                     "; ".join(issues[:6]) or "respuesta vacía",
                 )
 
+        from app.modules.codegen.technical_requirements import (
+            is_fallback_contract,
+            sanitize_e2e_ui_flows,
+        )
+
+        if value and not is_fallback_contract(value):
+            e2e_issues = sanitize_e2e_ui_flows(value, incremental_context=incremental_context)
+            if e2e_issues and len(req_sections) <= 4:
+                repaired_raw = cls._generate_technical_contract(
+                    project_id=project_id,
+                    user_id=user_id,
+                    spec_id=spec_id,
+                    spec_name=spec_name,
+                    requirements_text=requirements_text,
+                    overview_text=overview_text,
+                    design_files=design_files,
+                    design_classes=design_classes,
+                    steering_text=steering_text,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
+                    architecture_contract=architecture_contract,
+                    incremental_context=incremental_context,
+                    validation_errors=e2e_issues,
+                ) or ""
+                r_value, r_issues = validate_technical_requirements(repaired_raw, requirements_text, contract)
+                if r_value and not r_issues:
+                    r_e2e_issues = sanitize_e2e_ui_flows(r_value, incremental_context=incremental_context)
+                    if not r_e2e_issues:
+                        value = r_value
+                        e2e_issues = []
+            if e2e_issues:
+                logger.warning(
+                    "[CodegenService] Observaciones E2E en contrato técnico para spec %s: %s",
+                    spec_id,
+                    "; ".join(e2e_issues[:4]),
+                )
+
         spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_classes}"
         value = with_generation_state(
             value,
