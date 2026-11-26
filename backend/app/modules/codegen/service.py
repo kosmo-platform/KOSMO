@@ -1681,8 +1681,12 @@ class CodegenService:
         return terminal_error
 
     @staticmethod
-    def _workspace_non_e2e_fingerprint(workspace: Path) -> str:
-        """Huella SHA-256 de archivos fuente/build (excluye `.kosmo/` y cachés efímeros)."""
+    def _workspace_non_e2e_fingerprint(
+        workspace: Path,
+        *,
+        ignore_migrations_after: set[str] | None = None,
+    ) -> str:
+        """Huella SHA-256 de archivos fuente/build (excluye `.kosmo/`, cachés y borradores Alembic)."""
         skip_dirs = {
             ".git", ".kosmo", ".venv", "node_modules", "dist", "build",
             "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
@@ -1696,8 +1700,15 @@ class CodegenService:
                     fpath = Path(root) / fname
                     if fpath.is_symlink():
                         continue
+                    rel = fpath.relative_to(workspace).as_posix()
+                    if (
+                        ignore_migrations_after is not None
+                        and rel.startswith("src/backend/migrations/versions/")
+                        and fname.endswith(".py")
+                        and fname not in ignore_migrations_after
+                    ):
+                        continue
                     with contextlib.suppress(OSError):
-                        rel = fpath.relative_to(workspace).as_posix()
                         entries.append((rel, fpath.read_bytes()))
         for top_name in ("Dockerfile", "render.yaml"):
             top_file = workspace / top_name
@@ -2060,7 +2071,10 @@ class CodegenService:
                         and all(p.startswith("e2e frontend") for p in fatal_problems)
                     )
                     pre_non_e2e_fp = (
-                        self._workspace_non_e2e_fingerprint(task.workspace_dir)
+                        self._workspace_non_e2e_fingerprint(
+                            task.workspace_dir,
+                            ignore_migrations_after=baseline_migrations,
+                        )
                         if only_e2e_failed
                         else ""
                     )
@@ -2126,9 +2140,11 @@ class CodegenService:
                     write_base_scaffold(task.workspace_dir, task)
                     write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                     write_workspace_gitignore(task.workspace_dir)
-                    self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
                     post_non_e2e_fp = (
-                        self._workspace_non_e2e_fingerprint(task.workspace_dir)
+                        self._workspace_non_e2e_fingerprint(
+                            task.workspace_dir,
+                            ignore_migrations_after=baseline_migrations,
+                        )
                         if only_e2e_failed
                         else ""
                     )
@@ -2138,6 +2154,8 @@ class CodegenService:
                         and pre_non_e2e_fp == post_non_e2e_fp
                         and (task.workspace_dir / "src" / "frontend" / "dist" / "index.html").exists()
                     )
+                    if not next_only_e2e:
+                        self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
                     attempt += 1
 
                 if task.cancel_requested:
