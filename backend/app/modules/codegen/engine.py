@@ -159,6 +159,8 @@ _BALANCE_ERROR_PHRASES = (
     "billing hard limit",
 )
 _OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
+# Tope soportado por OpenCode (`MAX_TIMEOUT_MS = 600000`, 10 min) y alineado con SandboxVerifier.
+OPENCODE_BASH_TIMEOUT_MS = "600000"
 
 
 def remediation_variant_args(model_flag: str, prompt_override: str | None) -> list[str]:
@@ -431,7 +433,7 @@ class OpenCodeEngine:
         # Anti-cuelgues: ningún tool call bash puede superar este timeout (ms).
         # Sin esto, un proceso en segundo plano que hereda los pipes del tool
         # (p.ej. uvicorn) deja a opencode esperando EOF para siempre.
-        env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
+        env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", OPENCODE_BASH_TIMEOUT_MS)
 
         if task.cancel_requested:
             return

@@ -523,3 +523,50 @@ def test_e2e_runner_awaits_pending_api_before_goto():
     assert "runFlow(page, flow, baseUrl, activeFlowPageErrors, waitForPendingApi)" in content
 
 
+def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
+    from app.modules.codegen.engine import OPENCODE_BASH_TIMEOUT_MS
+    from app.modules.codegen.schemas import CodegenTask
+    from app.modules.codegen.service import CodegenService
+    from app.modules.codegen.strategies._container_runtime import build_container_config
+    from app.modules.codegen.templates import build_prompt, verification_rules
+
+    assert OPENCODE_BASH_TIMEOUT_MS == "600000"
+    task = CodegenTask(
+        user_id="u1",
+        access_token="tok",
+        project_id="p1",
+        project_name="ERP",
+        spec_id="spec-6",
+        spec_name="Compras y Abastecimiento",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="deepseek",
+        model="deepseek-flash",
+        api_keys={"deepseek": "sk-test"},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {"spec-6": {}}},
+        specs=[{"id": "spec-6", "name": "Compras y Abastecimiento", "dependencies": []}],
+    )
+
+    cfg = build_container_config(task, "kosmo-codegen-runner:latest", 2.0, "2g", tmp_path)
+    assert cfg["environment"]["OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS"] == "600000"
+
+    rules = verification_rules("full")
+    assert "uv run pytest <archivos_test_del_modulo> -q" in rules
+    assert "bunx vitest run src/views/<modulo_slug>/" in rules
+    assert "TRUNCATE TABLE ... RESTART IDENTITY CASCADE" in rules
+
+    prompt = build_prompt(task)
+    assert "TS2300" in prompt
+    assert "use_alter=True" in prompt
+
+    rem = CodegenService._build_remediation_prompt(task, ["pytest backend falló"], attempt=1, max_attempts=2)
+    assert "únicamente los `tests/test_*.py` / `vitest` fallidos" in rem
+
+
+

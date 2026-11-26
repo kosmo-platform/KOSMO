@@ -27,22 +27,23 @@ Never inspect `.kosmo/check.py` or `.kosmo/e2e/runner.mjs`, never run `find` ove
 
 ### Layer 2 — Services, Routes & Contract Tests
 1. Write `services.py`, `routes.py`, register the router in `src/backend/backend/main.py`, and write compact positive + negative contract tests in `src/backend/tests/` using `TestClient` (use `@pytest.mark.parametrize` for sibling invalid states/roles while keeping every `required_tests` name declared).
-2. During quick iterations on a single failing backend test, re-run only the affected test file first; then run ONCE cleanly when finishing Layer 2:
+2. Execute `uv run ruff check . && uv run python -c "from backend.main import app"` and run **only the tests of this module** (plus any touched upstream module tests), NOT the full historical suite — KOSMO SandboxVerifier runs the entire accumulated suite deterministically in Phase 4:
    ```bash
-   cd src/backend && uv run ruff check . && uv run python -c "from backend.main import app" && uv run pytest -q
+   cd src/backend && uv run ruff check . && uv run python -c "from backend.main import app" && uv run pytest tests/test_<modulo_o_prefijo>*.py -q
    cd ../.. && python3 .kosmo/check.py --stage backend
    ```
 3. Self-review checklist before moving to React:
+   - Use explicit constraint names (`name="fk_..."`, plus `use_alter=True` on mutual cycles) on circular or multi-path FKs in `models.py` so `Base.metadata.drop_all` and Alembic succeed cleanly on PostgreSQL.
    - `PUT`/`PATCH` updates use `payload.model_fields_set` so omitted fields are NEVER overwritten with `None`; expose `GET /.../{id}` alongside `PATCH`/`PUT` when parameterized detail views exist, use `joinedload`/`selectinload` to prevent `N+1` queries, and wrap JSON UUID strings in `uuid.UUID(...)` before `db.get(...)` on `Uuid(as_uuid=True)` columns.
    - Duplicate records return semantic `409` (lock/singleton constraint + `try ... except IntegrityError` on setup/transitions and `get_or_create`); invalid payloads return `422` (`BeforeValidator(strip)` before `EmailStr`, validate `max_length` / catch `DataError` in batch/sync). Before closing/replacing/cancelling/reassigning an entity (`is_active = False`), verify `current.is_active` first; validate active status on BOTH sides of relations/queries.
    - When `has_auth` is true: if multiple accounts/roles exist, make initial admin `password` required in setup, support setting/activating passwords for created/synced users so all roles can sign in via `POST /auth/login` + `/login`, replicate `secure`/`samesite` flags in `delete_cookie` on logout, apply setup guard (`423`) and role `Depends(...)` symmetrically (authorize `403` before `404`), protect system records in bulk/sync, and ensure `tests/conftest.py` reads `TEST_DATABASE_URL` / `KOSMO_POSTGRES_DEV_URL` (falling back to SQLite only when unset).
    - Required `test_...` names from the technical contract exist and assert status + persisted effect (positive) and error status + no mutation (negative).
 
 ### Layer 3 — Frontend Views, Tests & Build
-1. Implement views in `src/frontend/src/views/<module_slug>/`, register routes in `src/frontend/src/App.tsx`, use `apiRequest` with `import.meta.env.VITE_API_URL`, and write Vitest component tests using `render(...)`.
-2. Immediately run (run `eslint` only if an eslint config exists):
+1. Implement views in `src/frontend/src/views/<module_slug>/`, register routes in `src/frontend/src/App.tsx` using module-prefixed import aliases (`import <Modulo>OrdenesPage from ...`) to avoid `TS2300` name collisions across modules, use `apiRequest` with `import.meta.env.VITE_API_URL`, and write Vitest component tests using `render(...)`.
+2. Immediately run (run `eslint` only if an eslint config exists; when prior modules exist, scope Vitest to `src/views/<module_slug>/` and leave the full regression suite for Phase 4):
    ```bash
-   cd src/frontend && bun install && bunx tsc --noEmit && bun run test && bun run build
+   cd src/frontend && bun install && bunx tsc --noEmit && bunx vitest run src/views/<module_slug>/ && bun run build
    cd ../.. && python3 .kosmo/check.py --stage frontend
    ```
 3. Self-review checklist:

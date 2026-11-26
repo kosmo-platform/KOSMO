@@ -2866,7 +2866,7 @@ class CodegenService:
             "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n\n"
             "6. Validación local rápida y acotada antes de responder:\n"
             "   - `.venv` y `node_modules` ya están instalados en el contenedor persistente: NO re-ejecutes `uv sync` ni `bun install` salvo que hayas editado `pyproject.toml` o `package.json`, y para tests frontend usa `bun run test` (nunca `vitest` directo).\n"
-            "   - NO pierdas turnos leyendo `.kosmo/check.py` ni `.kosmo/e2e/runner.mjs`; edita directamente los archivos afectados y valida una sola vez con `python3 .kosmo/check.py --stage all` (y `ruff`/`pytest`/`tsc`/`bun run test`/`bun run build` solo de las capas modificadas).\n"
+            "   - NO pierdas turnos leyendo `.kosmo/check.py` ni `.kosmo/e2e/runner.mjs`; edita directamente los archivos afectados y valida una sola vez con `python3 .kosmo/check.py --stage all` (y `ruff`, únicamente los `tests/test_*.py` / `vitest` fallidos o del módulo afectado, `tsc` y `bun run build` solo de las capas modificadas; KOSMO re-ejecutará la suite completa en Fase 4).\n"
             "   - Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
             "   - DEBES invocar herramientas write/edit para modificar o crear físicamente los archivos necesarios.\n"
             "   - PROHIBIDO responder únicamente con texto explicativo: debes aplicar las correcciones directamente en el código."

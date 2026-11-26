@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from app.core.config import settings
 from app.modules.codegen.engine import (
+    OPENCODE_BASH_TIMEOUT_MS,
     build_prompt,
     normalize_opencode_model,
     remediation_variant_args,
@@ -276,7 +277,7 @@ def build_container_config(
         if k not in FORBIDDEN_ENV_KEYS:
             env[k] = str(v)
 
-    env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", "120000")
+    env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", OPENCODE_BASH_TIMEOUT_MS)
     opencode_home = f"{work_dir.rstrip('/')}/.kosmo/opencode-home"
     env["HOME"] = opencode_home
     env["XDG_DATA_HOME"] = f"{opencode_home}/.local/share"
