@@ -167,13 +167,15 @@ function matchesExpectedPath(currentUrl, expected) {
   return false;
 }
 
-async function runFlow(page, flow, baseUrl, flowPageErrors) {
+async function runFlow(page, flow, baseUrl, flowPageErrors, waitForPendingApi = async () => {}) {
   for (const rawStep of flow.steps || []) {
     const step = resolveTemplate(rawStep);
     const action = step.action;
     const stepTimeout = step.timeout || 5000;
     try {
       if (action === 'goto') {
+        await page.waitForTimeout(50);
+        await waitForPendingApi(2500);
         await page.goto(`${baseUrl}${step.path || '/'}`, { waitUntil: 'domcontentloaded' });
       } else if (action === 'fill') {
         await pickLocator(page, step).fill(String(step.value ?? ''), { timeout: stepTimeout });
@@ -376,7 +378,7 @@ async function main() {
     for (const flow of ui.flows || []) {
       const before = mutations.length;
       activeFlowPageErrors = [];
-      await runFlow(page, flow, baseUrl, activeFlowPageErrors);
+      await runFlow(page, flow, baseUrl, activeFlowPageErrors, waitForPendingApi);
       const flowMutations = mutations.slice(before);
       const businessMutations = flowMutations.filter((item) => !isAuthPath(item.path));
       if (realApi && flow.read_only && businessMutations.length > 0) {

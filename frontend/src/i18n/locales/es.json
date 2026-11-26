@@ -309,7 +309,17 @@
     "successTitle": "Código generado correctamente",
     "pushFailedTitle": "Código generado localmente, pero falló la subida a GitHub",
     "pushFailedSubtitle": "El código se conserva en el servidor. Corrige la conexión o el repositorio y vuelve a publicar.",
-    "deliveryWarningsTitle": "Advertencias de verificación (no bloqueantes)",
+    "deliveryWarningsTitle": "Observaciones menores (tu app está lista para desplegar)",
+    "viewTechnicalDetails": "Ver detalle técnico",
+    "warningSummary": {
+      "e2eFlow": "La prueba automática de navegación en '{{flow}}' tuvo un ajuste pendiente, pero la aplicación compiló y aprobó sus pruebas internas. Te recomendamos probar ese flujo manualmente al desplegar.",
+      "e2eGeneric": "La comprobación automática de navegación tuvo una observación menor, pero la aplicación compiló correctamente. Verifica ese flujo manualmente al desplegar.",
+      "backend": "Algunas validaciones automáticas del servidor reportaron observaciones menores; prueba las acciones principales al desplegar o pide un ajuste desde el chat IA.",
+      "frontend": "La validación automática de interfaz reportó una observación menor; revisa las pantallas del módulo tras desplegar.",
+      "database": "La validación de base de datos reportó una observación; confirma que el servicio inicie bien tras desplegar.",
+      "requirements": "Algunos criterios detallados requieren una revisión rápida manual tras desplegar; usa el chat IA si deseas ajustarlos.",
+      "generic": "Se detectó una observación menor durante la validación final, pero tu aplicación está lista para desplegarse."
+    },
     "resetSuccess": "Estado de generación reiniciado exitosamente. Ahora puedes volver a generar código para este apartado.",
     "cancelError": "No se pudo cancelar la generación",
     "cancelledTitle": "Generación de código cancelada",

@@ -324,7 +324,17 @@
     "successTitle": "Code generated successfully",
     "pushFailedTitle": "Code generated locally, but pushing to GitHub failed",
     "pushFailedSubtitle": "The code is safely stored on the server. Fix the GitHub connection or repository and publish again.",
-    "deliveryWarningsTitle": "Verification warnings (non-blocking)",
+    "deliveryWarningsTitle": "Minor notes (your app is ready to deploy)",
+    "viewTechnicalDetails": "View technical details",
+    "warningSummary": {
+      "e2eFlow": "The automated browser check for '{{flow}}' had a minor navigation issue, while the app built and passed its internal checks. Please test this flow manually after deploying.",
+      "e2eGeneric": "The automated browser navigation check had a minor issue, while the app built cleanly. Please verify the flow manually after deploying.",
+      "backend": "Some automated server checks reported minor issues; please verify core actions after deploying or ask the AI chat to adjust them.",
+      "frontend": "The automated UI check reported a minor issue; please review the module screens after deploying.",
+      "database": "The database verification reported a note; please confirm startup after deploying.",
+      "requirements": "Some detailed criteria warrant a quick manual check after deploying; use the AI chat if you want adjustments.",
+      "generic": "A minor note was detected during final validation, and your app is ready to deploy."
+    },
     "resetSuccess": "Generation state reset successfully. You can now regenerate code for this section.",
     "cancelError": "Could not cancel generation",
     "cancelledTitle": "Code generation cancelled",

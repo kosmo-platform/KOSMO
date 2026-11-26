@@ -430,15 +430,28 @@ def build_prompt(task: CodegenTask) -> str:
         if files_hint else ""
     )
 
+    project_context = build_project_context(task, task.workspace_dir)
     tasks_rule = _format_tasks_execution_rule(task)
     spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
     technical_raw = str(spec_docs.get("technical_requirements") or "")
     technical_section = ""
     if technical_raw:
         try:
+            from app.modules.codegen.technical_requirements import sanitize_e2e_ui_flows
+
+            parsed_tech = json.loads(technical_raw)
+            e2e_notes = sanitize_e2e_ui_flows(parsed_tech, incremental_context=project_context)
+            notes_block = (
+                "OBSERVACIONES E2E PREVIAS DEL CONTRATO (corregir en `.kosmo/e2e/manifest.json` durante esta pasada):\n"
+                + "\n".join(f"- {note}" for note in e2e_notes)
+                + "\n\n"
+                if e2e_notes
+                else ""
+            )
             technical_section = (
                 "=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
-                + render_technical_requirements(json.loads(technical_raw))
+                + notes_block
+                + render_technical_requirements(parsed_tech)
                 + "\n"
             )
         except (TypeError, ValueError, json.JSONDecodeError):
@@ -462,7 +475,6 @@ def build_prompt(task: CodegenTask) -> str:
             "externas: tú planificas y ejecutas de inmediato.\n"
         )
     )
-    project_context = build_project_context(task, task.workspace_dir)
 
     return (
         f"Implementa el módulo funcional '{task.spec_name}' del proyecto.\n\n"
@@ -508,7 +520,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"     Mantén siempre en `src/backend/backend/main.py` el endpoint GET /health devolviendo {{\"status\": \"ok\"}} y CORS.\n"
         f"   - Frontend e Integración en la UI (PARIDAD TOTAL CON BACKEND Y COBERTURA DE UI OBLIGATORIA):\n"
         f"     * UBICACIÓN CANÓNICA: Crea las vistas y componentes interactivos del módulo en `src/frontend/src/views/{module_name}/` y vincúlalos en `src/frontend/src/App.tsx` con su ruta correspondiente.\n"
-        f"       Si ya existe un shell/navbar/sidebar o `DashboardPage` compartido de un módulo anterior, AGREGA también allí el enlace/tarjeta visible hacia la ruta principal de este módulo respetando roles/permisos para que no quede huérfano. PROHIBIDO alterar la redirección post-login de módulos previos (`destinoPorPermisos`) solo para favorecer un E2E: el flujo E2E debe navegar explícitamente a la ruta deseada.\n"
+        f"       Si ya existe un shell/navbar/sidebar o `DashboardPage` compartido de un módulo anterior, AGREGA allí el enlace/tarjeta visible hacia la ruta principal de este módulo respetando roles/permisos Y CONSERVA/REPÓN los accesos visibles hacia TODOS los módulos previos registrados en `App.tsx` para que ninguno quede huérfano. PROHIBIDO alterar la redirección post-login de módulos previos (`destinoPorPermisos`) solo para favorecer un E2E: el flujo E2E debe navegar explícitamente a la ruta deseada.\n"
         f"     * PAGINACIÓN E INTEGRIDAD: si un listado consume un endpoint paginado (`total`, `page`/`page_size` o `limite`/`desplazamiento`), renderiza controles reales de paginación o buscador server-side cuando `total` supere el tamaño de página. En relaciones jerárquicas (p. ej. BOM o categorías padre-hijo), valida unicidad case-insensitive de códigos y ciclos transitivos (`A -> B -> A`), no solo autoinclusión directa.\n"
         f"     * DISTRIBUCIÓN DE ESFUERZO 50/50: Distribuye tu tiempo equitativamente: 50% Backend y 50% Frontend. Un backend con decenas de endpoints no tiene valor si el frontend solo tiene una pantalla de bienvenida o un dashboard vacío. Los verificadores de KOSMO rechazarán la entrega si los endpoints de la API no tienen vista en React.\n"
         f"     * COBERTURA TOTAL DE RECURSOS EN UI: Por cada entidad o recurso gestionado en el backend de este módulo (ej. {module_name}, usuarios, etc.):\n"
@@ -524,7 +536,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"       ESTÁ TERMINANTEMENTE PROHIBIDO usar fetch directo con 'http://localhost' o 'http://127.0.0.1' en ninguna parte del frontend.\n"
         f"       Usa siempre `apiRequest('/api/{module_name}/...')` o `apiRequest('/{module_name}/...')` (apiRequest normaliza y absorbe reintentos de cold start de Render).\n"
         f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library (importados desde `vitest.config.ts`). Cubre formularios, guards por rol, estados loading/empty/error, acciones principales y al menos casos negativos (`422` por campo, `403`, `409`). Añade `data-testid` estables también en estados vacíos iniciales (p. ej. si E2E espera `*-list`, ese `data-testid` debe existir incluso con 0 registros). No uses mocks de la API propia en E2E.\n"
-        f"     * E2E REAL: cada flujo prepara sus propios datos (segundo tutor para multi-tutor, duplicados para depuración, credenciales del rol correcto). PROHIBIDO usar placeholders o listas vacías para simular éxito, y PROHIBIDO convertir un 409/403/422 esperado en éxito en la UI para que pase el flujo. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). Usa `api` solo para precondiciones, nunca para simular la operación bajo prueba. Verifica un efecto persistido o una respuesta real, no solo un mensaje de éxito. No inventes endpoints de usuarios/roles solo para el E2E; cita testids con espacios/@ y espera el login antes de navegar.\n"
+        f"     * E2E REAL (ALINEADO DESDE ESTA PASADA): revisa `.kosmo/e2e/manifest.json` antes de terminar y estás AUTORIZADO desde esta pasada inicial a ajustarlo (manteniendo los `id` de flujos de `quality.json`) para que sea 100% ejecutable sobre una BD recién migrada vacía: (a) completa `/setup` y crea usuarios/datos base vía UI o pasos `api` (`capture` + `${{var}}`) antes de `/login`; (b) usa emails con dominio estándar (`@example.com` o `@empresa.com`, NUNCA `.test`/`.invalid`/`.local` porque `EmailStr` los rechaza con 422); (c) si un flujo cambia de usuario respecto al flujo anterior, cierra sesión (`api` `POST /auth/logout` o logout UI) antes de ir a `/login`; (d) tras cualquier `click` de submit en `/login` o `/setup`, pon `expect_url`/`expect_path` (o `expect_text` del destino) ANTES del siguiente `goto`; y (e) verifica que toda entidad/código usado en flujos posteriores haya sido creado antes en el mismo manifiesto. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). PROHIBIDO usar placeholders o convertir 409/403/422 esperados en éxito. Cita testids con espacios/@ y usa `api` solo para precondiciones, nunca para simular la operación bajo prueba.\n"
         f"     * PORTABILIDAD WINDOWS/MAC/LINUX: los scripts de `package.json` y archivos de test/setup (`setup.ts`, `vitest.config.ts`) NO deben asignar `NODE_ENV=...` ni usar `process.env.NODE_ENV = 'test'`. En pytest usa `tmp_path`/`tempfile`, nunca rutas fijas `/tmp`.\n"
         f"     * SEGURIDAD, INTEGRIDAD DE DATOS Y CONCURRENCIA: si `quality.has_auth=true` y no existe ya autenticación en un módulo upstream (si ya existe en `src/`, reutiliza sus dependencias `get_current_user` / `/auth/login` / `AuthContext` sin duplicar `/setup` ni `/auth/login`), implementa autenticación real (`password_hash`, `POST /auth/login`, `POST /auth/logout`, vista `/login` que redirija según el rol del usuario, contraseña obligatoria en `/setup` y soporte de contraseña inicial o activación al crear/importar usuarios si existen múltiples cuentas/roles) y valida setup (`423`), rol y estado activo simétricamente en TODOS los endpoints hermanos de `routes.py` (autorizando `403` antes de buscar `404`), y en ambos extremos de cualquier relación o consulta entre entidades. `AuthContext`/`SessionProvider` debe validar la sesión con el backend al iniciar aunque `localStorage` esté vacío (cookies `HttpOnly`) y limpiar tanto usuario como token almacenado ante `401`. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o selector de rol. Si existe login real con contraseña (`POST /auth/login`), NO crees `/auth/dev-session` ni lo autollames nunca desde el frontend ante `401` o `403` (ante `401` deja `user=null` / redirige a `/login`; ante `403` muestra estado bloqueado). Solo en apps sin contraseñas que expongan `/auth/dev-session` para E2E, bloquéalo salvo `ALLOW_DEV_SESSION == '1'` o `ENVIRONMENT != 'production'`. Replica `samesite`/`secure` (`none`/`True` bajo HTTPS/Render, `lax`/`False` local) tanto al emitir como al borrar cookies (`delete_cookie`). En `PATCH` usa `payload.model_fields_set`; expón `GET .../me/...` junto a `PATCH .../me/...` si aplica. En `models.py`/`schemas.py` usa `lambda: datetime.now(UTC)` (nunca `datetime.utcnow`), usa `joinedload`/`selectinload` en listados con relaciones para evitar `N+1`, sincroniza `String(N)` ORM con la longitud máxima TOTAL del regex Pydantic (incluyendo prefijos como `\\+?` / dígitos fijos), aplica `BeforeValidator(strip)` antes de `EmailStr` y rechaza strings con solo espacios o teléfonos/códigos sin dígitos, normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), y define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` si hay columnas nullable. Usa lock transaccional / constraint singleton en `/setup`, captura `IntegrityError` -> `409` (incluido `get_or_create` bajo `GET`), valida que el registro siga activo (`is_active`) antes de cerrarlo/reasignarlo/cancelarlo, y en procesos lote/sync protege banderas del sistema (`is_primary_admin`/`is_system`/`is_protected`) registrando auditoría y capturando `DataError`/`IntegrityError` por fila con `db.begin_nested()`. En `tests/*.py`, envuelve strings UUID JSON en `uuid.UUID(...)` al llamar `db.get(...)` sobre columnas `Uuid(as_uuid=True)`.\n"
         f"     * SERVICIOS EXTERNOS/IA: si la spec usa APIs de terceros o modelos de IA, las claves viven solo en backend/.env; nunca en frontend, logs, fixtures reales ni respuestas. Añade timeout, manejo de errores y tests con fakes. No inventes integraciones que la spec no pida.\n"
@@ -1462,9 +1474,9 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "## Verificación incremental por capas (sin levantar servidores sueltos)\n"
         "Valida al terminar CADA capa (no esperes al final con todos los archivos sin probar):\n"
         "- Capa 1 (models + schemas): `uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` + `python3 .kosmo/check.py --stage schemas`\n"
-        "- Capa 2 (backend + tests): `uv run python -m compileall backend` + `uv run python -c \"from backend.main import app\"` + `uv run ruff check .` + `uv run pytest` + `python3 .kosmo/check.py --stage backend`\n"
+        "- Capa 2 (backend + tests): durante iteraciones ejecuta primero `uv run pytest tests/test_<modulo>*.py -q`; al cerrar backend corre `uv run python -m compileall backend` + `uv run python -c \"from backend.main import app\"` + `uv run ruff check .` + `uv run pytest` + `python3 .kosmo/check.py --stage backend`\n"
         "- Capa 3 (frontend + build): `bunx tsc --noEmit` + `bunx eslint .` + `bun run test` + `bun run build` + `python3 .kosmo/check.py --stage frontend`\n"
-        "- Cierre final: `python3 .kosmo/check.py --stage all` antes de emitir el resumen (sin ejecutar `--stage smoke`: lo corre SandboxVerifier).\n"
+        "- Cierre final: verifica `.kosmo/e2e/manifest.json` (BD vacía `/setup`, `@example.com`/`@empresa.com`, `expect_url` tras login/setup antes de `goto`) y ejecuta `python3 .kosmo/check.py --stage all` antes de emitir el resumen (sin ejecutar `--stage smoke`: lo corre SandboxVerifier).\n"
         "- Si el contrato técnico incluye UI, los tests de componentes son obligatorios; si incluye E2E, usa los flujos reales del manifiesto y prepara sus propios datos. Los flujos de solo lectura declaran `read_only: true`; el resto debe producir una mutación real. Nunca simules éxito ni conviertas 409/403/422 en éxito.\n"
         "- No agregues fallbacks caseros de JWT/hash/EmailStr para compensar un intérprete equivocado; corrige el entorno con uv.\n"
         "- PROHIBIDO levantar servidores manuales en segundo plano (`uvicorn &`, `vite dev`) ni correr `--stage smoke` o scripts ad-hoc de Playwright/Chromium/Alembic en bash: usa TestClient en pytest; KOSMO ejecuta migraciones, smoke y E2E real tras tu turno.\n\n"

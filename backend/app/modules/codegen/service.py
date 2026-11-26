@@ -1681,6 +1681,38 @@ class CodegenService:
         return terminal_error
 
     @staticmethod
+    def _workspace_non_e2e_fingerprint(workspace: Path) -> str:
+        """Huella SHA-256 de archivos fuente/build (excluye `.kosmo/` y cachés efímeros)."""
+        skip_dirs = {
+            ".git", ".kosmo", ".venv", "node_modules", "dist", "build",
+            "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+        }
+        entries: list[tuple[str, bytes]] = []
+        src_dir = workspace / "src"
+        if src_dir.exists():
+            for root, dirs, files in os.walk(src_dir):
+                dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+                for fname in sorted(files):
+                    fpath = Path(root) / fname
+                    if fpath.is_symlink():
+                        continue
+                    with contextlib.suppress(OSError):
+                        rel = fpath.relative_to(workspace).as_posix()
+                        entries.append((rel, fpath.read_bytes()))
+        for top_name in ("Dockerfile", "render.yaml"):
+            top_file = workspace / top_name
+            if top_file.is_file() and not top_file.is_symlink():
+                with contextlib.suppress(OSError):
+                    entries.append((top_name, top_file.read_bytes()))
+        digest = hashlib.sha256()
+        for rel, content in sorted(entries, key=lambda item: item[0]):
+            digest.update(rel.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(hashlib.sha256(content).digest())
+            digest.update(b"\0")
+        return digest.hexdigest()
+
+    @staticmethod
     def _baseline_migration_files(workspace: Path) -> set[str]:
         versions = workspace / "src" / "backend" / "migrations" / "versions"
         if not versions.exists():
@@ -1917,23 +1949,34 @@ class CodegenService:
                 warnings: list[str] = []
                 environment_retried = False
                 adversarial_reviewed = False
+                next_only_e2e = False
                 attempt = 0
                 while attempt <= max_remediation_attempts:
                     if task.cancel_requested:
                         break
 
                     is_final_pass = attempt >= max_remediation_attempts
+                    if next_only_e2e:
+                        self._publish(
+                            task,
+                            status_event(
+                                "verifying",
+                                "Revalidando únicamente E2E (sin cambios en src/)...",
+                            ),
+                        )
                     advisory_problems = []
                     audit_out: dict[str, Any] = {"reviewed": False, "gaps": []}
                     fatal_problems, warnings = await self._evaluate_verification_problems(
                         task,
                         include_e2e=True,
+                        run_prechecks=not next_only_e2e,
+                        only_e2e=next_only_e2e,
                         ignore_advisory=is_final_pass,
                         advisory_out=advisory_problems,
                         postgres=shared_postgres,
                         audit_fn=(
                             (lambda: self._run_adversarial_requirements_audit(task))
-                            if not adversarial_reviewed and not task.cancel_requested
+                            if not adversarial_reviewed and not next_only_e2e and not task.cancel_requested
                             else None
                         ),
                         audit_out=audit_out,
@@ -2011,6 +2054,17 @@ class CodegenService:
                         ),
                     )
 
+                    only_e2e_failed = (
+                        bool(fatal_problems)
+                        and not advisory_problems
+                        and all(p.startswith("e2e frontend") for p in fatal_problems)
+                    )
+                    pre_non_e2e_fp = (
+                        self._workspace_non_e2e_fingerprint(task.workspace_dir)
+                        if only_e2e_failed
+                        else ""
+                    )
+
                     if shared_postgres is not None:
                         await asyncio.to_thread(shared_postgres.reset_dev_database)
 
@@ -2073,6 +2127,17 @@ class CodegenService:
                     write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                     write_workspace_gitignore(task.workspace_dir)
                     self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
+                    post_non_e2e_fp = (
+                        self._workspace_non_e2e_fingerprint(task.workspace_dir)
+                        if only_e2e_failed
+                        else ""
+                    )
+                    next_only_e2e = bool(
+                        only_e2e_failed
+                        and pre_non_e2e_fp
+                        and pre_non_e2e_fp == post_non_e2e_fp
+                        and (task.workspace_dir / "src" / "frontend" / "dist" / "index.html").exists()
+                    )
                     attempt += 1
 
                 if task.cancel_requested:
@@ -2766,7 +2831,7 @@ class CodegenService:
             "   - Revisa de inmediato src/frontend/src/App.tsx y los componentes principales.\n"
             "   - Asegúrate de que los componentes de React no arrojen errores de 'undefined' (ej: datos de API aún cargando sin fallback).\n"
             "   - El componente raíz DEBE montar elementos HTML visuales reales dentro de `#root` (no una pantalla vacía).\n"
-            "   - Si `e2e frontend (real)` falla porque la BD recién migrada está vacía (p. ej. `/login` redirige a `/setup`, o faltan registros/IDs previos), ESTÁS AUTORIZADO a actualizar `.kosmo/e2e/manifest.json` (manteniendo los `id` de flujos exigidos por `quality.json`) para completar `/setup` / autenticación / creación de precondiciones reales vía UI o pasos `api` (`capture` + `${var}`) antes de probar las rutas del módulo. NUNCA debilites la seguridad ni los guards de `src/` para que pase un E2E.\n\n"
+            "   - Si `e2e frontend (real)` falla porque la BD recién migrada está vacía (p. ej. `/login` redirige a `/setup`, o faltan registros/IDs previos), ESTÁS AUTORIZADO a actualizar `.kosmo/e2e/manifest.json` (manteniendo los `id` de flujos exigidos por `quality.json`) para completar `/setup` / autenticación (usando emails `@example.com` o `@empresa.com`, nunca `.test`/`.local`), cerrar sesión al cambiar de usuario (`POST /auth/logout`), esperar tras submit con `expect_url`/`expect_text` antes de `goto`, y crear todas las precondiciones reales vía UI o pasos `api` (`capture` + `${var}`) antes de probar las rutas del módulo. NUNCA debilites la seguridad ni los guards de `src/` para que pase un E2E.\n\n"
             "2. Si el fallo es de Paridad API-Frontend:\n"
             "   - El backend define rutas que el frontend no está consumiendo ni mostrando.\n"
             f"   - Crea de inmediato las vistas, listados o tablas en `src/frontend/src/views/{module_slug}/` (NO uses pages/ ni components/ legacy).\n"
@@ -3395,7 +3460,12 @@ class CodegenService:
                     if fail_fast:
                         break
             if not ok:
-                tail = msg[-800:].strip() if msg else "Error desconocido"
+                if msg:
+                    tail = msg[-800:].strip()
+                    if len(msg) > 800 and "\n" in tail:
+                        tail = tail.split("\n", 1)[1].strip() or tail
+                else:
+                    tail = "Error desconocido"
                 if name in blocking_names:
                     fatal_problems.append(f"{name} falló:\n{tail}")
                     if fail_fast:

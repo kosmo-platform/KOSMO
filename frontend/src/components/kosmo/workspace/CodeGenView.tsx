@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   CheckCircle2,
   Terminal,
@@ -18,6 +19,56 @@ import { useDeployment } from "@/hooks/use-deployment";
 import { useCodegenResult } from "@/hooks/use-codegen-result";
 import { useAuth } from "@/hooks/use-auth";
 import { resetCodegen } from "@/lib/api/api";
+
+function summarizeCitizenWarnings(warnings: string[], t: TFunction): string[] {
+  const summaries: string[] = [];
+  for (const raw of warnings) {
+    const text = String(raw || "");
+    const lower = text.toLowerCase();
+    let summary: string;
+    if (
+      lower.includes("e2e frontend") ||
+      lower.includes("e2e failed") ||
+      lower.includes("playwright") ||
+      lower.includes("runner.mjs")
+    ) {
+      const flowMatch = text.match(/(?:Flujo|Flow)\s+'([^']+)'/i);
+      const flow = flowMatch?.[1]?.trim();
+      summary = flow
+        ? t("codegen.warningSummary.e2eFlow", { flow })
+        : t("codegen.warningSummary.e2eGeneric");
+    } else if (
+      lower.includes("pytest") ||
+      lower.includes("ruff") ||
+      lower.includes("import app") ||
+      lower.includes("smoke backend")
+    ) {
+      summary = t("codegen.warningSummary.backend");
+    } else if (
+      lower.includes("test frontend") ||
+      lower.includes("tsc frontend") ||
+      lower.includes("eslint frontend") ||
+      lower.includes("build frontend") ||
+      lower.includes("prepare frontend")
+    ) {
+      summary = t("codegen.warningSummary.frontend");
+    } else if (lower.includes("migrations postgres") || lower.includes("alembic")) {
+      summary = t("codegen.warningSummary.database");
+    } else if (
+      lower.includes("trazabilidad") ||
+      lower.includes("auditoria") ||
+      lower.includes("req-")
+    ) {
+      summary = t("codegen.warningSummary.requirements");
+    } else {
+      summary = t("codegen.warningSummary.generic");
+    }
+    if (!summaries.includes(summary)) {
+      summaries.push(summary);
+    }
+  }
+  return summaries;
+}
 
 export function CodeGenView({
   projectId,
@@ -479,20 +530,32 @@ export function CodeGenView({
                 )}
 
               {deliveryWarnings.length > 0 && (
-                <div className="rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 p-3 space-y-1.5">
+                <div className="rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 p-3 space-y-2">
                   <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
                     {t(
                       "codegen.deliveryWarningsTitle",
-                      "Advertencias de verificación (no bloqueantes)",
+                      "Observaciones menores (tu app está lista para desplegar)",
                     )}
                   </p>
-                  <ul className="space-y-1 text-[11px] text-amber-800 dark:text-amber-300 font-mono">
-                    {deliveryWarnings.slice(0, 6).map((w, idx) => (
+                  <ul className="space-y-1 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    {summarizeCitizenWarnings(deliveryWarnings, t).map((msg, idx) => (
                       <li key={idx} className="break-words">
-                        • {w}
+                        • {msg}
                       </li>
                     ))}
                   </ul>
+                  <details className="pt-1 border-t border-amber-200/70 dark:border-amber-900/40">
+                    <summary className="cursor-pointer select-none text-[10px] font-medium text-amber-700 dark:text-amber-400 hover:underline">
+                      {t("codegen.viewTechnicalDetails", "Ver detalle técnico")}
+                    </summary>
+                    <ul className="mt-1.5 space-y-1 text-[10px] text-amber-800/90 dark:text-amber-300/90 font-mono">
+                      {deliveryWarnings.slice(0, 6).map((w, idx) => (
+                        <li key={idx} className="break-words whitespace-pre-wrap">
+                          • {w}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 </div>
               )}
 

@@ -281,3 +281,222 @@ def test_tasks_prompt_compacts_large_technical_requirements_and_context_enriches
     assert "backend.acceso.security:get_usuario_actual" in summary
     assert "ROL_GERENCIA='gerencia'" in summary
 
+
+def test_sanitize_e2e_ui_flows_flags_reserved_email_domains_and_auth_click_before_goto():
+    from app.modules.codegen.technical_requirements import sanitize_e2e_ui_flows
+
+    bad_contract = {
+        "ui": {
+            "routes": ["/setup", "/login", "/panel"],
+            "flows": [
+                {
+                    "id": "setup-y-movimientos",
+                    "steps": [
+                        {"action": "api", "method": "POST", "path": "/api/setup", "body": {"email": "admin@empresa.test"}},
+                        {"action": "goto", "path": "/login"},
+                        {"action": "fill", "selector": "input[name=email]", "value": "user@miapp.local"},
+                        {"action": "click", "selector": "button[type=submit]"},
+                        {"action": "goto", "path": "/panel"},
+                        {"action": "expect_visible", "selector": "#root"},
+                    ],
+                }
+            ],
+        }
+    }
+    issues = sanitize_e2e_ui_flows(bad_contract)
+    assert any("EmailStr" in i for i in issues)
+    assert any("expect_url" in i for i in issues)
+
+    good_contract = {
+        "ui": {
+            "routes": ["/setup", "/login", "/panel"],
+            "flows": [
+                {
+                    "id": "setup-y-movimientos",
+                    "steps": [
+                        {"action": "api", "method": "POST", "path": "/api/setup", "body": {"email": "admin@empresa.com"}},
+                        {"action": "goto", "path": "/login"},
+                        {"action": "fill", "selector": "input[name=email]", "value": "user@example.com"},
+                        {"action": "click", "selector": "button[type=submit]"},
+                        {"action": "expect_url", "path": "/panel"},
+                        {"action": "goto", "path": "/panel/nuevo"},
+                        {"action": "expect_visible", "selector": "#root"},
+                    ],
+                }
+            ],
+        }
+    }
+    assert sanitize_e2e_ui_flows(good_contract) == []
+
+
+def test_build_prompt_surfaces_e2e_observations_and_pass0_manifest_alignment(tmp_path: Path):
+    from app.modules.codegen.schemas import CodegenTask
+    from app.modules.codegen.templates import build_prompt
+
+    fe = tmp_path / "src" / "frontend" / "src"
+    fe.mkdir(parents=True)
+    (fe / "App.tsx").write_text(
+        "<Routes><Route path='/setup' /><Route path='/login' /><Route path='/inventarios' /></Routes>",
+        encoding="utf-8",
+    )
+    tech = json.dumps(
+        {
+            "module": "inventarios",
+            "requirements": [{"id": "REQ-01", "business_goal": "Stock", "required_tests": ["test_req_01"]}],
+            "ui": {
+                "routes": ["/inventarios"],
+                "flows": [
+                    {
+                        "id": "flujo-1",
+                        "steps": [
+                            {"action": "goto", "path": "/login"},
+                            {"action": "fill", "selector": "input[name=email]", "value": "u@empresa.test"},
+                            {"action": "click", "selector": "button[type=submit]"},
+                            {"action": "goto", "path": "/inventarios"},
+                            {"action": "expect_visible", "selector": "#root"},
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+    task = CodegenTask(
+        user_id="u1",
+        access_token="",
+        project_id="p1",
+        project_name="Demo",
+        spec_id="spec-2",
+        spec_name="Inventarios",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="",
+        model="",
+        api_keys={},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {"spec-2": {"technical_requirements": tech}}},
+        specs=[{"id": "spec-2", "name": "Inventarios", "dependencies": []}],
+    )
+    prompt = build_prompt(task)
+    assert "OBSERVACIONES E2E PREVIAS DEL CONTRATO" in prompt
+    assert "EmailStr" in prompt
+    assert "E2E REAL (ALINEADO DESDE ESTA PASADA)" in prompt
+    assert "TODOS los módulos previos registrados en `App.tsx`" in prompt
+
+
+def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path):
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from app.modules.codegen.schemas import CodegenTask
+    from app.modules.codegen.service import CodegenService
+
+    src_py = tmp_path / "src" / "backend" / "backend" / "app.py"
+    src_py.parent.mkdir(parents=True)
+    src_py.write_text("x = 1\n", encoding="utf-8")
+    dist_idx = tmp_path / "src" / "frontend" / "dist" / "index.html"
+    dist_idx.parent.mkdir(parents=True)
+    dist_idx.write_text("<div id='root'>ok</div>", encoding="utf-8")
+    manifest = tmp_path / ".kosmo" / "e2e" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{}", encoding="utf-8")
+
+    fp1 = CodegenService._workspace_non_e2e_fingerprint(tmp_path)
+    manifest.write_text('{"flows": []}', encoding="utf-8")
+    assert CodegenService._workspace_non_e2e_fingerprint(tmp_path) == fp1
+    src_py.write_text("x = 2\n", encoding="utf-8")
+    assert CodegenService._workspace_non_e2e_fingerprint(tmp_path) != fp1
+
+    class _FakeStrategy:
+        def provision(self, _task):
+            return SimpleNamespace(workspace_dir=tmp_path, network_name=None, extra_env={})
+
+        def collect(self, _handle):
+            return SimpleNamespace(files=[])
+
+        def cleanup(self, _handle, retain_files=True):
+            return None
+
+    class _FakeEngine:
+        def prepare(self, _ws, _task):
+            return None
+
+    async def _run(*, touch_src: bool) -> list[bool]:
+        only_e2e_calls: list[bool] = []
+        attempt_counter = {"n": 0}
+
+        async def _fake_eval(_task, **kwargs):
+            only_e2e_calls.append(bool(kwargs.get("only_e2e")))
+            if attempt_counter["n"] == 0:
+                return (["e2e frontend (real) falló:\nTimeout"], [])
+            return ([], [])
+
+        async def _fake_stream(_handle, _engine, _task, _strategy, prompt_override=None, **_kwargs):
+            if prompt_override:
+                attempt_counter["n"] += 1
+                manifest.write_text('{"flows": [{"id": "fixed"}]}', encoding="utf-8")
+                if touch_src:
+                    src_py.write_text("x = 3\n", encoding="utf-8")
+            return None
+
+        task = CodegenTask(
+            user_id="u1",
+            access_token="",
+            project_id="p1",
+            project_name="Demo",
+            spec_id="spec-1",
+            spec_name="Inventarios",
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="",
+            provider="deepseek",
+            model="deepseek-flash",
+            api_keys={"deepseek": "sk-test"},
+            repo_name=None,
+            branch="main",
+            workspace_dir=tmp_path,
+            documents={"project": {}, "specs": {"spec-1": {}}},
+            specs=[{"id": "spec-1", "name": "Inventarios", "dependencies": []}],
+        )
+        svc = CodegenService()
+        with (
+            patch.object(CodegenService, "_runs", {}),
+            patch.object(CodegenService, "_project_locks", {}),
+            patch.object(CodegenService, "_semaphore", asyncio.Semaphore(1)),
+            patch.object(CodegenService, "_schedule_eviction"),
+            patch.object(CodegenService, "_guard_violation", return_value=None),
+            patch.object(CodegenService, "_preflight"),
+            patch.object(CodegenService, "_safe_persist"),
+            patch.object(CodegenService, "_run_adversarial_requirements_audit", return_value=[]),
+            patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
+            patch("app.modules.codegen.service.OpenCodeEngine", return_value=_FakeEngine()),
+            patch("app.modules.codegen.service.write_deploy_files"),
+            patch("app.modules.codegen.service.write_base_scaffold"),
+            patch("app.modules.codegen.service.write_kosmo_verification_assets"),
+            patch("app.modules.codegen.service.write_manifest"),
+            patch.object(svc, "_consume_execution_stream", new=AsyncMock(side_effect=_fake_stream)),
+            patch.object(svc, "_evaluate_verification_problems", new=AsyncMock(side_effect=_fake_eval)),
+        ):
+            await svc._pipeline(task)
+        return only_e2e_calls
+
+    assert asyncio.run(_run(touch_src=False)) == [False, True]
+    assert asyncio.run(_run(touch_src=True)) == [False, False]
+
+
+def test_e2e_runner_awaits_pending_api_before_goto():
+    runner = Path(__file__).resolve().parents[1] / "app" / "modules" / "codegen" / "e2e_runner.mjs"
+    content = runner.read_text(encoding="utf-8")
+    assert "waitForPendingApi(2500)" in content
+    goto_idx = content.index("await page.goto(`${baseUrl}${step.path || '/'}`")
+    wait_idx = content.rindex("await waitForPendingApi(2500);", 0, goto_idx)
+    assert wait_idx < goto_idx
+    assert "runFlow(page, flow, baseUrl, activeFlowPageErrors, waitForPendingApi)" in content
+
+

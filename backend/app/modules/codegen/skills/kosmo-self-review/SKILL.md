@@ -27,7 +27,7 @@ Never inspect `.kosmo/check.py` or `.kosmo/e2e/runner.mjs`, never run `find` ove
 
 ### Layer 2 — Services, Routes & Contract Tests
 1. Write `services.py`, `routes.py`, register the router in `src/backend/backend/main.py`, and write compact positive + negative contract tests in `src/backend/tests/` using `TestClient` (use `@pytest.mark.parametrize` for sibling invalid states/roles while keeping every `required_tests` name declared).
-2. Immediately run ONCE after finishing all backend files + 2-4 consolidated parametrized test files (do not write 10+ separate test files or run manual E2E Python scripts):
+2. During quick iterations on a single failing backend test, re-run only the affected test file first; then run ONCE cleanly when finishing Layer 2:
    ```bash
    cd src/backend && uv run ruff check . && uv run python -c "from backend.main import app" && uv run pytest -q
    cd ../.. && python3 .kosmo/check.py --stage backend
@@ -53,6 +53,7 @@ Never inspect `.kosmo/check.py` or `.kosmo/e2e/runner.mjs`, never run `find` ove
    - Never mutate `process.env.NODE_ENV` inside `setup.ts` or test scripts.
 
 ### Layer 4 — Final Gate Before Response
-1. Run `python3 .kosmo/check.py --stage all` from the workspace root (only re-run `ruff`/`pytest`/`tsc`/`build` if you modified files after Layer 2/3).
-2. Fix EVERY reported error before concluding.
-3. Never run `--stage smoke` or launch manual background servers (`uvicorn &`, `vite dev`, `bun run dev`); KOSMO runs Alembic migrations, backend/Playwright smoke, and full PostgreSQL E2E inside an isolated verifier container right after your turn.
+1. Ensure `.kosmo/e2e/manifest.json` is runnable on an empty migrated DB (uses `@example.com`/`@empresa.com` emails, never `.test`/`.local`, completes `/setup` before `/login`, adds `expect_url`/`expect_text` after submit clicks before `goto`, logs out between different user accounts, and creates every referenced code/record before using it).
+2. Run `python3 .kosmo/check.py --stage all` from the workspace root (only re-run `ruff`/`pytest`/`tsc`/`build` if you modified files after Layer 2/3).
+3. Fix EVERY reported error before concluding.
+4. Never run `--stage smoke` or launch manual background servers (`uvicorn &`, `vite dev`, `bun run dev`); KOSMO runs Alembic migrations, backend/Playwright smoke, and full PostgreSQL E2E inside an isolated verifier container right after your turn.

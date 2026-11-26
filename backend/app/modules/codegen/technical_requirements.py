@@ -71,7 +71,7 @@ Reglas:
 - Test positivo: ejecuta la operación principal contra el endpoint/servicio real con datos válidos y aserta resultado HTTP, cuerpo/estado persistido y efecto observable. No basta `assert response.status_code == 200`.
 - Test negativo / borde: cubre cada error o rama condicional (`401`, `403`, `404`, `409`, `422`, `423`, tutor inactivo vs estudiante inactivo, protección de admin primario en rol y estado) asertando el código y la NO mutación persistente.
 - No generes tests vacíos ni redundantes de framework (`405`, tipos triviales); cada test en `required_tests` debe cubrir un criterio o invariante concreta (aislamiento por rol, idempotencia, concurrencia, auditoría, lote sin abortar por fallo individual).
-- Cada test debe ser independiente y determinista; usa fixtures compartidos, `example.com` para emails de prueba y `tmp_path`/`tempfile` para archivos. No dependas del orden de ejecución.
+- Cada test debe ser independiente y determinista; usa fixtures compartidos, `@example.com` o `@empresa.com` para emails de prueba (NUNCA `.test`, `.invalid`, `.local` ni `.localhost` porque `EmailStr` los rechaza con 422) y `tmp_path`/`tempfile` para archivos. No dependas del orden de ejecución.
 - Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
 - Cada test obligatorio debe contener assertions significativas; los tests vacíos, con solo `pass` o con solo un status son inválidos.
 - La persistencia de producción y verificación es PostgreSQL. SQLite solo se usa en pruebas locales aisladas. El esquema se gestiona con migraciones Alembic; no uses `Base.metadata.create_all` como estrategia de producción.
@@ -81,9 +81,9 @@ Reglas:
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
 - `quality` debe ser coherente con las capacidades reales: no marques UI/E2E si el módulo no tiene interfaz; si hay UI, define flujos E2E completos que cubran setup/login/CRUD/errores relevantes. Incluye nombres de tests de componentes en `quality.frontend_component_tests` cuando aplique.
-- Los flujos E2E deben tener datos completos y selectores estables (role/testId/label o IDs existentes) y ser ESTRICTAMENTE COHERENTES EN SECUENCIA: un flujo NO puede mutar estado o eliminar un registro (`REC-001`) que otro flujo posterior necesita en su estado original (crea o usa IDs dedicados para cada flujo destructivo/de transición, p. ej. `REC-TRANS-01`). Incluye TODOS los campos obligatorios en formularios. No dependas de mocks de la API propia ni uses UUIDs estáticos en paths: navega desde listados o usa IDs creados por el propio flujo.
+- Los flujos E2E deben tener datos completos, emails con dominio estándar (`@example.com` o `@empresa.com`, NUNCA `.test`/`.invalid`/`.local`), selectores estables (role/testId/label o IDs existentes) y ser ESTRICTAMENTE COHERENTES EN SECUENCIA: todos los flujos comparten sesión secuencialmente (si un flujo cambia de usuario respecto al anterior, cierra sesión con un paso `api` `POST /auth/logout` o botón salir antes de ir a `/login`), todo código o entidad usada por un flujo posterior (p. ej. ubicaciones/artículos origen y destino) DEBE haberse creado antes en el mismo manifiesto, y ningún flujo puede mutar o eliminar un registro que otro flujo posterior necesite intacto. Incluye TODOS los campos obligatorios en formularios. No dependas de mocks de la API propia ni uses UUIDs estáticos en paths: navega desde listados o usa IDs creados por el propio flujo.
 - Cada página, listado, formulario, estado vacío y mensaje de éxito debe exponer un `data-testid` estable; si un flujo espera un listado (`*-list`), el contenedor debe existir también cuando la lista esté vacía. En `ui.flows`, usa EXCLUSIVAMENTE acciones soportadas: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, `expect_url`, `expect_path`, `wait`, `api` (y todo flujo debe incluir al menos un `expect_visible` o `expect_text`). Un flujo debe crear sus propios datos y no asumir registros semilla mágicos salvo los que él mismo cree por UI o `api`.
-- ENTORNO E2E DESDE CERO (CRÍTICO EN MÚLTIPLES MÓDULOS): el E2E real SIEMPRE resetea la BD tras migraciones (`alembic upgrade head`). Si la app ya implementa `/setup` inicial o autenticación de módulos previos, el primer flujo E2E debe completar `/setup` (vía UI o paso `api`) y/o crear/iniciar sesión con ese usuario real ANTES de visitar `/login` o rutas protegidas; PROHIBIDO inventar credenciales mágicas (`usuario@empresa.com`) o IDs estáticos (`/articulos/1`, `/items/2`) que no hayan sido creados antes en ese mismo manifiesto (puedes usar `"capture": {"idVar": "id"}` en pasos `api` y `${idVar}` en pasos posteriores).
+- ENTORNO E2E DESDE CERO (CRÍTICO EN MÚLTIPLES MÓDULOS): el E2E real SIEMPRE resetea la BD tras migraciones (`alembic upgrade head`). Si la app ya implementa `/setup` inicial o autenticación de módulos previos, el primer flujo E2E debe completar `/setup` (vía UI o paso `api`) y/o crear/iniciar sesión con ese usuario real ANTES de visitar `/login` o rutas protegidas; y después de cualquier `click` de envío en `/login` o `/setup`, DEBE ir un paso `expect_url` o `expect_text` del destino ANTES del siguiente `goto` (para no cancelar la petición de sesión en vuelo). PROHIBIDO inventar credenciales mágicas (`usuario@empresa.com`) o IDs estáticos (`/articulos/1`, `/items/2`) que no hayan sido creados antes en ese mismo manifiesto (puedes usar `"capture": {"idVar": "id"}` en pasos `api` y `${idVar}` en pasos posteriores).
 - Cada flujo E2E debe preparar el estado real que necesita: para multi-tutor crea un segundo tutor; para depuración crea registros duplicados o incompletos; para un rol usa credenciales/sesión de ese rol. Prohibido usar placeholders, listas vacías o estados "sin datos" para simular un éxito. Usa pasos `api` solo como precondición/seed; la operación bajo prueba debe ejecutarse por la UI.
 - Nunca conviertas en éxito un 409/403/422 esperado para que pase un flujo. Un duplicado debe mostrarse como error y cubrirse con un test negativo. Un flujo E2E debe verificar un efecto persistido o una respuesta real, no solo un mensaje de éxito.
 - Un flujo de solo lectura debe declarar `"read_only": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API; un mensaje de éxito sin llamada mutadora es un falso positivo.
@@ -633,6 +633,50 @@ _E2E_ACTION_ALIASES = {
 }
 
 
+_RESERVED_E2E_EMAIL_RE = re.compile(
+    r"[^\s\"'<>@]+@[A-Za-z0-9.-]+\.(?:test|invalid|local|localhost|arpa)\b",
+    re.IGNORECASE,
+)
+
+
+def _step_has_reserved_email(step: dict[str, Any]) -> bool:
+    for key in ("value", "body", "text", "expected"):
+        raw = step.get(key)
+        if raw is None:
+            continue
+        haystack = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        if _RESERVED_E2E_EMAIL_RE.search(haystack):
+            return True
+    return False
+
+
+def _is_auth_submit_click(step: dict[str, Any], in_auth_route: bool) -> bool:
+    if str(step.get("action") or "").strip().lower() != "click":
+        return False
+    target = " ".join(
+        str(step.get(k) or "") for k in ("selector", "testId", "name", "text", "label")
+    ).lower()
+    if in_auth_route and any(
+        kw in target
+        for kw in (
+            "submit",
+            "login",
+            "ingres",
+            "iniciar",
+            "entrar",
+            "acced",
+            "setup",
+            "continuar",
+            "guardar",
+            "registrar",
+            "boton",
+            "button",
+        )
+    ):
+        return True
+    return "login-submit" in target or "setup-submit" in target
+
+
 def sanitize_e2e_ui_flows(
     value: dict[str, Any] | None,
     *,
@@ -662,6 +706,8 @@ def sanitize_e2e_ui_flows(
         if not isinstance(steps, list) or not steps:
             continue
         has_visible_check = False
+        in_auth_route = False
+        pending_auth_submit = False
         for step in steps:
             if not isinstance(step, dict):
                 continue
@@ -673,7 +719,24 @@ def sanitize_e2e_ui_flows(
                 has_visible_check = True
             elif mapped not in _E2E_ALLOWED_ACTIONS:
                 issues.append(f"E2E '{flow_id}' usa acción no soportada '{raw_action}'.")
+            if _step_has_reserved_email(step):
+                issues.append(
+                    f"E2E '{flow_id}' usa correo con dominio reservado rechazado por EmailStr; "
+                    "usa '@example.com' o '@empresa.com'."
+                )
             path_val = str(step.get("path") or step.get("url") or "").strip().lower()
+            if mapped == "goto":
+                if pending_auth_submit:
+                    issues.append(
+                        f"E2E '{flow_id}' navega con 'goto' justo tras 'click' de autenticación/setup sin esperar "
+                        "con 'expect_url' o 'expect_text'; añade 'expect_url' antes de navegar."
+                    )
+                    pending_auth_submit = False
+                in_auth_route = path_val.startswith("/login") or path_val.startswith("/setup")
+            elif mapped in {"expect_url", "expect_path", "expect_text", "expect_visible", "wait"}:
+                pending_auth_submit = False
+            elif _is_auth_submit_click(step, in_auth_route):
+                pending_auth_submit = True
             if "/setup" in path_val:
                 saw_setup = True
             elif project_has_setup and not saw_setup and path_val.startswith("/login"):
