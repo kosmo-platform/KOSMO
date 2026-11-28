@@ -88,13 +88,13 @@ flowchart TD
   `awaiting_blueprint`. El panel Git muestra "Render"/"Pendiente"/"App" con las mismas reglas.
   Los pushes siguientes re-despliegan solos en Render (no hay polling ni eventos de deploy en
   el SSE). Prohibido reintroducir CTAs de API key de Render.
-- El slot `code` (CodingAgentsTab) exige **proveedor y modelo** (AgentPickerInner + catálogo), igual
+- El slot `code` (CodingAgentsTab / `AgentConfigCard` con `filterOpenCode`) exige **proveedor y modelo** filtrados por `catalogEntryForSlot` (`opencode_models` / `opencode_default_model`), igual
   que los agentes de fases.
 - Conserva el feedback SSE, estados de espera y cancelación/reintento; no bloquees la interfaz durante generación.
 - Una propuesta solo se marca aplicada cuando el backend/persistencia lo confirma.
 - Para contenido Markdown/UML, usa `mdToHtml()`/`DOMPurify` y `ApollonDesignEditor.tsx` (no existe renderer Mermaid).
 - `DocumentStructureModal.tsx` apoya la validación de estructura documental al importar/editar documentos.
-- En `CodeGenView.tsx`, `"Generar nuevamente"` ejecuta `resetCodegen` (disparando `kosmo:refresh-generated` y toast con el término `"apartado"`) y `"Publicar código en GitHub"` usa `publishOnly`; además maneja estado `push_failed`, errores de saldo insuficiente (`402`) y advertencias de entrega (`warnings`).
+- En `CodeGenView.tsx`, `"Generar nuevamente"` ejecuta `resetCodegen` (disparando `kosmo:refresh-generated` y toast con el término `"apartado"`) y `"Publicar código en GitHub"` usa `publishOnly`; además maneja estado `push_failed`, errores de saldo insuficiente (`402`) y advertencias de entrega (`warnings`), traduciéndolas a resúmenes amigables para *Citizen Developer* mediante `summarizeCitizenWarnings(warnings, t)` (`codegen.warningSummary.*`) con el detalle técnico colapsado bajo `<details>` (`"Ver detalle técnico"`).
 - El filtro de etiquetas del listado de proyectos está oculto por producto; las etiquetas siguen editándose en Project Settings → General.
 - El stream de codegen limita reconexiones (máximo 5) y trata 4xx/auth como terminal; el chat aborta al desmontar y un EOF sin `complete`/`error` se reporta como error.
 

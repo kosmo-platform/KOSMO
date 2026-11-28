@@ -117,7 +117,7 @@ libre, por ejemplo `3100`, y vuelve a iniciar. Usa entonces `http://localhost:31
 3. En Ajustes → API Keys, configura tu clave de un proveedor de IA.
 4. Selecciona proveedor/modelo para los agentes de las fases y para el agente de código.
 5. Completa las fases de proyecto (**Brief → Roadmap → Specs**) y avanza en cada spec (**Visión → Requisitos → Código**); diseño y tareas técnicas se sintetizan automáticamente antes de generar código.
-6. Ejecuta la generación de código. El código se conserva en el volumen `workspaces` (y tras los intentos de autocorrección entrega igualmente a GitHub mostrando advertencias si quedara alguna observación).
+6. Ejecuta la generación de código. Por defecto (`CODEGEN_RETENTION=delete` y `CODEGEN_SYNC_GITHUB=true`), tras los intentos de autocorrección KOSMO sube el código a GitHub (mostrando advertencias si quedara alguna observación) y limpia el workspace temporal; el código se conserva en el volumen `workspaces` si usas `CODEGEN_RETENTION=keep`, `CODEGEN_SYNC_GITHUB=false` o si el push a GitHub falla (`push_failed`) para que puedas publicarlo después.
 
 Las llamadas de IA usan la cuota de tu proveedor. El paquete no incluye claves de IA.
 La configuración inicial sincroniza el código con GitHub (`CODEGEN_SYNC_GITHUB=true`)

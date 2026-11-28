@@ -30,10 +30,10 @@ flowchart TB
 | **`db`** | ambos | `postgres:16-alpine` | `5432:5432` dev (`kosmo_db`) / sin puerto en install | PostgreSQL con `pgcrypto`, `auth` bootstrap y datos persistentes. |
 | **`codegen-daemon`** | ambos | `docker:29-dind` | sin puerto host | Daemon Docker dedicado (privilegiado) que expone solo `/run/docker.sock` a backend/init. |
 | **`codegen-init`** | `install/compose.yaml` | `docker:29-cli` | — | Precarga/verifica la imagen `kosmo-codegen-runner` contra el daemon dedicado. |
-| **`codegen-runner`** | `docker-compose.yml` | `backend/app/modules/codegen/runner` | — (perfiles `codegen`, `runner`) | Construye la imagen `kosmo-codegen-runner:latest` (`kosmo_codegen_runner_image`). |
-| **`backend`** | ambos | `backend/Dockerfile` (`python:3.12-slim`) | `8000:8000` dev / `127.0.0.1:8000` install | API FastAPI, migraciones y orquestación de codegen. |
+| **`codegen-runner`** | `docker-compose.yml` | `backend/app/modules/codegen/runner` | — (perfiles `codegen`, `runner`) | Construye la imagen `kosmo-codegen-runner:latest` (~2.06 GB, `playwright-core` + `chromium-headless-shell` sin `build-essential`). |
+| **`backend`** | ambos | `backend/Dockerfile` (`python:3.12-slim`, target `api` liviano sin `gcc`/Node/Bun) | `8000:8000` dev / `127.0.0.1:8000` install | API FastAPI, migraciones y orquestación de codegen. |
 | **`frontend`** | ambos | `oven/bun:1.4.2-alpine` | `5173:5173` dev / `127.0.0.1:3000` install | Vite HMR en dev; `serve.mjs` SSR/estático en prod. |
-| **`frontend-prod`** | `docker-compose.yml` | `frontend/Dockerfile` target `prod` | `3000:3000` (perfil `prod`) | Perfil alternativo de producción sobre el stack dev. |
+| **`frontend-prod`** | `docker-compose.yml` | `frontend/Dockerfile` target `prod` (con stage `prod-deps --production`) | `3000:3000` (perfil `prod`) | Perfil alternativo de producción sobre el stack dev. |
 
 ---
 
@@ -47,7 +47,7 @@ flowchart TB
   - `postgres_data` (`kosmo_postgres_data` en dev): datos de PostgreSQL.
   - `workspaces` (en dev es bind `./generated_projects:/workspaces`, montado también en DinD como `/generated_projects`).
   - `kosmo_docker_socket` (dev) / `docker_socket` (install): socket Unix compartido solo por backend/init/daemon.
-  - `kosmo_runner_cache` (dev) / `runner_cache` (install): cache `/var/lib/docker` del daemon DinD.
+  - `kosmo_runner_cache` (dev) / `runner_cache` (install): cache `/var/lib/docker` del daemon DinD (incluye el volumen interno `CODEGEN_PKG_CACHE_VOLUME=kosmo_pkg_cache` montado en `/kosmo-cache` por `ContainerStrategy` y `SandboxVerifier`).
 
 ---
 

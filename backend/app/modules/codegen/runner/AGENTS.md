@@ -13,7 +13,7 @@ La imagen se basa en `python:3.12-slim-bookworm` e incorpora todos los ecosistem
 5. **OpenCode AI CLI (`v1.18.34`)**: Agente generador instalado globalmente; el entrypoint por defecto es `opencode`.
 6. **Ruff, pytest, httpx, FastAPI, Starlette, Uvicorn, SQLAlchemy, Pydantic, `playwright-core` + `chromium-headless-shell`**: Stack preinstalado para linting, testing in-process, smoke y E2E; el binario headless de Chromium vive en `/opt/playwright` (sin navegadores GUI completos ni paquete Python `playwright`).
 7. **Alembic y psycopg**: Herramientas para generar/validar migraciones y conectar PostgreSQL en los checks.
-8. **Caché de paquetes compartida (`kosmo_codegen_pkg_cache`)**: Montada en `/tmp/kosmo-pkg-cache` (`UV_CACHE_DIR` y `BUN_INSTALL_CACHE_DIR`) para reutilizar wheels de Python y paquetes de Bun entre corridas y entre `ContainerStrategy` y `SandboxVerifier`.
+8. **Caché de paquetes compartida (`CODEGEN_PKG_CACHE_VOLUME`, p. ej. `kosmo_pkg_cache`)**: Montada en `/kosmo-cache` (`BUN_INSTALL_CACHE_DIR=/kosmo-cache/bun`, `UV_CACHE_DIR=/kosmo-cache/uv`, `npm_config_cache=/kosmo-cache/npm`, `PIP_CACHE_DIR=/kosmo-cache/pip`) para reutilizar wheels de Python y paquetes de Bun/npm entre corridas y entre `ContainerStrategy` y `SandboxVerifier`.
 
 ## Construcción de la Imagen
 

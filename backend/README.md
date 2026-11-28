@@ -52,7 +52,7 @@ uvicorn app.main:app --reload --port 8000
 
 ## Codegen & Quality Checks
 
-- **Codegen environment:** Default `CODEGEN_STRATEGY=container` requires Docker running locally (or set `CODEGEN_STRATEGY=local` with `opencode` in `PATH`). Key defaults: `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `CODEGEN_MAX_CONCURRENT=5`, `CODEGEN_POSTGRES_IMAGE=postgres:16-alpine`.
+- **Codegen environment:** Default `CODEGEN_STRATEGY=container` requires Docker running locally (or set `CODEGEN_STRATEGY=local` with `opencode` in `PATH`). Key defaults: `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `CODEGEN_MAX_CONCURRENT=5`, `CODEGEN_MAX_CONCURRENT_PER_USER=2`, `CODEGEN_POSTGRES_IMAGE=postgres:16-alpine`, `CODEGEN_POSTGRES_CPUS=1.0`, `CODEGEN_POSTGRES_MEMORY=768m`, `CODEGEN_PKG_CACHE_VOLUME=kosmo_pkg_cache` (mounted at `/kosmo-cache` in containers).
 - **Lint & Tests:**
   ```bash
   cd backend

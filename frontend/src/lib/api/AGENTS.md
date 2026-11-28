@@ -22,7 +22,7 @@ sequenceDiagram
 - Adjunta el bearer access token cuando la ruta sea privada; el refresh viaja en cookie HttpOnly y las peticiones usan `credentials: "include"`. No serialices secretos en mensajes ni URLs.
 - Al añadir/cambiar un endpoint, define tipos request/response, actualiza el hook consumidor y conserva compatibilidad/versionado cuando haya clientes existentes.
 - Las conexiones SSE requieren manejo explícito de cierre, error y eventos; no las trates como JSON de una sola respuesta.
-- Rutas públicas sin token (`transport.ts`): `/auth/login`, `/auth/register`, `/auth/refresh`, `/providers/catalog` (catálogo dinámico del backend) y `/codegen/settings`.
+- Rutas públicas sin token (`transport.ts`): `/auth/login`, `/auth/register`, `/auth/refresh`, `/providers/catalog` (catálogo dinámico del backend con `models`, `default_model`, `opencode_models`, `opencode_default_model` y `model_details` con `opencode_supported`) y `/codegen/settings`.
 - Codegen: `streamCodegenEvents`, `attachCodegenStream`, `getCodegenRun`, `listCodegenRuns`, `cancelCodeGen` y `resetCodegen` consumen `/codegen/projects/{id}/...` y `/codegen/runs/{run_id}/...` (primer frame `event: run`, eventos `status/text/tool_call/file_written/done/error` con `seq` monótono, `done.duration_minutes` y `done.warnings?`) con el mismo patrón de frames y retry 401 que `streamDiscovery`. `consumeSseFrames` avisa con
   `onError({code:"stream_closed"})` si el stream cierra sin `done`/`error` (no lo trates como éxito).
   El chat también emite error si el EOF llega sin `complete`/`error`; `useCodeGen` limita reconexiones.

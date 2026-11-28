@@ -13,8 +13,8 @@ flowchart LR
         S --> H["Headless: Technical Contract + Tasks + Context"]
     end
     subgraph CG["Codegen (Persistent Container + Dual Postgres)"]
-        H --> OC["OpenCode Runner (static + pytest on kosmo_dev + build + --stage smoke)"]
-        OC --> K["KOSMO Seals (render.yaml, Dockerfile) + Alembic (kosmo_verify) + E2E"]
+        H --> OC["OpenCode Runner (.kosmo/check.py + spec pytest on kosmo_dev + build)"]
+        OC --> K["KOSMO Seals (render.yaml, Dockerfile) + Alembic (kosmo_verify) + smoke + E2E"]
         K -->|"Up to 2 hot remediations"| OC
         K -->|"Non-blocking delivery (+ warnings)"| GH["GitHub -> Render"]
     end

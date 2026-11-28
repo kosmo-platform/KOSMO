@@ -49,11 +49,11 @@ La configuración se toma del proyecto en el servidor. La política documental s
 
 Los nombres originales existentes de productos y especificaciones se mantienen dentro de los documentos al cambiar de idioma. Sus etiquetas visibles se resuelven por separado. Los rótulos de las plantillas pueden traducirse, pero no deben reemplazarse palabras dentro de esos nombres. Los lectores de propuestas de Specs y la recuperación de requisitos incompletos aceptan los rótulos en español e inglés.
 
-Codegen y los flujos heredados de Design y Tasks quedan fuera de la política nueva. No se cambia su implementación, navegación ni plantillas.
+Codegen y los artefactos técnicos sintetizados en segundo plano (`design`, `tasks`, `technical_requirements`) quedan fuera de la traducción documental de usuario. En el flujo Citizen Developer, la UI expone 3 fases de proyecto (`brief`, `roadmap`, `specs`) y 3 fases por spec (`overview`, `requirements`, `code`).
 
 ## Migración
 
-La revisión Alembic `e47d4983df49`, generada desde el modelo SQLAlchemy, añade el idioma y su restricción a `es`/`en`. La revisión `f7fde7313475` habilita el registro de consumo con la categoría `translation`.
+La revisión Alembic `e47d4983df49`, generada desde el modelo SQLAlchemy, añade el idioma y su restricción a `es`/`en`. La revisión `f7fde7313475` habilita el registro de consumo con la categoría `translation`. La revisión `ad91eed00af6` añade `specs.localized_names` como JSONB con valor inicial vacío (sin renombrar especificaciones ni modificar IDs, dependencias o carpetas existentes).
 
 Desde el directorio backend, en el entorno de desarrollo configurado:
 
@@ -61,7 +61,7 @@ Desde el directorio backend, en el entorno de desarrollo configurado:
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-El arranque mediante Docker utiliza el flujo existente de migraciones de su entrypoint. Ambas revisiones están aplicadas en el stack Docker local de desarrollo. No se eliminan los volúmenes existentes.
+El arranque mediante Docker utiliza el flujo existente de migraciones de su entrypoint. Todas las revisiones están aplicadas en el stack Docker local de desarrollo. No se eliminan los volúmenes existentes.
 
 ## Verificación
 
@@ -71,11 +71,8 @@ En frontend, `project-language.test.tsx` comprueba la independencia entre idioma
 
 Las pruebas de proveedores usan dobles y no llaman a APIs reales. La prueba de traducción real debe hacerse con el proveedor configurado por el usuario. `test_project_translation.py` verifica protección documental, concurrencia, guardado atómico, autorización, SSE, conflictos e invalidación de propuestas. `project-translation.test.ts` comprueba las visitas, cambios de idioma y eventos de progreso.
 
-### Resultado de la revisión del 3 de noviembre de 2026
+### Estado actual de la suite de verificación
 
-- Backend completo tras incorporar traducción: 163 pruebas aprobadas, una omitida y tres fallos ya presentes en el commit base `9f35ff5`. Se reprodujeron esos tres fallos sobre una copia sin modificar de la rama. Una prueba adicional posterior comprueba nombres técnicos en español dentro de documentos ingleses.
-- Los fallos previos son dos casos de `test_agent_initialization.py` y `test_fetch_requirements_downstream` en `test_cascade_propagation.py`. Este último todavía espera la antigua relación Requirements hacia Design. No se modificó ese comportamiento ni la prueba porque pertenece a la refactorización del compañero.
-- Frontend: 40 pruebas aprobadas, compilación y TypeScript correctos. Lint sin errores, con 23 advertencias existentes.
+- Backend completo: **407 pruebas aprobadas / 25 omitidas** en 40 archivos de `backend/tests/` (incluyendo `test_agent_initialization.py` y `test_cascade_propagation.py` en verde).
+- Frontend: **14 archivos de prueba (`bun test`)**, compilación TypeScript y lint sin errores.
 - Migración verificada en PostgreSQL aislado: subida, reversión, valor inicial para filas anteriores, rechazo de idioma inválido y coincidencia del esquema con los modelos.
-
-La revisión Alembic `ad91eed00af6` añade únicamente `specs.localized_names` como JSONB con valor inicial vacío. No renombra especificaciones ni modifica IDs, dependencias o carpetas existentes.

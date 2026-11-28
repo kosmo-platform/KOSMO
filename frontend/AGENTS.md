@@ -30,7 +30,7 @@ frontend/
 │   ├── i18n/                     # Internacionalización (es/en)
 │   └── lib/                      # Clientes HTTP/SSE, traducción, estructura documental, markdown y storage
 ├── tests/                        # 14 archivos de prueba (.test.ts/tsx) + fixtures (ejecución vía `bun test`)
-├── Dockerfile                    # Target dev (Bun) y prod (serve.mjs; Nginx alternativo)
+├── Dockerfile                    # Target dev (Bun), stage prod-deps (--production) y prod (serve.mjs; Nginx alternativo)
 ├── serve.mjs                     # Servidor SSR/estático y proxy /api en producción
 ├── nginx.conf                    # Alternativa Nginx para el target prod
 └── package.json                  # Dependencias y scripts de ejecución

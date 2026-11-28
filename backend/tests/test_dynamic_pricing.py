@@ -430,9 +430,13 @@ def test_unsaved_test_key_does_not_mutate_catalog_and_model_factory_thinking(mon
 def test_warm_provider_catalog_syncs_existing_accounts_keys(monkeypatch):
     import uuid
 
+    from cryptography.fernet import Fernet
+
     from app.core.crypto import encrypt_keys
     from app.modules.api_keys.models import ApiKey
     from app.modules.api_keys.service import ApiKeysService
+
+    monkeypatch.setattr("app.core.crypto.settings.encryption_key", Fernet.generate_key().decode())
 
     engine = create_engine("sqlite://")
     ApiKey.__table__.create(engine)

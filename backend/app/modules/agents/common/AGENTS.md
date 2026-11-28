@@ -39,7 +39,7 @@ stateDiagram-v2
 - **`strip_markdown_code_fences(raw_content)`**:
   Limpia bloques envolventes Markdown para normalizar el texto.
 - **`extract_response_text(model_response)`**:
-  Extrae el contenido textual unificado de objetos `AIMessage` o listas de bloques multimodales.
+  Extrae el contenido textual unificado de objetos `AIMessage` o listas de bloques multimodales, descartando explícitamente bloques no textuales de razonamiento/herramientas (`thinking`, `redacted_thinking`, `reasoning`, `reasoning_content`, `tool_use`, `tool_call`, `server_tool_use` y bloques con `thought=True`).
 
 - **`compact_design_classes_for_prompt(raw)`**: compacta diagramas Apollon eliminando coordenadas visuales y dejando solo clases, atributos, métodos y relaciones.
 
@@ -51,4 +51,4 @@ stateDiagram-v2
 - **`notification_helpers.py` & `phase_messages.py`**: helpers para emisión de progreso/eventos SSE y construcción de mensajes por iteración sin duplicar borradores previos.
 
 ### 4. Fábrica de Modelos (`model_factory.py`)
-Resuelve e instancia dinámicamente modelos de chat LangChain (`ChatOpenAI`, `ChatAnthropic`, `ChatGoogleGenAI`, y para DeepSeek usa `init_chat_model` con `lc_provider="openai"` y `base_url="https://api.deepseek.com"`, conservando el monkeypatch sobre `ChatDeepSeek`) ajustando el tope de tokens de salida según `PricingCatalogService` (`max_output_tokens`, sin exceder el máximo real del modelo ni el umbral no-streaming de Anthropic, y ampliando modelos razonadores/DeepSeek Thinking hasta `32768`), evitando `thinking_budget=0` en variantes `pro`/`thinking` de Gemini y omitiendo `temperature` en modelos razonadores (`o1`/`o3`/`o4`/`gpt-5`/`gpt-6`/`deepseek-v4-pro`/`reasoner`).
+Resuelve e instancia dinámicamente modelos de chat LangChain (`ChatOpenAI`, `ChatAnthropic`, `ChatGoogleGenAI`, y para DeepSeek usa `init_chat_model` con `lc_provider="openai"` y `base_url="https://api.deepseek.com"`, conservando el monkeypatch sobre `ChatDeepSeek`) ajustando el tope de tokens de salida según `PricingCatalogService` (`max_output_tokens`, sin exceder el máximo real del modelo ni el umbral no-streaming de Anthropic, y ampliando modelos razonadores/DeepSeek Thinking hasta `32768`), evitando `thinking_budget=0` en variantes `pro`/`thinking` de Gemini, omitiendo `temperature` dinámicamente según `PricingCatalogService.supports_temperature(provider, model_name)` y familias razonadoras (`o1`/`o3`/`o4`/`gpt-5`/`gpt-6`/`deepseek-v4-pro`/`reasoner`), y envolviendo toda instancia en `_AdaptiveChatModel` (que intercepta rechazos `400`/`422` de `temperature` o `thinking_budget`, aprende la restricción en `PricingCatalogService.mark_temperature_unsupported` y reintenta transparentemente).

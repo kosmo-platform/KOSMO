@@ -65,7 +65,7 @@ app/modules/agents/
 ### 3. `system_prompts.py` (Definición de Roles y Estándares de Calidad)
 - Define los system prompts de cada fase con directrices estrictas de rol senior y arquitectura:
   - `DISCOVERY_CREATOR_SYSTEM`: Enfoque consultor estratégico, arquitectura de solución y restricciones no negociables.
-  - `ROADMAP_CREATOR_SYSTEM`: Orden de ejecución, modularización de software y DAG explícito de dependencias.
+  - `ROADMAP_CREATOR_SYSTEM`: Particionamiento equilibrado por afinidad de dominio (*Domain Ownership & Lean Foundation*, regla anti-fragmentación, habitualmente 3–5 áreas para alcance focalizado o 4–7 para sistemas multi-dominio, evitando sobrecargar el Área 1) y DAG explícito de dependencias.
   - `SPECS_CREATOR_SYSTEM`: Extracción limpia de especificaciones modulares en formato JSON plano con descripciones ejecutivas concisas (2–3 líneas, 30–50 palabras).
   - `OVERVIEW_CREATOR_SYSTEM`: Límites explícitos de alcance y contratos con el resto del sistema.
   - `REQUIREMENTS_CREATOR_SYSTEM`: Sintaxis formal EARS (*Ubiquitous*, *Event-driven*, *State-driven*, *Unwanted behaviour*, *Optional*) y criterios de aceptación *Given-When-Then*.
@@ -96,7 +96,7 @@ Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`disco
 - Los metadatos normalizados y crudos del SDK son alternativas: nunca sumes ambos.
 - No inventes tarifas para modelos desconocidos ni recalcules el historial con tarifas nuevas.
 - La configuración efectiva combina valores base, globales y de proyecto. Completa slots
-  heredados con la primera clave LLM disponible; omitir un prompt al cambiar modelo lo conserva.
+  heredados con la primera clave LLM disponible; omitir un prompt al cambiar modelo lo conserva. Para el slot `code`, `AgentConfigService` resuelve el modelo por defecto vía `opencode_default_model_for(provider)` y valida en `save()` que pertenezca a `opencode_models_for(provider)` (`is_opencode_model_supported`), rechazando modelos incompatibles con `HTTP 400 ("opencode_unsupported_model")`.
 
 ---
 

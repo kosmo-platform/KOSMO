@@ -13,6 +13,7 @@ Esta área edita preferencias de proveedor/modelo/prompt para fases SDD, traduct
 - **Origen 100% Dinámico y Cero Modelos Quemados**:
   - Las listas de modelos no están quemadas en constantes del cliente (`models: []` inicial).
   - Provienen exclusivamente de `useProviderCatalog`, el cual consulta el catálogo dinámico servido por el backend tras comunicarse con las APIs oficiales de cada proveedor.
+  - Para el slot de generación de código (`code`), `AgentConfigCard.tsx` recibe `filterOpenCode` (desde `PhaseConfigModal` y `PhaseInspector`) y usa `catalogEntryForSlot(catalog, provider, filterOpenCode)` para ofrecer únicamente los modelos compatibles con OpenCode (`opencode_models` / `opencode_default_model` verificados contra `models.dev`), mostrando un aviso ámbar (`agentCard.opencodeUnsupportedNotice`) si había seleccionado un modelo incompatible, sin restringir el catálogo completo (`models`) en los slots de documentos y traductor.
 - **Invariante Estricta de API Keys (Gating)**:
   - Solo los proveedores con una API Key configurada (`hasKey === true`) pueden seleccionarse en los desplegables de agentes.
   - Si un proveedor carece de API Key, se renderiza con el sufijo `(sin API Key)` y la propiedad `disabled`.

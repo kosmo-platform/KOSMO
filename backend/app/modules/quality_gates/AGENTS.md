@@ -7,7 +7,7 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 
 ## Arquitectura y Archivos (`models.py`, `repository.py`, servicios y router)
 
-- **Archivos del módulo:** `models.py`, `repository.py`, `schemas.py`, `router.py`, `utils.py`, `context_builder.py`, `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
+- **Archivos del módulo:** `models.py`, `repository.py`, `schemas.py`, `router.py`, `utils.py`, `context_builder.py` (resuelve UUIDs de dependencias contra `specs_catalog` a nombres legibles de módulos antes de formatear `target_doc_content` y contexto upstream), `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
 - **`models.py`**:
   - `Checklist`: entidad ORM (`checklists`) para resultados de listas de comprobación y remediaciones sugeridas.
   - `AnalysisReport`: entidad ORM (`analysis_reports`) para informes de consistencia entre artefactos upstream y downstream.

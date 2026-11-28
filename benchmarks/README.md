@@ -77,9 +77,9 @@ python benchmark_docker_concurrency.py --concurrency 10
 python benchmark_docker_concurrency.py --concurrency 11
 ```
 
-> **Parámetros opcionales:**
+> **Parámetros opcionales (defaults del script: `--memory 1g`, `--cpus 2.0`):**
 > - `--memory 800m`: Ajusta el límite de RAM por contenedor (útil para 10 y 11 si el host tiene menos de 16 GB).
-> - `--cpus 1.5`: Ajusta la cuota de CPU asignada a cada runner.
+> - `--cpus 1.5`: Ajusta la cuota de CPU asignada a cada runner (`kosmo-codegen-runner:latest`, ~2.06 GB con `playwright-core` + `chromium-headless-shell`).
 
 Para salir de `tmux` sin detener el proceso: presiona `Ctrl + B` y luego `D`.  
 Para reconectarte: `tmux attach -t bench`.

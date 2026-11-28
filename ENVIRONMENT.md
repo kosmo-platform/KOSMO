@@ -97,6 +97,9 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 > all three host operating systems.
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.5` | Cuota máxima de núcleos asignados por contenedor de generación. |
 | `CODEGEN_CONTAINER_MEMORY` | String | No | `2.5g` | Límite máximo de memoria física asignado por contenedor. |
+| `CODEGEN_POSTGRES_CPUS` | Float | No | `1.0` | Cuota de núcleos asignada al contenedor efímero `PostgresSandbox`. |
+| `CODEGEN_POSTGRES_MEMORY` | String | No | `768m` | Límite de memoria asignado al contenedor efímero `PostgresSandbox`. |
+| `CODEGEN_PKG_CACHE_VOLUME` | String | No | `""` (`kosmo_pkg_cache` en Compose) | Nombre del volumen Docker compartido montado en `/kosmo-cache` para reutilizar wheels de Python (`uv`/`pip`) y paquetes de Bun/npm entre corridas. |
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |
 | `CODEGEN_MAX_CONCURRENT` | Int | No | `5` | Límite de tareas de generación de código simultáneas en el servidor. |
 | `CODEGEN_MAX_CONCURRENT_PER_USER` | Int | No | `2` | Límite de generaciones simultáneas por usuario; cada proyecto sigue limitado a una. |
@@ -114,7 +117,7 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 | `PRICING_SYNC_ENABLED` | Bool | No | `true` | Habilita sincronización en segundo plano de tarifas desde `models.dev` con caché L1/L2. |
 | `PRICING_CACHE_TTL_SECONDS` | Int | No | `43200` | Vigencia (en segundos, 12h) de la caché de precios antes de consultar `ETag` remoto. |
 | `PRICING_REQUEST_TIMEOUT_SECONDS` | Float | No | `10.0` | Timeout HTTP al consultar el catálogo remoto de tarifas. |
-| `PRICING_SOURCE_URL` | String | No | `https://models.dev/api.json` | Endpoint HTTPS de origen de tarifas dinámicas. |
+| `PRICING_MODELS_DEV_URL` | String | No | `https://models.dev/api.json` | Endpoint HTTPS de origen de tarifas y capacidades dinámicas (`models.dev`). |
 | `KOSMO_IN_CONTAINER` | Bool | No | `false` | Activar (`true`) cuando el backend corre dentro de Docker (DooD). |
 | `CODEGEN_HOST_WORKSPACE_ROOT` | Path | Solo DooD | `""` | Ruta en el host/DinD donde viven los workspaces; obligatorio en DooD. |
 

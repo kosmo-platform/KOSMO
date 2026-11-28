@@ -40,10 +40,10 @@ app/modules/
 ### 3. `codegen/` — Motor de Generación Autónoma de Código
 - **Responsabilidad**: Transforma especificaciones aprobadas en código ejecutable mediante `opencode` y contratos ocultos (`technical_requirements.py`, `tasks_contract.py`, `project_context.py`, `contracts.py`, `traceability.py`).
 - **Componentes**:
-  - `runner/`: Imagen Docker `kosmo-codegen-runner` (`OPENCODE_VERSION=1.18.34`) con Node 22, Bun, uv, Ruff, Playwright/Chromium y OpenCode.
-  - `strategies/`: Local (desarrollo), `ContainerStrategy` persistente (`sleep` + `docker exec` conectado a `PostgresSandbox`) y cloud placeholder.
-  - `static_gates.py`: Reglas estáticas compartidas entre KOSMO y `.kosmo/check.py` (incluye `--stage smoke` cerrado).
-  - `verification.py`: `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente; `_pipeline` entrega con `delivery_warnings` tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` (solo `publish_only` valida estricto).
+  - `runner/`: Imagen Docker `kosmo-codegen-runner` (`OPENCODE_VERSION=1.18.34`) con Node 22, Bun, uv, `ripgrep`, Ruff, `playwright-core` + `chromium-headless-shell` (`/opt/playwright`) y OpenCode.
+  - `strategies/`: Local (desarrollo), `ContainerStrategy` persistente (`sleep` + `docker exec` conectado a `PostgresSandbox` y caché `/kosmo-cache`) y cloud placeholder.
+  - `static_gates.py`: Reglas estáticas compartidas entre KOSMO y `.kosmo/check.py` (incluye `--stage smoke` cerrado, navegación transversal e higiene compartida).
+  - `verification.py`: `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente con reverificación selectiva por huellas separadas BE/FE/E2E y checkpoint Git WIP; `_pipeline` entrega con `delivery_warnings` tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` (solo `publish_only` valida estricto).
   - `lock.py`: `CodegenLock` para integridad durante runs y orden spec-por-spec.
 
 ### 4. `quality_gates/` — Puertas de Calidad y Validación Cruzada

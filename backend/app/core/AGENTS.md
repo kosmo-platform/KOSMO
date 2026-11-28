@@ -2,7 +2,7 @@
 
 ## Responsabilidades
 
-- `config.py`: configuración tipada cargada de variables de entorno (incl. `codegen_max_remediation_attempts=2`, `codegen_postgres_image`, `codegen_strict_spec_order`, `codegen_lock_mode`, `codegen_max_concurrent=5`, `codegen_max_concurrent_per_user=2`, `codegen_stack="fastapi-react"`, `pricing_sync_enabled`, `pricing_models_dev_url`, `pricing_cache_ttl_seconds`, `pricing_request_timeout_seconds`).
+- `config.py`: configuración tipada cargada de variables de entorno (incl. `codegen_max_remediation_attempts=2`, `codegen_postgres_image`, `codegen_postgres_cpus=1.0`, `codegen_postgres_memory="768m"`, `codegen_pkg_cache_volume=""`, `codegen_strict_spec_order`, `codegen_lock_mode`, `codegen_max_concurrent=5`, `codegen_max_concurrent_per_user=2`, `codegen_stack="fastapi-react"`, `pricing_sync_enabled`, `pricing_models_dev_url`, `pricing_cache_ttl_seconds`, `pricing_request_timeout_seconds`).
 - `crypto.py`: cifrado, descifrado y enmascarado de claves de proveedores.
 - `errors.py`: construcción uniforme de errores HTTP (`http_error()`).
 - `limiter.py`: limitación de tasa en memoria por ventana deslizante (`SlidingWindowLimiter`).
@@ -10,7 +10,7 @@
 - `workspace.py`: resolución segura de rutas locales por proyecto (`project_workspace`) evitando path traversal.
 - `catalog/`: subpaquete que implementa el **Patrón Adapter / Strategy** para el catálogo dinámico de modelos (`base_adapter.py`, `schemas.py`, `adapters/`, `registry.py`, `models.py`, `service.py`).
 - `pricing/`: subpaquete que implementa el **Patrón Strategy + caché L1 RAM / L2 PostgreSQL** para sincronizar tarifas USD desde `models.dev` sin nuevas dependencias (`schemas.py`, `models.py`, `base_source.py`, `sources/`, `service.py`, [pricing/AGENTS.md](pricing/AGENTS.md)).
-- `provider_catalog.py`: fachada liviana que delega dinámicamente en `ProviderCatalogService` (`LLM_PROVIDERS = ("openai", "google", "anthropic", "deepseek")`, `default_model_for`, `small_model_for`, `models_for`, `catalog_public`).
+- `provider_catalog.py`: fachada liviana que delega dinámicamente en `ProviderCatalogService` (`LLM_PROVIDERS = ("openai", "google", "anthropic", "deepseek")`, `default_model_for`, `small_model_for`, `models_for`, `opencode_models_for`, `opencode_default_model_for`, `is_opencode_model_supported`, `catalog_public`).
 
 ## Reglas críticas
 

@@ -37,12 +37,12 @@ backend/
 ├── framework-*-kit/              # Prompts y esquemas de asistentes SDD, diseño y quality gates
 ├── migrations/                   # Bootstrap SQL histórico (ejecutar vía scripts/apply_migrations.py antes de Alembic)
 ├── scripts/                      # init_db.py y apply_migrations.py
-├── Dockerfile                    # Imagen de producción basada en Python 3.12-slim
+├── Dockerfile                    # Imagen multi-stage basada en Python 3.12-slim (target api liviano sin gcc/libpq-dev/Node/Bun/OpenCode; target local opcional)
 ├── entrypoint.sh                 # Inicializador en contenedor (espera DB + apply_migrations.py + alembic upgrade + uvicorn)
 ├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
 ├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
-└── tests/                        # Suite automatizada (39 archivos, 381 passed / 25 skipped en BD descartable)
+└── tests/                        # Suite automatizada (40 archivos, 407 passed / 25 skipped en BD descartable; 432 tests recolectados)
 ```
 
 ---
