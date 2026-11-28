@@ -70,7 +70,7 @@ export function ProviderPricingCatalog({
     return list;
   }, [entries, query]);
 
-  const locale = i18n.resolvedLanguage || undefined;
+  const locale = i18n?.resolvedLanguage || undefined;
 
   return (
     <div className="mt-3 rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">

@@ -403,7 +403,7 @@ export function ModelSelector({
                     ·{" "}
                     {t("modelGuide.longContext", {
                       threshold: selected.long_context_threshold.toLocaleString(
-                        i18n.resolvedLanguage || undefined,
+                        i18n?.resolvedLanguage || undefined,
                       ),
                     })}
                     {typeof selected.long_input_price === "number" &&

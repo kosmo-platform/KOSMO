@@ -46,7 +46,15 @@ mock.module("../src/hooks/use-deployment", () => ({
 mock.module("../src/hooks/use-auth", () => ({
   useAuth: () => ({ user: { id: "user" }, session: { access_token: "session" } }),
 }));
-mock.module("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+mock.module("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: unknown) =>
+      options && typeof options === "object"
+        ? `${key} ${Object.values(options as Record<string, unknown>).join(" ")}`
+        : key,
+    i18n: { language: "es", resolvedLanguage: "es", changeLanguage: async () => {} },
+  }),
+}));
 const { CodeGenView } = await import("../src/components/kosmo/workspace/CodeGenView");
 
 function render() {
