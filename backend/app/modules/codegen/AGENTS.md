@@ -336,9 +336,8 @@ sequenceDiagram
 - **Anti-cuelgues**: `question: deny`, `doom_loop: deny` (único hang real en headless), watchdog
   `settings.codegen_timeout_minutes` vía `asyncio.timeout`, kill de árbol con **psutil**
   (multiplataforma: Windows/Linux/mac). Además:
-  - **Bash timeout**: `OpenCodeEngine.run` inyecta
-    `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS=120000` en el env del subprocess — ningún tool
-    call bash puede colgar más de 2 min (opencode lo corta y el agente continúa).
+  - **Bash timeout**: `OpenCodeEngine.run` y `ContainerStrategy` inyectan
+    `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS=600000` (`OPENCODE_BASH_TIMEOUT_MS`, 10 min) en el env del subprocess/contenedor — alineado con `SandboxVerifier` y el tope de OpenCode.
   - **Incidente documentado (smoke test)**: un `uvicorn` lanzado en background por el agente
     heredó los pipes del tool en Windows → opencode esperó EOF para siempre (proceso vivo =
     "command still running" para opencode; sin el timeout por defecto, nunca retornaba). Por eso

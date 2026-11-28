@@ -137,11 +137,11 @@ function loadManifest() {
 }
 
 function pickLocator(page, spec = {}) {
-  if (spec.selector) return page.locator(normalizeSelector(spec.selector));
-  if (spec.testId) return page.getByTestId(spec.testId);
-  if (spec.role) return page.getByRole(spec.role, spec.name ? { name: spec.name } : undefined);
-  if (spec.label) return page.getByLabel(spec.label);
-  if (spec.text) return page.getByText(spec.text);
+  if (spec.selector) return page.locator(normalizeSelector(spec.selector)).first();
+  if (spec.testId) return page.getByTestId(spec.testId).first();
+  if (spec.role) return page.getByRole(spec.role, spec.name ? { name: spec.name } : undefined).first();
+  if (spec.label) return page.getByLabel(spec.label).first();
+  if (spec.text) return page.getByText(spec.text).first();
   throw new Error(`Paso sin selector: ${JSON.stringify(spec)}`);
 }
 

@@ -9,10 +9,11 @@ La imagen se basa en `python:3.12-slim-bookworm` e incorpora todos los ecosistem
 1. **Python 3.12 + uv**: Soporte para backends en FastAPI, Flask, Django y gestión de dependencias veloz.
 2. **Node.js 22 LTS + npm**: Soporte para frameworks frontend (React, Next.js, Vite, Vue).
 3. **Bun**: Runtime de JavaScript/TypeScript para compilaciones ultrarrápidas y scripts de automatización.
-4. **Git, ripgrep (`rg`) & Build Essentials**: Control de versiones, búsqueda rápida para OpenCode (`glob`/`skill` sin descarga en runtime) y herramientas de compilación para paquetes nativos C/C++.
+4. **Git, ripgrep (`rg`) & Runtime Libraries**: Control de versiones y búsqueda rápida para OpenCode (`glob`/`skill` sin descarga en runtime), sin toolchain de compilación C/C++ (`build-essential`/`gcc` excluidos para reducir el tamaño de la imagen a ~2.06 GB).
 5. **OpenCode AI CLI (`v1.18.34`)**: Agente generador instalado globalmente; el entrypoint por defecto es `opencode`.
-6. **Ruff, pytest, httpx, FastAPI, Starlette, Uvicorn, SQLAlchemy, Pydantic, Playwright/Chromium**: Stack preinstalado para linting, testing in-process, smoke y E2E; navegadores en `/opt/playwright`.
+6. **Ruff, pytest, httpx, FastAPI, Starlette, Uvicorn, SQLAlchemy, Pydantic, `playwright-core` + `chromium-headless-shell`**: Stack preinstalado para linting, testing in-process, smoke y E2E; el binario headless de Chromium vive en `/opt/playwright` (sin navegadores GUI completos ni paquete Python `playwright`).
 7. **Alembic y psycopg**: Herramientas para generar/validar migraciones y conectar PostgreSQL en los checks.
+8. **Caché de paquetes compartida (`kosmo_codegen_pkg_cache`)**: Montada en `/tmp/kosmo-pkg-cache` (`UV_CACHE_DIR` y `BUN_INSTALL_CACHE_DIR`) para reutilizar wheels de Python y paquetes de Bun entre corridas y entre `ContainerStrategy` y `SandboxVerifier`.
 
 ## Construcción de la Imagen
 
