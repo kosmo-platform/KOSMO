@@ -146,6 +146,24 @@ def deploy_contract_warnings(workspace: Path) -> list[str]:
             warnings.append(
                 "La BD no lee DATABASE_URL del entorno (Render usa PostgreSQL)"
             )
+        # Advisory: schemas *Out definidos sin response_model= en routes.py del mismo módulo
+        backend_pkg = workspace / "src" / "backend" / "backend"
+        if backend_pkg.is_dir():
+            for mod_dir in sorted(p for p in backend_pkg.iterdir() if p.is_dir() and p.name != "__pycache__"):
+                schemas_py = mod_dir / "schemas.py"
+                routes_py = mod_dir / "routes.py"
+                if not (schemas_py.is_file() and routes_py.is_file()):
+                    continue
+                s_text = read_generated_text(schemas_py)
+                r_text = read_generated_text(routes_py)
+                if (
+                    re.search(r"^\s*class\s+[A-Z]\w*Out\s*\(", s_text, re.MULTILINE)
+                    and "@router." in r_text
+                    and "response_model=" not in r_text
+                ):
+                    warnings.append(
+                        f"src/backend/backend/{mod_dir.name}/routes.py: define schemas `*Out` en schemas.py pero no declara `response_model=` en sus rutas."
+                    )
     else:
         warnings.append("No hay paquete Python que revisar (src/backend/backend/)")
     return warnings
@@ -1059,6 +1077,15 @@ def _backend_integrity_issues(root: Path) -> list[str]:
             tree = ast.parse(text)
         except SyntaxError:
             continue
+        # 0) Evitar `assert` en lógica de negocio (services.py): se desactiva con `python -O` y produce 500
+        if svc_file.name == "services.py":
+            for assert_node in ast.walk(tree):
+                if isinstance(assert_node, ast.Assert):
+                    issues.append(
+                        f"{svc_file.relative_to(root)}:{assert_node.lineno}: evita usar `assert` en lógica de negocio "
+                        "(se omite con `python -O` y devuelve 500); usa validación explícita y `HTTPException`."
+                    )
+                    break
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -1166,10 +1193,19 @@ def _backend_integrity_issues(root: Path) -> list[str]:
 
 def _frontend_hygiene_issues(workspace: Path, quality: dict[str, Any]) -> list[str]:
     """Detecta workarounds sintéticos, errores HTTP silenciados, bootstrap roto de cookies y tests sin negativos."""
-    frontend_src = workspace / "src" / "frontend" / "src"
+    frontend_root = workspace / "src" / "frontend"
+    frontend_src = frontend_root / "src"
     if not frontend_src.exists():
         return []
     issues: list[str] = []
+    # 0) Manifiesto E2E duplicado fuera de .kosmo/e2e/manifest.json (ej. src/frontend/e2e-manifest.json)
+    for dup_manifest in sorted(frontend_root.rglob("e2e-manifest.json")):
+        if dup_manifest.is_file() and "node_modules" not in dup_manifest.parts:
+            issues.append(
+                f"{dup_manifest.relative_to(workspace)}: elimina el manifiesto E2E duplicado; "
+                "el único manifiesto ejecutado por KOSMO es `.kosmo/e2e/manifest.json`."
+            )
+            break
     prod_files = [
         p for p in sorted(frontend_src.rglob("*.ts*"))
         if p.is_file() and not _is_test_or_vendor(p)
@@ -1364,48 +1400,88 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
             + ", ".join(orphans[:6])
         )
 
-    # En proyectos multi-módulo, al menos una ruta principal del módulo actual debe ser alcanzable
-    # desde fuera de su propia carpeta (p. ej. AppShell, Navbar, Sidebar o DashboardPage).
-    module_slug = _current_module_slug(workspace)
+    # En proyectos multi-módulo, cada módulo registrado en App.tsx debe conservar al menos un enlace
+    # de entrada desde fuera de su propia carpeta (AppShell/Navbar/Sidebar/DashboardPage o config nav.ts).
     views_dir = frontend_src / "views"
-    if module_slug and views_dir.is_dir():
-        module_dirs = [d for d in views_dir.iterdir() if d.is_dir()]
-        module_views = views_dir / module_slug
-        if len(module_dirs) >= 2 and module_views.is_dir():
-            imported_from_module = set(
-                re.findall(
-                    rf"""import\s+([A-Za-z_]\w*)\s+from\s+['"][^'"]*views/{re.escape(module_slug)}/[^'"]+['"]""",
-                    app_text,
-                )
+    if views_dir.is_dir():
+        module_dirs = sorted(d for d in views_dir.iterdir() if d.is_dir())
+        if len(module_dirs) >= 2:
+            auth_prefixes = ("/setup", "/login", "/restablecer", "/register", "/forgot-password")
+            all_routes = re.findall(
+                r'<Route\b[^>]*\bpath\s*=\s*["\'](/[^"\']+)["\'][^>]*\belement\s*=\s*\{([^}]+)\}',
+                app_text,
             )
-            if imported_from_module:
-                auth_prefixes = ("/setup", "/login", "/restablecer", "/register", "/forgot-password")
-                entry_routes: list[str] = []
-                for path, elem in re.findall(
-                    r'<Route\b[^>]*\bpath\s*=\s*["\'](/[^"\']+)["\'][^>]*\belement\s*=\s*\{([^}]+)\}',
+            all_src_files = [
+                p
+                for p in frontend_src.rglob("*.ts*")
+                if p.is_file() and not _is_test_or_vendor(p) and p != app_tsx
+            ]
+            # Recopilar rutas de entrada por módulo para poder identificar hubs globales de navegación
+            # (incluyendo el caso habitual donde Spec 1 aloja DashboardPage/AppShell dentro de su carpeta).
+            module_entry_routes: dict[str, tuple[Path, list[str]]] = {}
+            for mod_dir in module_dirs:
+                slug = mod_dir.name
+                slug_re = re.escape(slug)
+                imported_from_module: set[str] = set(
+                    re.findall(
+                        rf"""import\s+([A-Za-z_]\w*)\s+from\s+['"][^'"]*views/{slug_re}/[^'"]+['"]""",
+                        app_text,
+                    )
+                )
+                for named_block in re.findall(
+                    rf"""import\s+\{{([^}}]+)\}}\s+from\s+['"][^'"]*views/{slug_re}/[^'"]+['"]""",
                     app_text,
                 ):
-                    if "/:" in path or path in {"/", "*"} or any(path.startswith(a) for a in auth_prefixes):
-                        continue
-                    if any(re.search(rf"\b{re.escape(comp)}\b", elem) for comp in imported_from_module):
-                        entry_routes.append(path)
+                    for part in named_block.split(","):
+                        token = part.strip()
+                        if not token:
+                            continue
+                        alias = token.split(" as ")[-1].strip()
+                        if re.fullmatch(r"[A-Za-z_]\w*", alias):
+                            imported_from_module.add(alias)
+                imported_from_module.update(
+                    re.findall(
+                        rf"""(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:React\.)?lazy\s*\(\s*\(\)\s*=>\s*import\(\s*['"][^'"]*views/{slug_re}/[^'"]+['"]""",
+                        app_text,
+                    )
+                )
+                if not imported_from_module:
+                    continue
+                entry_routes = [
+                    path
+                    for path, elem in all_routes
+                    if "/:" not in path
+                    and path not in {"/", "*"}
+                    and not any(path.startswith(a) for a in auth_prefixes)
+                    and any(re.search(rf"\b{re.escape(comp)}\b", elem) for comp in imported_from_module)
+                ]
                 if entry_routes:
-                    external_texts = [
-                        read_generated_text(p)
-                        for p in frontend_src.rglob("*.tsx")
-                        if p.is_file()
-                        and not _is_test_or_vendor(p)
-                        and p != app_tsx
-                        and module_views not in p.parents
-                    ]
-                    external_combined = "\n".join(external_texts)
-                    if any(tok in external_combined for tok in ("<Link", "<NavLink", "navigate(")) and not any(
-                        r in external_combined for r in entry_routes
-                    ):
-                        issues.append(
-                            "El módulo actual no tiene enlace de entrada desde la navegación global ni el Dashboard "
-                            f"(AppShell/Navbar/Sidebar/DashboardPage); enlaza al menos: {', '.join(entry_routes[:3])}"
-                        )
+                    module_entry_routes[slug] = (mod_dir, entry_routes)
+
+            src_text_cache = {p: read_generated_text(p) for p in all_src_files}
+            for slug, (mod_dir, entry_routes) in module_entry_routes.items():
+                other_module_routes = [
+                    r
+                    for other_slug, (_other_dir, other_routes) in module_entry_routes.items()
+                    if other_slug != slug
+                    for r in other_routes
+                ]
+                nav_texts: list[str] = []
+                for p, text in src_text_cache.items():
+                    if mod_dir not in p.parents:
+                        nav_texts.append(text)
+                    elif other_module_routes and any(r in text for r in other_module_routes):
+                        # Archivo dentro del propio módulo que actúa como shell/dashboard multi-módulo
+                        nav_texts.append(text)
+                nav_combined = "\n".join(nav_texts)
+                has_global_nav = any(
+                    tok in nav_combined for tok in ("<Link", "<NavLink", "navigate(", "to:", "path:")
+                )
+                if has_global_nav and not any(r in nav_combined for r in entry_routes):
+                    issues.append(
+                        f"El módulo `{slug}` no tiene enlace de entrada desde la navegación global ni el Dashboard "
+                        f"(AppShell/Navbar/Sidebar/DashboardPage); enlaza al menos: {', '.join(entry_routes[:3])}"
+                    )
     return issues
 
 

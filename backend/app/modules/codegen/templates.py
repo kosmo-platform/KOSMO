@@ -128,12 +128,37 @@ def _dockerfile_fastapi_react() -> str:
     return (
         "FROM python:3.12-slim\n\n"
         "WORKDIR /app\n\n"
-        "# Dependencias del backend generado (pyproject.toml en src/backend)\n"
+        "# Instalar dependencias primero en capa cacheable antes de copiar el código fuente\n"
         "COPY src/backend/pyproject.toml ./backend/pyproject.toml\n"
-        "COPY src/backend ./backend\n\n"
-        "RUN pip install --no-cache-dir ./backend\n\n"
+        "RUN mkdir -p ./backend/backend \\\n"
+        "    && touch ./backend/backend/__init__.py \\\n"
+        "    && pip install --no-cache-dir ./backend \\\n"
+        "    && rm -rf ./backend/backend\n\n"
+        "COPY src/backend ./backend\n"
+        "RUN pip install --no-cache-dir --no-deps ./backend\n\n"
         "EXPOSE 8000\n"
         'CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
+    )
+
+
+def _dockerignore_fastapi_react() -> str:
+    return (
+        ".git/\n"
+        ".github/\n"
+        ".kosmo/\n"
+        ".opencode/\n"
+        "specs/\n"
+        "src/frontend/\n"
+        "src/backend/.venv/\n"
+        "src/backend/tests/\n"
+        "**/__pycache__/\n"
+        "**/*.pyc\n"
+        ".pytest_cache/\n"
+        ".ruff_cache/\n"
+        "*.db\n"
+        "*.sqlite*\n"
+        ".env\n"
+        ".env.*\n"
     )
 
 
@@ -176,11 +201,14 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "    staticPublishPath: ./dist\n"
         "    routes:\n"
         "      - type: rewrite\n"
+        "        source: /api/*\n"
+        f"        destination: https://{slug}-api.onrender.com/api/*\n"
+        "      - type: rewrite\n"
         "        source: /*\n"
         "        destination: /index.html\n"
         "    envVars:\n"
         "      - key: VITE_API_URL\n"
-        f"        value: https://{slug}-api.onrender.com/api\n"
+        "        value: /api\n"
     )
 
 
@@ -336,6 +364,15 @@ def verification_rules(level: str) -> str:
     rules.append(
         "8. BASE DE DATOS: no ejecutes migraciones contra SQLite ni crees "
         "`app.db` como base de verificación."
+    )
+    rules.append(
+        "9. COHERENCIA MULTI-MÓDULO (`shared/`): en backend reutiliza la tabla única de auditoría/accesos denegados y "
+        "extiende permisos en el RBAC base (`roles.permisos` / `requerir_permiso`) en lugar de duplicar tablas por módulo; "
+        "en operaciones compuestas entre módulos haz `db.flush()` en sub-servicios y un solo `db.commit()` en el orquestador "
+        "con orden canónico de locks `with_for_update()`; nunca uses `assert` en `services.py` (usa validación explícita + `HTTPException`). "
+        "En frontend centraliza `errores.ts` y `guardas.tsx` (`data-testid=\"acceso-bloqueado\"` + enlace `\"/\"`) en `src/frontend/src/shared/`, "
+        "nunca dejes `bloqueado=true` permanente ante `409`/`422`, protege llamadas secundarias por rol en paneles compartidos "
+        "y conserva enlaces visibles en la navegación global para TODOS los módulos registrados en `App.tsx`."
     )
     rules.append("Corrige TODOS los errores reportados antes de terminar.")
     return "\n".join(rules)
@@ -633,8 +670,8 @@ def project_readme(task: CodegenTask) -> str:
         "El repo incluye `render.yaml` (Blueprint) y `Dockerfile` escritos por KOSMO.\n"
         "NO los modifiques: se re-escriben canónicamente y se validan antes de cada push.\n"
         "Render los usa tal cual: API en `/health`, CORS por `BACKEND_CORS_ORIGINS`, frontend\n"
-        "estático en `dist/` con rewrite SPA (cualquier ruta sirve `index.html`) y\n"
-        "`VITE_API_URL` apunta a `https://{slug}-api.onrender.com/api`.\n"
+        "estático en `dist/` con proxy same-origin `/api/*` -> `https://{slug}-api.onrender.com/api/*`\n"
+        "(para cookies HttpOnly seguras sin bloqueo cross-site), rewrite SPA `/*` -> `index.html` y `VITE_API_URL=/api`.\n"
         "El nombre del Blueprint en Render es libre (solo es una etiqueta); los nombres de\n"
         "los servicios y sus URLs los define este `render.yaml`.\n"
         "El Blueprint crea PostgreSQL Free y conecta `DATABASE_URL` automáticamente.\n"
@@ -645,7 +682,7 @@ def project_readme(task: CodegenTask) -> str:
 
 
 def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
-    """Escribe render.yaml + Dockerfile canónicos (determinista; KOSMO, nunca el agente).
+    """Escribe render.yaml + Dockerfile + .dockerignore canónicos (determinista; KOSMO, nunca el agente).
 
     Se invoca ANTES del agente (write_workspace) y DESPUÉS (pipeline, antes del push)
     para garantizar que el commit SIEMPRE lleve el deploy config correcto aunque el
@@ -655,6 +692,7 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
     (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
+    (workspace / ".dockerignore").write_text(_dockerignore_fastapi_react(), encoding="utf-8")
 
 
 def _write_alembic_scaffold(workspace: Path) -> None:
@@ -869,6 +907,10 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
         api_dir.mkdir(parents=True, exist_ok=True)
         client_ts.write_text(
             "export const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\\/+$/, '');\n\n"
+            "let unauthorizedHandler: (() => void) | null = null;\n\n"
+            "export function setOnUnauthorized(handler: (() => void) | null): void {\n"
+            "  unauthorizedHandler = handler;\n"
+            "}\n\n"
             "function resolveApiUrl(endpoint: string): string {\n"
             "  const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;\n"
             "  if (API_BASE.endsWith('/api') && cleanEndpoint.startsWith('/api/')) {\n"
@@ -893,6 +935,9 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "        },\n"
             "      });\n"
             "      if (!res.ok) {\n"
+            "        if (res.status === 401 && unauthorizedHandler) {\n"
+            "          try { unauthorizedHandler(); } catch {}\n"
+            "        }\n"
             "        let errDetail = `API error: ${res.status} ${res.statusText}`;\n"
             "        try {\n"
             "          const body = await res.json();\n"
@@ -910,7 +955,10 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "      const rawText = await res.text();\n"
             "      return (rawText ? JSON.parse(rawText) : undefined) as T;\n"
             "    } catch (err: any) {\n"
-            "      if (attempt < effectiveRetries && (err?.name === 'TypeError' || err?.message?.includes('fetch') || err?.message?.includes('NetworkError'))) {\n"
+            "      const status: number | undefined = typeof err?.status === 'number' ? err.status : undefined;\n"
+            "      const isTransientGateway = status === 502 || status === 503 || status === 504;\n"
+            "      const isNetworkError = status === undefined && (err?.name === 'TypeError' || err?.message?.includes('Failed to fetch') || err?.message?.includes('NetworkError'));\n"
+            "      if (attempt < effectiveRetries && (isTransientGateway || isNetworkError)) {\n"
             "        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));\n"
             "        continue;\n"
             "      }\n"

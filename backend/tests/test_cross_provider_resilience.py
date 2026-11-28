@@ -829,6 +829,133 @@ def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp
         assert cfg["environment"]["BUN_INSTALL_CACHE_DIR"] == "/kosmo-cache/bun"
 
 
+def test_phase4_cross_module_nav_hygiene_and_render_deploy(tmp_path: Path):
+    from app.modules.codegen.schemas import CodegenTask
+    from app.modules.codegen.static_gates import (
+        deploy_contract_warnings,
+        quality_contract_issues,
+    )
+    from app.modules.codegen.templates import (
+        dockerfile_for,
+        render_yaml_for,
+        write_base_scaffold,
+        write_deploy_files,
+    )
+
+    # 1) Render deploy polish: .dockerignore, layer-cached Dockerfile, /api/* same-origin rewrite
+    task = CodegenTask(
+        user_id="u1",
+        access_token="tok",
+        project_id="proj-123",
+        project_name="ERP Demo",
+        spec_id="spec-1",
+        spec_name="Catalogo",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="deepseek",
+        model="deepseek-flash",
+        api_keys={},
+        repo_name="erp-demo",
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {}},
+        specs=[],
+    )
+    write_deploy_files(tmp_path, task)
+    write_base_scaffold(tmp_path, task)
+
+    dockerignore = (tmp_path / ".dockerignore").read_text(encoding="utf-8")
+    assert "src/frontend/" in dockerignore
+    assert ".kosmo/" in dockerignore
+
+    df = dockerfile_for("fastapi-react")
+    assert "COPY src/backend/pyproject.toml ./backend/pyproject.toml" in df
+    assert "pip install --no-cache-dir --no-deps ./backend" in df
+
+    ry = render_yaml_for("fastapi-react", "erp-demo")
+    assert ry.index("source: /api/*") < ry.index("source: /*")
+    assert "destination: https://erp-demo-api.onrender.com/api/*" in ry
+    assert "value: /api" in ry
+
+    # 2) client.ts: setOnUnauthorized + no retry on HTTP 4xx whose detail contains "fetch"
+    client_ts = (tmp_path / "src" / "frontend" / "src" / "api" / "client.ts").read_text(encoding="utf-8")
+    assert "export function setOnUnauthorized(" in client_ts
+    assert "res.status === 401 && unauthorizedHandler" in client_ts
+    assert "status === undefined" in client_ts
+    assert "status === 502 || status === 503 || status === 504" in client_ts
+
+    # 3) Static gates: bare assert in services.py, duplicate e2e-manifest.json, orphaned prior module, response_model warning
+    quality_dir = tmp_path / ".kosmo" / "specs" / "spec-1"
+    quality_dir.mkdir(parents=True, exist_ok=True)
+    (quality_dir / "quality.json").write_text(
+        json.dumps({"has_ui": True, "strict_typescript": True}),
+        encoding="utf-8",
+    )
+
+    mod_dir = tmp_path / "src" / "backend" / "backend" / "catalogo"
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    (mod_dir / "__init__.py").write_text("", encoding="utf-8")
+    (mod_dir / "schemas.py").write_text("from pydantic import BaseModel\nclass ItemOut(BaseModel):\n    id: int\n", encoding="utf-8")
+    (mod_dir / "routes.py").write_text(
+        "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get('/items')\ndef list_items():\n    return []\n",
+        encoding="utf-8",
+    )
+    (mod_dir / "services.py").write_text(
+        "def crear_item(x):\n    assert x is not None\n    return x\n",
+        encoding="utf-8",
+    )
+
+    be_issues = quality_contract_issues(tmp_path, "spec-1", scope="backend")
+    assert any("assert" in msg and "services.py" in msg for msg in be_issues)
+
+    warnings = deploy_contract_warnings(tmp_path)
+    assert any("response_model=" in w and "catalogo/routes.py" in w for w in warnings)
+
+    # Duplicate e2e-manifest.json & orphaned prior module in multi-module frontend
+    fe_root = tmp_path / "src" / "frontend"
+    (fe_root / "e2e-manifest.json").write_text("{}", encoding="utf-8")
+    views = fe_root / "src" / "views"
+    (views / "catalogo").mkdir(parents=True, exist_ok=True)
+    (views / "compras").mkdir(parents=True, exist_ok=True)
+    (views / "catalogo" / "CatalogoPage.tsx").write_text("export function CatalogoPage() { return <div />; }\n", encoding="utf-8")
+    (views / "compras" / "ComprasPage.tsx").write_text("export default function ComprasPage() { return <div />; }\n", encoding="utf-8")
+    (fe_root / "src" / "App.tsx").write_text(
+        "import { Route, Routes } from 'react-router-dom';\n"
+        "import { CatalogoPage } from './views/catalogo/CatalogoPage';\n"
+        "import ComprasPage from './views/compras/ComprasPage';\n"
+        "export default function App() {\n"
+        "  return <Routes>\n"
+        "    <Route path=\"/catalogo\" element={<CatalogoPage />} />\n"
+        "    <Route path=\"/compras\" element={<ComprasPage />} />\n"
+        "  </Routes>;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (fe_root / "src" / "AppShell.tsx").write_text(
+        "import { Link } from 'react-router-dom';\n"
+        "export function AppShell() { return <nav><Link to=\"/compras\">Compras</Link></nav>; }\n",
+        encoding="utf-8",
+    )
+
+    fe_issues = quality_contract_issues(tmp_path, "spec-1", scope="frontend")
+    assert any("e2e-manifest.json" in msg for msg in fe_issues)
+    assert any("catalogo" in msg and "enlace de entrada" in msg for msg in fe_issues)
+
+    # Al enlazar /catalogo y borrar el manifiesto duplicado, ambos errores desaparecen
+    (fe_root / "e2e-manifest.json").unlink()
+    (fe_root / "src" / "AppShell.tsx").write_text(
+        "import { Link } from 'react-router-dom';\n"
+        "export function AppShell() { return <nav><Link to=\"/compras\">Compras</Link><Link to=\"/catalogo\">Catálogo</Link></nav>; }\n",
+        encoding="utf-8",
+    )
+    fe_issues_fixed = quality_contract_issues(tmp_path, "spec-1", scope="frontend")
+    assert not any("e2e-manifest.json" in msg for msg in fe_issues_fixed)
+    assert not any("catalogo" in msg and "enlace de entrada" in msg for msg in fe_issues_fixed)
+
+
 
 
 
