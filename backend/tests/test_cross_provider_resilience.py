@@ -955,6 +955,19 @@ def test_phase4_cross_module_nav_hygiene_and_render_deploy(tmp_path: Path):
     assert not any("e2e-manifest.json" in msg for msg in fe_issues_fixed)
     assert not any("catalogo" in msg and "enlace de entrada" in msg for msg in fe_issues_fixed)
 
+    # 4) _migration_check_command sincroniza TEST_DATABASE_URL y e2e_runner.mjs soporta expect_text sin selector / con value
+    from app.modules.codegen.service import CodegenService
+
+    mig_cmd = " ".join(CodegenService._migration_check_command(tmp_path))
+    assert 'DATABASE_URL="$TEST_DATABASE_URL" "$PY" -m alembic -c alembic.ini upgrade head' in mig_cmd
+
+    runner_mjs = (
+        Path(__file__).resolve().parents[1] / "app" / "modules" / "codegen" / "e2e_runner.mjs"
+    ).read_text(encoding="utf-8")
+    assert "page.locator('body')" in runner_mjs
+    assert "step.expected ?? step.text ?? step.value ?? ''" in runner_mjs
+    assert "isNegativeFlow && flowRejections.length > 0" in runner_mjs
+
 
 
 

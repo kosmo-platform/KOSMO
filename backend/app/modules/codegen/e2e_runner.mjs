@@ -10,6 +10,7 @@ const realApi = (process.env.KOSMO_E2E_API_URL || '').replace(/\/+$/, '');
 const require = createRequire(import.meta.url);
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const mutations = [];
+const clientRejections = [];
 
 function isMutation(method) {
   return MUTATING_METHODS.has(String(method || '').toUpperCase());
@@ -202,9 +203,10 @@ async function runFlow(page, flow, baseUrl, flowPageErrors, waitForPendingApi = 
           throw new Error(`Ruta esperada no alcanzada: ${expected} (actual: ${page.url()})`);
         }
       } else if (action === 'expect_text') {
-        const locator = pickLocator(page, step);
+        const hasExplicitTarget = Boolean(step.selector || step.testId || step.role || step.label);
+        const locator = hasExplicitTarget ? pickLocator(page, step) : page.locator('body');
         const timeout = step.timeout || 8000;
-        const expected = String(step.expected ?? step.text ?? '');
+        const expected = String(step.expected ?? step.text ?? step.value ?? '');
         await locator.waitFor({ state: 'visible', timeout });
         const deadline = Date.now() + timeout;
         let text = '';
@@ -338,6 +340,12 @@ async function main() {
             path: source.pathname,
             status: response.status(),
           });
+        } else if (isMutation(req.method()) && response.status() >= 400 && response.status() < 500) {
+          clientRejections.push({
+            method: req.method().toUpperCase(),
+            path: source.pathname,
+            status: response.status(),
+          });
         }
         await route.fulfill({ response });
       } finally {
@@ -384,10 +392,15 @@ async function main() {
     }
     for (const flow of ui.flows || []) {
       const before = mutations.length;
+      const beforeRejections = clientRejections.length;
       activeFlowPageErrors = [];
       await runFlow(page, flow, baseUrl, activeFlowPageErrors, waitForPendingApi);
       const flowMutations = mutations.slice(before);
+      const flowRejections = clientRejections.slice(beforeRejections);
       const businessMutations = flowMutations.filter((item) => !isAuthPath(item.path));
+      const isNegativeFlow = /(?:invalido|invalid|denegad|denied|bloquead|rechaz|error|duplicad|forbidden|unauthorized|sin-permiso)/i.test(
+        String(flow.id || ''),
+      );
       if (realApi && flow.read_only && businessMutations.length > 0) {
         throw new Error(
           `Flujo E2E '${flow.id}' está marcado "read_only": true pero ejecutó ` +
@@ -395,7 +408,12 @@ async function main() {
             'No ocultes operaciones bajo un flujo de consulta.',
         );
       }
-      if (realApi && !flow.read_only && flowMutations.length === 0) {
+      if (
+        realApi &&
+        !flow.read_only &&
+        flowMutations.length === 0 &&
+        !(isNegativeFlow && flowRejections.length > 0)
+      ) {
         throw new Error(
           `Flujo E2E '${flow.id}' no ejecutó una mutación real ` +
             '(POST/PATCH/PUT/DELETE). Si es solo consulta, declara "read_only": true; ' +

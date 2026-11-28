@@ -358,7 +358,10 @@ def verification_rules(level: str) -> str:
         "sobre Postgres durante tu turno. KOSMO ejecuta `alembic` y verificación PostgreSQL completa al finalizar. "
         "En `src/backend/tests/conftest.py`, lee `TEST_DATABASE_URL` o `KOSMO_POSTGRES_DEV_URL` del entorno "
         "(usa SQLite solo como fallback si no están definidas), fija `os.environ.setdefault('TESTING', '1')` antes de importar la app "
-        "(para que el hashing `scrypt` use `N=2**10` solo en tests manteniendo `N=2**14` en producción), y en la limpieza entre tests "
+        "(para que el hashing `scrypt` use `N=2**10` solo en tests manteniendo `N=2**14` en producción), incluye un fixture "
+        "`@pytest.fixture(scope='session', autouse=True)` que si faltan tablas en `engine` ejecute `Base.metadata.create_all(bind=engine)` "
+        "al iniciar y `Base.metadata.drop_all(bind=engine)` al finalizar la sesión de tests (la prohibición de `create_all` es solo para "
+        "código de producción en `src/backend/backend/`, nunca para `tests/conftest.py`), y en la limpieza entre tests "
         "limpia PostgreSQL con un solo `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` (dejando el bucle `DELETE` solo para SQLite)."
     )
     rules.append(

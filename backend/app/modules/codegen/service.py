@@ -2962,6 +2962,9 @@ class CodegenService:
             "fi\n"
             '"$PY" -m alembic -c alembic.ini check\n'
             'test "$("$PY" -m alembic -c alembic.ini heads | wc -l)" -eq 1\n'
+            'if [ -n "${TEST_DATABASE_URL:-}" ] && [ "${TEST_DATABASE_URL}" != "${DATABASE_URL}" ]; then\n'
+            '  DATABASE_URL="$TEST_DATABASE_URL" "$PY" -m alembic -c alembic.ini upgrade head\n'
+            "fi\n"
         )
         return ["sh", "-c", script]
 
