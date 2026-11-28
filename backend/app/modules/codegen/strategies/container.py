@@ -213,12 +213,25 @@ class ContainerStrategy(CodegenStrategy):
                 inspect_info = client.api.exec_inspect(exec_id)
                 status_code = int(inspect_info.get("ExitCode") or 0)
                 if status_code == 137:
-                    emit(
-                        error_event(
-                            "container_oom",
-                            "El contenedor fue detenido por el sistema debido a agotamiento de memoria RAM (límite de 2.5GB superado).",
+                    oom_killed = True
+                    with contextlib.suppress(Exception):
+                        container.reload()
+                        oom_killed = bool((container.attrs.get("State") or {}).get("OOMKilled", True))
+                    if oom_killed:
+                        mem_label = str(getattr(settings, "codegen_container_memory", "2.5g") or "2.5g")
+                        emit(
+                            error_event(
+                                "container_oom",
+                                f"El contenedor fue detenido por el sistema debido a agotamiento de memoria RAM (límite de {mem_label} superado).",
+                            )
                         )
-                    )
+                    else:
+                        emit(
+                            error_event(
+                                "agent_error",
+                                "El proceso de OpenCode fue terminado abruptamente (exit=137 / SIGKILL).",
+                            )
+                        )
                 elif status_code != 0:
                     err_code, err_msg = OpenCodeEngine._inspect_opencode_diagnostic(
                         task.workspace_dir,

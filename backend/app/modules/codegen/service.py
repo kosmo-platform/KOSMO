@@ -1753,20 +1753,24 @@ class CodegenService:
         return terminal_error
 
     @staticmethod
-    def _workspace_non_e2e_fingerprint(
+    def _workspace_subtree_fingerprint(
         workspace: Path,
+        rel_roots: tuple[str, ...],
         *,
+        top_files: tuple[str, ...] = (),
         ignore_migrations_after: set[str] | None = None,
     ) -> str:
-        """Huella SHA-256 de archivos fuente/build (excluye `.kosmo/`, cachés y borradores Alembic)."""
+        """Huella SHA-256 de un subconjunto de rutas (excluye `.kosmo/`, cachés y borradores Alembic)."""
         skip_dirs = {
             ".git", ".kosmo", ".venv", "node_modules", "dist", "build",
             "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
         }
         entries: list[tuple[str, bytes]] = []
-        src_dir = workspace / "src"
-        if src_dir.exists():
-            for root, dirs, files in os.walk(src_dir):
+        for rel_root in rel_roots:
+            base = workspace / rel_root
+            if not base.exists():
+                continue
+            for root, dirs, files in os.walk(base):
                 dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
                 for fname in sorted(files):
                     fpath = Path(root) / fname
@@ -1782,7 +1786,7 @@ class CodegenService:
                         continue
                     with contextlib.suppress(OSError):
                         entries.append((rel, fpath.read_bytes()))
-        for top_name in ("Dockerfile", "render.yaml"):
+        for top_name in top_files:
             top_file = workspace / top_name
             if top_file.is_file() and not top_file.is_symlink():
                 with contextlib.suppress(OSError):
@@ -1794,6 +1798,35 @@ class CodegenService:
             digest.update(hashlib.sha256(content).digest())
             digest.update(b"\0")
         return digest.hexdigest()
+
+    @classmethod
+    def _workspace_backend_fingerprint(
+        cls,
+        workspace: Path,
+        *,
+        ignore_migrations_after: set[str] | None = None,
+    ) -> str:
+        return cls._workspace_subtree_fingerprint(
+            workspace,
+            ("src/backend",),
+            top_files=("Dockerfile", "render.yaml"),
+            ignore_migrations_after=ignore_migrations_after,
+        )
+
+    @classmethod
+    def _workspace_non_e2e_fingerprint(
+        cls,
+        workspace: Path,
+        *,
+        ignore_migrations_after: set[str] | None = None,
+    ) -> str:
+        """Huella SHA-256 de archivos fuente/build (excluye `.kosmo/`, cachés y borradores Alembic)."""
+        return cls._workspace_subtree_fingerprint(
+            workspace,
+            ("src",),
+            top_files=("Dockerfile", "render.yaml"),
+            ignore_migrations_after=ignore_migrations_after,
+        )
 
     @staticmethod
     def _baseline_migration_files(workspace: Path) -> set[str]:
@@ -2043,6 +2076,7 @@ class CodegenService:
                     self._publish(task, error_event("cancelled", "Generación cancelada"))
                     return
                 self._preflight(task)
+                synth_repo_synced = False
                 if task._pending_synthesis:
                     synth = task._pending_synthesis
                     synth_kwargs = {
@@ -2058,14 +2092,16 @@ class CodegenService:
                     ):
                         self._publish(task, status_event("cloning", "analizando código previo del repositorio..."))
                         with contextlib.suppress(Exception):
-                            await asyncio.to_thread(
-                                GitHubService().prepare_workspace_repo,
-                                synth["token"],
-                                synth["user_id"],
-                                synth["github_repo_name"],
-                                synth["github_branch"],
-                                str(task.workspace_dir),
-                                pull_if_present=True,
+                            synth_repo_synced = bool(
+                                await asyncio.to_thread(
+                                    GitHubService().prepare_workspace_repo,
+                                    synth["token"],
+                                    synth["user_id"],
+                                    synth["github_repo_name"],
+                                    synth["github_branch"],
+                                    str(task.workspace_dir),
+                                    pull_if_present=True,
+                                )
                             )
                     self._publish(task, status_event("queued", "Sintetizando contrato técnico..."))
                     await asyncio.to_thread(self._ensure_technical_requirements, **synth_kwargs)
@@ -2083,8 +2119,8 @@ class CodegenService:
                 self._publish(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
 
-                was_cloned = False
-                if task.requires_github:
+                was_cloned = synth_repo_synced
+                if task.requires_github and not synth_repo_synced:
                     try:
                         was_cloned = await asyncio.to_thread(
                             GitHubService().prepare_workspace_repo,
@@ -2166,6 +2202,7 @@ class CodegenService:
                 environment_retried = False
                 adversarial_reviewed = False
                 next_only_e2e = False
+                next_skip_backend = False
                 wip_checkpoint_sha: str | None = None
                 attempt = 0
                 while attempt <= max_remediation_attempts:
@@ -2181,22 +2218,35 @@ class CodegenService:
                                 "Revalidando únicamente E2E (sin cambios en src/)...",
                             ),
                         )
+                    elif next_skip_backend:
+                        self._publish(
+                            task,
+                            status_event(
+                                "verifying",
+                                "Revalidando frontend y E2E (backend sin cambios y ya verificado)...",
+                            ),
+                        )
                     advisory_problems = []
                     audit_out: dict[str, Any] = {"reviewed": False, "gaps": []}
-                    fatal_problems, warnings = await self._evaluate_verification_problems(
-                        task,
-                        include_e2e=True,
-                        run_prechecks=not next_only_e2e,
-                        only_e2e=next_only_e2e,
-                        ignore_advisory=is_final_pass,
-                        advisory_out=advisory_problems,
-                        postgres=shared_postgres,
-                        audit_fn=(
+                    eval_kwargs: dict[str, Any] = {
+                        "include_e2e": True,
+                        "run_prechecks": not next_only_e2e,
+                        "only_e2e": next_only_e2e,
+                        "ignore_advisory": is_final_pass,
+                        "advisory_out": advisory_problems,
+                        "postgres": shared_postgres,
+                        "audit_fn": (
                             (lambda: self._run_adversarial_requirements_audit(task))
                             if not adversarial_reviewed and not next_only_e2e and not task.cancel_requested
                             else None
                         ),
-                        audit_out=audit_out,
+                        "audit_out": audit_out,
+                    }
+                    if next_skip_backend:
+                        eval_kwargs["skip_backend"] = True
+                    fatal_problems, warnings = await self._evaluate_verification_problems(
+                        task,
+                        **eval_kwargs,
                     )
                     for warning in warnings:
                         self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
@@ -2276,12 +2326,34 @@ class CodegenService:
                         and not advisory_problems
                         and all(p.startswith("e2e frontend") for p in fatal_problems)
                     )
+                    backend_problem_prefixes = (
+                        "prepare backend",
+                        "ruff backend",
+                        "import app",
+                        "migrations postgres",
+                        "smoke backend",
+                        "pytest backend",
+                        "PostgreSQL de verificación",
+                        "sandbox_unavailable",
+                    )
+                    backend_passed_cleanly = bool(fatal_problems) and not any(
+                        p.startswith(backend_problem_prefixes) or "src/backend" in p
+                        for p in fatal_problems
+                    )
                     pre_non_e2e_fp = (
                         self._workspace_non_e2e_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
                         )
                         if only_e2e_failed
+                        else ""
+                    )
+                    pre_backend_fp = (
+                        self._workspace_backend_fingerprint(
+                            task.workspace_dir,
+                            ignore_migrations_after=baseline_migrations,
+                        )
+                        if backend_passed_cleanly
                         else ""
                     )
 
@@ -2385,13 +2457,27 @@ class CodegenService:
                         if only_e2e_failed
                         else ""
                     )
+                    post_backend_fp = (
+                        self._workspace_backend_fingerprint(
+                            task.workspace_dir,
+                            ignore_migrations_after=baseline_migrations,
+                        )
+                        if backend_passed_cleanly
+                        else ""
+                    )
                     next_only_e2e = bool(
                         only_e2e_failed
                         and pre_non_e2e_fp
                         and pre_non_e2e_fp == post_non_e2e_fp
                         and (task.workspace_dir / "src" / "frontend" / "dist" / "index.html").exists()
                     )
-                    if not next_only_e2e:
+                    next_skip_backend = bool(
+                        not next_only_e2e
+                        and backend_passed_cleanly
+                        and pre_backend_fp
+                        and pre_backend_fp == post_backend_fp
+                    )
+                    if not next_only_e2e and not next_skip_backend:
                         self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
                     attempt += 1
 
@@ -2925,10 +3011,20 @@ class CodegenService:
         if not (frontend_dir / "node_modules" / ".bin" / "tsc").exists():
             return False
         stamp = workspace / ".kosmo" / ".fe-deps.sha256"
+        current_hash = cls._frontend_deps_hash(frontend_dir)
         if not stamp.exists():
+            # OpenCode instala node_modules en Pasada 0 sin escribir .fe-deps.sha256:
+            # si ya existen binarios clave y bun.lock, asumir dependencias vigentes.
+            if (frontend_dir / "node_modules" / ".bin" / "vite").exists() and (
+                (frontend_dir / "bun.lock").exists() or (frontend_dir / "bun.lockb").exists()
+            ):
+                with contextlib.suppress(OSError):
+                    stamp.parent.mkdir(parents=True, exist_ok=True)
+                    stamp.write_text(current_hash, encoding="utf-8")
+                return True
             return False
         with contextlib.suppress(OSError):
-            return stamp.read_text(encoding="utf-8").strip() == cls._frontend_deps_hash(frontend_dir)
+            return stamp.read_text(encoding="utf-8").strip() == current_hash
         return False
 
     @classmethod
@@ -2988,10 +3084,9 @@ class CodegenService:
                     cls._migration_check_command(workspace),
                 )
             )
-            # La migración inicial se autogenera durante el check anterior. Hay
-            # que volver a pasar lint después; de lo contrario se publican
-            # migraciones con imports sin ordenar y el CI del repo falla.
-            checks.append(("ruff backend (final)", "src/backend", ruff_cmd))
+            # La migración inicial se autogenera durante el check anterior: lint solo sobre migrations/versions.
+            ruff_migrations_cmd = [*ruff_cmd[:-1], "migrations/versions"] if ruff_cmd and ruff_cmd[-1] == "." else ruff_cmd
+            checks.append(("ruff backend (final)", "src/backend", ruff_migrations_cmd))
         checks.append(("smoke backend", "src/backend", [*py, "-c", static_gates.backend_smoke_script()]))
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
@@ -3005,6 +3100,10 @@ class CodegenService:
         if run_frontend and (frontend_dir / "package.json").exists():
             if not cls._frontend_deps_current(workspace, frontend_dir):
                 checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
+            # Typecheck antes de Vitest para fallar rápido ante errores de tipos.
+            checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
+            if cls._has_eslint_setup(frontend_dir):
+                checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
             frontend_tests = [
                 path
                 for path in frontend_dir.rglob("*")
@@ -3026,6 +3125,7 @@ class CodegenService:
                         "bunx",
                         "vitest",
                         "run",
+                        "--maxWorkers=2",
                         "--reporter=default",
                         "--reporter=json",
                         "--outputFile=../../.kosmo/vitest-report.json",
@@ -3035,9 +3135,6 @@ class CodegenService:
                 else:
                     test_command = ["bun", "test"]
                 checks.append(("test frontend", "src/frontend", test_command))
-            checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
-            if cls._has_eslint_setup(frontend_dir):
-                checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
 
             pkg_json = frontend_dir / "package.json"
             if pkg_json.exists():
@@ -3365,7 +3462,18 @@ class CodegenService:
             fe_files.append(fe_src / "App.tsx")
         fe_api = fe_src / "api"
         if fe_api.is_dir():
-            fe_files.extend(sorted(p for p in fe_api.glob("*.ts*") if p.name != "client.ts"))
+            slug_tokens = [tok for tok in contract.module_slug.split("_") if len(tok) >= 4]
+            fe_files.extend(
+                sorted(
+                    p
+                    for p in fe_api.glob("*.ts*")
+                    if p.name != "client.ts"
+                    and (
+                        contract.module_slug in p.stem.lower()
+                        or any(tok in p.stem.lower() for tok in slug_tokens)
+                    )
+                )
+            )
         fe_mod = ws / contract.frontend_dir
         if fe_mod.is_dir():
             fe_files.extend(
@@ -3742,6 +3850,7 @@ class CodegenService:
         include_e2e: bool = True,
         run_prechecks: bool = True,
         only_e2e: bool = False,
+        skip_backend: bool = False,
         fail_fast: bool = True,
         ignore_advisory: bool = False,
         advisory_out: list[str] | None = None,
@@ -3754,11 +3863,9 @@ class CodegenService:
         _remove_symlinks(ws)
         (ws / ".kosmo").mkdir(parents=True, exist_ok=True)
         if not only_e2e:
-            for stale_rep in (
-                ws / ".kosmo" / "pytest-report.xml",
-                ws / ".kosmo" / "vitest-report.json",
-            ):
-                stale_rep.unlink(missing_ok=True)
+            if not skip_backend:
+                (ws / ".kosmo" / "pytest-report.xml").unlink(missing_ok=True)
+            (ws / ".kosmo" / "vitest-report.json").unlink(missing_ok=True)
         fatal_problems: list[str] = []
         warnings: list[str] = []
 
@@ -3803,6 +3910,8 @@ class CodegenService:
                 )
                 if "e2e frontend" in check[0]
             ]
+        elif skip_backend:
+            stage1_checks = [check for check in stage1_checks if check[1] != "src/backend"]
 
         owns_postgres = False
         postgres_failed = False
@@ -3810,17 +3919,17 @@ class CodegenService:
         try:
             if (ws / "src" / "backend" / "alembic.ini").exists():
                 if postgres is not None:
-                    postgres.reset_verify_database()
+                    await asyncio.to_thread(postgres.reset_verify_database)
                 else:
                     postgres = PostgresSandbox(task)
                     owns_postgres = True
                     try:
-                        postgres.start()
+                        await asyncio.to_thread(postgres.start)
                     except Exception as exc:
                         fatal_problems.append(
                             f"PostgreSQL de verificación no disponible: {exc}"
                         )
-                        postgres.close()
+                        await asyncio.to_thread(postgres.close)
                         postgres = None
                         postgres_failed = True
             if postgres_failed:
@@ -3833,11 +3942,21 @@ class CodegenService:
                 ]
                 if not stage1_checks:
                     return fatal_problems, warnings
-            if postgres is not None and postgres.dev_database_url and not only_e2e:
+            if postgres is not None and postgres.dev_database_url and not only_e2e and not skip_backend:
                 await asyncio.to_thread(postgres.reset_dev_database)
             verifier_env = None
             if postgres is not None:
-                verifier_env = {"DATABASE_URL": postgres.database_url}
+                ran_migrations_in_pass = (
+                    not only_e2e
+                    and not skip_backend
+                    and (ws / "src" / "backend" / "alembic.ini").exists()
+                )
+                verifier_env = {
+                    "DATABASE_URL": postgres.database_url,
+                    # Si `migrations postgres` acaba de migrar `kosmo_verify` vacía en esta pasada,
+                    # `run-real.sh` no necesita dropear y re-migrar todo el esquema de nuevo.
+                    "KOSMO_E2E_RESET_DB": "0" if ran_migrations_in_pass else "1",
+                }
                 if postgres.dev_database_url:
                     verifier_env["TEST_DATABASE_URL"] = postgres.dev_database_url
             verifier = SandboxVerifier(
@@ -3847,7 +3966,7 @@ class CodegenService:
                 extra_environment=verifier_env,
             )
             try:
-                verifier.start()
+                await asyncio.to_thread(verifier.start)
                 self._active_verifiers[task.run_id] = verifier
             except Exception as exc:
                 fatal_problems.append(f"sandbox_unavailable: {exc}")
@@ -3951,19 +4070,24 @@ class CodegenService:
                         "PostgreSQL de verificación",
                     )
                 )
-                audit_gaps = await audit_task
-                if audit_out is not None and not blocked_audit:
-                    audit_out["reviewed"] = True
-                    audit_out["gaps"] = audit_gaps
+                if blocked_audit:
+                    audit_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await audit_task
+                else:
+                    audit_gaps = await audit_task
+                    if audit_out is not None:
+                        audit_out["reviewed"] = True
+                        audit_out["gaps"] = audit_gaps
         finally:
             if "audit_task" in locals() and audit_task is not None and not audit_task.done():
                 audit_task.cancel()
             _remove_symlinks(ws)
             self._active_verifiers.pop(task.run_id, None)
             if verifier is not None:
-                verifier.close()
+                await asyncio.to_thread(verifier.close)
             if owns_postgres and postgres is not None:
-                postgres.close()
+                await asyncio.to_thread(postgres.close)
 
         return fatal_problems, warnings
 

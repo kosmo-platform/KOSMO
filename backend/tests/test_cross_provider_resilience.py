@@ -760,5 +760,75 @@ def test_compact_prompt_index_and_clean_pycache_rollback_and_fail_fast_402(tmp_p
     assert killed["flag"] is True
 
 
+def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp_path: Path):
+    from unittest.mock import patch
+
+    from app.core.config import settings
+    from app.modules.codegen.schemas import CodegenTask
+    from app.modules.codegen.service import CodegenService
+    from app.modules.codegen.strategies._container_runtime import build_container_config
+    from app.modules.codegen.templates import _write_real_e2e_script
+
+    be = tmp_path / "src" / "backend"
+    (be / "backend").mkdir(parents=True)
+    (be / "backend" / "main.py").write_text("app = None\n", encoding="utf-8")
+    (be / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
+    (be / "migrations" / "versions").mkdir(parents=True)
+    (be / "migrations" / "versions" / "0001_init.py").write_text("# base\n", encoding="utf-8")
+    fe = tmp_path / "src" / "frontend"
+    (fe / "src").mkdir(parents=True)
+    (fe / "src" / "App.tsx").write_text("export default function App(){return null}\n", encoding="utf-8")
+    (fe / "src" / "app.test.tsx").write_text("test('ok', () => {})\n", encoding="utf-8")
+    (fe / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest run", "build": "vite build"}}),
+        encoding="utf-8",
+    )
+
+    fp_be_1 = CodegenService._workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
+    (fe / "src" / "App.tsx").write_text("export default function App(){return <div/>}\n", encoding="utf-8")
+    fp_be_2 = CodegenService._workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
+    assert fp_be_1 == fp_be_2
+
+    checks = CodegenService._verification_checks(tmp_path, "full", "spec-1", include_e2e=False)
+    names = [c[0] for c in checks]
+    assert names.index("tsc frontend") < names.index("test frontend")
+    test_cmd = next(c[2] for c in checks if c[0] == "test frontend")
+    assert "--maxWorkers=2" in test_cmd
+    ruff_final_cmd = next(c[2] for c in checks if c[0] == "ruff backend (final)")
+    assert ruff_final_cmd[-1] == "migrations/versions"
+
+    _write_real_e2e_script(tmp_path)
+    run_real = (tmp_path / ".kosmo" / "e2e" / "run-real.sh").read_text(encoding="utf-8")
+    assert "curl -sf --max-time 1 http://127.0.0.1:8000/health" in run_real
+
+    task = CodegenTask(
+        user_id="u1",
+        access_token="tok",
+        project_id="p1",
+        project_name="ERP",
+        spec_id="spec-1",
+        spec_name="Compras",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="deepseek",
+        model="deepseek-flash",
+        api_keys={"deepseek": "sk-test"},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {}},
+        specs=[],
+    )
+    with patch.object(settings, "codegen_pkg_cache_volume", "kosmo_pkg_cache"):
+        cfg = build_container_config(task, "kosmo-codegen-runner:latest", 2.0, "2g", tmp_path)
+        assert cfg["volumes"]["kosmo_pkg_cache"] == {"bind": "/kosmo-cache", "mode": "rw"}
+        assert cfg["environment"]["UV_CACHE_DIR"] == "/kosmo-cache/uv"
+        assert cfg["environment"]["BUN_INSTALL_CACHE_DIR"] == "/kosmo-cache/bun"
+
+
+
 
 

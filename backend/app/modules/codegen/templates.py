@@ -329,7 +329,9 @@ def verification_rules(level: str) -> str:
         "migraciones existentes; tampoco ejecutes `alembic revision/upgrade/downgrade` temporales ni loops largos "
         "sobre Postgres durante tu turno. KOSMO ejecuta `alembic` y verificación PostgreSQL completa al finalizar. "
         "En `src/backend/tests/conftest.py`, lee `TEST_DATABASE_URL` o `KOSMO_POSTGRES_DEV_URL` del entorno "
-        "(usa SQLite solo como fallback si no están definidas), y en la limpieza entre tests limpia PostgreSQL con un solo `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` (dejando el bucle `DELETE` solo para SQLite)."
+        "(usa SQLite solo como fallback si no están definidas), fija `os.environ.setdefault('TESTING', '1')` antes de importar la app "
+        "(para que el hashing `scrypt` use `N=2**10` solo en tests manteniendo `N=2**14` en producción), y en la limpieza entre tests "
+        "limpia PostgreSQL con un solo `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` (dejando el bucle `DELETE` solo para SQLite)."
     )
     rules.append(
         "8. BASE DE DATOS: no ejecutes migraciones contra SQLite ni crees "
@@ -1212,7 +1214,7 @@ def _write_real_e2e_script(workspace: Path) -> None:
         'trap cleanup EXIT\n'
         'i=0\n'
         'while [ "$i" -lt 40 ]; do\n'
-        '  if py -c "import urllib.request; urllib.request.urlopen(\'http://127.0.0.1:8000/health\', timeout=1)" >/dev/null 2>&1; then break; fi\n'
+        '  if curl -sf --max-time 1 http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi\n'
         '  i=$((i + 1)); sleep 0.5\n'
         'done\n'
         'if [ "$i" -ge 40 ]; then echo "Backend no respondió para E2E"; cat "$LOG"; exit 1; fi\n'

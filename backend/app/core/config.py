@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     codegen_postgres_image: str = "postgres:16-alpine"
     codegen_container_cpus: float = 2.5
     codegen_container_memory: str = "2.5g"
+    codegen_postgres_cpus: float = 1.0
+    codegen_postgres_memory: str = "768m"
+    codegen_pkg_cache_volume: str = ""
     codegen_retention: str = "delete"  # keep | delete (delete exige repo y borra tras push exitoso)
     codegen_sync_github: bool = True  # True: commit+push obligatorio al terminar (preflight exige GitHub)
     codegen_level: str = "full"  # static-pure | static-lint | full

@@ -256,6 +256,9 @@ def build_container_config(
         is_dood=is_dood,
         host_workspace_root=host_workspace_root,
     )
+    pkg_cache_vol = str(getattr(settings, "codegen_pkg_cache_volume", "") or "").strip()
+    if pkg_cache_vol:
+        volumes[pkg_cache_vol] = {"bind": "/kosmo-cache", "mode": "rw"}
 
     # Determinar el directorio de trabajo efectivo en el contenedor runner
     work_dir = "/workspace"
@@ -288,11 +291,18 @@ def build_container_config(
     env.setdefault("TMP", "/tmp")
     env.setdefault("TEMP", "/tmp")
     env.setdefault("BUN_INSTALL", "/tmp/.bun")
-    env.setdefault("BUN_INSTALL_CACHE_DIR", f"{work_dir.rstrip('/')}/.kosmo/.bun-cache")
-    env.setdefault("npm_config_cache", "/tmp/npm-cache")
-    env.setdefault("NPM_CONFIG_CACHE", "/tmp/npm-cache")
-    env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
-    env.setdefault("PIP_CACHE_DIR", "/tmp/pip-cache")
+    if pkg_cache_vol:
+        env.setdefault("BUN_INSTALL_CACHE_DIR", "/kosmo-cache/bun")
+        env.setdefault("npm_config_cache", "/kosmo-cache/npm")
+        env.setdefault("NPM_CONFIG_CACHE", "/kosmo-cache/npm")
+        env.setdefault("UV_CACHE_DIR", "/kosmo-cache/uv")
+        env.setdefault("PIP_CACHE_DIR", "/kosmo-cache/pip")
+    else:
+        env.setdefault("BUN_INSTALL_CACHE_DIR", f"{work_dir.rstrip('/')}/.kosmo/.bun-cache")
+        env.setdefault("npm_config_cache", "/tmp/npm-cache")
+        env.setdefault("NPM_CONFIG_CACHE", "/tmp/npm-cache")
+        env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
+        env.setdefault("PIP_CACHE_DIR", "/tmp/pip-cache")
     env.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/opt/playwright")
     env.setdefault("PATH", "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
 

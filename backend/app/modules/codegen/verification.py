@@ -85,9 +85,20 @@ class PostgresSandbox:
             verify_password = secrets.token_hex(12)
             dev_password = secrets.token_hex(12)
             self._admin_password = verify_password
+            pg_mem = str(getattr(settings, "codegen_postgres_memory", "768m") or "768m").strip()
+            pg_cpus = float(getattr(settings, "codegen_postgres_cpus", 1.0) or 1.0)
             self.container = self.client.containers.run(
                 image=image,
                 name=container_name,
+                command=[
+                    "postgres",
+                    "-c", "fsync=off",
+                    "-c", "synchronous_commit=off",
+                    "-c", "full_page_writes=off",
+                    "-c", "checkpoint_timeout=1h",
+                    "-c", "max_wal_size=256MB",
+                    "-c", "shared_buffers=128MB",
+                ],
                 detach=True,
                 remove=False,
                 network=self.network_name,
@@ -96,9 +107,9 @@ class PostgresSandbox:
                     "POSTGRES_PASSWORD": verify_password,
                     "POSTGRES_DB": "kosmo_verify",
                 },
-                tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=512m"},
-                mem_limit="512m",
-                nano_cpus=1_000_000_000,
+                tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=384m"},
+                mem_limit=pg_mem,
+                nano_cpus=int(pg_cpus * 1_000_000_000) if pg_cpus > 0 else None,
                 pids_limit=128,
                 labels={
                     "kosmo_managed": "true",
@@ -276,7 +287,7 @@ class SandboxVerifier:
             tmpfs={"/tmp": "rw,exec,nosuid,nodev"},
             cap_drop=["ALL"],
             security_opt=["no-new-privileges"],
-            pids_limit=256,
+            pids_limit=512,
             user=self.config.get("user"),
             labels={
                 "kosmo_managed": "true",
@@ -315,6 +326,10 @@ class SandboxVerifier:
         return list(cmd)
 
     def _environment(self) -> dict[str, str]:
+        pkg_vol = str(getattr(settings, "codegen_pkg_cache_volume", "") or "").strip()
+        bun_cache = "/kosmo-cache/bun" if pkg_vol else posixpath.join(self.work_dir.rstrip("/"), ".kosmo", ".bun-cache")
+        npm_cache = "/kosmo-cache/npm" if pkg_vol else "/tmp/npm-cache"
+        uv_cache = "/kosmo-cache/uv" if pkg_vol else "/tmp/uv-cache"
         return {
             "PATH": "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin",
             "HOME": "/tmp",
@@ -328,8 +343,9 @@ class SandboxVerifier:
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUNBUFFERED": "1",
             "BUN_INSTALL": "/tmp/bun",
-            "BUN_INSTALL_CACHE_DIR": posixpath.join(self.work_dir.rstrip("/"), ".kosmo", ".bun-cache"),
-            "npm_config_cache": "/tmp/npm-cache",
+            "BUN_INSTALL_CACHE_DIR": bun_cache,
+            "npm_config_cache": npm_cache,
+            "UV_CACHE_DIR": uv_cache,
             "RUFF_CACHE_DIR": "/tmp/ruff-cache",
             "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright",
             "NODE_PATH": "/usr/lib/node_modules",
@@ -452,6 +468,7 @@ def sandbox_environment_names() -> set[str]:
         "BUN_INSTALL",
         "BUN_INSTALL_CACHE_DIR",
         "npm_config_cache",
+        "UV_CACHE_DIR",
         "RUFF_CACHE_DIR",
         "PLAYWRIGHT_BROWSERS_PATH",
         "NODE_PATH",
