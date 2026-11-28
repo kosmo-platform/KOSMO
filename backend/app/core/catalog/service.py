@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,7 @@ class ProviderCatalogService:
         if (
             not PricingCatalogService._dynamic_rates
             and settings.pricing_sync_enabled
+            and "pytest" not in sys.modules
             and not os.environ.get("PYTEST_CURRENT_TEST")
         ):
             PricingCatalogService.refresh_if_needed(force=False)

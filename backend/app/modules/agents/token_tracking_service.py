@@ -14,12 +14,19 @@ from langchain_core.outputs import LLMResult
 
 from app.core.model_metadata import MODEL_METADATA
 from app.core.pricing import PricingCatalogService
-from app.core.provider_catalog import default_model_for
 
 logger = logging.getLogger(__name__)
 
+_STATIC_DEFAULT_MODELS = {
+    "openai": "gpt-4o",
+    "google": "gemini-2.5-flash",
+    "anthropic": "claude-sonnet-4-5",
+    "deepseek": "deepseek-flash",
+}
+
+
 def _resolve_default_pricing(provider: str, models: dict) -> dict[str, float]:
-    dm = default_model_for(provider)
+    dm = _STATIC_DEFAULT_MODELS.get(provider, "")
     if dm in models and isinstance(models[dm], dict):
         return {
             "in": float(models[dm].get("input_price", 0.0)),

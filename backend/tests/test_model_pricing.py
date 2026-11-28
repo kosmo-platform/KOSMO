@@ -5,12 +5,20 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
+from app.core.pricing import PricingCatalogService
 from app.core.provider_catalog import LLM_PROVIDERS, catalog_public
 from app.modules.agents.token_tracking_service import (
     TokenUsageLoggerCallback,
     calculate_token_cost,
     extract_message_usage,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clean_pricing_cache():
+    PricingCatalogService.reset_cache()
+    yield
+    PricingCatalogService.reset_cache()
 
 
 def test_catalog_structure_and_model_details():
