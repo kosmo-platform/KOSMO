@@ -157,7 +157,7 @@ class ArchitectureContract:
         )
 
 
-def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limit: int = 160) -> str:
+def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limit: int = 260) -> str:
     """Resumen acotado de archivos existentes para el planificador incremental."""
     if not workspace.exists():
         return ""
@@ -166,13 +166,25 @@ def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limi
         base = workspace / root
         if not base.exists():
             continue
-        for path in sorted(base.rglob("*")):
-            if path.is_symlink() or not path.is_file() or len(files) >= limit:
-                continue
-            rel = path.relative_to(workspace).as_posix()
-            if any(part in {".venv", "node_modules", "__pycache__", "dist", ".git"} for part in path.parts):
-                continue
-            files.append(rel)
+        candidates = [
+            p
+            for p in base.rglob("*")
+            if not p.is_symlink()
+            and p.is_file()
+            and not any(part in {".venv", "node_modules", "__pycache__", "dist", ".git"} for part in p.parts)
+        ]
+        # Priorizar archivos clave del backend y rutas principales antes de tests o módulos secundarios.
+        candidates.sort(
+            key=lambda p: (
+                1 if (".test." in p.name or ".spec." in p.name) else 0,
+                0 if p.name in {"main.py", "models.py", "routes.py", "security.py", "App.tsx", "client.ts"} else 1,
+                p.as_posix(),
+            )
+        )
+        for path in candidates:
+            if len(files) >= limit:
+                break
+            files.append(path.relative_to(workspace).as_posix())
     if not files:
         return ""
     return "=== ARCHIVOS EXISTENTES ===\n" + "\n".join(f"- `{f}`" for f in files[:limit])

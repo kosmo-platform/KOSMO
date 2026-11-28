@@ -687,6 +687,8 @@ class CodegenService:
             contract=contract,
             incremental_context=incremental_context,
         )
+        from app.modules.codegen.technical_requirements import sanitize_e2e_ui_flows
+
         for _ in range(2):
             raw_global = cls._invoke_technical_messages(
                 project_id=project_id,
@@ -702,7 +704,18 @@ class CodegenService:
             parsed_global = extract_technical_json(raw_global)
             if isinstance(parsed_global, dict):
                 global_doc = parsed_global
-                break
+                e2e_errs = sanitize_e2e_ui_flows(
+                    parsed_global,
+                    incremental_context=incremental_context,
+                    autofix_emails=True,
+                )
+                if not e2e_errs:
+                    break
+                global_errors = [
+                    "Corrige únicamente los siguientes errores en `ui.flows` manteniendo el mismo JSON global:",
+                    *e2e_errs,
+                ]
+                continue
             global_errors = ["La respuesta global anterior no fue un JSON válido. Devuelve únicamente el JSON global."]
 
         has_ui = bool(
@@ -1054,31 +1067,78 @@ class CodegenService:
         )
 
         if value and not is_fallback_contract(value):
-            e2e_issues = sanitize_e2e_ui_flows(value, incremental_context=incremental_context)
-            if e2e_issues and len(req_sections) <= 4:
-                repaired_raw = cls._generate_technical_contract(
-                    project_id=project_id,
-                    user_id=user_id,
-                    spec_id=spec_id,
-                    spec_name=spec_name,
-                    requirements_text=requirements_text,
-                    overview_text=overview_text,
-                    design_files=design_files,
-                    design_classes=design_classes,
-                    steering_text=steering_text,
-                    provider=provider,
-                    model=model,
-                    api_key=api_key,
-                    architecture_contract=architecture_contract,
-                    incremental_context=incremental_context,
-                    validation_errors=e2e_issues,
-                ) or ""
-                r_value, r_issues = validate_technical_requirements(repaired_raw, requirements_text, contract)
-                if r_value and not r_issues:
-                    r_e2e_issues = sanitize_e2e_ui_flows(r_value, incremental_context=incremental_context)
-                    if not r_e2e_issues:
-                        value = r_value
-                        e2e_issues = []
+            e2e_issues = sanitize_e2e_ui_flows(
+                value,
+                incremental_context=incremental_context,
+                autofix_emails=True,
+            )
+            if e2e_issues:
+                if len(req_sections) <= 4:
+                    repaired_raw = cls._generate_technical_contract(
+                        project_id=project_id,
+                        user_id=user_id,
+                        spec_id=spec_id,
+                        spec_name=spec_name,
+                        requirements_text=requirements_text,
+                        overview_text=overview_text,
+                        design_files=design_files,
+                        design_classes=design_classes,
+                        steering_text=steering_text,
+                        provider=provider,
+                        model=model,
+                        api_key=api_key,
+                        architecture_contract=architecture_contract,
+                        incremental_context=incremental_context,
+                        validation_errors=e2e_issues,
+                    ) or ""
+                    r_value, r_issues = validate_technical_requirements(repaired_raw, requirements_text, contract)
+                    if r_value and not r_issues:
+                        r_e2e_issues = sanitize_e2e_ui_flows(
+                            r_value,
+                            incremental_context=incremental_context,
+                            autofix_emails=True,
+                        )
+                        if not r_e2e_issues:
+                            value = r_value
+                            e2e_issues = []
+                else:
+                    # Para specs grandes (>4 REQ), repara solo el bloque global (`ui`/`quality.e2e`)
+                    # sin re-generar todos los requisitos individuales.
+                    repair_global_msgs = build_technical_global_messages(
+                        spec_name=spec_name,
+                        requirements_text=requirements_text,
+                        overview_text=overview_text,
+                        design_files=design_files,
+                        design_classes=design_classes,
+                        steering_text=steering_text,
+                        contract=contract,
+                        incremental_context=incremental_context,
+                    )
+                    repaired_global_raw = cls._invoke_technical_messages(
+                        project_id=project_id,
+                        user_id=user_id,
+                        spec_id=spec_id,
+                        provider=provider,
+                        model=model,
+                        api_key=api_key,
+                        messages=repair_global_msgs,
+                        validation_errors=e2e_issues,
+                        max_continuations=1,
+                    ) or ""
+                    repaired_global = extract_technical_json(repaired_global_raw)
+                    if isinstance(repaired_global, dict) and isinstance(repaired_global.get("ui"), dict):
+                        r_e2e_issues = sanitize_e2e_ui_flows(
+                            repaired_global,
+                            incremental_context=incremental_context,
+                            autofix_emails=True,
+                        )
+                        if len(r_e2e_issues) < len(e2e_issues):
+                            value["ui"] = repaired_global["ui"]
+                            if isinstance(repaired_global.get("quality"), dict):
+                                r_e2e_meta = repaired_global["quality"].get("e2e")
+                                if isinstance(r_e2e_meta, dict) and isinstance(value.get("quality"), dict):
+                                    value["quality"]["e2e"] = r_e2e_meta
+                            e2e_issues = r_e2e_issues
             if e2e_issues:
                 logger.warning(
                     "[CodegenService] Observaciones E2E en contrato técnico para spec %s: %s",
@@ -1634,9 +1694,21 @@ class CodegenService:
                     self._publish(task, ev)
                     break
                 if ev.payload.get("transient"):
+                    msg = str(ev.payload.get("message") or "").strip()
+                    status_code = ev.payload.get("status_code")
+                    classified = _classify_provider_error(msg, status_code)
+                    if classified is not None and classified[0] in ("insufficient_balance", "invalid_api_key"):
+                        err_code, err_msg = classified
+                        self._publish(task, error_event(err_code, err_msg))
+                        terminal_error = {"code": err_code, "message": err_msg}
+                        last_transient = None
+                        proc = task.process
+                        if proc is not None and hasattr(proc, "kill"):
+                            with contextlib.suppress(Exception):
+                                await asyncio.to_thread(proc.kill)
+                        break
                     last_transient = ev
                     progress_after_transient = False
-                    msg = str(ev.payload.get("message") or "").strip()
                     if msg:
                         self._publish(task, event("text", text=f"▲ Aviso de ejecución del agente: {msg[:500]}"))
                     continue
@@ -1765,13 +1837,131 @@ class CodegenService:
             return None
 
     @staticmethod
-    def _restore_git_baseline(workspace: Path, head_sha: str) -> None:
+    def _git_safe_env() -> dict[str, str]:
+        env = dict(os.environ)
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "safe.directory"
+        env["GIT_CONFIG_VALUE_0"] = "*"
+        return env
+
+    @classmethod
+    def _create_git_checkpoint(cls, workspace: Path, spec_id: str | None) -> str | None:
+        """Crea un commit efímero en `refs/kosmo/wip-*` (sin mover HEAD) para salvar Pasada 0."""
+        if not (workspace / ".git").exists():
+            return None
+        env = cls._git_safe_env()
+        try:
+            # Usa un índice temporal para capturar archivos tracked + untracked bajo src/ sin ensuciar HEAD.
+            tmp_index = workspace / ".kosmo" / ".wip-index"
+            tmp_index.parent.mkdir(parents=True, exist_ok=True)
+            idx_env = {**env, "GIT_INDEX_FILE": str(tmp_index)}
+            with contextlib.suppress(OSError):
+                tmp_index.unlink(missing_ok=True)
+            head_tree = subprocess.run(
+                ["git", "read-tree", "HEAD"],
+                cwd=str(workspace),
+                env=idx_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if head_tree.returncode != 0:
+                return None
+            subprocess.run(
+                ["git", "add", "-A", "src"],
+                cwd=str(workspace),
+                env=idx_env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            tree_res = subprocess.run(
+                ["git", "write-tree"],
+                cwd=str(workspace),
+                env=idx_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            with contextlib.suppress(OSError):
+                tmp_index.unlink(missing_ok=True)
+            tree_sha = tree_res.stdout.strip()
+            if tree_res.returncode != 0 or not tree_sha:
+                return None
+            commit_res = subprocess.run(
+                ["git", "commit-tree", tree_sha, "-p", "HEAD", "-m", f"kosmo-wip:{spec_id or 'spec'}"],
+                cwd=str(workspace),
+                env={
+                    **env,
+                    "GIT_AUTHOR_NAME": "KOSMO",
+                    "GIT_AUTHOR_EMAIL": "kosmo@local",
+                    "GIT_COMMITTER_NAME": "KOSMO",
+                    "GIT_COMMITTER_EMAIL": "kosmo@local",
+                },
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            wip_sha = commit_res.stdout.strip()
+            if commit_res.returncode != 0 or not wip_sha:
+                return None
+            ref_suffix = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(spec_id or "default"))
+            subprocess.run(
+                ["git", "update-ref", f"refs/kosmo/wip-{ref_suffix}", wip_sha],
+                cwd=str(workspace),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            return wip_sha
+        except Exception:
+            return None
+
+    @classmethod
+    def _restore_git_checkpoint(cls, workspace: Path, wip_sha: str) -> bool:
+        """Restaura los archivos de `src/` desde un checkpoint WIP sin mover HEAD."""
+        if not wip_sha or not (workspace / ".git").exists():
+            return False
+        env = cls._git_safe_env()
+        try:
+            res = subprocess.run(
+                ["git", "checkout", wip_sha, "--", "src"],
+                cwd=str(workspace),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            subprocess.run(
+                ["git", "reset", "HEAD", "--", "src"],
+                cwd=str(workspace),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
+    @classmethod
+    def _restore_git_baseline(cls, workspace: Path, head_sha: str) -> None:
         if not head_sha or not (workspace / ".git").exists():
             return
+        env = cls._git_safe_env()
         with contextlib.suppress(Exception):
             subprocess.run(
                 ["git", "reset", "--hard", head_sha],
                 cwd=str(workspace),
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=20,
@@ -1780,11 +1970,26 @@ class CodegenService:
             subprocess.run(
                 ["git", "clean", "-fd", "-e", ".kosmo"],
                 cwd=str(workspace),
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=20,
                 check=False,
             )
+            # `git clean -fd` (sin `-x`) deja archivos ignorados como `__pycache__/*.pyc`,
+            # dejando carpetas fantasma de módulos fallidos (ej. `compras_y_abastecimiento/`).
+            src_dir = workspace / "src"
+            if src_dir.exists():
+                for pycache in list(src_dir.rglob("__pycache__")):
+                    if pycache.is_dir() and not pycache.is_symlink():
+                        shutil.rmtree(pycache, ignore_errors=True)
+                for root, dirs, files in os.walk(src_dir, topdown=False):
+                    root_path = Path(root)
+                    if root_path == src_dir or root_path.is_symlink():
+                        continue
+                    if not dirs and not files:
+                        with contextlib.suppress(OSError):
+                            root_path.rmdir()
 
     async def _pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
@@ -1961,6 +2166,7 @@ class CodegenService:
                 environment_retried = False
                 adversarial_reviewed = False
                 next_only_e2e = False
+                wip_checkpoint_sha: str | None = None
                 attempt = 0
                 while attempt <= max_remediation_attempts:
                     if task.cancel_requested:
@@ -2087,9 +2293,18 @@ class CodegenService:
                     )
 
                     remediation_started_ms = int(time.time() * 1000)
-                    if task.input_tokens > 10_000_000:
-                        # Evita reenviar >10M tokens de historial acumulado en --session.
+                    total_input_tokens = (
+                        task.input_tokens
+                        + task.cached_input_tokens
+                        + task.cache_creation_tokens
+                    )
+                    if total_input_tokens > 10_000_000:
+                        # Evita reenviar >10M tokens acumulados (incluidos cacheados) en --session.
                         task.session_id = None
+                    if attempt == 0 and prior_git_head:
+                        wip_checkpoint_sha = await asyncio.to_thread(
+                            self._create_git_checkpoint, task.workspace_dir, task.spec_id
+                        )
                     had_session = bool(task.session_id)
                     remediation_error = await self._consume_execution_stream(
                         handle,
@@ -2122,10 +2337,32 @@ class CodegenService:
                             task.workspace_dir, since_ms=remediation_started_ms
                         )
                     if remediation_error:
+                        err_code = remediation_error.get("code") or "error"
+                        if (
+                            err_code in ("insufficient_balance", "timeout")
+                            and wip_checkpoint_sha
+                            and not static_gates.deploy_contract_fatal(task.workspace_dir, include_frontend=True)
+                        ):
+                            # Salvaguarda el código funcional ya producido en Pasada 0 (entrega con advertencias)
+                            # en lugar de destruir 60-90 min de trabajo por un corte de saldo/timeout en remediación.
+                            await asyncio.to_thread(
+                                self._restore_git_checkpoint, task.workspace_dir, wip_checkpoint_sha
+                            )
+                            advisory_problems.append(
+                                f"Remediación interrumpida ({err_code}): {remediation_error.get('message') or ''}"
+                            )
+                            self._publish(
+                                task,
+                                event(
+                                    "text",
+                                    text=f"▲ Remediación detenida ({err_code}); se preserva el código válido de Pasada 0 con advertencias.",
+                                ),
+                            )
+                            break
                         unpublished = remediation_error.get("_unpublished_event")
                         if unpublished is not None:
                             self._publish(task, unpublished)
-                        outcome = remediation_error["code"] or "error"
+                        outcome = err_code
                         self._safe_persist(
                             task,
                             artifacts,
@@ -2274,7 +2511,7 @@ class CodegenService:
                 if handle is not None and retain and prior_git_head and (
                     should_purge or outcome not in ("completed", "push_failed")
                 ):
-                    self._restore_git_baseline(handle.workspace_dir, prior_git_head)
+                    await asyncio.to_thread(self._restore_git_baseline, handle.workspace_dir, prior_git_head)
                 if should_purge:
                     with contextlib.suppress(Exception):
                         self.reset_project_code(

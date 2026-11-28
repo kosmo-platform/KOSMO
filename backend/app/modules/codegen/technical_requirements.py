@@ -17,6 +17,24 @@ from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.tasks_contract import requirement_ids_from_text
 
 DOC_KEY = "technical_requirements"
+_E2E_RULES_BLOCK = (
+    "- Los flujos E2E deben tener datos completos, emails con dominio estándar (`@example.com` o `@empresa.com`, NUNCA `.test`/`.invalid`/`.local`), "
+    "contraseñas de al menos 8 caracteres, `action: \"select\"` (NUNCA `fill`) para `<select>`, rutas concretas sin placeholders literales (`:id`), "
+    "selectores estables (role/testId/label o IDs existentes) y ser ESTRICTAMENTE COHERENTES EN SECUENCIA: todos los flujos comparten sesión secuencialmente "
+    "(si un flujo cambia de usuario respecto al anterior, cierra sesión con un paso `api` `POST /auth/logout` o botón salir antes de ir a `/login`), "
+    "todo código o entidad usada por un flujo posterior (p. ej. ubicaciones/artículos origen y destino) DEBE haberse creado antes en el mismo manifiesto, "
+    "y ningún flujo puede mutar o eliminar un registro que otro flujo posterior necesite intacto.\n"
+    "- ENTORNO E2E DESDE CERO (CRÍTICO EN MÚLTIPLES MÓDULOS): el E2E real SIEMPRE resetea la BD tras migraciones (`alembic upgrade head`). "
+    "Si la app ya implementa `/setup` inicial o autenticación de módulos previos, el primer flujo E2E debe completar `/setup` (vía UI o paso `api`) "
+    "y/o crear/iniciar sesión con ese usuario real ANTES de visitar `/login` o rutas protegidas; y después de cualquier `click` de envío en `/login` o `/setup`, "
+    "DEBE ir un paso `expect_visible` (del shell autenticado) o `expect_url` coincidente con la redirección real de ese rol ANTES del siguiente `goto`. "
+    "PROHIBIDO inventar credenciales mágicas o IDs estáticos (`/articulos/1`, `/ordenes/:id`) que no hayan sido creados antes en el manifiesto "
+    "(usa `\"capture\": {\"idVar\": \"id\"}` en pasos `api` y `${idVar}` en pasos posteriores).\n"
+    "- En `ui.flows`, usa EXCLUSIVAMENTE acciones soportadas: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, "
+    "`expect_url`, `expect_path`, `wait`, `api` (y todo flujo debe incluir al menos un `expect_visible` o `expect_text`).\n"
+    "- Un flujo de solo lectura debe declarar `\"read_only\": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API.\n"
+)
+
 SYSTEM_PROMPT = """Eres un arquitecto de software senior. Traduce requisitos de negocio EARS a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
 
 Devuelve ÚNICAMENTE un objeto JSON válido, sin markdown, sin explicaciones y sin bloques de código.
@@ -383,7 +401,8 @@ def build_global_metadata_messages(
         '  "ui": {"routes": ["/"], "api_mocks": [], "flows": [{"id": "flujo-1", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}]}]}\n'
         "}\n"
         "Reglas: define entre 2 y 4 flujos E2E compactos cubriendo login/CRUD/errores principales sin datos falsos; "
-        "si la spec no tiene UI, usa has_ui=false y ui.routes=[]."
+        "si la spec no tiene UI, usa has_ui=false y ui.routes=[].\n"
+        + _E2E_RULES_BLOCK
     )
     shared = _shared_context_text(
         spec_name=spec_name,
@@ -634,19 +653,84 @@ _E2E_ACTION_ALIASES = {
 
 
 _RESERVED_E2E_EMAIL_RE = re.compile(
-    r"[^\s\"'<>@]+@[A-Za-z0-9.-]+\.(?:test|invalid|local|localhost|arpa)\b",
+    r"([^\s\"'<>@]+)@([A-Za-z0-9.-]+)\.(?:test|invalid|local|localhost|arpa)\b",
     re.IGNORECASE,
 )
+_LITERAL_PARAM_PATH_RE = re.compile(r"/:[A-Za-z_]\w*(?:/|$)")
+_SELECT_SELECTOR_RE = re.compile(r"^\s*select(?:\b|\[|#|\.)", re.IGNORECASE)
 
 
-def _step_has_reserved_email(step: dict[str, Any]) -> bool:
+def _replace_reserved_email_obj(obj: Any) -> tuple[Any, bool]:
+    if isinstance(obj, str):
+        replaced, n = _RESERVED_E2E_EMAIL_RE.subn(r"\1@example.com", obj)
+        return replaced, n > 0
+    if isinstance(obj, dict):
+        changed = False
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            nv, c = _replace_reserved_email_obj(v)
+            out[k] = nv
+            changed = changed or c
+        return out, changed
+    if isinstance(obj, list):
+        changed = False
+        out_list: list[Any] = []
+        for item in obj:
+            nv, c = _replace_reserved_email_obj(item)
+            out_list.append(nv)
+            changed = changed or c
+        return out_list, changed
+    return obj, False
+
+
+def _step_has_reserved_email(step: dict[str, Any], *, autofix: bool = False) -> bool:
+    found = False
     for key in ("value", "body", "text", "expected"):
         raw = step.get(key)
         if raw is None:
             continue
-        haystack = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
-        if _RESERVED_E2E_EMAIL_RE.search(haystack):
-            return True
+        if autofix:
+            new_val, changed = _replace_reserved_email_obj(raw)
+            if changed:
+                step[key] = new_val
+                found = True
+        else:
+            haystack = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+            if _RESERVED_E2E_EMAIL_RE.search(haystack):
+                found = True
+    return found
+
+
+def _step_has_short_password(step: dict[str, Any]) -> bool:
+    action = str(step.get("action") or "").strip().lower()
+    if action == "fill":
+        target = " ".join(
+            str(step.get(k) or "") for k in ("selector", "testId", "name", "label")
+        ).lower()
+        val = step.get("value")
+        if isinstance(val, str) and not val.startswith("${") and any(
+            kw in target for kw in ("password", "contrasena", "contraseña", "clave")
+        ):
+            return 0 < len(val) < 8
+    elif action == "api" and isinstance(step.get("body"), dict):
+        for k, v in step["body"].items():
+            if (
+                any(kw in str(k).lower() for kw in ("password", "contrasena", "contraseña"))
+                and isinstance(v, str)
+                and not v.startswith("${")
+                and 0 < len(v) < 8
+            ):
+                return True
+    return False
+
+
+def _is_mutating_e2e_step(step: dict[str, Any]) -> bool:
+    action = str(step.get("action") or "").strip().lower()
+    if action in {"fill", "click", "select", "check", "uncheck"}:
+        return True
+    if action == "api":
+        method = str(step.get("method") or "GET").strip().upper()
+        return method in {"POST", "PUT", "PATCH", "DELETE"}
     return False
 
 
@@ -681,6 +765,7 @@ def sanitize_e2e_ui_flows(
     value: dict[str, Any] | None,
     *,
     incremental_context: str = "",
+    autofix_emails: bool = False,
 ) -> list[str]:
     """Normaliza alias comunes en `ui.flows` y detecta incoherencias de arranque desde BD vacía."""
     if not isinstance(value, dict):
@@ -706,6 +791,7 @@ def sanitize_e2e_ui_flows(
         if not isinstance(steps, list) or not steps:
             continue
         has_visible_check = False
+        has_mutation_step = False
         in_auth_route = False
         pending_auth_submit = False
         for step in steps:
@@ -713,19 +799,33 @@ def sanitize_e2e_ui_flows(
                 continue
             raw_action = str(step.get("action") or "").strip().lower()
             mapped = _E2E_ACTION_ALIASES.get(raw_action, raw_action)
+            if mapped == "fill" and _SELECT_SELECTOR_RE.match(str(step.get("selector") or "")):
+                mapped = "select"
             if mapped != step.get("action"):
                 step["action"] = mapped
             if mapped in {"expect_visible", "expect_text"}:
                 has_visible_check = True
             elif mapped not in _E2E_ALLOWED_ACTIONS:
                 issues.append(f"E2E '{flow_id}' usa acción no soportada '{raw_action}'.")
-            if _step_has_reserved_email(step):
+            if _is_mutating_e2e_step(step):
+                has_mutation_step = True
+            if _step_has_reserved_email(step, autofix=autofix_emails) and not autofix_emails:
                 issues.append(
                     f"E2E '{flow_id}' usa correo con dominio reservado rechazado por EmailStr; "
                     "usa '@example.com' o '@empresa.com'."
                 )
-            path_val = str(step.get("path") or step.get("url") or "").strip().lower()
+            if _step_has_short_password(step):
+                issues.append(
+                    f"E2E '{flow_id}' usa una contraseña de menos de 8 caracteres; usa al menos 8 caracteres."
+                )
+            raw_path = str(step.get("path") or step.get("url") or "").strip()
+            path_val = raw_path.lower()
             if mapped == "goto":
+                if _LITERAL_PARAM_PATH_RE.search(raw_path):
+                    issues.append(
+                        f"E2E '{flow_id}' navega a una ruta con placeholder literal '{raw_path}'; "
+                        "usa una ruta concreta o una variable capturada (${id})."
+                    )
                 if pending_auth_submit:
                     issues.append(
                         f"E2E '{flow_id}' navega con 'goto' justo tras 'click' de autenticación/setup sin esperar "
@@ -747,6 +847,10 @@ def sanitize_e2e_ui_flows(
         if not has_visible_check:
             issues.append(
                 f"E2E '{flow_id}' debe incluir al menos un paso 'expect_visible' o 'expect_text'."
+            )
+        if not has_mutation_step and not flow.get("read_only"):
+            issues.append(
+                f"E2E '{flow_id}' no realiza mutaciones y no declara '\"read_only\": true'."
             )
     return list(dict.fromkeys(issues))
 

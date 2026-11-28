@@ -84,8 +84,6 @@ def _contract_summary(spec: dict[str, Any], raw: str) -> str:
         lines.append("- Seguridad: " + "; ".join(_unique(security_rules, limit=8)))
     if has_ui and ui_routes:
         lines.append("- UI: " + "; ".join(_unique(ui_routes, limit=12)))
-    if tests:
-        lines.append("- Tests: " + "; ".join(_unique(tests, limit=10)))
     if quality:
         flags = [
             f"UI={'sí' if has_ui else 'no'}",
@@ -98,12 +96,47 @@ def _contract_summary(spec: dict[str, Any], raw: str) -> str:
     return _clip("\n".join(lines), MAX_SPEC_CHARS)
 
 
-def _code_summary(workspace: Path | None) -> str:
+def _router_prefixes_from_main(backend: Path) -> dict[str, str]:
+    """Extrae el prefijo `/api/{slug}` montado en `main.py` por paquete de módulo."""
+    main_py = backend / "main.py"
+    if not main_py.exists() or main_py.is_symlink():
+        return {}
+    try:
+        text = main_py.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    alias_to_mod: dict[str, str] = {}
+    for mod, alias in re.findall(
+        r"from\s+backend\.([a-zA-Z0-9_]+)\.routes\s+import\s+router(?:\s+as\s+([a-zA-Z0-9_]+))?",
+        text,
+    ):
+        alias_to_mod[alias or "router"] = mod
+    prefixes: dict[str, str] = {}
+    for alias, prefix in re.findall(
+        r"include_router\(\s*([a-zA-Z0-9_]+)\s*,\s*[^)]*prefix\s*=\s*[\"']([^\"']+)[\"']",
+        text,
+    ):
+        mod = alias_to_mod.get(alias)
+        if mod:
+            prefixes[mod] = prefix.rstrip("/")
+    return prefixes
+
+
+def _priority_sort_key(mod_name: str, priority_slugs: list[str]) -> tuple[int, str]:
+    if mod_name in priority_slugs:
+        return (priority_slugs.index(mod_name), mod_name)
+    if any(k in mod_name for k in ("acceso", "auth", "usuario", "shared")):
+        return (len(priority_slugs), mod_name)
+    return (len(priority_slugs) + 1, mod_name)
+
+
+def _code_summary(workspace: Path | None, *, priority_slugs: list[str] | None = None) -> str:
     if workspace is None or not workspace.exists():
         return ""
 
     backend = workspace / "src" / "backend" / "backend"
     frontend = workspace / "src" / "frontend" / "src"
+    priorities = list(priority_slugs or [])
     routes: list[str] = []
     models: list[str] = []
     auth_deps: list[str] = []
@@ -116,15 +149,38 @@ def _code_summary(workspace: Path | None) -> str:
         re.IGNORECASE,
     )
     if backend.exists():
-        for path in sorted(backend.rglob("*.py")):
-            if path.is_symlink() or "tests" in path.parts or "__pycache__" in path.parts:
-                continue
+        router_prefixes = _router_prefixes_from_main(backend)
+        py_files = [
+            p
+            for p in backend.rglob("*.py")
+            if not p.is_symlink() and "tests" not in p.parts and "__pycache__" not in p.parts
+        ]
+        py_files.sort(
+            key=lambda p: (
+                _priority_sort_key(
+                    p.relative_to(backend).parts[0] if len(p.relative_to(backend).parts) > 1 else "",
+                    priorities,
+                ),
+                p.as_posix(),
+            )
+        )
+        per_mod_route_cap = 28
+        per_mod_counts: dict[str, int] = {}
+        for path in py_files:
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
+            rel_parts = path.relative_to(backend).parts
+            mod_slug = rel_parts[0] if len(rel_parts) > 1 else ""
+            prefix = router_prefixes.get(mod_slug, "")
             for method, route in route_re.findall(text):
-                routes.append(f"{method.upper()} {route}")
+                if mod_slug:
+                    if per_mod_counts.get(mod_slug, 0) >= per_mod_route_cap:
+                        continue
+                    per_mod_counts[mod_slug] = per_mod_counts.get(mod_slug, 0) + 1
+                full_route = f"{prefix}{route}" if prefix and not route.startswith(prefix) else route
+                routes.append(f"{method.upper()} {full_route}")
             if path.name == "models.py":
                 cls_matches = list(re.finditer(r"class\s+(\w+)\s*\(\s*Base\s*\)\s*:", text))
                 for idx, match in enumerate(cls_matches):
@@ -152,9 +208,24 @@ def _code_summary(workspace: Path | None) -> str:
                     role_consts.append(f"{const}='{val}'")
 
     if frontend.exists():
-        for path in sorted(frontend.rglob("*.tsx")):
-            if path.is_symlink() or "tests" in path.parts or ".test." in path.name:
-                continue
+        tsx_files = [
+            p
+            for p in frontend.rglob("*.tsx")
+            if not p.is_symlink() and "tests" not in p.parts and ".test." not in p.name
+        ]
+        tsx_files.sort(
+            key=lambda p: (
+                0 if p.name == "App.tsx" else 1,
+                _priority_sort_key(
+                    p.relative_to(frontend).parts[1]
+                    if len(p.relative_to(frontend).parts) > 2 and p.relative_to(frontend).parts[0] == "views"
+                    else "",
+                    priorities,
+                ),
+                p.as_posix(),
+            )
+        )
+        for path in tsx_files:
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -175,17 +246,17 @@ def _code_summary(workspace: Path | None) -> str:
 
     lines = ["### Estado real del código"]
     if routes:
-        lines.append("- Endpoints existentes: " + "; ".join(_unique(routes, limit=50)))
+        lines.append("- Endpoints existentes: " + "; ".join(_unique(routes, limit=120)))
     if models:
-        lines.append("- Modelos existentes: " + "; ".join(_unique(models, limit=30)))
+        lines.append("- Modelos existentes: " + "; ".join(_unique(models, limit=60)))
     if auth_deps:
-        lines.append("- Auth/Dependencias compartidas: " + "; ".join(_unique(auth_deps, limit=12)))
+        lines.append("- Auth/Dependencias compartidas: " + "; ".join(_unique(auth_deps, limit=20)))
     if role_consts:
-        lines.append("- Roles definidos: " + ", ".join(_unique(role_consts, limit=12)))
+        lines.append("- Roles definidos: " + ", ".join(_unique(role_consts, limit=16)))
     if ui_routes:
-        lines.append("- Rutas frontend existentes: " + "; ".join(_unique(ui_routes, limit=30)))
+        lines.append("- Rutas frontend existentes: " + "; ".join(_unique(ui_routes, limit=60)))
     if ui_shared:
-        lines.append("- UI compartida reutilizable: " + "; ".join(_unique(ui_shared, limit=12)))
+        lines.append("- UI compartida reutilizable: " + "; ".join(_unique(ui_shared, limit=16)))
     return "\n".join(lines)
 
 
@@ -199,6 +270,8 @@ def build_project_context_from_docs(
     max_chars: int = MAX_TOTAL_CHARS,
 ) -> str:
     """Construye contexto de integración desde documentos de proyecto."""
+    from app.modules.codegen.contracts import ArchitectureContract
+
     docs = documents.get("specs", {}) if isinstance(documents, dict) else {}
     spec_list = specs or []
     current_id = str(spec_id or "")
@@ -208,16 +281,33 @@ def build_project_context_from_docs(
         if str(spec.get("id")) in implemented and str(spec.get("id")) != current_id
     ]
 
+    # Priorizar dependencias directas de la spec actual, luego el módulo base y specs más recientes.
+    current_spec = next((s for s in spec_list if str(s.get("id")) == current_id), {})
+    raw_deps = {str(d).strip().lower() for d in (current_spec.get("dependencies") or []) if d}
+
+    def _is_direct_dep(spec: dict[str, Any]) -> bool:
+        sid = str(spec.get("id") or "").strip().lower()
+        sname = str(spec.get("name") or "").strip().lower()
+        return sid in raw_deps or sname in raw_deps
+
+    direct_deps = [s for s in previous if _is_direct_dep(s)]
+    other_prev = [s for s in previous if not _is_direct_dep(s)]
+    ordered_previous = [*direct_deps, *reversed(other_prev)]
+    priority_slugs = [
+        ArchitectureContract.for_spec(str(s.get("name") or ""), str(s.get("id") or "")).module_slug
+        for s in ordered_previous
+    ]
+
     sections: list[str] = []
     # Solo resumimos el código en disco cuando existen specs previas aprobadas;
     # si es la primera spec (p. ej. tras reset con restos previos), no inducir a
     # reutilizar ni preservar código no aprobado.
-    if previous:
-        code_summary = _code_summary(workspace)
+    if ordered_previous:
+        code_summary = _code_summary(workspace, priority_slugs=priority_slugs)
         if code_summary:
             sections.append(code_summary)
 
-    for spec in previous:
+    for spec in ordered_previous:
         raw = str((docs.get(str(spec.get("id")), {}) or {}).get("technical_requirements") or "")
         summary = _contract_summary(spec, raw)
         if summary:

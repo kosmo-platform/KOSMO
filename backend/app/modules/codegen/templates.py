@@ -440,7 +440,11 @@ def build_prompt(task: CodegenTask) -> str:
             from app.modules.codegen.technical_requirements import sanitize_e2e_ui_flows
 
             parsed_tech = json.loads(technical_raw)
-            e2e_notes = sanitize_e2e_ui_flows(parsed_tech, incremental_context=project_context)
+            e2e_notes = sanitize_e2e_ui_flows(
+                parsed_tech,
+                incremental_context=project_context,
+                autofix_emails=True,
+            )
             notes_block = (
                 "OBSERVACIONES E2E PREVIAS DEL CONTRATO (corregir en `.kosmo/e2e/manifest.json` durante esta pasada):\n"
                 + "\n".join(f"- {note}" for note in e2e_notes)
@@ -448,10 +452,35 @@ def build_prompt(task: CodegenTask) -> str:
                 if e2e_notes
                 else ""
             )
+            rendered_tech = render_technical_requirements(parsed_tech)
+            if len(rendered_tech) > 10_000 and task.spec_id:
+                req_index_lines: list[str] = []
+                for req in parsed_tech.get("requirements") or []:
+                    if not isinstance(req, dict):
+                        continue
+                    rid = str(req.get("id") or "REQ")
+                    goal = str(req.get("business_goal") or "").strip()
+                    apis = ", ".join(str(a) for a in (req.get("api_contracts") or [])[:4])
+                    n_tests = len(req.get("required_tests") or [])
+                    req_index_lines.append(
+                        f"- {rid}: {goal}"
+                        + (f" | API: {apis}" if apis else "")
+                        + (f" | tests obligatorios: {n_tests}" if n_tests else "")
+                    )
+                ui_routes = ", ".join(str(r) for r in ((parsed_tech.get("ui") or {}).get("routes") or [])[:16])
+                body_tech = (
+                    f"Contrato técnico completo en disco: lee `specs/{task.spec_id}/technical_requirements.md` "
+                    "(contiene TODOS los criterios AC, contratos API/datos/seguridad y nombres exactos `test_...` obligatorios).\n"
+                    + (f"Rutas UI declaradas: {ui_routes}\n" if ui_routes else "")
+                    + "Índice de requisitos:\n"
+                    + "\n".join(req_index_lines)
+                )
+            else:
+                body_tech = rendered_tech
             technical_section = (
                 "=== CONTRATO TÉCNICO OCULTO (OBLIGATORIO) ===\n"
                 + notes_block
-                + render_technical_requirements(parsed_tech)
+                + body_tech
                 + "\n"
             )
         except (TypeError, ValueError, json.JSONDecodeError):
@@ -550,7 +579,9 @@ def build_prompt(task: CodegenTask) -> str:
         f"{planning_rule}"
         f"10. {implemented_line}\n"
         f"11. {verification_rules(task.level)}\n"
-        f"12. {deploy_rules_for(task.stack)}\n"
+        "12. REGLAS DE DESPLIEGUE (Render): cumple estrictamente la sección 'Despliegue (Render)' de `AGENTS.md` "
+        "(PostgreSQL vía `DATABASE_URL`, `CORSMiddleware` con `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` sin `localhost`, "
+        "paquete `backend.main`, `bun run build` -> `dist/`, Alembic sin `create_all`, y PROHIBIDO editar `render.yaml` o `Dockerfile`).\n"
         "13. AUTONOMÍA DE CONFIGURACIÓN Y BUILD:\n"
         + (
             "Si para que los comandos de verificación (`bun run build`, `tsc --noEmit`, `ruff check .`, `pytest`) tengan éxito "

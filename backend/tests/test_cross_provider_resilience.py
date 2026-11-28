@@ -569,4 +569,196 @@ def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
     assert "únicamente los `tests/test_*.py` / `vitest` fallidos" in rem
 
 
+def test_chunked_global_metadata_prompt_and_e2e_autofix_rules():
+    from app.modules.codegen.contracts import ArchitectureContract
+    from app.modules.codegen.technical_requirements import (
+        build_global_metadata_messages,
+        sanitize_e2e_ui_flows,
+    )
+
+    msgs = build_global_metadata_messages(
+        spec_name="Compras y Abastecimiento",
+        requirements_text="REQ-01: Solicitudes\nREQ-02: Órdenes",
+        overview_text="Overview",
+        design_files="",
+        design_classes="",
+        steering_text="",
+        contract=ArchitectureContract.for_spec("Compras y Abastecimiento", "spec-6"),
+    )
+    sys_text = str(msgs[0].content)
+    assert "@example.com" in sys_text
+    assert "read_only" in sys_text
+    assert "/setup" in sys_text
+
+    contract = {
+        "ui": {
+            "routes": ["/setup", "/login", "/compras"],
+            "flows": [
+                {
+                    "id": "flujo-roto",
+                    "steps": [
+                        {"action": "api", "method": "POST", "path": "/api/setup", "body": {"email": "compras@empresa.test", "password": "secreto"}},
+                        {"action": "goto", "path": "/compras/ordenes/:id/recepcion"},
+                        {"action": "fill", "selector": "select[name=tipo]", "value": "manual"},
+                        {"action": "expect_visible", "selector": "#root"},
+                    ],
+                },
+                {
+                    "id": "flujo-solo-lectura",
+                    "steps": [
+                        {"action": "goto", "path": "/compras"},
+                        {"action": "expect_visible", "selector": "#root"},
+                    ],
+                },
+            ],
+        }
+    }
+    issues = sanitize_e2e_ui_flows(contract, autofix_emails=True)
+    # Dominio .test y fill sobre select[...] se autocorrigen en sitio
+    assert contract["ui"]["flows"][0]["steps"][0]["body"]["email"] == "compras@example.com"
+    assert contract["ui"]["flows"][0]["steps"][2]["action"] == "select"
+    assert not any("EmailStr" in i for i in issues)
+    # Problemas reales siguen reportándose
+    assert any("menos de 8 caracteres" in i for i in issues)
+    assert any("placeholder literal" in i for i in issues)
+    assert any("read_only" in i for i in issues)
+
+
+def test_project_context_prioritizes_direct_dependencies_and_includes_router_prefixes(tmp_path: Path):
+    from app.modules.codegen.project_context import build_project_context_from_docs
+
+    backend = tmp_path / "src" / "backend" / "backend"
+    backend.mkdir(parents=True)
+    main_lines = [
+        "from fastapi import FastAPI",
+        "app = FastAPI()",
+    ]
+    mods = ["acceso", "catalogo", "directorio", "inventarios", "produccion"]
+    for mod in mods:
+        mdir = backend / mod
+        mdir.mkdir()
+        routes = "\n".join(f"@router.get('/r{i}')\ndef f{i}(): pass" for i in range(20))
+        (mdir / "routes.py").write_text(routes, encoding="utf-8")
+        (mdir / "models.py").write_text(f"class {mod.title()}Item(Base):\n    __tablename__ = '{mod}_item'\n", encoding="utf-8")
+        main_lines.append(f"from backend.{mod}.routes import router as {mod}_router")
+        main_lines.append(f"app.include_router({mod}_router, prefix='/api/{mod}')")
+    (backend / "main.py").write_text("\n".join(main_lines), encoding="utf-8")
+
+    specs = [
+        {"id": f"s-{m}", "name": m.title(), "dependencies": []} for m in mods
+    ] + [{"id": "s-compras", "name": "Compras", "dependencies": ["s-inventarios", "s-produccion"]}]
+    docs = {
+        "specs": {
+            f"s-{m}": {
+                "technical_requirements": json.dumps(
+                    {
+                        "module": m,
+                        "requirements": [{"id": "REQ-01", "business_goal": f"Obj {m}", "required_tests": [f"test_{m}_oculto"]}],
+                        "quality": {"has_ui": True, "has_api": True, "has_database": True, "has_auth": False},
+                        "ui": {"routes": [f"/{m}"]},
+                    }
+                )
+            }
+            for m in mods
+        }
+    }
+    ctx = build_project_context_from_docs(
+        docs,
+        specs,
+        {f"s-{m}" for m in mods},
+        "s-compras",
+        tmp_path,
+    )
+    assert "GET /api/inventarios/r0" in ctx
+    assert "GET /api/produccion/r0" in ctx
+    assert ctx.index("GET /api/inventarios/r0") < ctx.index("GET /api/catalogo/r0")
+    assert "test_inventarios_oculto" not in ctx
+
+
+def test_compact_prompt_index_and_clean_pycache_rollback_and_fail_fast_402(tmp_path: Path):
+    import asyncio
+    import subprocess
+    from unittest.mock import MagicMock
+
+    from app.modules.codegen.events import error_event
+    from app.modules.codegen.schemas import CodegenTask, RuntimeHandle
+    from app.modules.codegen.service import CodegenService
+    from app.modules.codegen.templates import build_prompt
+
+    big_reqs = [
+        {
+            "id": f"REQ-{i:02d}",
+            "business_goal": f"Objetivo funcional detallado número {i} " + ("x" * 120),
+            "acceptance_criteria": [f"AC-{j}: criterio extenso " + ("y" * 80) for j in range(1, 6)],
+            "api_contracts": [f"POST /api/compras/r{i} -> 201"],
+            "required_tests": [f"test_req_{i:02d}_case_{j}" for j in range(1, 8)],
+        }
+        for i in range(1, 14)
+    ]
+    task = CodegenTask(
+        user_id="u1",
+        access_token="tok",
+        project_id="p1",
+        project_name="ERP",
+        spec_id="spec-6",
+        spec_name="Compras",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="deepseek",
+        model="deepseek-flash",
+        api_keys={"deepseek": "sk-test"},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {"spec-6": {"technical_requirements": json.dumps({"module": "compras", "requirements": big_reqs, "ui": {"routes": ["/compras"]}})}}},
+        specs=[{"id": "spec-6", "name": "Compras", "dependencies": []}],
+    )
+    prompt = build_prompt(task)
+    assert "specs/spec-6/technical_requirements.md" in prompt
+    assert "REQ-13" in prompt
+    assert "criterio extenso" not in prompt
+    assert len(prompt) < 32_000
+
+    # Rollback limpia carpetas fantasma que solo tienen __pycache__/*.pyc
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+    (repo / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+    (repo / "src" / "backend" / "backend").mkdir(parents=True)
+    (repo / "src" / "backend" / "backend" / "__init__.py").write_text("", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+    ghost = repo / "src" / "backend" / "backend" / "compras_y_abastecimiento" / "__pycache__"
+    ghost.mkdir(parents=True)
+    (ghost / "models.cpython-312.pyc").write_bytes(b"pyc")
+    CodegenService._restore_git_baseline(repo, head)
+    assert not (repo / "src" / "backend" / "backend" / "compras_y_abastecimiento").exists()
+
+    # Fail-fast en HTTP 402 mata el proceso en curso sin esperar más eventos
+    killed = {"flag": False}
+
+    class _Proc:
+        def kill(self):
+            killed["flag"] = True
+
+    class _Strat:
+        async def execute(self, *_a, **_kw):
+            yield error_event("agent_error", "Insufficient Balance", transient=True, status_code=402)
+            raise AssertionError("No debía seguir consumiendo eventos tras 402 fatal")
+
+    task.process = _Proc()
+    svc = CodegenService()
+    err = asyncio.run(svc._consume_execution_stream(RuntimeHandle(workspace_dir=tmp_path), MagicMock(), task, _Strat()))
+    assert err is not None and err["code"] == "insufficient_balance"
+    assert killed["flag"] is True
+
+
+
 
