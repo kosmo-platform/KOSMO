@@ -260,19 +260,26 @@ async function fetchWithRetry(route, request, target) {
 
 async function main() {
   let chromium;
-  try {
-    ({ chromium } = require('/usr/lib/node_modules/playwright'));
-  } catch {
+  for (const mod of [
+    '/usr/lib/node_modules/playwright-core',
+    'playwright-core',
+    '/usr/lib/node_modules/playwright',
+    'playwright',
+  ]) {
     try {
-      ({ chromium } = require('playwright'));
-    } catch (err) {
-      if (realApi) {
-        console.error('[ERROR] E2E real requiere Playwright y Chromium instalados');
-        process.exit(1);
-      }
-      console.log('[INFO] Playwright omitido: paquete no disponible');
-      return;
+      ({ chromium } = require(mod));
+      if (chromium) break;
+    } catch {
+      // probar siguiente ruta/paquete
     }
+  }
+  if (!chromium) {
+    if (realApi) {
+      console.error('[ERROR] E2E real requiere Playwright y Chromium instalados');
+      process.exit(1);
+    }
+    console.log('[INFO] Playwright omitido: paquete no disponible');
+    return;
   }
 
   const manifest = loadManifest();

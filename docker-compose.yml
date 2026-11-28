@@ -53,6 +53,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: api
     container_name: kosmo_backend
     restart: unless-stopped
     dns:

@@ -24,13 +24,20 @@ ENV VITE_BACKEND_URL=$VITE_BACKEND_URL
 COPY . .
 RUN bun run build
 
+# ── Stage 3b: Solo dependencias de producción ──────────────────────────────
+FROM oven/bun:1.4.2-alpine AS prod-deps
+
+WORKDIR /app
+COPY package.json bun.lock bunfig.toml ./
+RUN bun install --frozen-lockfile --production
+
 # ── Stage 4: Servidor Bun SSR y proxy de API (Producción) ──────────────────
 FROM oven/bun:1.4.2-alpine AS prod
 
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 BACKEND_INTERNAL_URL=http://backend:8000
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY package.json serve.mjs ./
 USER bun
 

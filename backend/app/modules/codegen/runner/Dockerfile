@@ -14,17 +14,15 @@ LABEL version="1.0.0"
 # Evitar prompts interactivos durante apt-get
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
-    BUN_INSTALL="/root/.bun" \
-    PATH="/root/.bun/bin:/root/.local/bin:/usr/local/bin:$PATH"
+    PLAYWRIGHT_BROWSERS_PATH="/opt/playwright" \
+    PATH="/usr/local/bin:/root/.local/bin:$PATH"
 
-# 1. Herramientas base del sistema y compilación
+# 1. Herramientas base del sistema (sin build-essential/pkg-config; todo usa wheels)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
     ripgrep \
-    build-essential \
-    pkg-config \
     gnupg \
     unzip \
     && rm -rf /var/lib/apt/lists/*
@@ -37,25 +35,27 @@ RUN mkdir -p /etc/apt/keyrings \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# 3. Instalar Bun (runtime ultrarrápido de JS/TS)
+# 3. Instalar Bun (mover binario para no duplicar ~100 MB en /root/.bun)
 RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2" \
-    && cp /root/.bun/bin/bun /usr/local/bin/bun \
-    && ln -sf /usr/local/bin/bun /usr/local/bin/bunx
+    && mv /root/.bun/bin/bun /usr/local/bin/bun \
+    && ln -sf /usr/local/bin/bun /usr/local/bin/bunx \
+    && rm -rf /root/.bun
 
-# 4. Instalar uv (gestor ultrarrápido de paquetes Python)
-# Enlazarlo en /usr/local/bin porque los shells login (bash -lc) pueden ignorar
-# /root/.local/bin del PATH de la imagen.
+# 4. Instalar uv (mover a /usr/local/bin para login shells y evitar duplicación)
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && cp /root/.local/bin/uv /usr/local/bin/uv \
-    && cp /root/.local/bin/uvx /usr/local/bin/uvx \
-    && chmod 755 /usr/local/bin/uv /usr/local/bin/uvx
+    && mv /root/.local/bin/uv /usr/local/bin/uv \
+    && mv /root/.local/bin/uvx /usr/local/bin/uvx \
+    && chmod 755 /usr/local/bin/uv /usr/local/bin/uvx \
+    && rm -rf /root/.local/bin /root/.cache
 
-# 5. Instalar OpenCode CLI globalmente (binario oficial directo con fallback a npm)
+# 5. Instalar OpenCode CLI globalmente (mover binario para no duplicar ~150 MB)
 RUN (curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION} \
-    && cp /root/.opencode/bin/opencode /usr/local/bin/opencode \
-    || npm install -g opencode-ai@${OPENCODE_VERSION})
+    && mv /root/.opencode/bin/opencode /usr/local/bin/opencode \
+    && rm -rf /root/.opencode \
+    || npm install -g opencode-ai@${OPENCODE_VERSION}) \
+    && rm -rf /root/.npm /tmp/*
 
-# 6. Directorio de trabajo y dependencias de linter y testing E2E
+# 6. Dependencias Python preinstaladas y Playwright headless shell + limpieza en misma capa
 RUN uv pip install --system --no-cache \
     'ruff>=0.9.0' \
     'pytest>=8.0' \
@@ -65,12 +65,14 @@ RUN uv pip install --system --no-cache \
     'uvicorn>=0.28.0' \
     'sqlalchemy>=2.0.0' \
     'pydantic>=2.6.0' \
+    'email-validator>=2.1.0' \
     'alembic>=1.13.0' \
     'psycopg[binary]>=3.2.0' \
     && mkdir -p /opt/playwright \
-    && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright bunx playwright@1.65.0 install --with-deps chromium \
-    && npm install -g playwright@1.65.0 \
-    && chmod -R a+rX /opt/playwright
+    && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright bunx playwright-core@1.65.0 install --with-deps --only-shell chromium \
+    && npm install -g playwright-core@1.65.0 \
+    && chmod -R a+rX /opt/playwright \
+    && rm -rf /var/lib/apt/lists/* /root/.npm /root/.bun /root/.cache /tmp/*
 
 WORKDIR /workspace
 
