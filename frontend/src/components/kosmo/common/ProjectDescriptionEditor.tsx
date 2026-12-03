@@ -68,7 +68,7 @@ export function ProjectDescriptionEditor({
           tooLong
             ? "border-rose-400 ring-1 ring-rose-500/30"
             : disabled
-              ? "border-border/70 bg-muted/40 opacity-80"
+              ? "border-border/70 bg-muted/40 opacity-80 cursor-not-allowed"
               : "border-border focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20"
         }`}
       >
@@ -81,7 +81,7 @@ export function ProjectDescriptionEditor({
                   disabled={disabled}
                   onClick={() => editor?.chain().focus().toggleBold().run()}
                   title={t("editor.bold", "Negrita")}
-                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer ${
+                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                     editor?.isActive("bold") ? "bg-indigo-100 text-indigo-700" : ""
                   }`}
                 >
@@ -92,7 +92,7 @@ export function ProjectDescriptionEditor({
                   disabled={disabled}
                   onClick={() => editor?.chain().focus().toggleItalic().run()}
                   title={t("editor.italic", "Cursiva")}
-                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer ${
+                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                     editor?.isActive("italic") ? "bg-indigo-100 text-indigo-700" : ""
                   }`}
                 >
@@ -103,7 +103,7 @@ export function ProjectDescriptionEditor({
                   disabled={disabled}
                   onClick={() => editor?.chain().focus().toggleBulletList().run()}
                   title={t("editor.bulletList", "Lista")}
-                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer ${
+                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                     editor?.isActive("bulletList") ? "bg-indigo-100 text-indigo-700" : ""
                   }`}
                 >
@@ -114,7 +114,7 @@ export function ProjectDescriptionEditor({
                   disabled={disabled}
                   onClick={() => editor?.chain().focus().toggleOrderedList().run()}
                   title={t("editor.orderedList", "Lista numerada")}
-                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer ${
+                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                     editor?.isActive("orderedList") ? "bg-indigo-100 text-indigo-700" : ""
                   }`}
                 >
@@ -125,7 +125,7 @@ export function ProjectDescriptionEditor({
                   disabled={disabled}
                   onClick={() => editor?.chain().focus().toggleCode().run()}
                   title={t("editor.inlineCode", "Código")}
-                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer ${
+                  className={`rounded p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                     editor?.isActive("code") ? "bg-indigo-100 text-indigo-700" : ""
                   }`}
                 >
@@ -164,7 +164,13 @@ export function ProjectDescriptionEditor({
             className="w-full px-3 py-2.5 font-mono text-xs bg-transparent focus:outline-none disabled:cursor-not-allowed resize-y"
           />
         ) : (
-          <div className="relative">
+          <div
+            className={
+              disabled
+                ? "relative cursor-not-allowed [&_.ProseMirror]:cursor-not-allowed"
+                : "relative"
+            }
+          >
             {!value && placeholder && (
               <p className="pointer-events-none absolute top-2.5 left-3 text-sm text-slate-400">
                 {placeholder}

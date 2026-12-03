@@ -1,7 +1,7 @@
 import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { ProjectDescriptionEditor } from "@/components/kosmo/common/ProjectDescriptionEditor";
 import { useState, useEffect } from "react";
-import { Wrench, AlertCircle, CheckCircle2, Lock, Save, X } from "lucide-react";
+import { Wrench, AlertCircle, CheckCircle2, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useProjectById, useUpdateProject, useVisibleProjects } from "@/hooks/use-project";
 import { Card, PField, inputCls } from "@/components/kosmo/common";
@@ -110,22 +110,14 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
   return (
     <div className="max-w-3xl space-y-6">
       <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-semibold flex items-center gap-2">
-              <Wrench className="h-4 w-4 text-indigo-500" />{" "}
-              {t("projectSettings.generalInfo", "General information")}
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t("projectSettings.generalInfoDesc", "Identify and describe the project.")}
-            </p>
-          </div>
-          {metadataLocked && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300">
-              <Lock className="h-3 w-3 shrink-0" />
-              {t("projectSettings.metadataLockedBadge", "Bloqueado tras generar documentos")}
-            </span>
-          )}
+        <div>
+          <h3 className="font-semibold flex items-center gap-2">
+            <Wrench className="h-4 w-4 text-indigo-500" />{" "}
+            {t("projectSettings.generalInfo", "General information")}
+          </h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("projectSettings.generalInfoDesc", "Identify and describe the project.")}
+          </p>
         </div>
 
         <div className="mt-5">
