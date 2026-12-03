@@ -672,7 +672,7 @@ def run_requirements_chat_agent(
         logger.error("[run_requirements_chat_agent] Error: %s", e)
 
     return {
-        "reply_text": "He analizado tu mensaje. ¿Deseas agregar o modificar algún requisito específico o criterio EARS?",
+        "reply_text": "He analizado tu mensaje. ¿Deseas agregar o modificar algún requisito o funcionalidad específica?",
         "has_proposal": False
     }
 
@@ -713,7 +713,7 @@ def run_design_chat_agent(
     specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
     spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
     overview_sec = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
-    reqs_sec = f"REQUISITOS EARS DEL MÓDULO (Criterios de Aceptación a Satisfacer):\n```markdown\n{requirements_content}\n```\n\n" if requirements_content else ""
+    reqs_sec = f"REQUISITOS DEL MÓDULO (Funcionalidades y Reglas a Satisfacer):\n```markdown\n{requirements_content}\n```\n\n" if requirements_content else ""
     steering_sec = f"TECNOLOGÍA Y CONVENCIONES (STEERING):\n```markdown\n{steering_content}\n```\n\n"
 
     user_prompt = (
@@ -865,7 +865,7 @@ async def stream_chat_agent(
         specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
         spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
         overview_sec = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
-        reqs_sec = f"REQUISITOS EARS DEL MÓDULO (Criterios de Aceptación):\n```markdown\n{requirements_content}\n```\n\n" if requirements_content else ""
+        reqs_sec = f"REQUISITOS DEL MÓDULO (Funcionalidades y Reglas):\n```markdown\n{requirements_content}\n```\n\n" if requirements_content else ""
         steering_sec = f"TECNOLOGÍA Y CONVENCIONES (STEERING):\n```markdown\n{steering_content}\n```\n\n"
         upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}{overview_sec}{reqs_sec}{steering_sec}"
         doc_label = f"Diseño ({spec_name})"

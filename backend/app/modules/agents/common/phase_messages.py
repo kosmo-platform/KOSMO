@@ -71,7 +71,7 @@ class RequirementsPhaseMessages:
 
     @staticmethod
     def drafting(spec_name: str) -> str:
-        return f"Paso 2: Redactando Requisitos formales (EARS) y criterios de aceptación para '{spec_name}'..."
+        return f"Paso 2: Redactando Requisitos y funcionalidades para '{spec_name}'..."
 
     @staticmethod
     def empty_response_error(provider: str, model_name: str) -> str:

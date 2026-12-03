@@ -107,4 +107,14 @@ describe("Generation and deployment prerequisites", () => {
     expect(render()).not.toContain("codegen.deployOnRender");
     expect(render()).not.toContain("codegen.successTitle");
   });
+  test("ready state includes a collapsed technology stack disclosure for IT inspection", () => {
+    const html = render();
+    expect(html).toContain("codegen.readyTitle");
+    expect(html).toContain("<details");
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("codegen.techStackTitle");
+    expect(html).toContain("React 18 · Vite 5 · TypeScript · Tailwind 3");
+    expect(html).toContain("FastAPI · Python 3.12 · SQLAlchemy 2.x");
+    expect(html).toContain("codegen.stackDatabaseValue");
+  });
 });

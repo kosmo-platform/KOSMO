@@ -133,3 +133,58 @@ def test_roadmap_prompt_uses_balanced_domain_partitioning():
     assert "ANTI-FRAGMENTATION RULE" in ROADMAP_CREATOR_SYSTEM
     assert "granularidad equilibrada" in ROADMAP_RUBRIC
     assert "sobrecargar el Área 1" in ROADMAP_RUBRIC
+
+
+def test_requirements_prompts_use_clean_language_without_objetivo_or_english_ears():
+    """Requirements creator, rubric, chat, clarify, and propagation must enforce clean Funcionalidades without Objetivo or English EARS."""
+    from app.modules.agents.chat.chat_helpers import _load_requirements_chat_system
+    from app.modules.agents.common.fast_path_evaluators import evaluate_requirements_structure
+    from app.modules.agents.prompts.requirements_prompts import build_requirements_prompt_messages
+    from app.modules.agents.prompts.templates import (
+        REQUIREMENTS_CREATOR_TEMPLATE,
+        REQUIREMENTS_RUBRIC,
+    )
+    from app.modules.agents.propagation.downstream_analyzer import _load_propagation_system
+    from app.modules.quality_gates.utils import get_canonical_integration_prompt
+
+    assert "#### Funcionalidades" in REQUIREMENTS_CREATOR_TEMPLATE
+    assert "\n**Objetivo:**" not in REQUIREMENTS_CREATOR_TEMPLATE
+    assert "\n#### Criterios de Aceptación" not in REQUIREMENTS_CREATOR_TEMPLATE
+    assert "1. When [" not in REQUIREMENTS_CREATOR_TEMPLATE
+    assert "#### Funcionalidades" in REQUIREMENTS_RUBRIC
+    assert "When/If/While/Where/shall" in REQUIREMENTS_RUBRIC
+
+    es_msgs = build_requirements_prompt_messages(
+        {"name": "Inventario"}, "# Overview", "", content_language="es"
+    )
+    assert "#### Funcionalidades" in es_msgs[0].content
+    assert "1. When [" not in es_msgs[0].content
+    assert "\n**Objetivo:**" not in es_msgs[0].content
+
+    en_msgs = build_requirements_prompt_messages(
+        {"name": "Inventory"}, "# Overview", "", content_language="en"
+    )
+    assert "#### Features" in en_msgs[0].content
+    assert "\n**Objetivo:**" not in en_msgs[0].content
+    assert "\n**Objective:**" not in en_msgs[0].content
+
+    chat_sys = _load_requirements_chat_system()
+    assert "#### Funcionalidades" in chat_sys
+    assert "\n**Objetivo:**" not in chat_sys
+    assert "\n#### Criterios de Aceptación" not in chat_sys
+
+    clarify_sys = get_canonical_integration_prompt("clarify", "requirements")
+    assert "#### Funcionalidades" in clarify_sys
+    assert "\n**Objetivo:**" not in clarify_sys
+    assert "\n#### Criterios de Aceptación" not in clarify_sys
+
+    for source in ("overview", "requirements"):
+        prop_sys = _load_propagation_system(source)
+        assert "#### Funcionalidades" in prop_sys
+        assert "\n**Objetivo:**" not in prop_sys
+        assert "\n#### Criterios de Aceptación" not in prop_sys
+
+    eval_res = evaluate_requirements_structure(
+        "# Requisitos: Inventario\n\n### Requisito 1: Registro\nComo bodeguero, quiero registrar productos.\n\n#### Funcionalidades\n1. Cuando se ingresa un código único, el sistema debe crear el producto.\n"
+    )
+    assert eval_res["result"] == "satisfied"

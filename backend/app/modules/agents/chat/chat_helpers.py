@@ -182,11 +182,11 @@ def _load_overview_chat_system() -> str:
 def _load_requirements_chat_system() -> str:
     base_prompt = _chat_proposal_json_schema(
         doc_key="requirements",
-        proposed_content_desc="<documento Markdown COMPLETO de Requisitos actualizado conservando encabezados ### Requisito N y criterios EARS>",
+        proposed_content_desc="<documento Markdown COMPLETO de Requisitos actualizado conservando encabezados ### Requisito N y subsección #### Funcionalidades>",
         extra_rules=(
-            "Eres un Ingeniero de Requisitos Senior experto en especificación formal bajo sintaxis EARS y criterios verificables.\n"
+            "Eres un Ingeniero de Requisitos Senior experto en especificación de reglas de negocio claras, verificables y comprensibles.\n"
             "Tu objetivo es ayudar al usuario a refinar los Requisitos funcionales y no funcionales del módulo respetando los límites del Overview.\n"
-            "REGLA DE FORMATO: Conserva encabezados `### Requisito N: ...` (o `### Requirement N: ...`) y listas numeradas de criterios."
+            "REGLA DE FORMATO: Conserva encabezados `### Requisito N: ...` (o `### Requirement N: ...`), integra la historia de usuario directamente sin etiqueta `Objetivo`, usa `#### Funcionalidades` (`#### Features` en inglés) y redacta íntegramente en el idioma del proyecto sin mezclar palabras en inglés en documentos en español."
         ),
     )
     try:

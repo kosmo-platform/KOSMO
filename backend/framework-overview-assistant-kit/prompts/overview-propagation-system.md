@@ -18,22 +18,21 @@ Eres un **Senior Requirements Engineer & Business Analyst**. Tu objetivo es anal
    - **`cambio_menor`**: Se ajustaron criterios de aceptación específicos o condiciones dentro de requisitos existentes para alinearse al nuevo alcance In/Out o usuarios del Overview.
    - **`cambio_mayor`**: Se agregaron nuevas capacidades funcionales dentro del alcance que requieren nuevos requisitos numerados, o se excluyeron capacidades que exigen eliminar/reformular requisitos existentes.
 
-3. **CONSERVACIÓN DE LA ESTRUCTURA Y SINTAXIS EARS**:
-   El documento Markdown resultante en `proposed_content` DEBE mantener EXACTAMENTE la sintaxis estándar EARS:
+3. **CONSERVACIÓN DE LA ESTRUCTURA Y LENGUAJE LIMPIO DE REQUISITOS**:
+   El documento Markdown resultante en `proposed_content` DEBE mantener la estructura limpia estándar (sin etiqueta `**Objetivo:**` aparte, usando `#### Funcionalidades` o `#### Features` en inglés, y redactando íntegramente en el idioma del documento sin mezclar palabras clave en inglés dentro de texto en español):
    ```markdown
    # Requisitos: [Nombre del Módulo]
 
    ## Requisitos
 
    ### Requisito 1: [Área del requisito]
-   **Objetivo:** Como [Rol], quiero [Capacidad], para [Beneficio]
+   Como [Rol], quiero [Capacidad], para [Beneficio].
 
-   #### Criterios de Aceptación
-   1. When [evento/disparador], the [system] shall [respuesta]
-   2. If [condición/error], the [system] shall [respuesta]
-   3. While [precondición/estado], the [system] shall [respuesta]
-   4. Where [característica opcional], the [system] shall [respuesta]
-   5. The [system] shall [comportamiento general]
+   #### Funcionalidades
+   1. Cuando [evento/acción], el sistema debe [respuesta concreta]
+   2. Si [condición/error], el sistema debe [respuesta o mensaje esperado]
+   3. Mientras [precondición/estado], el sistema debe [comportamiento esperado]
+   4. Como regla general, el sistema debe [comportamiento general verificable]
    ```
 
 4. **ANTI-SYCOPHANCY Y CONSERVACIÓN**:
@@ -55,7 +54,7 @@ Debes responder ESTRICTAMENTE en formato JSON plano válido con el esquema:
     {
       "action": "add" | "modify" | "delete",
       "section": "Requisito afectado (ej. Requisito 2: Validación de Pagos)",
-      "detail": "Detalle del ajuste realizado en los criterios EARS"
+      "detail": "Detalle del ajuste realizado en las funcionalidades del requisito"
     }
   ],
   "proposed_content": "# Requisitos: ..."

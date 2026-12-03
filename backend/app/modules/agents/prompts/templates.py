@@ -156,27 +156,27 @@ REQUIREMENTS_CREATOR_TEMPLATE = """## Formato del Documento
 ## Requisitos
 
 ### Requisito 1: {{Área del requisito}}
-**Objetivo:** Como {{Rol}}, quiero {{Capacidad}}, para {{Beneficio}}
+Como {{Rol}}, quiero {{Capacidad}}, para {{Beneficio}}.
 
-#### Criterios de Aceptación
-1. When [evento], the [system] shall [respuesta]
-2. If [condición/error], the [system] shall [respuesta]
-3. While [precondición], the [system] shall [respuesta]
-4. Where [funcionalidad opcional], the [system] shall [respuesta]
-5. The [system] shall [respuesta general]
+#### Funcionalidades
+1. Cuando [evento o acción con datos concretos], el sistema debe [respuesta concreta].
+2. Si [condición de error o validación], el sistema debe [respuesta o mensaje esperado].
+3. Mientras [precondición o estado], el sistema debe [comportamiento esperado].
+4. Como regla general, el sistema debe [respuesta general verificable].
 
 ## Reglas de Formato
-- **EARS**: Todos los criterios de aceptación deben comenzar con las palabras clave en inglés: "When", "If", "While", "Where", "The [system] shall".
+- **Idioma limpio**: Redacta todo el documento estrictamente en el idioma configurado del proyecto. En español usa conectores naturales ("Cuando...", "Si...", "Mientras...", "El sistema debe..."); NUNCA dejes palabras clave en inglés como "When", "If", "While", "Where", "shall" o "Given/When/Then".
+- **Sin etiqueta Objetivo**: Integra la historia de usuario directamente debajo del encabezado `### Requisito N: ...`, sin agregar `**Objetivo:**` ni `#### Criterios de Aceptación`. Usa siempre `#### Funcionalidades` (`#### Features` en inglés).
 - **Sin UI**: Los requisitos describen lógica de negocio, no colores, pantallas ni botones específicos.
 - **Formato**: Los títulos de los requisitos DEBEN usar un identificador numérico (ej: "Requisito 1", "Requisito 2").
 """
 
 REQUIREMENTS_RUBRIC = """
 - El documento contiene requisitos basados exclusivamente en la descripción del módulo actual.
-- Los títulos de los requisitos están claramente identificados de forma numerada.
-- Cada requisito incluye un Objetivo (ej. Como [Rol] quiero [Capacidad] para [Beneficio]).
-- Los Criterios de Aceptación siguen el formato EARS (iniciando con When, If, While, Where, o The [system] shall).
-- Hay al menos 2 criterios de aceptación por requisito.
+- Los títulos de los requisitos están claramente identificados de forma numerada (ej. "Requisito 1", "Requisito 2").
+- Cada requisito integra la historia de usuario directamente bajo el título (Como [Rol], quiero [Capacidad], para [Beneficio]) sin etiqueta "Objetivo" aparte.
+- Cada requisito agrupa sus reglas verificables bajo "#### Funcionalidades" (o "#### Features" en inglés) con al menos 2 funcionalidades numeradas.
+- Todo el texto (incluidos conectores condicionales y reglas) está redactado en el idioma del proyecto, sin mezclar palabras en inglés (When/If/While/Where/shall/Given/Then) en documentos en español.
 - Los requisitos se centran en comportamiento y reglas de negocio, no en diseño de UI.
 """
 

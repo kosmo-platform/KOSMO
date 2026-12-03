@@ -9,6 +9,8 @@ import {
   Loader2,
   ExternalLink,
   Sparkles,
+  Cpu,
+  ChevronDown,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -630,6 +632,53 @@ export function CodeGenView({
                 </div>
               ))}
             </div>
+
+            <details className="group border-t border-border/70 pt-4">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+                <span className="inline-flex items-center gap-2">
+                  <Cpu className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                  <span className="font-semibold text-foreground">
+                    {t("codegen.techStackTitle")}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    · {t("codegen.techStackToggleHint")}
+                  </span>
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-open:rotate-180" />
+              </summary>
+
+              <div className="mt-3 space-y-3 rounded-xl border border-border bg-card p-4">
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  {t("codegen.techStackDesc")}
+                </p>
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div className="rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {t("codegen.stackFrontend")}
+                    </div>
+                    <div className="mt-1 text-xs font-semibold text-foreground">
+                      React 18 · Vite 5 · TypeScript · Tailwind 3
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {t("codegen.stackBackend")}
+                    </div>
+                    <div className="mt-1 text-xs font-semibold text-foreground">
+                      FastAPI · Python 3.12 · SQLAlchemy 2.x
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {t("codegen.stackDatabase")}
+                    </div>
+                    <div className="mt-1 text-xs font-semibold text-foreground">
+                      {t("codegen.stackDatabaseValue")}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         )}
 

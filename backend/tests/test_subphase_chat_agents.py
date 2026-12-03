@@ -25,7 +25,8 @@ class TestSubphaseChatAgents(unittest.TestCase):
 
         req_prompt = _load_requirements_chat_system()
         self.assertTrue(len(req_prompt) > 100)
-        self.assertIn("EARS", req_prompt)
+        self.assertIn("Funcionalidades", req_prompt)
+        self.assertNotIn("Criterios de Aceptación", req_prompt)
 
         des_prompt = _load_design_chat_system()
         self.assertTrue(len(des_prompt) > 100)

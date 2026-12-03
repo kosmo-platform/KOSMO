@@ -168,7 +168,9 @@ export function missingDocumentSections(
       );
     if (!numbered.length) missing.push({ id: "numberedRequirements" });
     const isCriteria = (title: string) =>
-      ["criterios de aceptacion", "acceptance criteria"].includes(normalizeHeading(title));
+      ["funcionalidades", "features", "criterios de aceptacion", "acceptance criteria"].includes(
+        normalizeHeading(title),
+      );
     for (const requirement of numbered) {
       const following = headings.slice(requirement.index + 1);
       const end = following.findIndex((h) => h.level <= requirement.level);

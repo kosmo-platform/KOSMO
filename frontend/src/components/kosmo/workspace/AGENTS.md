@@ -24,7 +24,7 @@ flowchart TD
 - Conserva la navegación por `projectId`, `specId` y fase; no asumas que la primera spec o documento existe.
 - `PhaseEditor`, `VibeChat`, `DesignPhaseView` y `CodeGenView` tienen contratos de datos distintos: actualiza su hook/API y tipos de forma coordinada.
 - `CodeGenView` genera código real vía `useCodeGen` → `streamCodegenEvents`/`attachCodegenStream`
-  (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). En estado inicial (`showReadyState`, sin run activo, resultado ni error/falta de GitHub) muestra una tarjeta limpia orientada a *Citizen Developer* con guía en 3 pasos usando el término **"apartado"** (`es.json` / `en.json` **"section"**), sin exponer stack técnico (`autonomousStack`), retención de archivos ni nivel de verificación. La política
+  (SSE a `/codegen/...`): sin porcentaje de progreso (barra indeterminada). En estado inicial (`showReadyState`, sin run activo, resultado ni error/falta de GitHub) muestra una tarjeta limpia orientada a *Citizen Developer* con guía en 3 pasos usando el término **"apartado"** (`es.json` / `en.json` **"section"**), y un acordeón `<details>` colapsado por defecto con el **Stack tecnológico** (`techStackTitle`) para consulta de TI, sin exponer retención de archivos ni nivel de verificación. La política
   (retention/sync_github/level) la define el sistema (`useCodegenSettings`) — NO hay toggles de
   retención/GitHub en la UI. Si `sync_github=true` y falta cuenta de GitHub o repo → banner ámbar de advertencia
   con CTAs (Conectar GitHub / Vincular repositorio); si `sync_github=false` (modo local), el banner se omite por completo

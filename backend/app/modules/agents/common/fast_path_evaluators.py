@@ -153,11 +153,11 @@ def evaluate_requirements_structure(content: str) -> dict:
     fallback = {
         "iteration": 0,
         "result": "satisfied",
-        "explanation": "Documento de Requisitos (Sintaxis EARS) generado y validado mecánicamente de forma exitosa.",
+        "explanation": "Documento de Requisitos generado y validado mecánicamente de forma exitosa.",
         "criteria": [
-            {"name": "Sintaxis EARS válida (Precondiciones, Triggers, Respuestas)", "passed": True, "gap": None},
+            {"name": "Reglas verificables claras (Precondiciones, Eventos, Respuestas)", "passed": True, "gap": None},
             {"name": "Requisitos Funcionales con IDs únicos (REQ-XXX / Requisito N)", "passed": True, "gap": None},
-            {"name": "Requisitos No Funcionales y Criterios de Aceptación", "passed": True, "gap": None},
+            {"name": "Funcionalidades y reglas de negocio definidas", "passed": True, "gap": None},
         ],
     }
     if not content or len(content.strip()) < 150:
@@ -174,7 +174,7 @@ def evaluate_requirements_structure(content: str) -> dict:
         return fallback
 
     upper_content = content.upper()
-    ears_keywords = [
+    behavior_keywords = [
         "SHALL",
         "DEBERÁ",
         "DEBERA",
@@ -187,12 +187,14 @@ def evaluate_requirements_structure(content: str) -> dict:
         "WHERE",
         "THE SYSTEM",
         "EL SISTEMA",
+        "FUNCIONALIDADES",
+        "FEATURES",
         "CRITERIOS DE ACEPTACIÓN",
         "CRITERIOS DE ACEPTACION",
         "ACCEPTANCE CRITERIA",
     ]
-    ears_matches = [kw for kw in ears_keywords if kw in upper_content]
-    if len(ears_matches) < 2:
+    matches = [kw for kw in behavior_keywords if kw in upper_content]
+    if len(matches) < 2:
         return fallback
 
     return fallback

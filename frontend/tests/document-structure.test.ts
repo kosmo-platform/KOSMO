@@ -104,20 +104,24 @@ describe("Document structure warnings", () => {
       { id: "outScope" },
     ]);
   });
-  test("requirements may use a wrapper or direct numbered sections, with criteria per requirement", () => {
+  test("requirements may use a wrapper or direct numbered sections, with features or criteria per requirement", () => {
     for (const wrapper of [false, true]) {
       const document = doc(
         heading("Requirements: Inventory", 1),
         ...(wrapper ? [heading("Requirements")] : []),
         heading("Requirement 1: Register", 3),
+        heading("Features", 4),
+        heading("Requisito 2: Búsqueda", 3),
+        heading("Funcionalidades", 4),
+        heading("REQ-003: Audit", 3),
         heading("Acceptance Criteria", 4),
-        heading("REQ-002: Search", 3),
+        heading("REQ-004: Archive", 3),
         heading("Criterios de Aceptación", 4),
       );
       expect(missingDocumentSections("requirements", documentHeadings(document))).toEqual([]);
       document.content!.pop();
       expect(missingDocumentSections("requirements", documentHeadings(document))).toEqual([
-        { id: "acceptanceCriteria", context: "REQ-002: Search" },
+        { id: "acceptanceCriteria", context: "REQ-004: Archive" },
       ]);
     }
   });

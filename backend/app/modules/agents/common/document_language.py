@@ -17,6 +17,7 @@ SECTION_LABELS = {
     "Secuencia de Hitos de Implementación": "Implementation Milestones",
     "Flujos de Trabajo Principales": "Main Workflows",
     "Criterios de Aceptación": "Acceptance Criteria",
+    "Funcionalidades": "Features",
     "Dependencias y Restricciones": "Dependencies and Constraints",
     "Casos de Uso Principales": "Main Use Cases",
     "Dentro del Alcance": "In Scope",
@@ -66,6 +67,11 @@ def localize_instruction(
 
 def language_policy(language: ContentLanguage) -> str:
     name = "English" if language == "en" else "Spanish"
+    reqs_rule = (
+        "Write requirements conditions, triggers, preconditions and expected system behaviors naturally in clear English without leaving Spanish words or labels. "
+        if language == "en"
+        else "Write requirements conditions, triggers, preconditions and expected system behaviors strictly in Spanish without mixing English keywords (such as When/If/While/Where/shall or Given/When/Then) into Spanish documents. "
+    )
     return (
         f"PROJECT DOCUMENT LANGUAGE: {name} ({language}).\n"
         f"Write ALL newly generated natural-language content in {name}, including headings, "
@@ -76,8 +82,7 @@ def language_policy(language: ContentLanguage) -> str:
         "Templates define structure and meaning, not an output-language override. "
         "Preserve JSON property names, enum/status values, IDs, existing product/spec names, "
         "dependency references, code, paths, URLs and API identifiers exactly. Do not translate "
-        "or rename them. EARS keywords When/If/While/Where/shall and Given/When/Then may retain "
-        "their formal notation, with their descriptive text in the project language. "
+        f"or rename them. {reqs_rule}"
         "Keep the required response schema and phase structure. Do not add translation commentary."
     )
 

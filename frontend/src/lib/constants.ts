@@ -91,7 +91,7 @@ export const STAGES: { key: StageKey; label: string; sub: string; icon: LucideIc
   {
     key: "requirements",
     label: "Requisitos",
-    sub: "Criterios de comportamiento EARS.",
+    sub: "Historias de usuario y funcionalidades.",
     icon: ClipboardList,
   },
 ];
@@ -333,14 +333,14 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
   "overview.reviewer": `# Overview · Revisor — Verificación de Límites\n\nEvalúa el output del Creador de Overview contra la siguiente rúbrica:\n1. El documento aborda EXCLUSIVAMENTE el módulo descrito, sin abarcar todo el proyecto.\n2. Separa claramente las secciones de Problema y Objetivo.\n3. La sección "Excluye" dentro de Alcance es explícita y realista.\n4. Se identifican claramente los usuarios/roles que interactuarán con el módulo.\n5. NO contiene requisitos técnicos de bajo nivel ni casos de prueba (eso pertenece a fases posteriores).\n`,
   "requirements.creator": `## Reglas de Formato (OBLIGATORIAS — APLÍCALAS PRIMERO)
 
-- **EARS**: Todos los criterios de aceptación deben comenzar con las palabras clave en inglés: "When", "If", "While", "Where", "The [system] shall".
+- **Idioma limpio**: Redacta todo el documento íntegramente en el idioma del proyecto. En español usa conectores naturales ("Cuando...", "Si...", "Mientras...", "El sistema debe..."); NUNCA dejes palabras clave en inglés como "When", "If", "While", "Where", "shall" o "Given/When/Then".
 - **Sin UI**: Los requisitos describen lógica de negocio, no colores, pantallas ni botones específicos.
-- **Formato**: Los títulos de los requisitos DEBEN usar un identificador numérico (ej: "Requisito 1", "Requisito 2").
-- **Campos explícitos (When)**: Cada criterio "When" debe especificar los campos que recibe el sistema (nombre, tipo, si es obligatorio u opcional). NO uses frases genéricas como "información personal requerida".
-- **Validaciones explícitas (If)**: Cada criterio "If" debe especificar EXACTAMENTE qué error devuelve el sistema. Incluir código HTTP cuando sea relevante (ej: "el sistema debe retornar HTTP 400 con el mensaje 'Campo requerido: nombre'").
+- **Formato**: Los títulos de los requisitos DEBEN usar un identificador numérico (ej: "Requisito 1", "Requisito 2"), integrar la historia de usuario directamente debajo (sin etiqueta "Objetivo") y agrupar las reglas bajo \`#### Funcionalidades\`.
+- **Campos explícitos**: Cada regla debe especificar los campos que recibe el sistema (nombre, tipo, si es obligatorio u opcional). NO uses frases genéricas como "información personal requerida".
+- **Validaciones explícitas**: Si hay una condición de error, especifica EXACTAMENTE qué error devuelve el sistema (incluyendo código HTTP cuando sea relevante).
 - **Estados y transiciones**: Si el requisito involucra cambio de estados, enumera TODOS los estados válidos y las transiciones permitidas entre ellos.
-- **Referencia al diseño**: Cada requisito debe mencionar las entidades del diagrama de diseño involucradas (ej: "involucra las entidades Paciente, InformacionMedica").
-- **Cada requisito debe tener mínimo 3 criterios de aceptación**.
+- **Referencia al diseño**: Cada requisito debe mencionar las entidades involucradas del dominio.
+- **Cada requisito debe tener mínimo 3 funcionalidades verificables**.
 
 ## Formato del Documento
 
@@ -349,17 +349,17 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 ## Requisitos
 
 ### Requisito 1: {{Área del requisito}}
-**Objetivo:** Como {{Rol}}, quiero {{Capacidad}}, para {{Beneficio}}
-**Entidades del diseño:** {{Nombre de las entidades del diagrama de clases involucradas}}
+Como {{Rol}}, quiero {{Capacidad}}, para {{Beneficio}}.
 
-#### Criterios de Aceptación
-1. When [evento con campos específicos], the [system] shall [respuesta concreta]
-2. If [condición/error con validación exacta], the [system] shall [respuesta concreta con código HTTP si aplica]
-3. While [precondición/estado], the [system] shall [respuesta concreta]
-4. Where [funcionalidad opcional], the [system] shall [respuesta concreta]
-5. The [system] shall [respuesta general concreta]
+**Entidades involucradas:** {{Nombre de las entidades involucradas}}
+
+#### Funcionalidades
+1. Cuando [evento con campos específicos], el sistema debe [respuesta concreta].
+2. Si [condición o error con validación exacta], el sistema debe [respuesta concreta con código HTTP si aplica].
+3. Mientras [precondición o estado], el sistema debe [respuesta concreta].
+4. Como regla general, el sistema debe [comportamiento verificable].
 `,
-  "requirements.reviewer": `# Requirements · Revisor — Rúbrica de Evaluación\n\nLa revisión de Requisitos se realiza evaluando el output del Creador contra una rúbrica de criterios objetivos (máximo 3 iteraciones con parada temprana).\n\nCriterios de la rúbrica:\n- El documento contiene requisitos basados exclusivamente en la descripción del módulo actual.\n- Los títulos de los requisitos usan identificadores numéricos (ej. "Requisito 1", no "Requisito A").\n- Cada requisito incluye un Objetivo en formato de historia de usuario (Como [Rol] quiero [Capacidad] para [Beneficio]).\n- Cada requisito tiene Criterios de Aceptación que siguen estrictamente el formato EARS (iniciando con When, If, While, Where, o The [system] shall).\n- Hay al menos 3 criterios de aceptación por requisito.\n- Los criterios "When" especifican campos concretos (nombre, tipo, obligatoriedad) — no frases genéricas como "información requerida".\n- Los criterios "If" especifican la respuesta exacta del sistema (mensaje de error, código HTTP si aplica).\n- Los requisitos no describen detalles de UI como botones, modales, colores o menús, sino lógica de negocio y comportamiento observable.\n- Cada requisito referencia las entidades del diseño involucradas.\n- No hay frases conversacionales ni texto fuera del formato del documento.\n`,
+  "requirements.reviewer": `# Requirements · Revisor — Rúbrica de Evaluación\n\nLa revisión de Requisitos se realiza evaluando el output del Creador contra una rúbrica de criterios objetivos (máximo 3 iteraciones con parada temprana).\n\nCriterios de la rúbrica:\n- El documento contiene requisitos basados exclusivamente en la descripción del módulo actual.\n- Los títulos de los requisitos usan identificadores numéricos (ej. "Requisito 1", no "Requisito A").\n- Cada requisito integra la historia de usuario directamente bajo el título (Como [Rol], quiero [Capacidad], para [Beneficio]) sin etiqueta "Objetivo" aparte.\n- Cada requisito agrupa sus reglas verificables bajo "#### Funcionalidades" (o "#### Features" en inglés) con al menos 3 funcionalidades.\n- Todo el documento está redactado en el idioma del proyecto, sin mezclar palabras en inglés (When, If, While, Where, shall, Given/Then) en texto en español.\n- Las reglas especifican campos concretos y respuestas exactas ante error, centrándose en lógica de negocio y no en diseño de UI.\n- No hay frases conversacionales ni texto fuera del formato del documento.\n`,
   "design.creator": `## Reglas de Formato
 - Mínimo 5 clases de dominio en total (NO clases técnicas como Manager, Controller, Service)
 - Si aplica, usa enumeraciones con 2+ literales
@@ -420,7 +420,7 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
     overview: { label: "Visión", sub: "Objetivo y alcance", file: "overview.md", icon: Search },
     requirements: {
       label: "Requisitos",
-      sub: "Criterios de negocio EARS",
+      sub: "Historias de usuario y funcionalidades",
       file: "requirements.md",
       icon: ClipboardList,
     },

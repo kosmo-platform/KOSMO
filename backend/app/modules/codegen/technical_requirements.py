@@ -1,7 +1,8 @@
 """Contrato técnico oculto que traduce requisitos de negocio a reglas de ingeniería.
 
-El ciudadano ve requisitos EARS. Este documento interno añade contratos API,
-invariantes, casos límite y pruebas obligatorias. Nunca se expone en la UI.
+El ciudadano ve requisitos funcionales en lenguaje claro (historia de usuario + Funcionalidades).
+Este documento interno traduce esos requisitos a contratos API, invariantes, casos límite y
+pruebas obligatorias. Nunca se expone en la UI.
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ _E2E_RULES_BLOCK = (
     "- Un flujo de solo lectura debe declarar `\"read_only\": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API.\n"
 )
 
-SYSTEM_PROMPT = """Eres un arquitecto de software senior. Traduce requisitos de negocio EARS a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
+SYSTEM_PROMPT = """Eres un arquitecto de software senior. Traduce requisitos de negocio y funcionalidades visibles a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
 
 Devuelve ÚNICAMENTE un objeto JSON válido, sin markdown, sin explicaciones y sin bloques de código.
 
@@ -370,7 +371,7 @@ def build_messages(
     )
     human = (
         f"{shared}"
-        f"=== REQUISITOS EARS VISIBLES ===\n{requirements_text}\n\n"
+        f"=== REQUISITOS FUNCIONALES VISIBLES ===\n{requirements_text}\n\n"
         "Genera el contrato técnico completo. No omitas ningún REQ-XX."
     )
     return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
@@ -415,7 +416,7 @@ def build_global_metadata_messages(
     )
     human = (
         f"{shared}"
-        f"=== REQUISITOS EARS VISIBLES ===\n{requirements_text}\n\n"
+        f"=== REQUISITOS FUNCIONALES VISIBLES ===\n{requirements_text}\n\n"
         "Devuelve SOLO el objeto JSON global (`module`, `cross_cutting`, `quality`, `ui`), SIN `requirements`."
     )
     return [SystemMessage(content=system), HumanMessage(content=human)]
