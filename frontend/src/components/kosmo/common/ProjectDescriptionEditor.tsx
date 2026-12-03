@@ -35,7 +35,7 @@ export function ProjectDescriptionEditor({
     editorProps: {
       attributes: {
         class:
-          "prose-kosmo markdown-body max-w-none px-3 py-2.5 min-h-[120px] max-h-[260px] overflow-y-auto focus:outline-none text-sm text-foreground leading-relaxed",
+          "project-desc-prose markdown-body max-w-none px-3 py-2.5 min-h-[120px] max-h-[260px] overflow-y-auto focus:outline-none text-sm text-foreground leading-relaxed",
       },
     },
     onUpdate: ({ editor: ed }) => {
@@ -172,9 +172,9 @@ export function ProjectDescriptionEditor({
             }
           >
             {!value && placeholder && (
-              <p className="pointer-events-none absolute top-2.5 left-3 text-sm text-slate-400">
+              <span className="pointer-events-none absolute top-2.5 left-3 right-3 text-sm leading-relaxed text-slate-400 select-none">
                 {placeholder}
-              </p>
+              </span>
             )}
             <EditorContent editor={editor} />
           </div>

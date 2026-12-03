@@ -163,12 +163,12 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
           <Cpu className="h-4 w-4 text-indigo-500" />
           <span className="text-sm font-semibold">{info.label}</span>
         </div>
-        {hasSavedKey && !testResult?.ok ? (
-          <Badge tone="green">{t("globalSettings.saved", "Guardada")}</Badge>
+        {testResult && !testResult.ok ? (
+          <Badge tone="red">{t("globalSettings.keyInvalid", "Key no válida")}</Badge>
         ) : testResult?.ok ? (
           <Badge tone="green">{t("globalSettings.keyValid", "Key válida")}</Badge>
-        ) : testResult && !testResult.ok ? (
-          <Badge tone="red">{t("globalSettings.keyInvalid", "Key no válida")}</Badge>
+        ) : hasSavedKey ? (
+          <Badge tone="green">{t("globalSettings.saved", "Guardada")}</Badge>
         ) : (
           <Badge tone="slate">{t("globalSettings.unconfigured", "Sin configurar")}</Badge>
         )}

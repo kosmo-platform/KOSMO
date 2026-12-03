@@ -67,6 +67,17 @@ def test_project_name_strips_whitespace_and_rejects_short_names():
     with pytest.raises(ValidationError):
         ProjectUpdateRequest(name="  ")
 
+    too_long = "x" * 2001
+    with pytest.raises(ValidationError):
+        ProjectCreateRequest(name="Mi App", description=too_long)
+
+    with pytest.raises(ValidationError):
+        ProjectUpdateRequest(description=too_long)
+
+    # Whitespace-padded 2000-char string should strip and validate cleanly
+    padded_ok = f"  {'x' * 2000}  "
+    assert len(ProjectCreateRequest(name="Mi App", description=padded_ok).description) == 2000
+
 
 def test_metadata_locked_after_generated_document_blocks_name_and_description_only(isolated_project_db):
     user = SimpleNamespace(id=str(uuid.uuid4()))
