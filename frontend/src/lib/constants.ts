@@ -27,8 +27,6 @@ import type {
   StageKey,
 } from "./types";
 
-export const MAX_PROJECTS = 10;
-
 export const PROVIDERS: Record<
   ProviderKey | "github",
   { label: string; models?: string[]; keyUrl: string; keyPrefix: string }
@@ -54,7 +52,7 @@ export const PROVIDERS: Record<
   anthropic: {
     label: "Anthropic (Claude)",
     models: [],
-    keyUrl: "https://console.anthropic.com/keys",
+    keyUrl: "https://platform.claude.com/settings/keys",
     keyPrefix: "sk-ant-",
   },
   github: {

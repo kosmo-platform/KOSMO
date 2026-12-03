@@ -38,6 +38,7 @@ export type ProjectResponse = {
   cost: number;
   tokens: number;
   specs_count: number;
+  metadata_locked?: boolean;
   created_at: string;
   updated_at: string;
 };

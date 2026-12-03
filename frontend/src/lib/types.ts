@@ -88,6 +88,7 @@ export type ProjectMeta = {
   cost: number;
   tokens: number;
   specsCount: number;
+  metadataLocked?: boolean;
   tags: string[];
 };
 

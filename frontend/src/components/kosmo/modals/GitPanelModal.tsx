@@ -1051,8 +1051,6 @@ export function GitPanelModal({
                         className={inputCls}
                       >
                         <option>main</option>
-                        <option>develop</option>
-                        <option>staging</option>
                       </select>
                     </div>
 

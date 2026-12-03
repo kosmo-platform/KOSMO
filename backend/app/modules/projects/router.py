@@ -221,6 +221,8 @@ def update_document(
     """Upsert a document's content cleanly using SQLAlchemy ORM."""
     if doc_key in INTERNAL_DOCUMENT_KEYS:
         raise http_error("document_not_found", status_code=404)
+    if doc_key == "steering":
+        raise http_error("steering_read_only", status_code=403)
     _assert_project_accessible(project_id)
     _assert_doc_writable(current_user.access_token, project_id, doc_key, payload.spec_id)
 

@@ -1,23 +1,34 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from app.modules.github.schemas import _BRANCH_PATTERN, _REPO_PATTERN, validate_safe_branch
 
 
+def _strip_string(value: Any) -> Any:
+    return value.strip() if isinstance(value, str) else value
+
+
+TrimmedStr = Annotated[str, BeforeValidator(_strip_string)]
+
+
 class ProjectCreateRequest(BaseModel):
     content_language: Literal["es", "en"] = "es"
-    name: str = Field(min_length=2, max_length=120)
-    description: str = Field(default="", max_length=2000)
+    name: TrimmedStr = Field(min_length=2, max_length=120)
+    description: TrimmedStr = Field(default="", max_length=2000)
     tags: list[str] = Field(default_factory=list, max_length=12)
 
 
 class ProjectUpdateRequest(BaseModel):
     content_language: Literal["es", "en"] | None = None
-    name: str | None = Field(default=None, min_length=2, max_length=120)
-    description: str | None = Field(default=None, max_length=2000)
+    name: Annotated[str | None, BeforeValidator(_strip_string)] = Field(
+        default=None, min_length=2, max_length=120
+    )
+    description: Annotated[str | None, BeforeValidator(_strip_string)] = Field(
+        default=None, max_length=2000
+    )
     tags: list[str] | None = Field(default=None, max_length=12)
 
 
@@ -32,6 +43,7 @@ class ProjectResponse(BaseModel):
     cost: Decimal = Decimal("0")
     tokens: int = 0
     specs_count: int = 0
+    metadata_locked: bool = False
     created_at: datetime
     updated_at: datetime
 

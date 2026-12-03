@@ -592,7 +592,7 @@ export function PhaseEditor({
                 <div className="mx-1 h-5 w-px bg-slate-200" />
               </>
             )}
-            {onRegenerate && (
+            {onRegenerate && isContentReady && (
               <button
                 onClick={onRegenerate}
                 disabled={readOnly}

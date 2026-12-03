@@ -169,7 +169,7 @@ export function SpecsOverview({
                 <span>{t("workspace.chat")}</span>
               </button>
             )}
-            {onGenerateSpecs && (
+            {onGenerateSpecs && specs.length > 0 && (
               <button
                 onClick={onGenerateSpecs}
                 disabled={locked}

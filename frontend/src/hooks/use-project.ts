@@ -41,6 +41,7 @@ export function useProjectsRaw() {
         cost: Number(r.cost) || 0,
         tokens: r.tokens || 0,
         specsCount: r.specs_count || 0,
+        metadataLocked: Boolean(r.metadata_locked),
         tags: r.tags ?? [],
       }));
     },

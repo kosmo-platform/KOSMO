@@ -137,8 +137,6 @@ import {
 } from "@/components/kosmo/agents";
 
 import { useAuth } from "@/hooks/use-auth";
-import { deleteProject } from "@/lib/api/api";
-import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
 export function ProjectDangerZone({
@@ -155,26 +153,26 @@ export function ProjectDangerZone({
   const [deleted, setDeleted] = useDeletedProjects();
   const [confirm, setConfirm] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const canDelete = !!project.name && confirm.trim() === project.name;
 
   const handleDelete = async () => {
     if (!canDelete || isDeleting) return;
     setIsDeleting(true);
+    setErrorMsg(null);
 
     try {
-      if (token) {
-        await deleteProject(token, projectId);
-      }
+      await setDeleted([...deleted, projectId]);
+      const pName = project.name || t("projectSettings.projectFallbackName", "Project");
+      onDeleted(pName);
     } catch (err) {
       console.error("Error soft-deleting project in backend:", err);
-    }
-
-    setTimeout(() => {
-      const pName = project.name || t("projectSettings.projectFallbackName", "Project");
-      setDeleted([...deleted, projectId]);
+      setErrorMsg(
+        (err as Error)?.message ||
+          t("projectSettings.deleteError", "No se pudo eliminar el proyecto. Inténtalo de nuevo."),
+      );
       setIsDeleting(false);
-      onDeleted(pName);
-    }, 1200);
+    }
   };
 
   return (
@@ -230,6 +228,11 @@ export function ProjectDangerZone({
             className="mt-1 w-full max-w-sm rounded-md border border-red-200 bg-card px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500 disabled:opacity-50"
           />
         </div>
+        {errorMsg && (
+          <p className="mt-3 text-xs font-medium text-red-700 bg-red-100/80 border border-red-200 rounded-md px-3 py-2">
+            {errorMsg}
+          </p>
+        )}
         <div className="mt-5 flex justify-end">
           <button
             onClick={handleDelete}

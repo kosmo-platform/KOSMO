@@ -1,149 +1,15 @@
-import { useState, useEffect, useRef } from "react";
-import type { ReactNode } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  Home,
-  Briefcase,
-  ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
-  FileText,
-  Layers,
-  ListChecks,
-  Compass,
-  Send,
-  Sparkles,
-  Plus,
-  CheckCircle2,
-  Circle,
-  Github,
-  Loader2,
-  Cpu,
-  AlertTriangle,
-  Globe,
-  Wrench,
-  BarChart3,
-  Box,
-  GitBranch,
-  Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
-  MessageSquare,
-  X,
-  ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
-  Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
-} from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
-import { STAGE_COLORS, STAGES } from "@/lib/constants";
+import { Github, Loader2, AlertTriangle, GitBranch } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { apiClient } from "@/lib/api/client";
-import type { GitRepoInfo } from "@/lib/api/api";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { GitHubDevicePrompt } from "@/components/kosmo/settings/GitHubDevicePrompt";
 import { useGithubOAuth } from "@/hooks/use-github-oauth";
-import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-  useProjectById,
-} from "@/hooks/use-project";
-
-import {
-  Card,
-  CardHeader,
-  Badge,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  MissingKeyHint,
-  PromptEditButton,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Section,
-  Tree,
-  Arrow,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-  ProjectTree,
-} from "@/components/kosmo/common";
+import { useProjectById } from "@/hooks/use-project";
+import { Card, Badge, InnerSidebar, inputCls } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
-
-import {
-  CodingAgentsTab,
-  ProjectMonitoring,
-  AgentRow,
-  AgentPicker,
-  AgentPickerInner,
-  PromptEditorModal,
-} from "@/components/kosmo/agents";
+import { CodingAgentsTab, ProjectMonitoring } from "@/components/kosmo/agents";
 import { ProjectGeneralTab } from "@/components/kosmo/settings/ProjectGeneralTab";
 import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";
 import { ProjectDangerZone } from "@/components/kosmo/modals/ProjectDangerZone";
@@ -153,12 +19,14 @@ export function ProjectSettings({
   tab,
   onTab,
   onOpenApiKeys,
+  onOpenIntegrations,
   onDeleted,
 }: {
   projectId: string;
   tab: string;
   onTab: (t: string) => void;
   onOpenApiKeys: () => void;
+  onOpenIntegrations?: () => void;
   onDeleted: (projectName: string) => void;
 }) {
   const { t } = useTranslation();
@@ -204,7 +72,10 @@ export function ProjectSettings({
           {tab === "General" && <ProjectGeneralTab projectId={projectId} />}
           {tab === "Constitution" && <StandardsTab projectId={projectId} />}
           {tab === "Repository" && (
-            <RepositoryTab projectId={projectId} onOpenApiKeys={onOpenApiKeys} />
+            <RepositoryTab
+              projectId={projectId}
+              onOpenIntegrations={onOpenIntegrations || onOpenApiKeys}
+            />
           )}
           {tab === "Coding Agents" && (
             <CodingAgentsTab
@@ -225,24 +96,23 @@ export function ProjectSettings({
   );
 }
 
+const REPO_NAME_REGEX = /^[A-Za-z0-9._-]+$/;
+
 export function RepositoryTab({
   projectId,
-  onOpenApiKeys,
+  onOpenIntegrations,
 }: {
   projectId: string;
-  onOpenApiKeys: () => void;
+  onOpenIntegrations: () => void;
 }) {
-  const qc = useQueryClient();
+  useQueryClient();
   const { t } = useTranslation();
-  const { session } = useAuth();
   const {
     linked,
     repoName,
     branch,
     githubConnected,
     githubUsername,
-    patConfigured,
-    linkRepo,
     unlinkRepo,
     setBranch,
     createAndLinkRepo,
@@ -255,55 +125,22 @@ export function RepositoryTab({
     error: oauthError,
   } = useGithubOAuth();
   const projectName = useProjectById(projectId).name;
-  const [repos, setRepos] = useState<GitRepoInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [repoInput, setRepoInput] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [showCreate, setShowCreate] = useState(false);
   const [newRepoName, setNewRepoName] = useState("");
   const [newRepoDesc, setNewRepoDesc] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const fetchRepos = async () => {
-    if (!session || loading) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiClient.get<GitRepoInfo[]>("/github/repos", session.access_token);
-      setRepos(res);
-    } catch (e) {
-      const msg = (e as Error)?.message || "";
-      if (msg.includes("401") || msg.includes("unauthorized") || msg.includes("Unauthorized")) {
-        qc.invalidateQueries({ queryKey: ["github_status"] });
-        qc.invalidateQueries({ queryKey: ["api_keys"] });
-      } else {
-        setError(msg || t("projectSettings.errorLoadingRepos", "Error loading repositories"));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLink = async () => {
-    if (!repoInput) return;
-    setError(null);
-    try {
-      await linkRepo(repoInput);
-      setRepoInput("");
-    } catch (e) {
-      setError(
-        (e as Error)?.message || t("projectSettings.errorLinkingRepo", "Error linking repository"),
-      );
-    }
-  };
+  const trimmedRepoName = newRepoName.trim();
+  const invalidRepoName = trimmedRepoName.length > 0 && !REPO_NAME_REGEX.test(trimmedRepoName);
 
   const handleCreate = async () => {
-    if (!newRepoName.trim()) return;
+    if (!trimmedRepoName || invalidRepoName || creating) return;
     setCreating(true);
     setError(null);
     try {
-      await createAndLinkRepo({ name: newRepoName.trim(), description: newRepoDesc });
-      setShowCreate(false);
+      await createAndLinkRepo({ name: trimmedRepoName, description: newRepoDesc.trim() });
+      setNewRepoName("");
+      setNewRepoDesc("");
     } catch (e) {
       setError(
         (e as Error)?.message ||
@@ -356,7 +193,7 @@ export function RepositoryTab({
               )}
             </button>
             <button
-              onClick={onOpenApiKeys}
+              onClick={onOpenIntegrations}
               className="text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 underline"
             >
               {t("projectSettings.goToApiKeys", "Ir a Integraciones")}
@@ -440,8 +277,6 @@ export function RepositoryTab({
               className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm bg-card"
             >
               <option>main</option>
-              <option>develop</option>
-              <option>staging</option>
             </select>
           </div>
           <div className="mt-5 flex justify-end">
@@ -457,117 +292,61 @@ export function RepositoryTab({
         <>
           <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
             {t(
-              "projectSettings.linkedRepoDesc",
-              "Tu cuenta de GitHub ya está conectada. Selecciona un repositorio existente (o crea uno nuevo) para sincronizar el código y las especificaciones de este proyecto.",
+              "projectSettings.createRepoIntro",
+              "Tu cuenta de GitHub está conectada. Crea un repositorio privado nuevo para sincronizar el código y las especificaciones de este proyecto.",
             )}
           </p>
 
-          {showCreate ? (
-            <div className="mt-5 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                  {t("projectSettings.repoName", "Repository name")} *
-                </label>
-                <input
-                  type="text"
-                  value={newRepoName}
-                  onChange={(e) => setNewRepoName(e.target.value)}
-                  placeholder={projectName.toLowerCase().replace(/[^a-z0-9-_]/g, "-")}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                  {t("projectSettings.repoCreateDesc", "Description")}
-                </label>
-                <textarea
-                  value={newRepoDesc}
-                  onChange={(e) => setNewRepoDesc(e.target.value)}
-                  rows={2}
-                  className={inputCls}
-                />
-              </div>
-              <p className="text-xs text-slate-400">
-                {t(
-                  "projectSettings.privateRepository",
-                  "The repository will be created as private.",
-                )}
-              </p>
-              <div className="flex justify-end gap-3">
-                <button
-                  onClick={() => setShowCreate(false)}
-                  className="rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {t("common.cancel", "Cancel")}
-                </button>
-                <button
-                  onClick={handleCreate}
-                  disabled={creating || !newRepoName.trim()}
-                  className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  {creating
-                    ? t("projectSettings.creatingRepository", "Creating...")
-                    : t(
-                        "projectSettings.createRepoOnGithub",
-                        "Crear un nuevo repositorio en GitHub",
-                      )}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-5">
-              <label className="text-xs font-medium text-slate-600">
-                {t("projectSettings.selectRepoFromGithub", "Seleccionar repositorio de tu GitHub:")}
+          <div className="mt-5 space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                {t("projectSettings.repoName", "Repository name")} *
               </label>
-              <div className="mt-1 flex gap-2">
-                <select
-                  value={repoInput}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                  onClick={() => {
-                    if (repos.length === 0) fetchRepos();
-                  }}
-                  className="flex-1 rounded-md border border-border px-3 py-2 text-sm bg-card"
-                >
-                  <option value="">
-                    {t("projectSettings.chooseFromList", "— Elige un repositorio de tu lista —")}
-                  </option>
-                  {loading && (
-                    <option disabled>
-                      {t("projectSettings.loadingRepositories", "Loading...")}
-                    </option>
-                  )}
-                  {repos.map((r) => (
-                    <option key={r.id} value={r.full_name}>
-                      {r.full_name}
-                      {r.private ? ` (${t("projectSettings.private", "private")})` : ""}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={handleLink}
-                  disabled={!repoInput}
-                  className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {t("projectSettings.assignToProject", "Asignar a este proyecto")}
-                </button>
-              </div>
-              <div className="mt-4 flex items-center gap-2">
-                <div className="h-px flex-1 bg-border" />
-                <span className="text-[11px] text-slate-400">{t("common.or", "or")}</span>
-                <div className="h-px flex-1 bg-border" />
-              </div>
-              <button
-                onClick={() => {
+              <input
+                type="text"
+                value={newRepoName}
+                onChange={(e) => {
+                  setNewRepoName(e.target.value);
                   setError(null);
-                  setShowCreate(true);
                 }}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                placeholder={projectName.toLowerCase().replace(/[^a-z0-9-_]/g, "-")}
+                className={inputCls}
+              />
+              {invalidRepoName && (
+                <p className="mt-1 text-xs text-rose-600">
+                  {t(
+                    "projectSettings.invalidRepoName",
+                    "Solo se permiten letras, números, puntos, guiones y guiones bajos (sin espacios ni '/').",
+                  )}
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                {t("projectSettings.repoCreateDesc", "Description")}
+              </label>
+              <textarea
+                value={newRepoDesc}
+                onChange={(e) => setNewRepoDesc(e.target.value)}
+                rows={2}
+                className={inputCls}
+              />
+            </div>
+            <p className="text-xs text-slate-400">
+              {t("projectSettings.privateRepository", "The repository will be created as private.")}
+            </p>
+            <div className="flex justify-end">
+              <button
+                onClick={handleCreate}
+                disabled={creating || !trimmedRepoName || invalidRepoName}
+                className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
               >
-                <Plus className="h-4 w-4" />
-                {t("projectSettings.createRepoOnGithub", "Crear un nuevo repositorio en GitHub")}
+                {creating
+                  ? t("projectSettings.creatingRepository", "Creating...")
+                  : t("projectSettings.createRepoOnGithub", "Crear un nuevo repositorio en GitHub")}
               </button>
             </div>
-          )}
+          </div>
         </>
       )}
 

@@ -144,9 +144,9 @@ def _get_design_schema():
 DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 
 ### Frontend
-- Framework: React 18 con Vite 5
+- Framework: React 19 con Vite
 - Lenguaje: TypeScript estricto
-- Estilos: TailwindCSS v3
+- Estilos: TailwindCSS v4
 - Iconos: lucide-react
 - Ruteo: react-router-dom@6
 - Cliente API: Todo consumo de red debe realizarse mediante `apiRequest` en `src/api/client.ts` usando la variable de entorno `VITE_API_URL`. Prohibido terminantemente hardcodear URLs con `localhost` o `127.0.0.1`.

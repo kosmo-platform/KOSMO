@@ -5,17 +5,19 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import func
+from sqlalchemy import func, inspect
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import http_error
 from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser
-from app.modules.projects.models import Project, Spec
+from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
 from app.modules.projects.schemas import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
 
 
-def _to_response(p: Project, specs_count: int = 0) -> ProjectResponse:
+def _to_response(
+    p: Project, specs_count: int = 0, metadata_locked: bool = False
+) -> ProjectResponse:
     return ProjectResponse(
         id=str(p.id),
         owner_id=str(p.owner_id),
@@ -27,6 +29,7 @@ def _to_response(p: Project, specs_count: int = 0) -> ProjectResponse:
         cost=p.cost if p.cost is not None else Decimal("0"),
         tokens=p.tokens or 0,
         specs_count=specs_count,
+        metadata_locked=metadata_locked,
         created_at=p.created_at,
         updated_at=p.updated_at,
     )
@@ -34,6 +37,21 @@ def _to_response(p: Project, specs_count: int = 0) -> ProjectResponse:
 
 def _spec_count(session, project_id: uuid.UUID) -> int:
     return int(session.query(func.count(Spec.id)).filter(Spec.project_id == project_id).scalar() or 0)
+
+
+def _has_generated_documents(session, project_id: uuid.UUID) -> bool:
+    if not inspect(session.get_bind()).has_table(Document.__tablename__):
+        return False
+    return (
+        session.query(Document.id)
+        .filter(
+            Document.project_id == project_id,
+            Document.generated.is_(True),
+            ~Document.doc_key.in_(INTERNAL_DOCUMENT_KEYS),
+        )
+        .first()
+        is not None
+    )
 
 
 class ProjectService:
@@ -55,7 +73,23 @@ class ProjectService:
                 .group_by(Spec.project_id)
                 .all()
             ) if projs else {}
-            return [_to_response(p, int(counts.get(p.id, 0))) for p in projs]
+            locked_ids: set[uuid.UUID] = set()
+            if projs and inspect(session.get_bind()).has_table(Document.__tablename__):
+                locked_ids = {
+                    row[0]
+                    for row in session.query(Document.project_id)
+                    .filter(
+                        Document.project_id.in_([p.id for p in projs]),
+                        Document.generated.is_(True),
+                        ~Document.doc_key.in_(INTERNAL_DOCUMENT_KEYS),
+                    )
+                    .distinct()
+                    .all()
+                }
+            return [
+                _to_response(p, int(counts.get(p.id, 0)), p.id in locked_ids)
+                for p in projs
+            ]
 
     def get_project(self, project_id: str, current_user: CurrentUser) -> ProjectResponse:
         p_uuid = uuid.UUID(project_id)
@@ -72,7 +106,7 @@ class ProjectService:
             )
             if not p:
                 raise http_error("project_not_found", status_code=404)
-            return _to_response(p, _spec_count(session, p_uuid))
+            return _to_response(p, _spec_count(session, p_uuid), _has_generated_documents(session, p_uuid))
 
     def create_project(
         self, payload: ProjectCreateRequest, current_user: CurrentUser
@@ -134,7 +168,21 @@ class ProjectService:
             from app.modules.projects.translation_lock import assert_translation_idle
             assert_translation_idle(project_id)
 
+            metadata_locked = _has_generated_documents(session, p_uuid)
             patch = payload.model_dump(exclude_unset=True)
+            if metadata_locked:
+                name_changed = (
+                    "name" in patch
+                    and patch["name"] is not None
+                    and patch["name"].strip() != p.name.strip()
+                )
+                desc_changed = (
+                    "description" in patch
+                    and patch["description"] is not None
+                    and patch["description"].strip() != (p.description or "").strip()
+                )
+                if name_changed or desc_changed:
+                    raise http_error("project_metadata_locked", status_code=409)
             if "name" in patch and patch["name"] is not None:
                 new_name = patch["name"].strip()
                 if new_name.lower() != p.name.strip().lower():
@@ -172,7 +220,7 @@ class ProjectService:
                     status_code=409,
                 ) from err
             session.refresh(p)
-            return _to_response(p, _spec_count(session, p_uuid))
+            return _to_response(p, _spec_count(session, p_uuid), metadata_locked)
 
     def delete_project(self, project_id: str, current_user: CurrentUser) -> None:
         p_uuid = uuid.UUID(project_id)

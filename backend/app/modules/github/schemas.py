@@ -15,9 +15,18 @@ def validate_safe_branch(value: str | None) -> str | None:
     return value
 
 
+_REPO_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
+
+
 class GitRepoCreateRequest(BaseModel):
-    name: str = Field(..., description="Name of the repository to create")
-    description: str = Field(default="", description="Repository description")
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        pattern=_REPO_NAME_PATTERN,
+        description="Name of the repository to create",
+    )
+    description: str = Field(default="", max_length=350, description="Repository description")
     private: bool = Field(default=True, description="Whether the repository is private")
 
 

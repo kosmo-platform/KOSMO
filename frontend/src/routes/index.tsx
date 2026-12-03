@@ -101,6 +101,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const isBlockingMode =
     codegenSettings.lock_mode !== "read-only" && codegenSettings.lock_mode !== "free";
   const openApiKeys = () => setView({ kind: "global-settings", tab: "API Keys" });
+  const openIntegrations = () => setView({ kind: "global-settings", tab: "Integrations" });
 
   useEffect(() => {
     resumeFromServer();
@@ -642,6 +643,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 setView({ kind: "project-settings", projectId: view.projectId, tab: t })
               }
               onOpenApiKeys={openApiKeys}
+              onOpenIntegrations={openIntegrations}
               onDeleted={(projName) => {
                 triggerToast(t("projectSettings.deleteSuccess", { name: projName }));
                 setView({ kind: "home" });

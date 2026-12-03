@@ -124,7 +124,7 @@ export function DesignPhaseView({
           </button>
         </div>
 
-        {onRegenerate && (
+        {onRegenerate && isGenerated && (
           <button
             onClick={onRegenerate}
             disabled={readOnly}

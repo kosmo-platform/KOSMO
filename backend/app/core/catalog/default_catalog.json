@@ -20,7 +20,7 @@
     "models": [],
     "default_model": "",
     "small_model": "",
-    "key_url": "https://console.anthropic.com/keys",
+    "key_url": "https://platform.claude.com/settings/keys",
     "key_prefix": "sk-ant-"
   },
   "deepseek": {

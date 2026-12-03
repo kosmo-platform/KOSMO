@@ -437,16 +437,6 @@ export function CodeGenView({
                         <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.openApp")}
                       </a>
                     )}
-                    {deployment.urls?.api && (
-                      <a
-                        href={deployment.urls.api}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
-                      >
-                        API <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
                   </div>
                   <p className="text-[11px] text-muted-foreground">
                     {t("codegen.autoDeployDescription")}

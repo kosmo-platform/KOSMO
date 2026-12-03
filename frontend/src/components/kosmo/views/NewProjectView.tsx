@@ -1,7 +1,7 @@
 import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
+import { ProjectDescriptionEditor } from "@/components/kosmo/common/ProjectDescriptionEditor";
 import { useState } from "react";
-import { Briefcase, AlertTriangle, AlertCircle, Plus } from "lucide-react";
-import { MAX_PROJECTS } from "@/lib/constants";
+import { AlertCircle, Plus } from "lucide-react";
 import { useVisibleProjects, useCreateProject } from "@/hooks/use-project";
 
 import { Card } from "@/components/kosmo/common";
@@ -17,18 +17,25 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const createProject = useCreateProject();
-  const projectCount = PROJECTS.length;
-  const limitReached = projectCount >= MAX_PROJECTS;
+
+  const trimmedName = name.trim();
+  const trimmedIdea = idea.trim();
 
   const isDuplicateName =
-    name.trim().length > 0 &&
-    PROJECTS.some((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase());
+    trimmedName.length > 0 &&
+    PROJECTS.some((p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase());
+
+  const nameTooShort = trimmedName.length > 0 && trimmedName.length < 2;
+  const nameTooLong = trimmedName.length > 120;
+  const ideaTooShort = trimmedIdea.length > 0 && trimmedIdea.length < 6;
+  const ideaTooLong = trimmedIdea.length > 2000;
 
   const canCreate =
-    !limitReached &&
     !isDuplicateName &&
-    name.trim().length > 1 &&
-    idea.trim().length > 5 &&
+    trimmedName.length >= 2 &&
+    trimmedName.length <= 120 &&
+    trimmedIdea.length >= 6 &&
+    trimmedIdea.length <= 2000 &&
     !createProject.isPending;
 
   const handleCreate = async () => {
@@ -36,8 +43,8 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
     setErrorMessage(null);
     try {
       const id = await createProject.mutateAsync({
-        name: name.trim(),
-        idea: idea.trim(),
+        name: trimmedName,
+        idea: trimmedIdea,
         contentLanguage,
       });
       onCreated(id);
@@ -50,50 +57,17 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
   return (
     <div className="h-full overflow-y-auto px-10 py-8">
       <div className="max-w-3xl">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">
-              {t("newProject.title", "Nuevo proyecto")}
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t(
-                "newProject.subtitle",
-                "Define la idea del proyecto. Podrás configurar los agentes y generar el Discovery después.",
-              )}
-            </p>
-          </div>
-          <div className="text-right">
-            <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-slate-600">
-              <Briefcase className="h-3 w-3 text-slate-400" />{" "}
-              {t("newProject.projectCount", "{{count}} / {{max}} proyectos", {
-                count: projectCount,
-                max: MAX_PROJECTS,
-              })}
-            </div>
-          </div>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {t("newProject.title", "Nuevo proyecto")}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t(
+              "newProject.subtitle",
+              "Define la idea del proyecto. Podrás configurar los agentes y generar el Discovery después.",
+            )}
+          </p>
         </div>
-
-        {limitReached && (
-          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/70 p-4 flex items-start gap-3">
-            <div className="grid h-9 w-9 place-items-center rounded-md bg-amber-100 text-amber-700">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-amber-900">
-                {t("newProject.limitReached", "Has alcanzado el límite de {{max}} proyectos", {
-                  max: MAX_PROJECTS,
-                })}
-              </div>
-              <p className="mt-1 text-xs text-amber-800/80">
-                {t(
-                  "newProject.limitDesc",
-                  "Por ahora KOSMO permite hasta {{max}} proyectos por workspace. Archiva o elimina uno existente para crear uno nuevo.",
-                  { max: MAX_PROJECTS },
-                )}
-              </p>
-            </div>
-          </div>
-        )}
 
         {errorMessage && (
           <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50/80 dark:border-rose-900/60 dark:bg-rose-950/40 p-3.5 flex items-center gap-2.5 text-xs text-rose-800 dark:text-rose-200">
@@ -119,15 +93,22 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
                 : "border-border focus:border-indigo-500 focus:ring-indigo-500/30"
             }`}
           />
-          <div className="mt-1 flex justify-end">
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+              {nameTooShort
+                ? t("newProject.nameMinLength", "Mínimo 2 caracteres.")
+                : nameTooLong
+                  ? t("newProject.nameMaxLength", "Máximo 120 caracteres.")
+                  : ""}
+            </span>
             <span
               className={`text-[11px] tabular-nums ${
-                name.length > 120
+                trimmedName.length > 120
                   ? "text-rose-600 dark:text-rose-400 font-medium"
                   : "text-muted-foreground"
               }`}
             >
-              {name.length} / 120
+              {trimmedName.length} / 120
             </span>
           </div>
           {isDuplicateName && (
@@ -145,30 +126,26 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
           <label className="mt-5 block text-xs font-medium text-slate-600 dark:text-slate-300">
             {t("newProject.projectIdea", "Descripción del proyecto")}
           </label>
-          <textarea
+          <ProjectDescriptionEditor
             value={idea}
-            onChange={(e) => {
-              setIdea(e.target.value);
+            onChange={(val) => {
+              setIdea(val);
               setErrorMessage(null);
             }}
             placeholder={t(
               "newProject.projectIdeaPlaceholder",
               "Describe en pocas líneas el problema que resuelve y para quién…",
             )}
-            rows={5}
-            className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            maxLength={2000}
+            resetKey="new-project"
           />
-          <div className="mt-1 flex justify-end">
-            <span
-              className={`text-[11px] tabular-nums ${
-                idea.length > 2000
-                  ? "text-rose-600 dark:text-rose-400 font-medium"
-                  : "text-muted-foreground"
-              }`}
-            >
-              {idea.length} / 2000
-            </span>
-          </div>
+          {(ideaTooShort || ideaTooLong) && (
+            <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+              {ideaTooShort
+                ? t("newProject.ideaMinLength", "La descripción debe tener al menos 6 caracteres.")
+                : t("newProject.ideaMaxLength", "La descripción no puede superar 2000 caracteres.")}
+            </p>
+          )}
 
           <div className="mt-5">
             <ProjectLanguageField

@@ -305,42 +305,6 @@ export function HomeView({
           </div>
         </Card>
       </div>
-
-      <div className="mt-6">
-        <Card>
-          <CardHeader title={t("home.shortcuts", "Atajos")} icon={Zap} />
-          <div className="mt-4 grid gap-2 md:grid-cols-2">
-            <button
-              onClick={onNew}
-              className="flex w-full items-center gap-3 rounded-md border border-border px-3 py-2.5 text-sm hover:bg-slate-50"
-            >
-              <div className="grid h-8 w-8 place-items-center rounded-md bg-indigo-50 text-indigo-600">
-                <Plus className="h-4 w-4" />
-              </div>
-              <div className="text-left flex-1">
-                <div className="font-medium">{t("home.shortcutNewProject", "Nuevo proyecto")}</div>
-                <div className="text-[11px] text-muted-foreground">
-                  {t("home.shortcutNewProjectDesc", "Inicia un descubrimiento desde una idea.")}
-                </div>
-              </div>
-            </button>
-            <button
-              onClick={onOpenWorkspace}
-              className="flex w-full items-center gap-3 rounded-md border border-border px-3 py-2.5 text-sm hover:bg-slate-50"
-            >
-              <div className="grid h-8 w-8 place-items-center rounded-md bg-violet-50 text-violet-600">
-                <Briefcase className="h-4 w-4" />
-              </div>
-              <div className="text-left flex-1">
-                <div className="font-medium">{t("home.shortcutMyWorkspace", "Mis Proyectos")}</div>
-                <div className="text-[11px] text-muted-foreground">
-                  {t("home.shortcutMyWorkspaceDesc", "Explora y filtra todos tus proyectos.")}
-                </div>
-              </div>
-            </button>
-          </div>
-        </Card>
-      </div>
     </div>
   );
 }
