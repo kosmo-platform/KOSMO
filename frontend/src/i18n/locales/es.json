@@ -115,6 +115,7 @@
     "design_files": "Árbol de Directorios",
     "tasks": "Tareas",
     "code": "Generación de Código",
+    "steering": "Reglas Técnicas",
     "brief": "Descubrimiento",
     "brief_sub": "Brief inicial y contexto del proyecto.",
     "roadmap": "Hoja de Ruta",
@@ -633,6 +634,8 @@
     "noChanges": "Sin cambios",
     "ready": "listo",
     "pendingShort": "pend.",
+    "lockedShort": "Bloqueada",
+    "lockedSpecBanner": "{{phase}} está bloqueada porque ya tiene código generado y no se modificará en esta cascada.",
     "impactedCount": "{{impacted}}/{{total}} impactadas",
     "subphases": {
       "overview": "Visión general",
@@ -1690,6 +1693,7 @@
     "errorReference": "Referencia del error",
     "changeTranslator": "Cambiar modelo traductor",
     "specName": "Nombre de especificación",
+    "projectDescription": "Descripción del proyecto",
     "nameOnlyTitle": "¿Traducir los nombres de las especificaciones?",
     "nameOnlyText": "Los documentos ya usan {{language}}. Faltan los nombres visibles de algunas especificaciones. Se traducirán esos nombres conservando las referencias técnicas y el código."
   }

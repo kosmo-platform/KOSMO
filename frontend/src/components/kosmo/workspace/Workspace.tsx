@@ -321,6 +321,7 @@ export function Workspace({
     id: string;
     status: "applied" | "discarded";
   } | null>(null);
+  const [applyErrorBanner, setApplyErrorBanner] = useState<string | null>(null);
 
   const [applyingModalState, setApplyingModalState] = useState<{
     isOpen: boolean;
@@ -335,6 +336,7 @@ export function Workspace({
   });
 
   const handleApplyProposal = async (prop: ProposalData | string) => {
+    setApplyErrorBanner(null);
     const proposalObj: ProposalData =
       typeof prop === "string"
         ? {
@@ -349,7 +351,10 @@ export function Workspace({
         : prop;
 
     const downstreamValid = (proposalObj.downstream_impacts || []).filter(
-      (imp) => imp.impact_level !== "sin_cambio" && imp.proposed_content,
+      (imp) =>
+        imp.impact_level !== "sin_cambio" &&
+        imp.proposed_content &&
+        !(lock.projectLocked && imp.spec_id && !lock.canWriteDoc(imp.spec_id)),
     );
 
     const totalStepsCount = 1 + downstreamValid.length;
@@ -425,7 +430,9 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("[handleApplyProposal] Error applying primary doc:", err);
-      toast.error(err instanceof Error ? err.message : t("proposalApply.errorDescription"));
+      const errMsg = err instanceof Error ? err.message : t("proposalApply.errorDescription");
+      setApplyErrorBanner(errMsg);
+      toast.error(errMsg);
       setApplyingModalState((prev) => ({
         ...prev,
         isFinished: true,
@@ -496,19 +503,28 @@ export function Workspace({
         }));
       } catch (impErr) {
         downstreamFailed = true;
-        toast.error(impErr instanceof Error ? impErr.message : t("proposalApply.errorDescription"));
+        const errMsg =
+          impErr instanceof Error ? impErr.message : t("proposalApply.errorDescription");
+        setApplyErrorBanner(`${impact.name || impact.doc_key}: ${errMsg}`);
+        toast.error(errMsg);
         console.error(
           `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
           impErr,
         );
         setApplyingModalState((prev) => ({
           ...prev,
-          steps: prev.steps.map((s, idx) => (idx === stepIndex ? { ...s, status: "error" } : s)),
+          steps: prev.steps.map((s, idx) =>
+            idx >= stepIndex && (idx === stepIndex || s.status === "pending")
+              ? { ...s, status: "error" }
+              : s,
+          ),
         }));
+        break;
       }
     }
 
     if (downstreamFailed) {
+      setEditorKey((k) => k + 1);
       setApplyingModalState((prev) => ({ ...prev, isFinished: true }));
       return;
     }
@@ -1652,6 +1668,22 @@ export function Workspace({
         </div>
       )}
 
+      {applyErrorBanner && (
+        <div
+          role="alert"
+          className="border-b border-rose-200 bg-rose-50 px-8 py-2.5 flex items-center justify-between gap-3 text-xs text-rose-800 dark:bg-rose-950/30 dark:border-rose-900 dark:text-rose-200"
+        >
+          <span>{applyErrorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setApplyErrorBanner(null)}
+            className="text-rose-600 hover:text-rose-800 dark:text-rose-300 font-semibold cursor-pointer"
+          >
+            {t("common.close", "Cerrar")}
+          </button>
+        </div>
+      )}
+
       {/* Split: outline | editor | chat */}
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col border-r border-border">
@@ -1908,6 +1940,9 @@ export function Workspace({
           onDiscard={handleDiscardProposal}
           specs={specs}
           projectName={project.name}
+          lockedSpecIds={specs
+            .filter((s) => lock.projectLocked && !lock.canWriteDoc(s.id))
+            .map((s) => s.id)}
         />
       )}
 

@@ -23,6 +23,7 @@ import {
   FolderOpen,
   FileCode2,
   Loader2,
+  Lock,
 } from "lucide-react";
 import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
 import { useTranslation } from "react-i18next";
@@ -86,6 +87,7 @@ type PhaseTab = {
   changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }>;
   original_content: string;
   proposed_content: string;
+  isLocked?: boolean;
 };
 
 export type ChangeDecision = "accepted" | "rejected" | "pending";
@@ -1324,6 +1326,7 @@ export function DiffViewerModal({
   onDiscard,
   specs = [],
   projectName = "",
+  lockedSpecIds = [],
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -1333,8 +1336,10 @@ export function DiffViewerModal({
   onDiscard?: (proposal: ProposalData) => void;
   specs?: SpecRef[];
   projectName?: string;
+  lockedSpecIds?: string[];
 }) {
   const { t } = useTranslation();
+  const lockedSet = useMemo(() => new Set(lockedSpecIds), [lockedSpecIds]);
   const [viewMode, setViewMode] = useState<"split" | "proposed">("split");
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
@@ -1458,6 +1463,7 @@ export function DiffViewerModal({
       ...(proposal?.downstream_impacts || []).map((imp) => {
         const isImpSub = ["overview", "requirements", "design"].includes(imp.doc_key);
         const impCategory: "global" | "spec" = isImpSub || imp.spec_id ? "spec" : "global";
+        const isLocked = Boolean(imp.spec_id && lockedSet.has(imp.spec_id));
         return {
           key: `${imp.doc_key}_${imp.spec_id || "global"}`,
           label: getDocLabel(imp.doc_key),
@@ -1465,7 +1471,8 @@ export function DiffViewerModal({
           spec_id: imp.spec_id,
           spec_name: specDisplayName(specs?.find((s) => s.id === imp.spec_id)) || imp.spec_name,
           category: impCategory,
-          impact_level: imp.impact_level,
+          impact_level: isLocked ? "sin_cambio" : imp.impact_level,
+          isLocked,
           reasoning: imp.reasoning,
           proposed_summary: imp.proposed_summary,
           changes: imp.changes || [],
@@ -1478,6 +1485,7 @@ export function DiffViewerModal({
     ],
     [
       specs,
+      lockedSet,
       primaryDocKey,
       primarySpecId,
       primaryCategory,
@@ -1570,7 +1578,7 @@ export function DiffViewerModal({
     phaseTabs.forEach((tab) => {
       initial[tab.key] = {};
       (tab.changes || []).forEach((_, idx) => {
-        initial[tab.key][idx] = "pending";
+        initial[tab.key][idx] = tab.isLocked ? "rejected" : "pending";
       });
     });
     return initial;
@@ -1585,7 +1593,9 @@ export function DiffViewerModal({
           next[tab.key] = {};
         }
         (tab.changes || []).forEach((_, idx) => {
-          if (!next[tab.key][idx]) {
+          if (tab.isLocked) {
+            next[tab.key][idx] = "rejected";
+          } else if (!next[tab.key][idx]) {
             next[tab.key][idx] = "pending";
           }
         });
@@ -1637,6 +1647,41 @@ export function DiffViewerModal({
     document.body.style.userSelect = "none";
   };
 
+  const activeChangesForMemo = useMemo(() => activePhase?.changes || [], [activePhase]);
+  const activeDecisionsForMemo = useMemo(
+    () => (activePhase ? decisions[activePhase.key] || {} : {}),
+    [activePhase, decisions],
+  );
+  const isNoChangeMemo =
+    activePhase?.impact_level === "sin_cambio" || Boolean(activePhase?.isLocked);
+  const isDesignMemo = activePhase?.doc_key === "design";
+
+  const leftHtml = useMemo(() => {
+    if (!activePhase) return "";
+    return isNoChangeMemo
+      ? formatToHtml(activePhase.original_content, isDesignMemo)
+      : diffHighlightHtml(
+          activePhase.original_content,
+          activePhase.proposed_content,
+          "current",
+          activeChangesForMemo,
+          activeDecisionsForMemo,
+          isDesignMemo,
+        );
+  }, [activePhase, isNoChangeMemo, isDesignMemo, activeChangesForMemo, activeDecisionsForMemo]);
+
+  const rightHtml = useMemo(() => {
+    if (!activePhase || isNoChangeMemo) return "";
+    return diffHighlightHtml(
+      activePhase.proposed_content,
+      activePhase.original_content,
+      "proposed",
+      activeChangesForMemo,
+      activeDecisionsForMemo,
+      isDesignMemo,
+    );
+  }, [activePhase, isNoChangeMemo, isDesignMemo, activeChangesForMemo, activeDecisionsForMemo]);
+
   if (!isOpen || !proposal) return null;
 
   // Smart Proportional Scroll Synchronization Handlers
@@ -1683,7 +1728,7 @@ export function DiffViewerModal({
   // Helper to set decision with Module-Level Cascading Auto-Resolution
   const setItemDecision = (phaseKey: string, changeIndex: number, decision: ChangeDecision) => {
     const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
-    if (!targetPhase) return;
+    if (!targetPhase || targetPhase.isLocked) return;
 
     const changes = targetPhase.changes || [];
     const targetChange = changes[changeIndex];
@@ -1735,7 +1780,7 @@ export function DiffViewerModal({
   // Bulk actions
   const handleAcceptAllInPhase = (phaseKey: string) => {
     const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
-    if (!targetPhase) return;
+    if (!targetPhase || targetPhase.isLocked) return;
     setDecisions((prev) => {
       const nextPhaseMap = { ...(prev[phaseKey] || {}) };
       (targetPhase.changes || []).forEach((_, idx) => {
@@ -1763,7 +1808,7 @@ export function DiffViewerModal({
       phaseTabs.forEach((tab) => {
         globalNext[tab.key] = {};
         (tab.changes || []).forEach((_, idx) => {
-          globalNext[tab.key][idx] = "accepted";
+          globalNext[tab.key][idx] = tab.isLocked ? "rejected" : "accepted";
         });
       });
       return globalNext;
@@ -1849,31 +1894,7 @@ export function DiffViewerModal({
   });
 
   const isAllGlobalResolved = totalPendingGlobal === 0;
-  const isNoChange = activePhase.impact_level === "sin_cambio";
-
-  const isDesign = activePhase.doc_key === "design";
-
-  const leftHtml = isNoChange
-    ? formatToHtml(activePhase.original_content, isDesign)
-    : diffHighlightHtml(
-        activePhase.original_content,
-        activePhase.proposed_content,
-        "current",
-        activeChanges,
-        activeDecisionsMap,
-        isDesign,
-      );
-
-  const rightHtml = isNoChange
-    ? ""
-    : diffHighlightHtml(
-        activePhase.proposed_content,
-        activePhase.original_content,
-        "proposed",
-        activeChanges,
-        activeDecisionsMap,
-        isDesign,
-      );
+  const isNoChange = activePhase.impact_level === "sin_cambio" || Boolean(activePhase.isLocked);
 
   // Final apply handler
   const handleFinalApplySubmit = () => {
@@ -1894,6 +1915,14 @@ export function DiffViewerModal({
     // 2. Downstream Impacts
     const synthesizedImpacts: DownstreamImpact[] = (proposal.downstream_impacts || []).map(
       (imp) => {
+        if (imp.spec_id && lockedSet.has(imp.spec_id)) {
+          return {
+            ...imp,
+            impact_level: "sin_cambio",
+            changes: [],
+            proposed_content: imp.original_content,
+          };
+        }
         const phaseKey = `${imp.doc_key}_${imp.spec_id || "global"}`;
         const impDecisionsMap = decisions[phaseKey] || {};
         const impChanges = imp.changes || [];
@@ -2252,7 +2281,12 @@ export function DiffViewerModal({
                                         <span className="truncate">{subLabel}</span>
                                       </div>
 
-                                      {subTab && subChanges.length > 0 ? (
+                                      {subTab && subTab.isLocked ? (
+                                        <span className="text-[9px] font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.2 rounded-full border border-amber-200/60 flex items-center gap-0.5 shrink-0">
+                                          <Lock className="h-2.5 w-2.5 text-amber-700 shrink-0" />
+                                          {t("diff.lockedShort", "Bloqueada")}
+                                        </span>
+                                      ) : subTab && subChanges.length > 0 ? (
                                         subPend > 0 ? (
                                           <span className="text-[9px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.2 rounded-full border border-amber-200/60 flex items-center gap-0.5">
                                             <AlertCircle className="h-2.5 w-2.5 text-amber-800 shrink-0" />{" "}
@@ -2496,13 +2530,27 @@ export function DiffViewerModal({
               ) : isNoChange ? (
                 /* No changes needed view */
                 <div className="flex flex-col h-full overflow-hidden bg-white">
-                  <div className="bg-slate-100/70 border-b border-slate-200 px-6 py-2.5 text-xs font-semibold text-slate-700 flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-2 text-slate-700">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>{t("diff.currentContentNoChanges", { phase: activePhase.label })}</span>
+                  <div className="bg-slate-100/70 border-b border-slate-200 px-6 py-2.5 text-xs font-semibold text-slate-700 flex items-center justify-between gap-3 shrink-0 min-w-0">
+                    <div className="flex items-center gap-2 text-slate-700 min-w-0">
+                      {activePhase.isLocked ? (
+                        <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {activePhase.isLocked
+                          ? t(
+                              "diff.lockedSpecBanner",
+                              "{{phase}} está bloqueada porque ya tiene código generado y no se modificará en esta cascada.",
+                              { phase: activePhase.label },
+                            )
+                          : t("diff.currentContentNoChanges", { phase: activePhase.label })}
+                      </span>
                     </div>
-                    <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.5 rounded">
-                      {t("diff.aiCompatible")}
+                    <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.5 rounded shrink-0">
+                      {activePhase.isLocked
+                        ? t("diff.lockedShort", "Bloqueada")
+                        : t("diff.aiCompatible")}
                     </span>
                   </div>
 
@@ -2525,11 +2573,11 @@ export function DiffViewerModal({
                 /* Split-View Side by Side */
                 <div className="grid h-full grid-cols-[1fr_auto_1fr] overflow-hidden">
                   {/* Left Pane: Current Version */}
-                  <div className="flex flex-col h-full overflow-hidden bg-white">
-                    <div className="bg-slate-100/70 border-b border-slate-200/80 px-5 py-2 text-xs font-semibold text-slate-700 flex items-center justify-between shrink-0">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-slate-400" />
-                        <span className="font-semibold text-slate-800">
+                  <div className="flex flex-col h-full overflow-hidden bg-white min-w-0">
+                    <div className="bg-slate-100/70 border-b border-slate-200/80 px-5 py-2 text-xs font-semibold text-slate-700 flex items-center justify-between gap-2 shrink-0 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-2 w-2 rounded-full bg-slate-400 shrink-0" />
+                        <span className="font-semibold text-slate-800 truncate">
                           {t("diff.currentVersion", { phase: activePhase.label })}
                         </span>
                       </div>
@@ -2559,11 +2607,11 @@ export function DiffViewerModal({
                   </div>
 
                   {/* Right Pane: Proposed Version with Inline Action Controls */}
-                  <div className="flex flex-col h-full overflow-hidden bg-white">
-                    <div className="bg-emerald-50/50 border-b border-emerald-100/80 px-5 py-2 text-xs font-semibold text-emerald-950 flex items-center justify-between shrink-0">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                        <span className="font-semibold text-emerald-950">
+                  <div className="flex flex-col h-full overflow-hidden bg-white min-w-0">
+                    <div className="bg-emerald-50/50 border-b border-emerald-100/80 px-5 py-2 text-xs font-semibold text-emerald-950 flex items-center justify-between shrink-0 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-2 w-2 rounded-full bg-emerald-600 shrink-0" />
+                        <span className="font-semibold text-emerald-950 truncate">
                           {t("diff.proposedVersion", { phase: activePhase.label })}
                         </span>
                       </div>

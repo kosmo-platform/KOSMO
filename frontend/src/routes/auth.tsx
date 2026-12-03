@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import type { AuthSessionResponse } from "@/lib/api/api";
+import { saveAuthSession, type Session } from "@/lib/api/session";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({ meta: [{ title: "KOSMO — Acceso" }] }),
@@ -62,19 +63,23 @@ function AuthPage() {
         });
       }
 
-      // Save session in local storage for agnostic auth
-      const localSession = {
+      if (!session.access_token) {
+        throw new Error(t("auth.errorGeneric", "Respuesta de sesión inválida"));
+      }
+
+      const localSession: Session = {
         access_token: session.access_token,
-        expires_in: session.expires_in,
+        ...(session.refresh_token ? { refresh_token: session.refresh_token } : {}),
+        ...(session.expires_in ? { expires_in: session.expires_in } : {}),
+        expires_at: Math.floor(Date.now() / 1000) + (session.expires_in ?? 900),
         user: {
           id: session.user.id,
-          email: session.user.email,
-          user_metadata: { display_name: session.user.display_name },
+          email: session.user.email ?? undefined,
+          user_metadata: { display_name: session.user.display_name ?? undefined },
         },
       };
-      localStorage.setItem("kosmo_auth_session", JSON.stringify(localSession));
+      saveAuthSession(localSession);
 
-      window.dispatchEvent(new Event("kosmo:auth_change"));
       window.location.replace("/");
     } catch (e: unknown) {
       let msg = (e as Error)?.message || String(e) || t("auth.errorGeneric", "Error desconocido");

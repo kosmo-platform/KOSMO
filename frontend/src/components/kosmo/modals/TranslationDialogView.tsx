@@ -45,7 +45,8 @@ export function TranslationDialogView({
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
-  const working = ["loading", "working", "saving"].includes(dialog.stage);
+  const isBusyTranslating = dialog.stage === "working" || dialog.stage === "saving";
+  const working = dialog.stage === "loading" || isBusyTranslating;
   const complete = dialog.stage === "complete";
   const changingLanguage = dialog.intent === "project-language";
   const items = dialog.preview?.items ?? [];
@@ -62,7 +63,16 @@ export function TranslationDialogView({
   const phaseName = (key: string) =>
     key === "spec_name"
       ? t("translation.specName")
-      : t(`workspace.${key === "brief" ? "discovery" : key}`, { defaultValue: key });
+      : key === "project_description"
+        ? t("translation.projectDescription", "Descripción del proyecto")
+        : t(`workspace.${key === "brief" ? "discovery" : key}`, { defaultValue: key });
+  const itemTitle = (item: { label: string; doc_key: string }) => {
+    const separator = item.label.lastIndexOf(" / ");
+    const name = separator >= 0 ? item.label.slice(0, separator) : item.label;
+    return ["specs", "spec_name", "project_description"].includes(item.doc_key)
+      ? `${name} / ${phaseName(item.doc_key)}`
+      : phaseName(item.doc_key);
+  };
   const integrityError = [
     "translation_structure_changed",
     "translation_literals_changed",
@@ -102,7 +112,7 @@ export function TranslationDialogView({
               <Sparkles className="h-3.5 w-3.5" />
               {t("translation.documentTranslation")}
             </span>
-            {!working ? (
+            {!isBusyTranslating ? (
               <button
                 type="button"
                 autoFocus={!complete}
@@ -229,17 +239,13 @@ export function TranslationDialogView({
                   {items.map((item) => {
                     const PhaseIcon =
                       DOCS[
-                        (item.doc_key === "discovery"
+                        (item.doc_key === "discovery" || item.doc_key === "project_description"
                           ? "brief"
                           : item.doc_key === "spec_name"
                             ? "specs"
                             : item.doc_key) as DocKey
                       ]?.icon ?? FileText;
-                    const separator = item.label.lastIndexOf(" / ");
-                    const name = separator >= 0 ? item.label.slice(0, separator) : item.label;
-                    const title = ["specs", "spec_name"].includes(item.doc_key)
-                      ? `${name} / ${phaseName(item.doc_key)}`
-                      : phaseName(item.doc_key);
+                    const title = itemTitle(item);
                     return (
                       <li key={item.id} className="flex items-center gap-2.5 px-3.5 py-3 text-xs">
                         <PhaseIcon className="h-3.5 w-3.5 shrink-0 text-violet-500" />
@@ -336,7 +342,7 @@ export function TranslationDialogView({
                           <Circle className="h-4 w-4 text-slate-300 dark:text-slate-600" />
                         )}
                       </span>
-                      <span className="flex-1 min-w-0 truncate">{item.label}</span>
+                      <span className="flex-1 min-w-0 truncate">{itemTitle(item)}</span>
                       <span
                         className={`shrink-0 text-[10px] ${dialog.statuses[item.id] === "ready" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}`}
                       >
@@ -346,10 +352,12 @@ export function TranslationDialogView({
                   ))}
                 </ul>
               </div>
-              <p className="flex items-start gap-2 text-[11px] text-muted-foreground leading-relaxed">
-                <ShieldCheck className="h-4 w-4 text-violet-500 shrink-0" />
-                {t("translation.atomicHint")}
-              </p>
+              {dialog.stage !== "loading" && (
+                <p className="flex items-start gap-2 text-[11px] text-muted-foreground leading-relaxed">
+                  <ShieldCheck className="h-4 w-4 text-violet-500 shrink-0" />
+                  {t("translation.atomicHint")}
+                </p>
+              )}
             </>
           )}
 
@@ -433,10 +441,20 @@ export function TranslationDialogView({
         </div>
 
         <footer className="shrink-0 border-t border-border/70 bg-slate-50/60 dark:bg-slate-900/30 px-6 py-4">
-          {working ? (
+          {isBusyTranslating ? (
             <p className="text-center text-[11px] text-muted-foreground" role="status">
               {t("translation.keepOpen")}
             </p>
+          ) : dialog.stage === "loading" ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-semibold hover:bg-muted"
+              >
+                {t("common.cancel", "Cancelar")}
+              </button>
+            </div>
           ) : (
             <div className="flex flex-wrap justify-end gap-2.5">
               {!complete && (

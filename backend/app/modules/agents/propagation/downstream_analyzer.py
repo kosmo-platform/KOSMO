@@ -13,6 +13,7 @@ from typing import Any
 import json_repair
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.document_language import DOCUMENT_PHASES, DocumentLanguageModel
 from app.modules.agents.propagation.schemas import DownstreamImpact
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
@@ -73,8 +74,20 @@ def _load_propagation_system(source_doc_key: str = "discovery") -> str:
         logger.warning("[_load_propagation_system] Warning: Could not read prompt file for %s: %s", source_doc_key, e)
 
     return (
-        "Eres un Senior Product Architect & Change Impact Analyst. "
-        "Evalúa si el cambio propuesto afecta al documento downstream y responde en JSON estricto."
+        "You are KOSMO's Senior Product Architect & Change Impact Analyst.\n"
+        "Analyze whether the upstream change affects the target downstream artifact. "
+        "CRITICAL: If the upstream change only refines details already covered or belongs to another module, return \"impact_level\": \"sin_cambio\" and \"proposed_content\": \"\".\n"
+        "CRITICAL FOR SPECS CATALOG: Preserve EVERY existing module heading (### N. Module Name) unless explicitly instructed to remove a module.\n\n"
+        "Respond STRICTLY in raw valid JSON with this exact schema:\n"
+        "{\n"
+        '  "impact_level": "sin_cambio" | "cambio_menor" | "cambio_mayor",\n'
+        '  "reasoning": "Justificación breve del impacto o por qué no aplica",\n'
+        '  "proposed_summary": "Resumen ejecutivo de cambios (o Sin cambios necesarios)",\n'
+        '  "changes": [\n'
+        '    {"section": "Sección afectada", "action": "add" | "modify" | "delete", "detail": "Descripción concreta"}\n'
+        "  ],\n"
+        '  "proposed_content": "<documento COMPLETO actualizado en Markdown o JSON si hubo cambio, o cadena vacía si impact_level es sin_cambio>"\n'
+        "}"
     )
 
 
@@ -301,11 +314,7 @@ def analyze_downstream_impact(
             res = original_model.invoke(
                 [HumanMessage(content=full_prompt)], config={"callbacks": callbacks}
             )
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(
-                str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text
-            )
+        content_text = extract_response_text(res)
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "impact_level" in parsed:

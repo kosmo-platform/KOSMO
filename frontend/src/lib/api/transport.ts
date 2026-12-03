@@ -63,14 +63,15 @@ async function renewSession(original: Session): Promise<string | null> {
       }
       const tokens = await response.json();
       if (!tokens.access_token) throw new ApiError("Respuesta de sesión inválida.", 502);
+      const expiresIn = tokens.expires_in ?? 900;
       const fresh: Session = {
         ...original,
         access_token: tokens.access_token,
-        ...(original.refresh_token
+        ...(original.refresh_token || tokens.refresh_token
           ? { refresh_token: tokens.refresh_token || original.refresh_token }
           : {}),
-        expires_in: tokens.expires_in,
-        expires_at: Math.floor(Date.now() / 1000) + tokens.expires_in,
+        expires_in: expiresIn,
+        expires_at: Math.floor(Date.now() / 1000) + expiresIn,
       };
 
       // Never restore a signed-out session or overwrite a different login.
@@ -82,7 +83,10 @@ async function renewSession(original: Session): Promise<string | null> {
       return fresh.access_token;
     } catch (error) {
       if (!isSameSession(original)) return null;
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 400 || error.status === 401 || error.status === 403)
+      ) {
         saveAuthSession(null);
         return null;
       }

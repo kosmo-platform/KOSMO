@@ -135,3 +135,11 @@ test("translation diagnostics preserve safe references and discard untrusted met
   expect(unsafe.details.reference).toBeUndefined();
   expect(unsafe.details.model).toBeUndefined();
 });
+
+test("ProjectTranslationModal never auto-prompts on project visit or UI locale switch", async () => {
+  const source = await Bun.file(
+    new URL("../src/components/kosmo/modals/ProjectTranslationModal.tsx", import.meta.url),
+  ).text();
+  expect(source).not.toContain("TranslationVisitGate");
+  expect(source).toContain('window.addEventListener("kosmo:translate-project"');
+});

@@ -7,7 +7,6 @@ import {
   publishTranslatedDocuments,
   streamTranslation,
   translationPreview,
-  TranslationVisitGate,
   TranslationStreamError,
 } from "@/lib/translation";
 import type { Language, ProjectTranslationRequest } from "@/lib/translation";
@@ -18,7 +17,6 @@ import {
 
 /** Observes workspace identity and locale, deliberately independent of phase navigation. */
 export function ProjectTranslationModal({
-  activeProjectId,
   onTranslated,
   onConfigure,
 }: {
@@ -33,45 +31,10 @@ export function ProjectTranslationModal({
   const language: Language = (i18n.resolvedLanguage || i18n.language).startsWith("en")
     ? "en"
     : "es";
-  const gate = useRef(new TranslationVisitGate());
   const sequence = useRef(0);
   const busy = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-
-  useEffect(() => {
-    const visitGate = gate.current;
-    if (!token) return;
-    const ticket = visitGate.claim(activeProjectId, language);
-    if (ticket === null && activeProjectId) return;
-    const request = ++sequence.current;
-    if (busy.current) return;
-    setDialog(null);
-    if (!token || !activeProjectId || ticket === null) return;
-    let cancelled = false;
-    translationPreview(token, activeProjectId, language)
-      .then((preview) => {
-        if (cancelled || request !== sequence.current) return;
-        visitGate.finish(ticket);
-        if (preview.needs_translation)
-          setDialog({ projectId: activeProjectId, stage: "prompt", preview, statuses: {} });
-      })
-      .catch(() => {
-        if (!cancelled && request === sequence.current) {
-          visitGate.finish(ticket);
-          setDialog({
-            projectId: activeProjectId,
-            stage: "error",
-            statuses: {},
-            error: "translation_preview_failed",
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-      visitGate.cancel(ticket);
-    };
-  }, [activeProjectId, language, token]);
 
   useEffect(() => {
     const manual = (event: Event) => {

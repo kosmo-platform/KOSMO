@@ -115,6 +115,7 @@
     "design_files": "Directory Tree",
     "tasks": "Tasks",
     "code": "Code Generation",
+    "steering": "Project Rules",
     "brief": "Discovery",
     "brief_sub": "Initial brief and project context.",
     "roadmap": "Roadmap",
@@ -648,6 +649,8 @@
     "noChanges": "No changes",
     "ready": "ready",
     "pendingShort": "pending",
+    "lockedShort": "Locked",
+    "lockedSpecBanner": "{{phase}} is locked because code was already generated and will be skipped from this cascade.",
     "impactedCount": "{{impacted}}/{{total}} impacted",
     "subphases": {
       "overview": "Vision",
@@ -1690,6 +1693,7 @@
     "errorReference": "Error reference",
     "changeTranslator": "Change translation model",
     "specName": "Specification name",
+    "projectDescription": "Project description",
     "nameOnlyTitle": "Translate specification names?",
     "nameOnlyText": "The documents already use {{language}}. Some specification display names still need translation. Only those names will be translated, keeping technical references and code unchanged."
   }

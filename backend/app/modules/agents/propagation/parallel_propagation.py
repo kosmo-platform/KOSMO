@@ -81,8 +81,10 @@ async def _propagate_cascade_impl(
     on_progress: Callable[[dict], None] | None = None,
 ) -> list[DownstreamImpact]:
     """Execute complete downstream cascade propagation with parallel wave execution and smart cutoff."""
-    dk = source_doc_key.lower()
     all_impacts: list[DownstreamImpact] = []
+    if (source_original_content or "").strip() == (source_proposed_content or "").strip():
+        return all_impacts
+    dk = source_doc_key.lower()
 
     def notify(msg: dict):
         if on_progress:
@@ -141,15 +143,19 @@ async def _propagate_cascade_impl(
                 updated_specs_content = imp.proposed_content
 
         # Cascade into subphases: Specs -> Overview -> Requirements -> Design
-        # Use updated specs if available, otherwise existing specs
-        current_specs_str = updated_specs_content or (specs_arts[0].get("content") if specs_arts else "")
-        if current_specs_str:
+        # Smart cutoff: only cascade into module subphases when Specs actually changed
+        existing_specs_str = specs_arts[0].get("content", "") if specs_arts else ""
+        if (
+            updated_specs_content
+            and updated_specs_content.strip()
+            and updated_specs_content.strip() != existing_specs_str.strip()
+        ):
             sub_impacts = await _cascade_from_specs(
                 model=model,
                 access_token=access_token,
                 project_id=project_id,
-                specs_original=specs_arts[0].get("content", "") if specs_arts else current_specs_str,
-                specs_proposed=current_specs_str,
+                specs_original=existing_specs_str,
+                specs_proposed=updated_specs_content,
                 change_summary=change_summary,
                 notify=notify,
             )
@@ -205,14 +211,19 @@ async def _propagate_cascade_impl(
                 updated_specs_content = imp.proposed_content
 
         # Cascade into subphases: Specs -> Overview -> Requirements -> Design
-        current_specs_str = updated_specs_content or (specs_arts[0].get("content") if specs_arts else "")
-        if current_specs_str:
+        # Smart cutoff: only cascade into module subphases when Specs actually changed
+        existing_specs_str = specs_arts[0].get("content", "") if specs_arts else ""
+        if (
+            updated_specs_content
+            and updated_specs_content.strip()
+            and updated_specs_content.strip() != existing_specs_str.strip()
+        ):
             sub_impacts = await _cascade_from_specs(
                 model=model,
                 access_token=access_token,
                 project_id=project_id,
-                specs_original=specs_arts[0].get("content", "") if specs_arts else current_specs_str,
-                specs_proposed=current_specs_str,
+                specs_original=existing_specs_str,
+                specs_proposed=updated_specs_content,
                 change_summary=change_summary,
                 notify=notify,
             )

@@ -57,6 +57,15 @@ def manifest(project_id: str, user_id: str):
         )
         names = {str(spec.id): spec.name for spec in specs}
         items = []
+        if project.description and project.description.strip():
+            items.append(
+                Item(
+                    f"project-desc:{project.id}",
+                    f"{project.name} / Descripción",
+                    project.description,
+                    "project_description",
+                )
+            )
         for doc in docs:
             if doc.doc_key in INTERNAL_DOCUMENT_KEYS:
                 continue
@@ -215,6 +224,8 @@ def apply_batch(
         # Re-read the exact source manifest before any writes.
         if manifest(project_id, user_id)[1] != expected:
             raise HTTPException(409, detail="translation_source_changed")
+        if f"project-desc:{project.id}" in translations:
+            project.description = translations[f"project-desc:{project.id}"].strip()
         for doc in docs:
             if str(doc.id) in translations:
                 doc.content = translations[str(doc.id)]

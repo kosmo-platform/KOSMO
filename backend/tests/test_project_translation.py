@@ -614,3 +614,64 @@ def test_http_translation_error_identifies_document_without_partial_writes_or_se
     assert "event: saving" not in response.text and "event: complete" not in response.text
     after, current, language, _ = service.manifest(pid, owner.id)
     assert before == after and version == current and language == "es"
+
+
+def test_manifest_and_apply_batch_include_project_description_and_keep_name_protected(monkeypatch):
+    from contextlib import contextmanager
+
+    from app.modules.projects.models import Project
+
+    pid = uuid.uuid4()
+    owner_id = uuid.uuid4()
+    proj = Project(
+        id=pid,
+        owner_id=owner_id,
+        name="Plataforma KOSMO",
+        description="Plataforma de generación de software",
+        content_language="es",
+    )
+
+    class _FakeScalars:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return list(self._rows)
+
+        def __iter__(self):
+            return iter(self._rows)
+
+    class _Session:
+        def execute(self, _stmt):
+            return SimpleNamespace()
+
+        def scalars(self, _stmt):
+            return _FakeScalars([])
+
+        def flush(self):
+            pass
+
+    @contextmanager
+    def fake_session():
+        yield _Session()
+
+    monkeypatch.setattr(service, "get_sync_session", fake_session)
+    monkeypatch.setattr(service, "assert_project_owner", lambda *_a: proj)
+
+    items, version, lang, names = service.manifest(str(pid), str(owner_id))
+    assert lang == "es"
+    assert names == ("Plataforma KOSMO",)
+    assert len(items) == 1
+    assert items[0].doc_key == "project_description"
+    assert items[0].id == f"project-desc:{pid}"
+
+    service.apply_batch(
+        str(pid),
+        str(owner_id),
+        "en",
+        version,
+        {f"project-desc:{pid}": "Software generation platform"},
+    )
+    assert proj.name == "Plataforma KOSMO"
+    assert proj.description == "Software generation platform"
+    assert proj.content_language == "en"

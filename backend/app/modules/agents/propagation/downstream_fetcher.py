@@ -191,7 +191,7 @@ def fetch_downstream_generated_artifacts(
                     }
                 )
 
-    # Case E: Source is Requirements -> Fetch downstream dependent specs (DAG)
+    # Case E: Source is Requirements -> Fetch downstream dependent specs (DAG) and module design
     if dk == "requirements" and source_spec_id:
         dependent_specs = [
             s for s in specs_from_db
@@ -211,5 +211,17 @@ def fetch_downstream_generated_artifacts(
                         "content": req_content.strip(),
                     }
                 )
+        design_content = docs_by_key_and_spec.get(("design", str(source_spec_id)))
+        if design_content and design_content.strip():
+            src_name = id_name_map.get(str(source_spec_id), f"Módulo {str(source_spec_id)[:6]}")
+            downstream_list.append(
+                {
+                    "doc_key": "design",
+                    "spec_id": str(source_spec_id),
+                    "spec_name": src_name,
+                    "name": f"Diseño Técnico: {src_name}",
+                    "content": design_content.strip(),
+                }
+            )
 
     return downstream_list

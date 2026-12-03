@@ -365,11 +365,104 @@ class TestCascadePropagation(unittest.TestCase):
             return events
 
         events = asyncio.run(_run_stream())
-        self.assertTrue(len(events) > 0)
+        self.assertEqual(len(events) > 0, True)
         complete_event = next(e for e in events if e["event"] == "complete")
         self.assertTrue(complete_event["data"]["has_proposal"])
         self.assertEqual(len(complete_event["data"]["downstream_impacts"]), 1)
         self.assertEqual(complete_event["data"]["downstream_impacts"][0]["doc_key"], "roadmap")
+
+    @patch("app.modules.agents.propagation.parallel_propagation.fetch_downstream_generated_artifacts")
+    def test_no_change_proposal_skips_cascade_and_unchanged_specs_cuts_off_subphases(self, mock_fetch):
+        from app.modules.agents.propagation.parallel_propagation import propagate_cascade
+        from app.modules.agents.propagation.schemas import DownstreamImpact
+
+        # 1. Identical source content immediately returns [] without fetching
+        impacts = asyncio.run(
+            propagate_cascade(
+                model=MagicMock(),
+                access_token="tok",
+                project_id="00000000-0000-0000-0000-000000000099",
+                source_doc_key="brief",
+                source_spec_id=None,
+                source_original_content="# Brief\nIgual",
+                source_proposed_content="  # Brief\nIgual  ",
+                change_summary="Nada",
+            )
+        )
+        self.assertEqual(impacts, [])
+        mock_fetch.assert_not_called()
+
+        # 2. When specs impact is sin_cambio, subphase overview cascade is NOT invoked
+        mock_fetch.return_value = [
+            {
+                "doc_key": "specs",
+                "spec_id": None,
+                "spec_name": None,
+                "name": "Especificaciones de Módulos",
+                "content": "### 1. Auth\n- **Descripción:** Auth\n- **Dependencias:** Ninguna",
+            }
+        ]
+        with patch(
+            "app.modules.agents.propagation.parallel_propagation.analyze_downstream_impact",
+            return_value=DownstreamImpact(
+                doc_key="specs",
+                spec_id=None,
+                spec_name=None,
+                name="Especificaciones de Módulos",
+                impact_level="sin_cambio",
+                reasoning="No impacta specs",
+                proposed_summary="Sin cambios",
+                changes=[],
+                original_content="### 1. Auth\n- **Descripción:** Auth\n- **Dependencias:** Ninguna",
+                proposed_content="### 1. Auth\n- **Descripción:** Auth\n- **Dependencias:** Ninguna",
+            ),
+        ) as mock_analyze:
+            impacts = asyncio.run(
+                propagate_cascade(
+                    model=MagicMock(),
+                    access_token="tok",
+                    project_id="00000000-0000-0000-0000-000000000099",
+                    source_doc_key="roadmap",
+                    source_spec_id=None,
+                    source_original_content="# Roadmap\nA",
+                    source_proposed_content="# Roadmap\nB",
+                    change_summary="Cambio roadmap menor",
+                )
+            )
+        self.assertEqual(len(impacts), 1)
+        mock_analyze.assert_called_once()
+        mock_fetch.assert_called_once()
+
+    def test_analyze_downstream_impact_ignores_thinking_blocks(self):
+        from langchain_core.messages import AIMessage
+
+        from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
+
+        fake_model = MagicMock()
+        fake_model.invoke.return_value = AIMessage(
+            content=[
+                {"type": "thinking", "thinking": '{"impact_level": "cambio_mayor"}'},
+                {
+                    "type": "text",
+                    "text": '{"impact_level": "sin_cambio", "reasoning": "Ok", "proposed_summary": "Sin cambios", "changes": [], "proposed_content": ""}',
+                },
+            ]
+        )
+        res = analyze_downstream_impact(
+            model=fake_model,
+            source_original_content="# A",
+            source_proposed_content="# B",
+            proposed_change_summary="Ajuste",
+            downstream_artifact={
+                "doc_key": "roadmap",
+                "spec_id": None,
+                "spec_name": None,
+                "name": "Roadmap",
+                "content": "# Roadmap",
+            },
+            source_doc_key="discovery",
+        )
+        self.assertEqual(res.impact_level, "sin_cambio")
 
 
 if __name__ == "__main__":
