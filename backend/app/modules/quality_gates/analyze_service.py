@@ -5,9 +5,9 @@ generates coverage metrics, and tracks findings by severity.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
@@ -15,11 +15,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
 from app.db.session import get_sync_session
+from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
 from app.modules.quality_gates.models import AnalysisReport
+from app.modules.quality_gates.prompts import get_analyze_system_prompt
 from app.modules.quality_gates.schemas import (
     AnalysisCoverageItem,
     AnalysisFinding,
@@ -29,20 +31,44 @@ from app.modules.quality_gates.schemas import (
 from app.modules.quality_gates.utils import (
     clean_integrated_document,
     get_canonical_integration_prompt,
+    normalize_qg_doc_key,
     parse_quality_gates_json,
 )
 
 
-def _load_analyze_system_prompt() -> str:
-    path = (
-        Path(__file__).resolve().parent.parent.parent.parent
-        / "framework-quality-gates-kit"
-        / "prompts"
-        / "analyze-system.md"
-    )
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return "Eres el Auditor de Consistencia Cross-Artifact de KOSMO. Genera un reporte de análisis en formato JSON."
+def _load_analyze_system_prompt(language: str = "es") -> str:
+    return get_analyze_system_prompt(language)
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: Any, default: float = 100.0) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _count_markdown_tasks(tasks_markdown: str | None) -> int:
+    if not tasks_markdown or not isinstance(tasks_markdown, str):
+        return 0
+    checkbox_hits = re.findall(r"^\s*[-*]\s*\[[ xX]\]", tasks_markdown, flags=re.MULTILINE)
+    if checkbox_hits:
+        return len(checkbox_hits)
+    id_hits = re.findall(r"\b(?:T-\d+|TASK-\d+)\b", tasks_markdown)
+    if id_hits:
+        return len(set(id_hits))
+    bullet_hits = re.findall(r"^\s*(?:[-*]|\d+\.)\s+\S", tasks_markdown, flags=re.MULTILINE)
+    return len(bullet_hits)
 
 
 def _get_historical_resolved_findings(
@@ -64,13 +90,14 @@ def _get_historical_resolved_findings(
 
     p_uuid = uuid.UUID(p_id)
     s_uuid = uuid.UUID(s_id) if s_id else None
+    real_d_key = normalize_qg_doc_key(d_key)
 
     with get_sync_session() as session:
         stmt = (
             select(AnalysisReport.findings)
             .where(
                 AnalysisReport.project_id == p_uuid,
-                AnalysisReport.doc_key == d_key,
+                AnalysisReport.doc_key.in_([d_key, real_d_key]),
             )
         )
         if s_uuid:
@@ -122,7 +149,7 @@ def run_cross_artifact_analysis(
         )
 
     scope = "full" if ctx.tasks else "pre_task"
-    system_prompt = _load_analyze_system_prompt()
+    system_prompt = _load_analyze_system_prompt(ctx.content_language)
     user_prompt = (
         f"Realiza un análisis cruzado (Cross-Artifact Analysis) exhaustivo sobre la fase '{ctx.target_doc_label}' "
         f"contrastando con todos sus artefactos aguas arriba y la Constitución (Steering).\n"
@@ -155,18 +182,16 @@ def run_cross_artifact_analysis(
             agent_role="Auditor de Consistencia",
         )
 
-    raw_content = getattr(res, "content", "")
-    if isinstance(raw_content, list):
-        raw_content = "".join(
-            str(x.get("text", x)) if isinstance(x, dict) else str(x)
-            for x in raw_content
-        )
-
+    raw_content = extract_response_text(res)
     parsed = parse_quality_gates_json(raw_content)
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=502, detail="analyze_invalid_response")
 
-    findings_data = parsed.get("findings", [])
-    coverage_data = parsed.get("coverage_map", [])
-    metrics_data = parsed.get("metrics", {})
+    findings_data = parsed.get("findings")
+    findings_data = findings_data if isinstance(findings_data, list) else []
+    coverage_data = parsed.get("coverage_map")
+    coverage_data = coverage_data if isinstance(coverage_data, list) else []
+    metrics_data = parsed.get("metrics")
 
     findings_list: list[AnalysisFinding] = []
     for f in findings_data:
@@ -227,16 +252,16 @@ def run_cross_artifact_analysis(
 
     if metrics_data and isinstance(metrics_data, dict):
         metrics_obj = AnalysisMetrics(
-            requirements_count=int(metrics_data.get("requirements_count", 0)),
-            tasks_count=int(metrics_data.get("tasks_count", 0)),
-            coverage_percentage=float(metrics_data.get("coverage_percentage", 100.0)),
-            critical_issues=int(metrics_data.get("critical_issues", 0)),
-            high_issues=int(metrics_data.get("high_issues", 0)),
-            medium_issues=int(metrics_data.get("medium_issues", 0)),
-            low_issues=int(metrics_data.get("low_issues", 0)),
-            unmapped_tasks=int(metrics_data.get("unmapped_tasks", 0)),
-            ambiguities=int(metrics_data.get("ambiguities", 0)),
-            inconsistencies=int(metrics_data.get("inconsistencies", 0)),
+            requirements_count=_safe_int(metrics_data.get("requirements_count"), len(coverage_list)),
+            tasks_count=_safe_int(metrics_data.get("tasks_count"), _count_markdown_tasks(ctx.tasks)),
+            coverage_percentage=_safe_float(metrics_data.get("coverage_percentage"), 100.0),
+            critical_issues=_safe_int(metrics_data.get("critical_issues"), 0),
+            high_issues=_safe_int(metrics_data.get("high_issues"), 0),
+            medium_issues=_safe_int(metrics_data.get("medium_issues"), 0),
+            low_issues=_safe_int(metrics_data.get("low_issues"), 0),
+            unmapped_tasks=_safe_int(metrics_data.get("unmapped_tasks"), 0),
+            ambiguities=_safe_int(metrics_data.get("ambiguities"), 0),
+            inconsistencies=_safe_int(metrics_data.get("inconsistencies"), 0),
         )
     else:
         crit_count = sum(1 for f in findings_list if f.severity == "critical")
@@ -250,7 +275,7 @@ def run_cross_artifact_analysis(
         )
         metrics_obj = AnalysisMetrics(
             requirements_count=len(coverage_list),
-            tasks_count=len(ctx.tasks) if ctx.tasks else 0,
+            tasks_count=_count_markdown_tasks(ctx.tasks),
             coverage_percentage=round(cov_pct, 1),
             critical_issues=crit_count,
             high_issues=high_count,
@@ -261,6 +286,7 @@ def run_cross_artifact_analysis(
             inconsistencies=sum(1 for f in findings_list if f.category == "inconsistency"),
         )
 
+    real_doc_key = normalize_qg_doc_key(doc_key)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
 
@@ -269,7 +295,7 @@ def run_cross_artifact_analysis(
         rep = AnalysisReport(
             project_id=p_uuid,
             spec_id=s_uuid,
-            doc_key=doc_key,
+            doc_key=real_doc_key,
             findings=[f.model_dump() for f in findings_list],
             metrics=metrics_obj.model_dump(),
             coverage_map=[c.model_dump() for c in coverage_list],
@@ -301,13 +327,14 @@ def get_latest_analysis_report(
     spec_id: str | None = None,
 ) -> AnalysisReportResponse | None:
     """Retrieves the most recent analysis report for the specified phase / spec."""
+    real_doc_key = normalize_qg_doc_key(doc_key)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
         stmt = select(AnalysisReport).where(
             AnalysisReport.project_id == p_uuid,
-            AnalysisReport.doc_key == doc_key,
+            AnalysisReport.doc_key.in_([doc_key, real_doc_key]),
         )
         if s_uuid:
             stmt = stmt.where(AnalysisReport.spec_id == s_uuid)
@@ -408,7 +435,7 @@ def apply_analyze_remediations(
     Applies accepted analysis remediations directly into the body of the document
     via LLM refinement, resolving inconsistencies and gaps seamlessly.
     """
-    real_doc_key = _normalize_doc_key(doc_key)
+    real_doc_key = normalize_qg_doc_key(doc_key)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
     rep_uuid = uuid.UUID(report_id)
@@ -419,7 +446,7 @@ def apply_analyze_remediations(
             select(AnalysisReport).where(
                 AnalysisReport.id == rep_uuid,
                 AnalysisReport.project_id == p_uuid,
-                AnalysisReport.doc_key == real_doc_key,
+                AnalysisReport.doc_key.in_([doc_key, real_doc_key]),
             )
         )
         if not rep_data or rep_data.spec_id != s_uuid:
@@ -509,12 +536,7 @@ def apply_analyze_remediations(
                     agent_role="Auditar (Remediación)",
                 )
 
-            raw_res = getattr(res, "content", "")
-            if isinstance(raw_res, list):
-                raw_res = "".join(
-                    str(x.get("text", x)) if isinstance(x, dict) else str(x)
-                    for x in raw_res
-                )
+            raw_res = extract_response_text(res)
 
             cleaned_text = clean_integrated_document(raw_res, real_doc_key, current_content)
             if cleaned_text and len(cleaned_text) > 50:
@@ -554,14 +576,14 @@ def apply_analyze_remediations(
         # 5. Update report findings status & recalculate metrics
         open_findings = [f for f in updated_findings if f.get("status") != "resolved"]
         metrics = AnalysisMetrics(
-            requirements_count=int(old_metrics.get("requirements_count", 0)),
-            tasks_count=int(old_metrics.get("tasks_count", 0)),
-            coverage_percentage=100.0 if not open_findings else float(old_metrics.get("coverage_percentage", 100.0)),
+            requirements_count=_safe_int(old_metrics.get("requirements_count"), 0),
+            tasks_count=_safe_int(old_metrics.get("tasks_count"), 0),
+            coverage_percentage=100.0 if not open_findings else _safe_float(old_metrics.get("coverage_percentage"), 100.0),
             critical_issues=sum(1 for f in open_findings if f.get("severity") == "critical"),
             high_issues=sum(1 for f in open_findings if f.get("severity") == "high"),
             medium_issues=sum(1 for f in open_findings if f.get("severity") == "medium"),
             low_issues=sum(1 for f in open_findings if f.get("severity") == "low"),
-            unmapped_tasks=int(old_metrics.get("unmapped_tasks", 0)),
+            unmapped_tasks=_safe_int(old_metrics.get("unmapped_tasks"), 0),
             ambiguities=sum(1 for f in open_findings if f.get("category") == "ambiguity"),
             inconsistencies=sum(1 for f in open_findings if f.get("category") == "inconsistency"),
         )
@@ -570,7 +592,7 @@ def apply_analyze_remediations(
             select(AnalysisReport).where(
                 AnalysisReport.id == rep_uuid,
                 AnalysisReport.project_id == p_uuid,
-                AnalysisReport.doc_key == real_doc_key,
+                AnalysisReport.doc_key.in_([doc_key, real_doc_key]),
             )
         )
         if rep_entity and rep_entity.spec_id == s_uuid:

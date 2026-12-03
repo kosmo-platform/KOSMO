@@ -524,13 +524,16 @@ def project_phase_chat(
             )
 
         # 2. Save agent response to DB
-        proposal_data = res.get("proposal") if res.get("has_proposal") else None
-        if proposal_data and isinstance(proposal_data, dict):
+        raw_proposal = res.get("proposal")
+        proposal_data = raw_proposal if res.get("has_proposal") and isinstance(raw_proposal, dict) else None
+        if proposal_data is not None:
             proposal_data["status"] = "pending"
             if res.get("downstream_impacts"):
                 proposal_data["downstream_impacts"] = res.get("downstream_impacts")
-                res["proposal"]["downstream_impacts"] = res.get("downstream_impacts")
-        elif not proposal_data and res.get("architecture_alert"):
+        elif res.get("has_proposal") and not isinstance(raw_proposal, dict):
+            res["has_proposal"] = False
+            res["proposal"] = None
+        if not proposal_data and res.get("architecture_alert"):
             proposal_data = {"architecture_alert": res.get("architecture_alert")}
 
         saved_msg = save_chat_message_to_db(
@@ -545,7 +548,7 @@ def project_phase_chat(
             proposal_json=proposal_data,
         )
 
-        if saved_msg and res.get("has_proposal") and res.get("proposal"):
+        if saved_msg and res.get("has_proposal") and isinstance(res.get("proposal"), dict):
             msg_id = str(saved_msg.get("id"))
             res["proposal"]["id"] = msg_id
             res["proposal"]["message_id"] = msg_id

@@ -8,31 +8,30 @@ from __future__ import annotations
 import contextlib
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
 from app.db.session import get_sync_session
+from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
 from app.modules.quality_gates.models import Checklist
+from app.modules.quality_gates.prompts import get_checklist_system_prompt
 from app.modules.quality_gates.schemas import ChecklistItem, ChecklistResponse
 from app.modules.quality_gates.utils import (
     clean_integrated_document,
     get_canonical_integration_prompt,
+    normalize_qg_doc_key,
     parse_quality_gates_json,
 )
 
 
-def _load_checklist_system_prompt() -> str:
-    path = Path(__file__).resolve().parent.parent.parent.parent / "framework-quality-gates-kit" / "prompts" / "checklist-system.md"
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return "Eres el Auditor de Calidad de Requisitos de KOSMO. Genera un checklist de calidad en formato JSON."
+def _load_checklist_system_prompt(language: str = "es") -> str:
+    return get_checklist_system_prompt(language)
 
 
 def generate_phase_checklist(
@@ -51,7 +50,7 @@ def generate_phase_checklist(
     ctx = build_quality_gates_context(access_token, project_id, doc_key, spec_id)
     formatted_context = ctx.to_formatted_context(skill_type="checklist")
 
-    system_prompt = _load_checklist_system_prompt()
+    system_prompt = _load_checklist_system_prompt(ctx.content_language)
     user_prompt = (
         f"Analiza el siguiente contexto del proyecto y el documento actual de la fase '{ctx.target_doc_label}'.\n"
         f"Foco solicitado para este checklist: '{focus}'.\n\n"
@@ -80,56 +79,37 @@ def generate_phase_checklist(
         agent_role="Auditor de Calidad (Checklist)",
     )
 
-    content_text = getattr(res, "content", "")
-    if isinstance(content_text, list):
-        content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
-
+    content_text = extract_response_text(res)
     parsed = parse_quality_gates_json(content_text)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+        raise HTTPException(status_code=502, detail="checklist_invalid_response")
+
     items_data = []
-    if parsed and isinstance(parsed, dict) and "items" in parsed and isinstance(parsed["items"], list):
-        for idx, item in enumerate(parsed["items"], start=1):
-            item_id = item.get("id") or f"CHK-{idx:03d}"
-            dimension = item.get("dimension") or "Completeness"
-            if dimension not in ("Completeness", "Clarity", "Consistency", "Measurability", "Coverage"):
-                dimension = "Completeness"
-            scenario = item.get("scenario_type") or "primary"
-            if scenario not in ("primary", "alternate", "exception", "recovery", "non_functional"):
-                scenario = "primary"
+    for idx, item in enumerate(parsed["items"], start=1):
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id") or f"CHK-{idx:03d}"
+        dimension = item.get("dimension") or "Completeness"
+        if dimension not in ("Completeness", "Clarity", "Consistency", "Measurability", "Coverage"):
+            dimension = "Completeness"
+        scenario = item.get("scenario_type") or "primary"
+        if scenario not in ("primary", "alternate", "exception", "recovery", "non_functional"):
+            scenario = "primary"
 
-            items_data.append(
-                ChecklistItem(
-                    id=item_id,
-                    dimension=dimension,
-                    question=str(item.get("question", "")),
-                    reference=str(item.get("reference")) if item.get("reference") else None,
-                    scenario_type=scenario,
-                    status="pending",
-                    reviewer_note=None,
-                )
+        items_data.append(
+            ChecklistItem(
+                id=item_id,
+                dimension=dimension,
+                question=str(item.get("question", "")),
+                reference=str(item.get("reference")) if item.get("reference") else None,
+                scenario_type=scenario,
+                status="pending",
+                reviewer_note=None,
             )
-
-    # If parsing failed or was empty, provide fallback structured items
-    if not items_data:
-        items_data = [
-            ChecklistItem(
-                id="CHK-001",
-                dimension="Completeness",
-                question=f"¿Se encuentran definidos todos los flujos principales en '{ctx.target_doc_label}'?",
-                reference="General",
-                scenario_type="primary",
-                status="pending",
-            ),
-            ChecklistItem(
-                id="CHK-002",
-                dimension="Clarity",
-                question="¿Los términos y reglas descritos poseen criterios de aceptación verificables?",
-                reference="General",
-                scenario_type="non_functional",
-                status="pending",
-            ),
-        ]
+        )
 
     # Save to Database via SQLAlchemy
+    real_doc_key = normalize_qg_doc_key(doc_key)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
 
@@ -137,7 +117,7 @@ def generate_phase_checklist(
         chk = Checklist(
             project_id=p_uuid,
             spec_id=s_uuid,
-            doc_key=doc_key,
+            doc_key=real_doc_key,
             focus=focus,
             items=[it.model_dump() for it in items_data],
         )
@@ -168,13 +148,14 @@ def get_latest_checklist(
     spec_id: str | None = None,
 ) -> ChecklistResponse | None:
     """Retrieves the most recent checklist for the specified phase / spec."""
+    real_doc_key = normalize_qg_doc_key(doc_key)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
         stmt = (
             select(Checklist)
-            .where(Checklist.project_id == p_uuid, Checklist.doc_key == doc_key)
+            .where(Checklist.project_id == p_uuid, Checklist.doc_key.in_([doc_key, real_doc_key]))
         )
         if s_uuid:
             stmt = stmt.where(Checklist.spec_id == s_uuid)
@@ -268,7 +249,7 @@ def apply_checklist_remediations(
     Applies batch remediations for failed checklist items in a single LLM execution,
     updating the document inline and marking resolved items as 'satisfied'.
     """
-    real_doc_key = "brief" if doc_key == "discovery" else doc_key
+    real_doc_key = normalize_qg_doc_key(doc_key)
     c_uuid = uuid.UUID(checklist_id)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
@@ -279,7 +260,7 @@ def apply_checklist_remediations(
             select(Checklist).where(
                 Checklist.id == c_uuid,
                 Checklist.project_id == p_uuid,
-                Checklist.doc_key == real_doc_key,
+                Checklist.doc_key.in_([doc_key, real_doc_key]),
             )
         )
         if not chk or chk.spec_id != s_uuid:
@@ -365,9 +346,7 @@ def apply_checklist_remediations(
             agent_role="Checklist (Remediación)",
         )
 
-    raw_res = getattr(res, "content", "")
-    if isinstance(raw_res, list):
-        raw_res = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw_res)
+    raw_res = extract_response_text(res)
 
     updated_content = clean_integrated_document(raw_res, real_doc_key, current_content)
 
@@ -401,7 +380,7 @@ def apply_checklist_remediations(
             select(Checklist).where(
                 Checklist.id == c_uuid,
                 Checklist.project_id == p_uuid,
-                Checklist.doc_key == real_doc_key,
+                Checklist.doc_key.in_([doc_key, real_doc_key]),
             )
         )
         if target_chk and target_chk.spec_id == s_uuid:

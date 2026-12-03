@@ -545,10 +545,14 @@ export async function resetClarifySession(
   let url = `${BACKEND_URL}/api/v1/quality-gates/projects/${projectId}/clarify/reset?doc_key=${docKey}`;
   if (specId) url += `&spec_id=${specId}`;
 
-  await authenticatedFetch(url, {
+  const res = await authenticatedFetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Error reiniciando la sesión de aclaración");
+  }
 }
 
 export async function applyClarifyBatch(

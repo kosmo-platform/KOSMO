@@ -94,6 +94,7 @@ export function ChecklistPanel({
   const [collapsedDimensions, setCollapsedDimensions] = useState<Record<string, boolean>>({});
   const [selectedForRemediation, setSelectedForRemediation] = useState<Record<string, boolean>>({});
   const [remediationToast, setRemediationToast] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeTabFilter, setActiveTabFilter] = useState<
     "all" | "pending" | "satisfied" | "failed"
   >("all");
@@ -104,6 +105,7 @@ export function ChecklistPanel({
 
     let isMounted = true;
     setLoading(true);
+    setErrorMsg(null);
     getLatestChecklist(token, projectId, docKey, specId)
       .then((data) => {
         if (isMounted) {
@@ -121,7 +123,12 @@ export function ChecklistPanel({
           setSelectedForRemediation(failedMap);
         }
       })
-      .catch((err) => console.error("Error loading checklist:", err))
+      .catch((err) => {
+        console.error("Error loading checklist:", err);
+        if (isMounted) {
+          setErrorMsg(t("qualityGates.checklist.loadError", "No se pudo cargar el checklist."));
+        }
+      })
       .finally(() => {
         if (isMounted) setLoading(false);
       });
@@ -129,18 +136,19 @@ export function ChecklistPanel({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, token, projectId, docKey, specId]);
+  }, [isOpen, token, projectId, docKey, specId, t]);
 
   const handleGenerate = async (focusToUse = selectedFocus) => {
     if (!token || !projectId || generating) return;
     setGenerating(true);
+    setErrorMsg(null);
     try {
       const data = await generateChecklist(token, projectId, docKey, specId, focusToUse);
       setChecklist(data);
       setSelectedForRemediation({});
     } catch (err) {
       console.error("Error generating checklist:", err);
-      alert(t("qualityGates.checklist.generateError"));
+      setErrorMsg(t("qualityGates.checklist.generateError"));
     } finally {
       setGenerating(false);
     }
@@ -202,6 +210,7 @@ export function ChecklistPanel({
     }
 
     setRemediating(true);
+    setErrorMsg(null);
     try {
       const updatedChecklist = await applyChecklistRemediations(
         token,
@@ -224,7 +233,7 @@ export function ChecklistPanel({
       }
     } catch (err) {
       console.error("Error applying checklist remediations:", err);
-      alert(t("qualityGates.checklist.applyError"));
+      setErrorMsg(t("qualityGates.checklist.applyError"));
     } finally {
       setRemediating(false);
     }
@@ -392,10 +401,26 @@ export function ChecklistPanel({
 
       {/* Content List */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        {errorMsg && (
+          <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+            <button
+              onClick={() => setErrorMsg(null)}
+              className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         {loading ? (
           <div className="flex flex-col items-center justify-center py-16 text-slate-400">
             <RefreshCw className="h-8 w-8 animate-spin mb-3 text-blue-500" />
-            <p className="text-sm">{t("common.saving", "Cargando checklist...")}</p>
+            <p className="text-sm">
+              {t("qualityGates.checklist.loading", "Cargando checklist...")}
+            </p>
           </div>
         ) : generating ? (
           <div className="flex flex-col items-center justify-center py-16 text-slate-400 text-center">

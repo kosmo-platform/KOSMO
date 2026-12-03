@@ -114,12 +114,14 @@ export function AnalyzeReportModal({
   // Track user decisions per finding: "accepted" | "dismissed"
   const [decisions, setDecisions] = useState<Record<string, "accepted" | "dismissed">>({});
   const [applying, setApplying] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !token || !projectId) return;
 
     let isMounted = true;
     setLoading(true);
+    setErrorMsg(null);
     getLatestAnalyzeReport(token, projectId, docKey, specId)
       .then((data) => {
         if (isMounted) {
@@ -136,7 +138,14 @@ export function AnalyzeReportModal({
           }
         }
       })
-      .catch((err) => console.error("Error loading analyze report:", err))
+      .catch((err) => {
+        console.error("Error loading analyze report:", err);
+        if (isMounted) {
+          setErrorMsg(
+            t("qualityGates.analyze.loadError", "No se pudo cargar el reporte de análisis."),
+          );
+        }
+      })
       .finally(() => {
         if (isMounted) setLoading(false);
       });
@@ -144,18 +153,19 @@ export function AnalyzeReportModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, token, projectId, docKey, specId]);
+  }, [isOpen, token, projectId, docKey, specId, t]);
 
   const handleRunAnalysis = async () => {
     if (!token || !projectId || analyzing) return;
     setAnalyzing(true);
+    setErrorMsg(null);
     try {
       const data = await runAnalyze(token, projectId, docKey, specId);
       setReport(data);
       setDecisions({});
     } catch (err) {
       console.error("Error running analysis:", err);
-      alert(t("qualityGates.analyze.runError"));
+      setErrorMsg(t("qualityGates.analyze.runError"));
     } finally {
       setAnalyzing(false);
     }
@@ -225,6 +235,7 @@ export function AnalyzeReportModal({
     }
 
     setApplying(true);
+    setErrorMsg(null);
     try {
       const updatedReport = await applyAnalyzeRemediations(
         token,
@@ -242,7 +253,7 @@ export function AnalyzeReportModal({
       }
     } catch (err) {
       console.error("Error applying remediations:", err);
-      alert(t("qualityGates.analyze.applyError"));
+      setErrorMsg(t("qualityGates.analyze.applyError"));
     } finally {
       setApplying(false);
     }
@@ -304,7 +315,7 @@ export function AnalyzeReportModal({
               {analyzing
                 ? t("qualityGates.analyze.running", "Analizando...")
                 : report
-                  ? t("workspace.regenerate", "Re-analizar")
+                  ? t("qualityGates.analyze.reanalyze", "Re-analizar")
                   : t("qualityGates.analyze.run", "Ejecutar Análisis")}
             </button>
 
@@ -419,6 +430,20 @@ export function AnalyzeReportModal({
 
         {/* Modal Body: Finding Cards with Actionable Accept/Dismiss */}
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {errorMsg && (
+            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs font-medium">
+                <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+              <button
+                onClick={() => setErrorMsg(null)}
+                className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
           {loading ? (
             <div className="flex flex-col items-center justify-center py-16 text-slate-400">
               <RefreshCw className="h-8 w-8 animate-spin mb-3 text-violet-500" />

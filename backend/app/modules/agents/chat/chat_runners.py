@@ -16,6 +16,8 @@ from app.modules.agents.chat.chat_helpers import (
     _load_roadmap_chat_system,
     _load_specs_chat_system,
     _log_chat_token_usage,
+    dedupe_trailing_user_message,
+    normalize_parsed_chat_result,
     parse_llm_json,
 )
 from app.modules.agents.chat.chat_helpers import (
@@ -25,7 +27,10 @@ from app.modules.agents.chat.chat_persistence import (
     save_chat_message_to_db as _raw_save_chat_message_to_db,
 )
 from app.modules.agents.chat.progress import progress_message
-from app.modules.agents.common.content_sanitizers import sanitize_brief_content
+from app.modules.agents.common.content_sanitizers import (
+    extract_response_text,
+    sanitize_brief_content,
+)
 from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.common.model_factory import get_chat_model as _raw_resolve_model
 from app.modules.agents.common.persistence_helpers import (
@@ -160,7 +165,10 @@ def run_discovery_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema DiscoveryProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, "brief", None, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, "brief", None, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -170,12 +178,10 @@ def run_discovery_chat_agent(
     try:
         res = resolved_model.invoke(messages)
         _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Brief", user_prompt, res)
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+        content_text = extract_response_text(res)
 
-        parsed = parse_llm_json(content_text)
-        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+        parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
+        if parsed:
             domain_eval = parsed.get("domain_evaluation") if isinstance(parsed.get("domain_evaluation"), dict) else {}
             eval_status = str(domain_eval.get("status", "")).lower()
 
@@ -274,7 +280,10 @@ def run_roadmap_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema RoadmapProposal con 'reply_text', 'has_proposal' y 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, "roadmap", None, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, "roadmap", None, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -284,12 +293,10 @@ def run_roadmap_chat_agent(
     try:
         res = resolved_model.invoke(messages)
         _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Roadmap", user_prompt, res)
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+        content_text = extract_response_text(res)
 
-        parsed = parse_llm_json(content_text)
-        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+        parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
+        if parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "roadmap"
                 parsed["proposal"]["original_content"] = current_roadmap
@@ -400,7 +407,10 @@ def run_specs_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema SpecsProposal con 'reply_text', 'has_proposal', 'architecture_alert' (si hay conflicto de módulo no definido en Roadmap) o 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, "specs", None, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, "specs", None, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -410,12 +420,10 @@ def run_specs_chat_agent(
     try:
         res = resolved_model.invoke(messages)
         _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Specs", user_prompt, res)
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+        content_text = extract_response_text(res)
 
-        parsed = parse_llm_json(content_text)
-        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+        parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
+        if parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "specs"
                 parsed["proposal"]["original_content"] = current_specs
@@ -503,7 +511,10 @@ def run_overview_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, "overview", spec_id, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, "overview", spec_id, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -513,12 +524,10 @@ def run_overview_chat_agent(
     try:
         res = resolved_model.invoke(messages)
         _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Overview", user_prompt, res)
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+        content_text = extract_response_text(res)
 
-        parsed = parse_llm_json(content_text)
-        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+        parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
+        if parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "overview"
                 parsed["proposal"]["spec_id"] = spec_id
@@ -610,7 +619,10 @@ def run_requirements_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, "requirements", spec_id, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, "requirements", spec_id, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -620,12 +632,10 @@ def run_requirements_chat_agent(
     try:
         res = resolved_model.invoke(messages)
         _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Requirements", user_prompt, res)
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+        content_text = extract_response_text(res)
 
-        parsed = parse_llm_json(content_text)
-        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+        parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
+        if parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "requirements"
                 parsed["proposal"]["spec_id"] = spec_id
@@ -721,7 +731,10 @@ def run_design_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido respetando el esquema con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, "design", spec_id, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, "design", spec_id, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -731,12 +744,10 @@ def run_design_chat_agent(
     try:
         res = resolved_model.invoke(messages)
         _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Design", user_prompt, res)
-        content_text = getattr(res, "content", "")
-        if isinstance(content_text, list):
-            content_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in content_text)
+        content_text = extract_response_text(res)
 
-        parsed = parse_llm_json(content_text)
-        if parsed and isinstance(parsed, dict) and "reply_text" in parsed:
+        parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
+        if parsed:
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "design"
                 parsed["proposal"]["spec_id"] = spec_id
@@ -879,7 +890,10 @@ async def stream_chat_agent(
         "Responde ESTRICTAMENTE en formato JSON plano válido con 'reply_text', 'has_proposal', 'architecture_alert' (si aplica) y 'proposal' (si aplica)."
     )
 
-    history_msgs = _get_conversation_history_messages(access_token, project_id, raw_doc_key, spec_id, limit=8)
+    history_msgs = dedupe_trailing_user_message(
+        _get_conversation_history_messages(access_token, project_id, raw_doc_key, spec_id, limit=8),
+        message,
+    )
     messages = [
         SystemMessage(content=system_prompt),
         *history_msgs,
@@ -906,13 +920,13 @@ async def stream_chat_agent(
 
     try:
         async for chunk in resolved_model.astream(messages, config={"callbacks": [token_tracker]}):
-            chunk_text = chunk.content if hasattr(chunk, "content") else str(chunk)
-            if isinstance(chunk_text, list):
-                chunk_text = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in chunk_text)
-            accumulated += str(chunk_text)
+            chunk_text = extract_response_text(chunk)
+            if not chunk_text:
+                continue
+            accumulated += chunk_text
 
             # Stream every single raw token in real-time
-            yield {"event": "raw_chunk", "data": {"text": str(chunk_text)}}
+            yield {"event": "raw_chunk", "data": {"text": chunk_text}}
 
             match_reply = re.search(r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)', accumulated)
             if match_reply:
@@ -942,8 +956,8 @@ async def stream_chat_agent(
         return
 
     yield {"event": "log", "data": progress_message("validate")}
-    parsed_result = parse_llm_json(accumulated)
-    if not (parsed_result and isinstance(parsed_result, dict) and "reply_text" in parsed_result):
+    parsed_result = normalize_parsed_chat_result(parse_llm_json(accumulated))
+    if not parsed_result:
         parsed_result = {
             "reply_text": (
                 "I could not prepare a complete proposal. Please try again."
@@ -1044,7 +1058,7 @@ async def stream_chat_agent(
         proposal_json=proposal_data,
     )
 
-    if saved_msg and parsed_result.get("has_proposal") and parsed_result.get("proposal"):
+    if saved_msg and parsed_result.get("has_proposal") and isinstance(parsed_result.get("proposal"), dict):
         msg_id = str(saved_msg.get("id"))
         parsed_result["proposal"]["id"] = msg_id
         parsed_result["proposal"]["message_id"] = msg_id

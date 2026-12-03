@@ -1158,6 +1158,8 @@
       "appliedSuccess": "¡Decisiones integradas exitosamente en la especificación!",
       "noDecisionSelected": "Selecciona al menos una decisión antes de aplicar.",
       "applyError": "No se pudieron aplicar las decisiones de aclaración. Inténtalo de nuevo.",
+      "loadError": "No se pudieron cargar las preguntas de aclaración. Inténtalo de nuevo.",
+      "resetError": "No se pudo reiniciar la sesión de aclaración. Inténtalo de nuevo.",
       "resetConfirmation": "¿Deseas reiniciar esta sesión de aclaración?",
       "whyItMatters": "Por qué es importante"
     },
@@ -1166,6 +1168,7 @@
       "fullTitle": "Analizar — Consistencia y Calidad",
       "tooltip": "Analizar: Consistencia y trazabilidad entre fases",
       "run": "Ejecutar Análisis",
+      "reanalyze": "Re-analizar",
       "running": "Analizando...",
       "apply": "Aplicar Remediaciones",
       "applying": "Aplicando...",
@@ -1196,6 +1199,7 @@
       "undo": "Deshacer",
       "runError": "No se pudo completar el análisis. Inténtalo de nuevo.",
       "applyError": "No se pudieron aplicar las remediaciones seleccionadas. Inténtalo de nuevo.",
+      "loadError": "No se pudo cargar el reporte de análisis.",
       "loading": "Cargando análisis...",
       "runNow": "Ejecutar Análisis Ahora",
       "auditingTitle": "Analizando coherencia y alineación entre artefactos...",
@@ -1229,6 +1233,8 @@
       "savedAuto": "Los cambios de estado se guardan automáticamente.",
       "generateError": "No se pudo generar la verificación. Inténtalo de nuevo.",
       "applyError": "No se pudieron aplicar las correcciones seleccionadas. Inténtalo de nuevo.",
+      "loadError": "No se pudo cargar la verificación.",
+      "loading": "Cargando verificación...",
       "focusAreas": {
         "general": "General",
         "security": "Seguridad y Privacidad",

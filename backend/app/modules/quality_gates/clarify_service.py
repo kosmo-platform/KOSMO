@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -14,11 +13,13 @@ from sqlalchemy import desc, select
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_sync_session
+from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
 from app.modules.quality_gates.models import ClarifySession
+from app.modules.quality_gates.prompts import get_clarify_system_prompt
 from app.modules.quality_gates.schemas import (
     ClarifyOption,
     ClarifyProposedChange,
@@ -28,26 +29,17 @@ from app.modules.quality_gates.schemas import (
 from app.modules.quality_gates.utils import (
     clean_integrated_document,
     get_canonical_integration_prompt,
+    normalize_qg_doc_key,
     parse_quality_gates_json,
 )
 
 
-def _load_clarify_system_prompt() -> str:
-    path = (
-        Path(__file__).resolve().parent.parent.parent.parent
-        / "framework-quality-gates-kit"
-        / "prompts"
-        / "clarify-system.md"
-    )
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return "Eres el Agente Clarificador de KOSMO. Formula preguntas para resolver ambigüedades en formato JSON."
+def _load_clarify_system_prompt(language: str = "es") -> str:
+    return get_clarify_system_prompt(language)
 
 
 def _normalize_doc_key(doc_key: str) -> str:
-    if doc_key == "discovery":
-        return "brief"
-    return doc_key
+    return normalize_qg_doc_key(doc_key)
 
 
 def _clean_markdown_response(text: str) -> str:
@@ -189,7 +181,7 @@ def handle_clarify_turn(
             "Si la especificación actual ya cubre estos puntos y no hay nuevas lagunas mayores, devuelve 'questions': [].\n\n"
         )
 
-    system_prompt = _load_clarify_system_prompt()
+    system_prompt = _load_clarify_system_prompt(ctx.content_language)
     user_prompt = (
         f"Analiza en profundidad la especificación '{ctx.target_doc_label}' para identificar entre 1 y 5 decisiones "
         f"de diseño, arquitectura, modelo de datos o reglas de negocio de alto nivel que requieran aclaración inmediata.\n\n"
@@ -220,14 +212,20 @@ def handle_clarify_turn(
         agent_role="Aclarar (Preguntas)",
     )
 
-    content_text = getattr(res, "content", "")
-    if isinstance(content_text, list):
-        content_text = "".join(
-            str(x.get("text", x)) if isinstance(x, dict) else str(x)
-            for x in content_text
-        )
-
+    content_text = extract_response_text(res)
     parsed = parse_quality_gates_json(content_text)
+    if not isinstance(parsed, dict) or (
+        "questions" not in parsed
+        and not isinstance(parsed.get("question"), dict)
+        and "question_id" not in parsed
+    ):
+        with get_sync_session() as session:
+            session_entity = session.get(ClarifySession, uuid.UUID(session_id))
+            if session_entity and not (session_entity.history or []):
+                session_entity.status = "cancelled"
+                session_entity.updated_at = datetime.now(UTC)
+        raise HTTPException(status_code=502, detail="clarify_invalid_response")
+
     generated_questions: list[ClarifyQuestion] = []
 
     if parsed and isinstance(parsed, dict):
@@ -382,7 +380,7 @@ def apply_clarify_batch_proposals(
             select(ClarifySession).where(
                 ClarifySession.id == sess_uuid,
                 ClarifySession.project_id == p_uuid,
-                ClarifySession.doc_key == real_doc_key,
+                ClarifySession.doc_key.in_([doc_key, real_doc_key]),
             )
         )
         if not session_entity or session_entity.spec_id != s_uuid:
@@ -475,12 +473,7 @@ def apply_clarify_batch_proposals(
                     agent_role="Aclarar (Integración)",
                 )
 
-            raw_res = getattr(res, "content", "")
-            if isinstance(raw_res, list):
-                raw_res = "".join(
-                    str(x.get("text", x)) if isinstance(x, dict) else str(x)
-                    for x in raw_res
-                )
+            raw_res = extract_response_text(res)
 
             cleaned_refined_text = clean_integrated_document(raw_res, real_doc_key, current_content)
             if cleaned_refined_text and len(cleaned_refined_text) > 50:
@@ -525,7 +518,7 @@ def apply_clarify_batch_proposals(
             select(ClarifySession).where(
                 ClarifySession.id == sess_uuid,
                 ClarifySession.project_id == p_uuid,
-                ClarifySession.doc_key == real_doc_key,
+                ClarifySession.doc_key.in_([doc_key, real_doc_key]),
             )
         )
         if session_entity and session_entity.spec_id == s_uuid:

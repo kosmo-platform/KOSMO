@@ -685,6 +685,7 @@ export function Workspace({
       console.error("Error applying clarify batch in workspace:", err);
       setApplyingModalState((prev) => ({
         ...prev,
+        isFinished: true,
         steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
       }));
     }
@@ -799,6 +800,7 @@ export function Workspace({
       console.error("Error applying analyze remediations in workspace:", err);
       setApplyingModalState((prev) => ({
         ...prev,
+        isFinished: true,
         steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
       }));
     }
@@ -927,6 +929,7 @@ export function Workspace({
       console.error("Error applying checklist remediations in workspace:", err);
       setApplyingModalState((prev) => ({
         ...prev,
+        isFinished: true,
         steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "error" } : s)),
       }));
     }

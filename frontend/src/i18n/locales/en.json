@@ -1158,6 +1158,8 @@
       "appliedSuccess": "Decisions integrated into specification successfully!",
       "noDecisionSelected": "Select at least one decision before applying.",
       "applyError": "The clarification decisions could not be applied. Please try again.",
+      "loadError": "Clarification questions could not be loaded. Please try again.",
+      "resetError": "The clarification session could not be reset. Please try again.",
       "resetConfirmation": "Do you want to reset this clarification session?",
       "whyItMatters": "Why this matters"
     },
@@ -1166,6 +1168,7 @@
       "fullTitle": "Analyze — Consistency & Quality Audit",
       "tooltip": "Analyze: Cross-artifact consistency and traceability audit",
       "run": "Run Analysis",
+      "reanalyze": "Re-analyze",
       "running": "Analyzing...",
       "apply": "Apply Remediations",
       "applying": "Applying...",
@@ -1196,6 +1199,7 @@
       "undo": "Undo",
       "runError": "The analysis could not be completed. Please try again.",
       "applyError": "The selected remediations could not be applied. Please try again.",
+      "loadError": "Could not load the analysis report.",
       "loading": "Loading analysis...",
       "runNow": "Run Analysis Now",
       "auditingTitle": "Auditing consistency and cross-artifact alignment...",
@@ -1229,6 +1233,8 @@
       "savedAuto": "Status changes are saved automatically.",
       "generateError": "The checklist could not be generated. Please try again.",
       "applyError": "The selected fixes could not be applied. Please try again.",
+      "loadError": "Could not load the checklist.",
+      "loading": "Loading checklist...",
       "focusAreas": {
         "general": "General",
         "security": "Security & Privacy",

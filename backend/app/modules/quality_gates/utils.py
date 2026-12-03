@@ -4,6 +4,11 @@ import re
 import json_repair
 
 
+def normalize_qg_doc_key(doc_key: str) -> str:
+    """Maps legacy 'discovery' doc_key alias to canonical DB 'brief'."""
+    return "brief" if doc_key == "discovery" else doc_key
+
+
 def parse_quality_gates_json(content_text: str) -> dict | None:
     """
     Robust generic JSON parser for Quality Gates LLM responses.
