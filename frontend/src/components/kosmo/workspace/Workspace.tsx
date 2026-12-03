@@ -100,7 +100,6 @@ import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { useProjectGithub } from "@/hooks/use-project-github";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import { useAuth } from "@/hooks/use-auth";
 import { useTranslation } from "react-i18next";
 import {
@@ -121,7 +120,6 @@ import {
   Donut,
   fmtTokens,
   MissingKeyHint,
-  PromptEditButton,
   IconBtn,
   ToolBtn,
   ToolDiv,

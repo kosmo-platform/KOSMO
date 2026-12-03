@@ -18,7 +18,7 @@ import {
   Code2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AgentsConfig, AgentSpec, AgentSlotKey, ApiKeys, StageKey } from "@/lib/types";
+import type { AgentsConfig, AgentSpec, ApiKeys, StageKey } from "@/lib/types";
 import { AgentConfigCard } from "./AgentConfigCard";
 import type { FlowPhaseKey } from "./FlowCanvas";
 
@@ -28,7 +28,6 @@ interface PhaseConfigModalProps {
   setAgents: (next: AgentsConfig) => void;
   keys: ApiKeys;
   onOpenApiKeys: () => void;
-  onEditPrompt: (slot: AgentSlotKey) => void;
   onClose: () => void;
 }
 
@@ -38,7 +37,6 @@ export function PhaseConfigModal({
   setAgents,
   keys,
   onOpenApiKeys,
-  onEditPrompt,
   onClose,
 }: PhaseConfigModalProps) {
   const { t } = useTranslation();
@@ -149,9 +147,9 @@ export function PhaseConfigModal({
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* Modal Dialog Card */}
-      <div className="relative z-10 w-full max-w-xl sm:max-w-2xl rounded-3xl bg-card border border-border/90 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-auto">
+      <div className="relative z-10 w-full max-w-xl sm:max-w-2xl rounded-3xl bg-card border border-border/90 shadow-2xl flex flex-col overflow-visible animate-in fade-in zoom-in-95 duration-200 my-auto">
         {/* Modal Header */}
-        <div className="border-b border-border/80 px-6 pt-5 pb-4 bg-slate-50/50 dark:bg-slate-900/40">
+        <div className="rounded-t-3xl border-b border-border/80 px-6 pt-5 pb-4 bg-slate-50/50 dark:bg-slate-900/40">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
               {t("agentFlow.phaseConfiguration")}
@@ -211,7 +209,7 @@ export function PhaseConfigModal({
         </div>
 
         {/* Scrollable Agent Cards List */}
-        <div className="p-6 space-y-3.5 overflow-y-auto min-h-[380px] sm:min-h-[420px] max-h-[60vh] overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-300 dark:[&::-webkit-scrollbar-thumb]:bg-violet-700 [&::-webkit-scrollbar-track]:bg-transparent">
+        <div className="p-6 pb-16 space-y-3.5 overflow-y-auto min-h-[380px] sm:min-h-[420px] max-h-[64vh] overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-300 dark:[&::-webkit-scrollbar-thumb]:bg-violet-700 [&::-webkit-scrollbar-track]:bg-transparent">
           {selectedPhase === "code" ? (
             /* Generador de Código */
             <AgentConfigCard
@@ -223,7 +221,6 @@ export function PhaseConfigModal({
               filterOpenCode
               onChange={updateCode}
               onOpenApiKeys={onOpenApiKeys}
-              onEditPrompt={() => onEditPrompt("code")}
             />
           ) : (
             <>
@@ -236,7 +233,6 @@ export function PhaseConfigModal({
                 keys={keys}
                 onChange={(p) => updateStage(selectedPhase as StageKey, "creator", p)}
                 onOpenApiKeys={onOpenApiKeys}
-                onEditPrompt={() => onEditPrompt(`${selectedPhase}.creator` as AgentSlotKey)}
               />
 
               {/* Revisor de Fase */}
@@ -248,7 +244,6 @@ export function PhaseConfigModal({
                 keys={keys}
                 onChange={(p) => updateStage(selectedPhase as StageKey, "reviewer", p)}
                 onOpenApiKeys={onOpenApiKeys}
-                onEditPrompt={() => onEditPrompt(`${selectedPhase}.reviewer` as AgentSlotKey)}
               />
 
               {/* Clarificador (Aclarar) para fases que lo soportan */}
@@ -268,7 +263,6 @@ export function PhaseConfigModal({
                   keys={keys}
                   onChange={updateClarifier}
                   onOpenApiKeys={onOpenApiKeys}
-                  onEditPrompt={() => onEditPrompt("clarifier")}
                 />
               )}
 
@@ -291,7 +285,6 @@ export function PhaseConfigModal({
                   keys={keys}
                   onChange={(p) => updateStage(selectedPhase as StageKey, "reviewer", p)}
                   onOpenApiKeys={onOpenApiKeys}
-                  onEditPrompt={() => onEditPrompt(`${selectedPhase}.reviewer` as AgentSlotKey)}
                 />
               )}
 
@@ -312,7 +305,6 @@ export function PhaseConfigModal({
                   keys={keys}
                   onChange={(p) => updateStage(selectedPhase as StageKey, "reviewer", p)}
                   onOpenApiKeys={onOpenApiKeys}
-                  onEditPrompt={() => onEditPrompt(`${selectedPhase}.reviewer` as AgentSlotKey)}
                 />
               )}
             </>
@@ -320,7 +312,7 @@ export function PhaseConfigModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-between border-t border-border/80 px-6 py-3.5 bg-slate-50/50 dark:bg-slate-900/40">
+        <div className="rounded-b-3xl flex items-center justify-between border-t border-border/80 px-6 py-3.5 bg-slate-50/50 dark:bg-slate-900/40">
           <span className="text-xs text-muted-foreground">{t("agentFlow.autoSaveHint")}</span>
           <button
             type="button"

@@ -40,9 +40,18 @@ const section = (id: string, ...aliases: string[]): Section => ({
   id,
   aliases: aliases.map(normalizeHeading),
 });
-const inScope = section("inScope", "Dentro del Alcance", "Dentro del Alcance (In)", "In Scope");
+const inScope = section(
+  "inScope",
+  "Incluye",
+  "Includes",
+  "Dentro del Alcance",
+  "Dentro del Alcance (In)",
+  "In Scope",
+);
 const outScope = section(
   "outScope",
+  "Excluye",
+  "Excludes",
   "Fuera del Alcance",
   "Fuera del Alcance (Out)",
   "Out of Scope",
@@ -68,7 +77,6 @@ const SECTIONS: Partial<Record<DocKey, Section[]>> = {
       "Assumptions and Dependencies",
       "Assumptions & Dependencies",
     ),
-    section("successMetrics", "Métricas de Éxito", "Success Metrics"),
     section("constraints", "Restricciones", "Constraints"),
   ],
   roadmap: [
@@ -101,7 +109,24 @@ const SECTIONS: Partial<Record<DocKey, Section[]>> = {
     ),
   ],
   overview: [
-    section("problemObjective", "Problema y Objetivo", "Problem and Objective", "Problem and Goal"),
+    section(
+      "problem",
+      "Problema",
+      "Problem",
+      "Problema y Objetivo",
+      "Problem and Objective",
+      "Problem and Goal",
+    ),
+    section(
+      "objective",
+      "Objetivo",
+      "Objective",
+      "Objetivo / Visión",
+      "Objective / Vision",
+      "Problema y Objetivo",
+      "Problem and Objective",
+      "Problem and Goal",
+    ),
     section("usersInvolved", "Usuarios Involucrados", "Users Involved"),
     scope,
     inScope,

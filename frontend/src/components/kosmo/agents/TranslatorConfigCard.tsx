@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Languages,
   Network,
@@ -19,9 +19,11 @@ import { PhaseNodeCard } from "./PhaseNodeCard";
 export function TranslatorConfigCard({
   projectId,
   onOpenApiKeys,
+  children,
 }: {
   projectId?: string;
   onOpenApiKeys: () => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const config = useTranslatorConfig(projectId);
@@ -49,50 +51,53 @@ export function TranslatorConfigCard({
           {t("translation.supportAgents")}
         </div>
         <div
-          className="grid gap-5 p-5 sm:grid-cols-[minmax(210px,300px)_1fr] sm:items-center"
+          className="space-y-5 p-5"
           style={{
             backgroundImage: "radial-gradient(var(--color-border, #dce1ea) 1px, transparent 1px)",
             backgroundSize: "18px 18px",
           }}
         >
-          <PhaseNodeCard
-            phaseKey="translator"
-            title={t("translation.agentTitle")}
-            subtitle={selected?.model || t("translation.selectModel")}
-            icon={Languages}
-            status={configured ? "configured" : selected?.provider ? "partial" : "pending"}
-            statusLabel={t(
-              configured
-                ? "globalSettings.configured"
-                : selected?.provider
-                  ? "globalSettings.inProgress"
-                  : "globalSettings.pending",
-            )}
-            isSelected={open}
-            onClick={() => {
-              setDraft({
-                provider: selected?.provider || ("" as AgentSpec["provider"]),
-                model: selected?.model || "",
-              });
-              config.save.reset();
-              setOpen(true);
-            }}
-            theme={{
-              iconBgIdle: "bg-violet-100 text-violet-600 dark:bg-violet-950 dark:text-violet-300",
-              iconBgActive: "bg-violet-600 text-white",
-            }}
-          />
-          <div className="flex items-start gap-3 min-w-0">
-            <ArrowRight className="hidden sm:block h-4 w-4 mt-1 text-violet-400 shrink-0" />
-            <div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t("translation.canvasDescription")}
-              </p>
-              <p className="mt-1.5 text-[11px] font-medium text-violet-600 dark:text-violet-400">
-                {t(`translation.configSource.${selected?.source ?? "none"}`)}
-              </p>
+          <div className="grid gap-5 sm:grid-cols-[minmax(210px,300px)_1fr] sm:items-center">
+            <PhaseNodeCard
+              phaseKey="translator"
+              title={t("translation.agentTitle")}
+              subtitle={selected?.model || t("translation.selectModel")}
+              icon={Languages}
+              status={configured ? "configured" : selected?.provider ? "partial" : "pending"}
+              statusLabel={t(
+                configured
+                  ? "globalSettings.configured"
+                  : selected?.provider
+                    ? "globalSettings.inProgress"
+                    : "globalSettings.pending",
+              )}
+              isSelected={open}
+              onClick={() => {
+                setDraft({
+                  provider: selected?.provider || ("" as AgentSpec["provider"]),
+                  model: selected?.model || "",
+                });
+                config.save.reset();
+                setOpen(true);
+              }}
+              theme={{
+                iconBgIdle: "bg-violet-100 text-violet-600 dark:bg-violet-950 dark:text-violet-300",
+                iconBgActive: "bg-violet-600 text-white",
+              }}
+            />
+            <div className="flex items-start gap-3 min-w-0">
+              <ArrowRight className="hidden sm:block h-4 w-4 mt-1 text-violet-400 shrink-0" />
+              <div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("translation.canvasDescription")}
+                </p>
+                <p className="mt-1.5 text-[11px] font-medium text-violet-600 dark:text-violet-400">
+                  {t(`translation.configSource.${selected?.source ?? "none"}`)}
+                </p>
+              </div>
             </div>
           </div>
+          {children && <div className="border-t border-border/60 pt-5">{children}</div>}
         </div>
         {(config.isError || config.save.isError) && (
           <p role="alert" className="px-5 pb-4 text-xs text-rose-600">
@@ -172,9 +177,9 @@ export function TranslatorAgentDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="translator-config-title"
-        className="relative w-full max-w-xl rounded-3xl border border-border/90 bg-card shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-xl rounded-3xl border border-border/90 bg-card shadow-2xl overflow-visible animate-in zoom-in-95 duration-200"
       >
-        <header className="px-6 pt-5 pb-4 border-b border-border/80 bg-slate-50/60 dark:bg-slate-900/40">
+        <header className="rounded-t-3xl px-6 pt-5 pb-4 border-b border-border/80 bg-slate-50/60 dark:bg-slate-900/40">
           <div className="flex justify-between items-center gap-3">
             <span className="text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
               {t("translation.agentConfiguration")}
@@ -229,7 +234,7 @@ export function TranslatorAgentDialog({
             </div>
           )}
         </div>
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t px-6 py-4 bg-slate-50/50 dark:bg-slate-900/30">
+        <footer className="rounded-b-3xl flex flex-wrap items-center justify-between gap-3 border-t px-6 py-4 bg-slate-50/50 dark:bg-slate-900/30">
           <p role="status" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             {saving ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-600" />

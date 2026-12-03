@@ -113,11 +113,13 @@ def test_codegen_build_prompt_citizen_architecture(tmp_path):
 
 
 def test_downstream_fetcher_requirements_propagates_to_dependent_specs():
-    """When requirements change, downstream fetcher should look for dependent specs in DAG."""
+    """When requirements change, downstream fetcher propagates dependent specs' requirements and own design."""
     source = inspect.getsource(downstream_fetcher.fetch_downstream_generated_artifacts)
     assert 'if dk == "requirements" and source_spec_id:' in source
     assert 'source_spec_id in (s.get("dependencies") or [])' in source
-    assert '"design"' not in source.split('if dk == "requirements"')[1]
+    case_e = source.split('if dk == "requirements"')[1]
+    assert 'docs_by_key_and_spec.get(("design", s_id))' not in case_e
+    assert 'docs_by_key_and_spec.get(("design", str(source_spec_id)))' in case_e
 
 
 def test_roadmap_prompt_uses_balanced_domain_partitioning():

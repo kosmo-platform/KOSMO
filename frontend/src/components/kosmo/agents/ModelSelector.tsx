@@ -1,5 +1,5 @@
 import { useId, useState, useRef, useEffect, useMemo } from "react";
-import { ChevronDown, Edit3, List, Search, Check, X, Sparkles, Brain } from "lucide-react";
+import { ChevronDown, Search, Check, X, Brain } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { CatalogEntry } from "@/hooks/use-provider-catalog";
@@ -52,7 +52,6 @@ export function ModelSelector({
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
-  const [customMode, setCustomMode] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -116,260 +115,193 @@ export function ModelSelector({
         <label htmlFor={id} className="block text-[11px] font-medium text-muted-foreground">
           {t("globalSettings.model")}
         </label>
-        <button
-          type="button"
-          onClick={() => {
-            setCustomMode(!customMode);
-            setIsOpen(false);
-          }}
-          disabled={disabled}
-          className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition disabled:opacity-50 cursor-pointer"
-          title={
-            customMode
-              ? t("modelSelector.backToList", "Volver a la lista de modelos")
-              : t("modelSelector.enterCustomModel", "Ingresar modelo personalizado")
-          }
-        >
-          {customMode ? (
-            <>
-              <List className="h-3 w-3" />
-              <span>{t("modelSelector.listMode", "Lista")}</span>
-            </>
-          ) : (
-            <>
-              <Edit3 className="h-3 w-3" />
-              <span>{t("modelSelector.customMode", "Personalizado")}</span>
-            </>
-          )}
-        </button>
       </div>
 
-      {customMode ? (
-        <input
+      <div className="relative" ref={dropdownRef}>
+        {/* Botón Disparador del Combobox */}
+        <button
           id={id}
-          type="text"
-          value={value}
+          type="button"
           disabled={disabled}
-          placeholder={t(
-            "modelSelector.searchPlaceholder",
-            "ej. gpt-4.5-preview o deepseek-reasoner",
-          )}
-          onChange={(event) => onChange(event.target.value)}
-          onBlur={(event) => {
-            const trimmed = event.target.value.trim();
-            if (trimmed !== event.target.value) {
-              onChange(trimmed);
-            }
-          }}
-          className="w-full rounded-lg border border-border bg-card py-2 px-3 text-xs text-foreground shadow-2xs transition focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-        />
-      ) : (
-        <div className="relative" ref={dropdownRef}>
-          {/* Botón Disparador del Combobox */}
-          <button
-            id={id}
-            type="button"
-            disabled={disabled}
-            onClick={() => setIsOpen((prev) => !prev)}
-            aria-expanded={isOpen}
-            aria-haspopup="listbox"
-            className={`w-full flex items-center justify-between rounded-lg border border-border bg-card py-2 px-3 text-xs text-foreground shadow-2xs transition focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 disabled:cursor-not-allowed disabled:opacity-50 text-left ${
-              disabled ? "cursor-not-allowed" : "cursor-pointer"
-            } ${isOpen ? "border-violet-500 ring-2 ring-violet-500/20" : ""}`}
-          >
-            <div className="flex items-center gap-2 min-w-0 pr-2">
-              <span className={`truncate ${!value ? "text-muted-foreground" : "font-medium"}`}>
-                {displayLabel}
+          onClick={() => setIsOpen((prev) => !prev)}
+          aria-expanded={isOpen}
+          aria-haspopup="listbox"
+          className={`w-full flex items-center justify-between rounded-lg border border-border bg-card py-2 px-3 text-xs text-foreground shadow-2xs transition focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 disabled:cursor-not-allowed disabled:opacity-50 text-left ${
+            disabled ? "cursor-not-allowed" : "cursor-pointer"
+          } ${isOpen ? "border-violet-500 ring-2 ring-violet-500/20" : ""}`}
+        >
+          <div className="flex items-center gap-2 min-w-0 pr-2">
+            <span className={`truncate ${!value ? "text-muted-foreground" : "font-medium"}`}>
+              {displayLabel}
+            </span>
+            {selected?.is_reasoning && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300">
+                <Brain className="h-2.5 w-2.5" />
+                <span>{t("modelSelector.reasoning", "Razonamiento")}</span>
               </span>
-              {selected?.is_reasoning && (
-                <span className="shrink-0 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300">
-                  <Brain className="h-2.5 w-2.5" />
-                  <span>{t("modelSelector.reasoning", "Razonamiento")}</span>
+            )}
+            {(() => {
+              const triggerPrice = formatCompactPrice(
+                selected?.input_price,
+                selected?.output_price,
+                t,
+              );
+              return triggerPrice ? (
+                <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
+                  {triggerPrice}
                 </span>
-              )}
-              {(() => {
-                const triggerPrice = formatCompactPrice(
-                  selected?.input_price,
-                  selected?.output_price,
-                  t,
-                );
-                return triggerPrice ? (
-                  <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
-                    {triggerPrice}
-                  </span>
-                ) : null;
-              })()}
-            </div>
-            <ChevronDown
-              className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 shrink-0 ${
-                isOpen ? "rotate-180 text-violet-600 dark:text-violet-400" : ""
-              }`}
-            />
-          </button>
+              ) : null;
+            })()}
+          </div>
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 shrink-0 ${
+              isOpen ? "rotate-180 text-violet-600 dark:text-violet-400" : ""
+            }`}
+          />
+        </button>
 
-          {/* Popover Flotante con Búsqueda y Scroll Limitado */}
-          {isOpen && !disabled && (
-            <div
-              className="absolute z-50 mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-              role="listbox"
-            >
-              {/* Barra de Búsqueda */}
-              <div className="p-2 border-b border-border/60 bg-slate-50/70 dark:bg-slate-900/70">
-                <div className="relative flex items-center">
-                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={t("modelSelector.searchPlaceholder", "Buscar modelo...")}
-                    className="w-full rounded-md border border-border bg-white dark:bg-slate-800 py-1.5 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2 p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Lista Scrollable con max-h-60 */}
-              <div className="max-h-52 overflow-y-auto p-1 text-xs overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent]">
-                {/* Si el valor guardado no está en el catálogo */}
-                {value && !models.includes(value) && (
+        {/* Popover Flotante con Búsqueda y Scroll Limitado */}
+        {isOpen && !disabled && (
+          <div
+            className="absolute z-50 mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            role="listbox"
+          >
+            {/* Barra de Búsqueda */}
+            <div className="p-2 border-b border-border/60 bg-slate-50/70 dark:bg-slate-900/70">
+              <div className="relative flex items-center">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t("modelSelector.searchPlaceholder", "Buscar modelo...")}
+                  className="w-full rounded-md border border-border bg-white dark:bg-slate-800 py-1.5 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                />
+                {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onChange(value);
-                      setIsOpen(false);
-                      setSearchQuery("");
-                    }}
-                    className="w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs bg-violet-50/50 dark:bg-violet-950/30 text-foreground hover:bg-violet-100/70 dark:hover:bg-violet-950/60 transition cursor-pointer"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                   >
-                    <div className="min-w-0 pr-2">
-                      <div className="font-medium truncate">{value}</div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {t("modelSelector.savedModel", "modelo guardado")}
-                      </div>
-                    </div>
-                    <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                    <X className="h-3 w-3" />
                   </button>
                 )}
+              </div>
+            </div>
 
-                {/* Lista de Modelos Filtrados */}
-                {filteredModels.length === 0 ? (
-                  <div className="p-3 text-center text-xs text-muted-foreground">
-                    {t("modelSelector.noModelsFound", "No se encontraron modelos coincidentes.")}
+            {/* Lista Scrollable con max-h-60 */}
+            <div className="max-h-52 overflow-y-auto p-1 text-xs overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.3)_transparent]">
+              {/* Si el valor guardado no está en el catálogo */}
+              {value && !models.includes(value) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(value);
+                    setIsOpen(false);
+                    setSearchQuery("");
+                  }}
+                  className="w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs bg-violet-50/50 dark:bg-violet-950/30 text-foreground hover:bg-violet-100/70 dark:hover:bg-violet-950/60 transition cursor-pointer"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="font-medium truncate">{value}</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {t("modelSelector.savedModel", "modelo guardado")}
+                    </div>
                   </div>
-                ) : (
-                  filteredModels.map((model) => {
-                    const isSelected = model === value;
-                    const modelDetail = details?.[model];
-                    const compactPrice = formatCompactPrice(
-                      modelDetail?.input_price,
-                      modelDetail?.output_price,
-                      t,
-                    );
-                    return (
-                      <button
-                        key={model}
-                        type="button"
-                        onClick={() => {
-                          onChange(model);
-                          setIsOpen(false);
-                          setSearchQuery("");
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
-                          isSelected
-                            ? "bg-violet-50 text-violet-900 dark:bg-violet-950/60 dark:text-violet-200 font-medium"
-                            : "hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground"
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate flex items-center gap-1.5">
-                            <span>{model}</span>
-                            {modelDetail?.is_reasoning && (
-                              <span className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300">
-                                <Brain className="h-2 w-2" />
-                                {t("modelSelector.reasoning", "Razonamiento")}
-                              </span>
-                            )}
-                            {modelDetail?.alias_for && (
-                              <span className="text-[10px] text-muted-foreground font-normal">
-                                ({t("modelGuide.alias", "alias")})
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="shrink-0 flex items-center gap-1.5">
-                          {compactPrice && (
-                            <span className="text-[10px] font-mono tabular-nums text-muted-foreground">
-                              {compactPrice}
-                            </span>
-                          )}
-                          {isSelected && (
-                            <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
+                  <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                </button>
+              )}
 
-                {/* Opción para usar la búsqueda como modelo personalizado */}
-                {searchQuery.trim() && !models.includes(searchQuery.trim()) && (
-                  <div className="pt-1 mt-1 border-t border-border/50">
+              {/* Lista de Modelos Filtrados */}
+              {filteredModels.length === 0 ? (
+                <div className="p-3 text-center text-xs text-muted-foreground">
+                  {t("modelSelector.noModelsFound", "No se encontraron modelos coincidentes.")}
+                </div>
+              ) : (
+                filteredModels.map((model) => {
+                  const isSelected = model === value;
+                  const modelDetail = details?.[model];
+                  const compactPrice = formatCompactPrice(
+                    modelDetail?.input_price,
+                    modelDetail?.output_price,
+                    t,
+                  );
+                  return (
                     <button
+                      key={model}
                       type="button"
                       onClick={() => {
-                        onChange(searchQuery.trim());
+                        onChange(model);
                         setIsOpen(false);
                         setSearchQuery("");
                       }}
-                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/50 transition font-medium cursor-pointer"
+                      className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                        isSelected
+                          ? "bg-violet-50 text-violet-900 dark:bg-violet-950/60 dark:text-violet-200 font-medium"
+                          : "hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground"
+                      }`}
                     >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">
-                        {t("modelSelector.useCustomModel", { name: searchQuery.trim() })}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate flex items-center gap-1.5">
+                          <span>{model}</span>
+                          {modelDetail?.is_reasoning && (
+                            <span className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300">
+                              <Brain className="h-2 w-2" />
+                              {t("modelSelector.reasoning", "Razonamiento")}
+                            </span>
+                          )}
+                          {modelDetail?.alias_for && (
+                            <span className="text-[10px] text-muted-foreground font-normal">
+                              ({t("modelGuide.alias", "alias")})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        {compactPrice && (
+                          <span className="text-[10px] font-mono tabular-nums text-muted-foreground">
+                            {compactPrice}
+                          </span>
+                        )}
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                        )}
+                      </div>
                     </button>
-                  </div>
-                )}
-              </div>
+                  );
+                })
+              )}
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Select semántico oculto para accesibilidad de formularios y compatibilidad SSR/test */}
-          <select
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-            value={value}
-            disabled={disabled}
-            onChange={(e) => onChange(e.target.value)}
-          >
-            <option value="" disabled>
-              {t("globalSettings.selectModel")}
+        {/* Select semántico oculto para accesibilidad de formularios y compatibilidad SSR/test */}
+        <select
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          <option value="" disabled>
+            {t("globalSettings.selectModel")}
+          </option>
+          {value && !models.includes(value) && (
+            <option value={value}>
+              {value} · {t("modelGuide.savedModel")}
             </option>
-            {value && !models.includes(value) && (
-              <option value={value}>
-                {value} · {t("modelGuide.savedModel")}
+          )}
+          <optgroup label={entry?.label || "Modelos"}>
+            {models.map((model) => (
+              <option key={model} value={model}>
+                {model}
               </option>
-            )}
-            <optgroup label={entry?.label || "Modelos"}>
-              {models.map((model) => (
-                <option key={model} value={model}>
-                  {model}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </div>
-      )}
+            ))}
+          </optgroup>
+        </select>
+      </div>
 
       {(selected?.is_reasoning ||
         (typeof selected?.input_price === "number" &&

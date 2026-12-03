@@ -51,6 +51,7 @@ export type StageAgents = { creator: AgentSpec; reviewer: AgentSpec };
 
 export type AgentsConfig = {
   clarifier: AgentSpec;
+  chat: AgentSpec;
   discovery: StageAgents;
   roadmap: StageAgents;
   specs: StageAgents;
@@ -64,7 +65,12 @@ export type AgentsConfig = {
 
 export type ApiKeys = Record<ProviderKey, string>;
 
-export type AgentSlotKey = "clarifier" | `${StageKey}.creator` | `${StageKey}.reviewer` | "code";
+export type AgentSlotKey =
+  | "clarifier"
+  | "chat"
+  | `${StageKey}.creator`
+  | `${StageKey}.reviewer`
+  | "code";
 
 export type SpecRef = {
   id: string;

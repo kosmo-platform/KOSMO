@@ -177,6 +177,7 @@ const mkStage = (creator: AgentSpec, reviewer: AgentSpec): StageAgents => ({ cre
 
 export const DEFAULT_AGENTS: AgentsConfig = {
   clarifier: { provider: "" as ProviderKey, model: "" },
+  chat: { provider: "" as ProviderKey, model: "" },
   discovery: mkStage(
     { provider: "" as ProviderKey, model: "" },
     { provider: "" as ProviderKey, model: "" },
@@ -219,6 +220,7 @@ export const DEFAULT_KEYS: ApiKeys = {
 
 export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
   clarifier: "Clarificador",
+  chat: "Asistente de Chat",
   "roadmap.creator": "Roadmap · Creador",
   "roadmap.reviewer": "Roadmap · Revisor",
   "specs.creator": "Specs · Creador",
@@ -238,6 +240,7 @@ export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
 
 export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
   clarifier: `# Agente Clarificador\n\nEres el primer agente en el flujo guiado de KOSMO. Tu rol es **refinar el prompt inicial** del usuario antes de pasarlo a las etapas posteriores.\n\n## Responsabilidades\n- Detectar ambigüedades en la idea del proyecto.\n- Formular preguntas concisas cuando falte contexto crítico.\n- Reescribir el prompt en formato estructurado.\n\n## Formato de salida\n\`\`\`md\n## Objetivo\n...\n## Contexto\n...\n## Restricciones\n...\n\`\`\`\n`,
+  chat: `# Agente de Chat\n\nAsistente conversacional en contexto para responder consultas y proponer ediciones controladas al documento de cada fase.\n`,
   "discovery.creator": `## Secciones requeridas
 
 # {{TÍTULO DEL PRODUCTO}}
@@ -265,18 +268,14 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 
 ## Alcance
 
-### Dentro del Alcance
+### Incluye
 - {{Funcionalidad incluida}}
 
-### Fuera del Alcance
+### Excluye
 - {{Funcionalidad excluida}}
 
 ### Supuestos y Dependencias
 - {{Supuesto o dependencia}}
-
-## Métricas de Éxito
-- **{{Métrica}}**: {{Valor objetivo}} en {{plazo}}
-(mínimo 2 métricas cuantificables)
 
 ## Restricciones
 - {{Limitación de negocio, técnica, legal o de presupuesto}}
@@ -287,7 +286,7 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 - Todas las secciones deben tener contenido sustancial (no frases vacías)
 - El documento debe ser coherente: todas las secciones hablan del mismo producto
 `,
-  "discovery.reviewer": `# Discovery · Revisor — Rúbrica de Evaluación\n\nLa revisión de Discovery se realiza evaluando el output del Creador contra una rúbrica de criterios objetivos. Si el resultado es "needs_revision", se inyecta feedback y el Creador corrige automáticamente (máximo 3 iteraciones con parada temprana).\n\nCriterios de la rúbrica:\n- El documento comienza con un título de producto (línea que empieza con "# ")\n- Tiene sección "## Resumen Ejecutivo" con al menos 2 frases\n- Tiene sección "## Problema" describiendo la situación actual\n- Tiene sección "## Público Objetivo" con al menos 2 segmentos\n- Tiene sección "## Propuesta de Valor" con contenido específico\n- Tiene sección "## Capacidades Clave" con al menos 4 capacidades numeradas\n- Tiene sección "## Casos de Uso Principales" con al menos 2 escenarios\n- Tiene sección "## Alcance" con subsecciones Dentro/Fuera/Supuestos\n- Tiene sección "## Métricas de Éxito" con al menos 2 métricas\n- Tiene sección "## Restricciones" con al menos 1 restricción\n`,
+  "discovery.reviewer": `# Discovery · Revisor — Rúbrica de Evaluación\n\nLa revisión de Discovery se realiza evaluando el output del Creador contra una rúbrica de criterios objetivos. Si el resultado es "needs_revision", se inyecta feedback y el Creador corrige automáticamente (máximo 3 iteraciones con parada temprana).\n\nCriterios de la rúbrica:\n- El documento comienza con un título de producto (línea que empieza con "# ")\n- Tiene sección "## Resumen Ejecutivo" con al menos 2 frases\n- Tiene sección "## Problema" describiendo la situación actual\n- Tiene sección "## Público Objetivo" con al menos 2 segmentos\n- Tiene sección "## Propuesta de Valor" con contenido específico\n- Tiene sección "## Capacidades Clave" con al menos 4 capacidades numeradas\n- Tiene sección "## Casos de Uso Principales" con al menos 2 escenarios\n- Tiene sección "## Alcance" con subsecciones Incluye/Excluye/Supuestos\n- Tiene sección "## Restricciones" con al menos 1 restricción\n`,
   "roadmap.creator": `## Formato Requerido del Roadmap
 # Roadmap: {{Nombre del Proyecto}}
 
@@ -313,22 +312,25 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
   "overview.creator": `## Secciones Requeridas
 # Overview: {{Nombre del Módulo}}
 
-## 1. Problema y Objetivo
-{{Cuál es el problema específico que este módulo resuelve y cuál es su objetivo principal}}
+## 1. Problema
+{{Cuál es el problema específico que este módulo resuelve}}
 
-## 2. Usuarios Involucrados
+## 2. Objetivo
+{{Cuál es el objetivo principal y el valor de negocio que aporta este módulo}}
+
+## 3. Usuarios Involucrados
 - **{{Rol}}**: {{Por qué interactúa con este módulo}}
 
-## 3. Alcance (Scope)
-### Dentro del Alcance (In)
+## 4. Alcance
+### Incluye
 - {{Límites claros de lo que se construirá aquí}}
-### Fuera del Alcance (Out)
-- {{Qué se excluye explícitamente para evitar expandir el módulo (scope creep)}}
+### Excluye
+- {{Qué se excluye explícitamente para evitar expandir el módulo}}
 
-## 4. Dependencias y Restricciones
+## 5. Dependencias y Restricciones
 - **Upstream**: {{Menciona explícitamente los módulos de los que dependes, basándote en el Roadmap. Si en el roadmap dice que no dependes de nada, escribe "Ninguna. Este es un módulo fundacional."}}
 `,
-  "overview.reviewer": `# Overview · Revisor — Verificación de Límites\n\nEvalúa el output del Creador de Overview contra la siguiente rúbrica:\n1. El documento aborda EXCLUSIVAMENTE el módulo descrito, sin abarcar todo el proyecto.\n2. La sección de "Fuera del Alcance" (Out) es explícita y realista.\n3. Se identifican claramente los usuarios/roles que interactuarán con el módulo.\n4. NO contiene requisitos técnicos de bajo nivel ni casos de prueba (eso pertenece a fases posteriores).\n`,
+  "overview.reviewer": `# Overview · Revisor — Verificación de Límites\n\nEvalúa el output del Creador de Overview contra la siguiente rúbrica:\n1. El documento aborda EXCLUSIVAMENTE el módulo descrito, sin abarcar todo el proyecto.\n2. Separa claramente las secciones de Problema y Objetivo.\n3. La sección "Excluye" dentro de Alcance es explícita y realista.\n4. Se identifican claramente los usuarios/roles que interactuarán con el módulo.\n5. NO contiene requisitos técnicos de bajo nivel ni casos de prueba (eso pertenece a fases posteriores).\n`,
   "requirements.creator": `## Reglas de Formato (OBLIGATORIAS — APLÍCALAS PRIMERO)
 
 - **EARS**: Todos los criterios de aceptación deben comenzar con las palabras clave en inglés: "When", "If", "While", "Where", "The [system] shall".
@@ -387,6 +389,7 @@ export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
 
 export const ALL_AGENT_SLOTS: AgentSlotKey[] = [
   "clarifier",
+  "chat",
   "discovery.creator",
   "discovery.reviewer",
   "roadmap.creator",

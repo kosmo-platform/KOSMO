@@ -87,7 +87,6 @@ import type {
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
   useDeletedProjects,
   useGenerated,
@@ -106,7 +105,6 @@ import {
   Donut,
   fmtTokens,
   MissingKeyHint,
-  PromptEditButton,
   IconBtn,
   ToolBtn,
   ToolDiv,
@@ -133,7 +131,6 @@ import {
   AgentRow,
   AgentPicker,
   AgentPickerInner,
-  PromptEditorModal,
 } from "@/components/kosmo/agents";
 
 import { useAuth } from "@/hooks/use-auth";

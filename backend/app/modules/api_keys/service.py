@@ -14,7 +14,11 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.core.catalog import ProviderCatalogService, get_model_adapter
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
-from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
+from app.core.provider_catalog import (
+    LLM_PROVIDERS,
+    default_model_for,
+    opencode_default_model_for,
+)
 from app.db.session import get_sync_session
 from app.modules.agents.config_service import DEFAULT_CONFIGS
 from app.modules.agents.models import AgentConfig
@@ -144,8 +148,7 @@ def _test_provider_key(
 
 
 class ApiKeysService:
-    # Translation is opt-in, even when credentials initialize the other agents.
-    SLOTS = tuple(slot for slot in DEFAULT_CONFIGS if slot != "translator")
+    SLOTS = tuple(DEFAULT_CONFIGS)
 
     @staticmethod
     def _locked_record(session, user_uuid: uuid.UUID) -> ApiKey:
@@ -232,19 +235,24 @@ class ApiKeysService:
                     existing_configs = {c.slot_key: c for c in session.execute(stmt).scalars().all()}
 
                     for slot in self.SLOTS:
+                        slot_model = (
+                            opencode_default_model_for(provider) or model
+                            if slot == "code"
+                            else model
+                        )
                         if slot in existing_configs:
                             cfg = existing_configs[slot]
                             if cfg.provider and cfg.model:
                                 continue
                             cfg.provider = provider
-                            cfg.model = model
+                            cfg.model = slot_model
                             cfg.updated_at = datetime.now(UTC)
                         else:
                             cfg = AgentConfig(
                                 user_id=user_uuid,
                                 slot_key=slot,
                                 provider=provider,
-                                model=model,
+                                model=slot_model,
                                 system_prompt="",
                             )
                             session.add(cfg)
@@ -282,9 +290,13 @@ class ApiKeysService:
 
             if fallback_provider:
                 for cfg in affected:
-                    explicit_translator = cfg.slot_key.rsplit(".", 1)[-1] == "translator"
-                    cfg.provider = "" if explicit_translator else fallback_provider
-                    cfg.model = "" if explicit_translator else fallback_model
+                    base_slot = cfg.slot_key.rsplit(".", 1)[-1]
+                    cfg.provider = fallback_provider
+                    cfg.model = (
+                        opencode_default_model_for(fallback_provider) or fallback_model
+                        if base_slot == "code"
+                        else fallback_model
+                    )
                     cfg.updated_at = datetime.now(UTC)
             else:
                 for cfg in affected:

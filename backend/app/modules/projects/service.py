@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import http_error
 from app.db.session import get_sync_session
+from app.modules.agents.config_service import AgentConfigService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
 from app.modules.projects.schemas import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
@@ -146,6 +147,7 @@ class ProjectService:
                     status_code=409,
                 ) from err
             session.refresh(p)
+            AgentConfigService.snapshot_project_configs_in_session(session, user_uuid, str(p.id))
             return _to_response(p)
 
     def update_project(

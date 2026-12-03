@@ -124,7 +124,15 @@ def evaluate_overview_structure(content: str) -> dict:
     if "Usuarios" not in text and "Alcance" not in text:
         return fallback
 
-    if "Fuera del Alcance" not in text and "Out" not in text and "Dentro del Alcance" not in text:
+    if (
+        "Excluye" not in text
+        and "Excludes" not in text
+        and "Incluye" not in text
+        and "Includes" not in text
+        and "Fuera del Alcance" not in text
+        and "Out" not in text
+        and "Dentro del Alcance" not in text
+    ):
         return fallback
 
     return {
@@ -133,9 +141,9 @@ def evaluate_overview_structure(content: str) -> dict:
         "explanation": "Overview del módulo pasó exitosamente todas las comprobaciones mecánicas de estructura y alcance (Fast-Path).",
         "criteria": [
             {"name": "Título de Overview válido", "passed": True},
-            {"name": "Sección Problema y Objetivo presente", "passed": True},
+            {"name": "Secciones Problema y Objetivo presentes", "passed": True},
             {"name": "Sección Usuarios Involucrados definida", "passed": True, "gap": None},
-            {"name": "Límites de Alcance (In y Out) especificados", "passed": True, "gap": None},
+            {"name": "Límites de Alcance (Incluye y Excluye) especificados", "passed": True, "gap": None},
             {"name": "Dependencias Upstream identificadas", "passed": True, "gap": None},
         ],
     }

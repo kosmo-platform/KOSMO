@@ -97,9 +97,8 @@ export function useAgentPrefs() {
               );
             }
           }
-          // Re-fetch to confirm server state
+          // Re-fetch to confirm server state (existing projects keep their own snapshot)
           qc.invalidateQueries({ queryKey });
-          qc.invalidateQueries({ queryKey: ["project_agents"] });
         } catch {
           /* sync failed; next fetch will restore correct state */
         }
@@ -195,6 +194,8 @@ export function mergeBackendToAgents(
 
     if (slotKey === "clarifier") {
       result.clarifier = { provider: cfg.provider as ProviderKey, model: cfg.model };
+    } else if (slotKey === "chat") {
+      result.chat = { provider: cfg.provider as ProviderKey, model: cfg.model };
     } else if (slotKey === "code") {
       result.code = { provider: cfg.provider as ProviderKey, model: cfg.model };
     } else {
@@ -227,6 +228,7 @@ function getSpecBySlotKey(
   slotKey: AgentSlotKey,
 ): { provider: ProviderKey; model: string } | null {
   if (slotKey === "clarifier") return agents.clarifier;
+  if (slotKey === "chat") return agents.chat;
   if (slotKey === "code") return agents.code;
   const parts = slotKey.split(".");
   if (parts.length === 2) {
@@ -259,6 +261,7 @@ function getChangedSlots(before: AgentsConfig, after: AgentsConfig): AgentSlotKe
 
   for (const [key, get] of [
     ["clarifier", (a: AgentsConfig) => a.clarifier] as const,
+    ["chat", (a: AgentsConfig) => a.chat] as const,
     ["code", (a: AgentsConfig) => a.code] as const,
     ...stages.flatMap((stage) =>
       whiches.map((which) => [`${stage}.${which}`, (a: AgentsConfig) => a[stage][which]] as const),
@@ -292,6 +295,13 @@ function agentsToBackendConfigs(agents: AgentsConfig): { configs: Record<string,
     configs.clarifier = {
       provider: agents.clarifier.provider,
       model: agents.clarifier.model,
+      system_prompt: "",
+    };
+  }
+  if (agents.chat.provider) {
+    configs.chat = {
+      provider: agents.chat.provider,
+      model: agents.chat.model,
       system_prompt: "",
     };
   }

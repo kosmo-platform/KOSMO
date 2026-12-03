@@ -79,10 +79,9 @@ describe("Document structure warnings", () => {
       "Capacidades Clave",
       "Casos de Uso Principales",
       "Alcance",
-      "Dentro del Alcance",
-      "Fuera del Alcance",
+      "Incluye",
+      "Excluye",
       "Supuestos y Dependencias",
-      "Métricas de Éxito",
       "Restricciones",
     ];
     const discovery = doc(heading("Inventario", 1), ...names.map((name) => heading(name)));
@@ -90,18 +89,17 @@ describe("Document structure warnings", () => {
     const overview = doc(
       heading("Overview: Products", 1),
       ...[
-        "Problem and Objective",
+        "Problem",
+        "Objective",
         "Users Involved",
         "Scope",
-        "In Scope",
-        "Out of Scope",
+        "Includes",
+        "Excludes",
         "Dependencies and Constraints",
       ].map((name) => heading(name)),
     );
     expect(missingDocumentSections("overview", documentHeadings(overview))).toEqual([]);
-    overview.content = overview.content!.filter(
-      (node) => node.content?.[0]?.text !== "Out of Scope",
-    );
+    overview.content = overview.content!.filter((node) => node.content?.[0]?.text !== "Excludes");
     expect(missingDocumentSections("overview", documentHeadings(overview))).toEqual([
       { id: "outScope" },
     ]);

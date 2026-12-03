@@ -4,13 +4,15 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import inspect, select
 
 from app.core.crypto import decrypt_keys
 from app.core.provider_catalog import (
     LLM_PROVIDERS,
     default_model_for,
     is_opencode_model_supported,
+    models_for,
     opencode_default_model_for,
     opencode_models_for,
 )
@@ -36,6 +38,7 @@ from app.modules.api_keys.models import ApiKey
 
 DEFAULT_CONFIGS: dict[str, dict] = {
     "translator": {"provider": "", "model": "", "system_prompt": "", "source": "none"},
+    "chat": {"provider": "", "model": "", "system_prompt": ""},
     "code": {
         "provider": "",
         "model": "",
@@ -130,71 +133,132 @@ DEFAULT_RUBRICS: dict[str, str] = {
 
 
 class AgentConfigService:
+    @classmethod
+    def _build_global_defaults(cls, rows: list[AgentConfig], keys: dict[str, str]) -> dict:
+        merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
+        provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
+        if provider:
+            for slot, cfg in merged.items():
+                cfg["provider"] = provider
+                cfg["model"] = (
+                    opencode_default_model_for(provider) or default_model_for(provider)
+                    if slot == "code"
+                    else default_model_for(provider)
+                )
+                if slot == "translator":
+                    cfg["source"] = "global"
+
+        for row in rows:
+            sk = row.slot_key
+            if sk.startswith("project_") or sk not in merged:
+                continue
+            if row.provider and row.provider in LLM_PROVIDERS:
+                merged[sk]["provider"] = row.provider
+                default_slot_model = (
+                    opencode_default_model_for(row.provider) or default_model_for(row.provider)
+                    if sk == "code"
+                    else default_model_for(row.provider)
+                )
+                merged[sk]["model"] = row.model if sk == "translator" else row.model or default_slot_model
+                if sk == "translator":
+                    merged[sk]["source"] = "global"
+        return merged
+
+    @classmethod
+    def snapshot_project_configs_in_session(
+        cls, session, user_uuid: uuid.UUID, project_id: str, rows: list[AgentConfig] | None = None
+    ) -> list[AgentConfig]:
+        """Materialize a per-project snapshot of global agent slots so later global edits do not mutate existing projects."""
+        inspector = inspect(session.connection())
+        if not inspector.has_table(AgentConfig.__tablename__) or not inspector.has_table(
+            ApiKey.__tablename__
+        ):
+            return []
+        prefix = f"project_{project_id}."
+        if rows is None:
+            stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+            rows = list(session.execute(stmt).scalars().all())
+        existing_project_slots = {
+            row.slot_key for row in rows if row.slot_key.startswith(prefix)
+        }
+        if any(not sk.endswith(".translator") for sk in existing_project_slots):
+            return []
+        record = session.get(ApiKey, user_uuid)
+        keys = decrypt_keys(record.encrypted_keys, user_id=str(user_uuid)) if record and record.encrypted_keys else {}
+        global_cfg = cls._build_global_defaults(rows, keys)
+        created: list[AgentConfig] = []
+        for slot, cfg in global_cfg.items():
+            if slot == "translator":
+                continue
+            slot_key = f"{prefix}{slot}"
+            if slot_key in existing_project_slots or not cfg.get("provider"):
+                continue
+            new_cfg = AgentConfig(
+                user_id=user_uuid,
+                slot_key=slot_key,
+                provider=cfg["provider"],
+                model=cfg.get("model") or "",
+                system_prompt="",
+            )
+            session.add(new_cfg)
+            created.append(new_cfg)
+        if created:
+            session.flush()
+        return created
+
     def get_or_default(
         self, access_token: str, user_id: str, project_id: str | None = None
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
+        local_overrides: list[AgentConfig] = []
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
             rows = list(session.execute(stmt).scalars().all())
             record = session.get(ApiKey, user_uuid)
             keys = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
+            if project_id:
+                prefix = f"project_{project_id}."
+                local_overrides = [r for r in rows if r.slot_key.startswith(prefix)]
+                if not any(not r.slot_key.endswith(".translator") for r in local_overrides):
+                    # Lazily snapshot legacy existing projects on first read if project exists in DB.
+                    try:
+                        p_uuid = uuid.UUID(project_id)
+                    except ValueError:
+                        p_uuid = None
+                    if p_uuid and inspect(session.connection()).has_table("projects"):
+                        from app.modules.projects.models import Project
 
-        merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
-        provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
-        if provider:
-            for slot, cfg in merged.items():
-                if slot == "translator":
-                    continue
-                cfg["provider"] = provider
-                cfg["model"] = (
-                    opencode_default_model_for(provider)
-                    if slot == "code"
-                    else default_model_for(provider)
-                )
-        local_overrides = []
+                        exists = (
+                            session.query(Project.id)
+                            .filter(Project.id == p_uuid, Project.owner_id == user_uuid)
+                            .first()
+                            is not None
+                        )
+                        if exists:
+                            local_overrides.extend(
+                                self.snapshot_project_configs_in_session(
+                                    session, user_uuid, project_id, rows
+                                )
+                            )
 
-        for row in rows:
-            sk = row.slot_key
-            if sk.startswith("project_"):
-                if project_id and sk.startswith(f"project_{project_id}."):
-                    local_overrides.append(row)
-                continue
-
-            if sk in merged:
-                if row.provider and row.provider in LLM_PROVIDERS:
-                    merged[sk]["provider"] = row.provider
-                    default_slot_model = (
-                        opencode_default_model_for(row.provider)
-                        if sk == "code"
-                        else default_model_for(row.provider)
-                    )
-                    merged[sk]["model"] = row.model if sk == "translator" else row.model or default_slot_model
-                    if sk == "translator":
-                        merged[sk]["source"] = "global"
-                merged[sk]["system_prompt"] = row.system_prompt or DEFAULT_CONFIGS.get(
-                    sk, {}
-                ).get("system_prompt", "")
+        merged = self._build_global_defaults(rows, keys)
 
         if project_id:
             prefix = f"project_{project_id}."
             for row in local_overrides:
                 base_sk = row.slot_key.replace(prefix, "")
-                if base_sk in merged:
-                    if row.provider and row.provider in LLM_PROVIDERS:
-                        merged[base_sk]["provider"] = row.provider
-                        default_slot_model = (
-                            opencode_default_model_for(row.provider)
-                            if base_sk == "code"
-                            else default_model_for(row.provider)
-                        )
-                        merged[base_sk]["model"] = (
-                            row.model if base_sk == "translator" else row.model or default_slot_model
-                        )
-                        if base_sk == "translator":
-                            merged[base_sk]["source"] = "project"
-                    if row.system_prompt:
-                        merged[base_sk]["system_prompt"] = row.system_prompt
+                if base_sk in merged and row.provider and row.provider in LLM_PROVIDERS:
+                    merged[base_sk]["provider"] = row.provider
+                    default_slot_model = (
+                        opencode_default_model_for(row.provider) or default_model_for(row.provider)
+                        if base_sk == "code"
+                        else default_model_for(row.provider)
+                    )
+                    merged[base_sk]["model"] = (
+                        row.model if base_sk == "translator" else row.model or default_slot_model
+                    )
+                    if base_sk == "translator":
+                        merged[base_sk]["source"] = "project"
 
         return merged
 
@@ -205,24 +269,27 @@ class AgentConfigService:
         slot_key: str,
         provider: str,
         model: str,
-        system_prompt: str | None,
+        system_prompt: str | None = None,
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
-        clean_prompt = system_prompt.strip() if system_prompt is not None else None
         base_slot = slot_key.rsplit(".", 1)[-1]
+        provider = (provider or "").strip()
+        model = (model or "").strip()
 
         if provider and provider not in LLM_PROVIDERS:
             if base_slot == "translator":
-                from fastapi import HTTPException
                 raise HTTPException(400, detail="translation_invalid_provider")
-            provider = "deepseek"
-            model = opencode_default_model_for(provider) if base_slot == "code" else default_model_for(provider)
+            raise HTTPException(400, detail="invalid_provider")
 
-        if base_slot == "code" and provider and model:
-            available_opencode = opencode_models_for(provider)
-            if available_opencode and not is_opencode_model_supported(provider, model):
-                from fastapi import HTTPException
-                raise HTTPException(400, detail="opencode_unsupported_model")
+        if provider and model:
+            if base_slot == "code":
+                available_opencode = opencode_models_for(provider)
+                if available_opencode and not is_opencode_model_supported(provider, model):
+                    raise HTTPException(400, detail="opencode_unsupported_model")
+            else:
+                catalog_models = models_for(provider)
+                if catalog_models and model not in catalog_models:
+                    raise HTTPException(400, detail="invalid_model")
 
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(
@@ -233,8 +300,6 @@ class AgentConfigService:
             if cfg:
                 cfg.provider = provider
                 cfg.model = model
-                if clean_prompt is not None:
-                    cfg.system_prompt = clean_prompt
                 cfg.updated_at = datetime.now(UTC)
             else:
                 cfg = AgentConfig(
@@ -242,34 +307,8 @@ class AgentConfigService:
                     slot_key=slot_key,
                     provider=provider,
                     model=model,
-                    system_prompt=clean_prompt or "",
+                    system_prompt="",
                 )
                 session.add(cfg)
 
         return {"slot_key": slot_key, "status": "saved"}
-
-    def update_prompt(
-        self,
-        access_token: str,
-        user_id: str,
-        slot_key: str,
-        system_prompt: str,
-    ) -> dict:
-        """Update only the system_prompt for a slot. Reads existing config first to preserve provider/model."""
-        project_id = None
-        base_sk = slot_key
-        if slot_key.startswith("project_"):
-            parts = slot_key.split(".", 1)
-            project_id = parts[0].replace("project_", "")
-            base_sk = parts[1] if len(parts) > 1 else slot_key
-
-        current = self.get_or_default(access_token, user_id, project_id)
-        existing = current.get(base_sk, {})
-        return self.save(
-            access_token,
-            user_id,
-            slot_key,
-            existing.get("provider", "openai"),
-            existing.get("model", "gpt-4o"),
-            system_prompt,
-        )

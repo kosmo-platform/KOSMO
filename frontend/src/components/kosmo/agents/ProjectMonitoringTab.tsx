@@ -88,7 +88,6 @@ import type {
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
   useDeletedProjects,
   useGenerated,
@@ -111,7 +110,6 @@ import {
   fmtTokens,
   fmtCost,
   MissingKeyHint,
-  PromptEditButton,
   IconBtn,
   ToolBtn,
   ToolDiv,

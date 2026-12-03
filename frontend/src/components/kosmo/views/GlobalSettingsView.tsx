@@ -88,7 +88,6 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
   useDeletedProjects,
   useGenerated,
@@ -106,7 +105,6 @@ import {
   Donut,
   fmtTokens,
   MissingKeyHint,
-  PromptEditButton,
   IconBtn,
   ToolBtn,
   ToolDiv,
@@ -134,7 +132,6 @@ import {
   AgentRow,
   AgentPicker,
   AgentPickerInner,
-  PromptEditorModal,
 } from "@/components/kosmo/agents";
 import { GlobalMonitoringTab } from "@/components/kosmo/agents/GlobalMonitoringTab";
 import { ApiKeysTab } from "@/components/kosmo/settings/ApiKeysTab";

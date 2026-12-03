@@ -63,7 +63,6 @@ export function AgentRow({
   keys,
   onChange,
   onOpenApiKeys,
-  onEditPrompt,
 }: {
   label: string;
   desc: string;
@@ -71,7 +70,6 @@ export function AgentRow({
   keys: ApiKeys;
   onChange: (p: Partial<AgentSpec>) => void;
   onOpenApiKeys?: () => void;
-  onEditPrompt?: () => void;
 }) {
   const { t } = useTranslation();
   const catalog = useProviderCatalog();
@@ -87,15 +85,6 @@ export function AgentRow({
           <div className="font-medium text-sm">{label}</div>
           <div className="text-xs text-muted-foreground">{desc}</div>
         </div>
-        {onEditPrompt && (
-          <button
-            onClick={onEditPrompt}
-            title={t("globalSettings.editPrompt", "Editar prompt del agente")}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-          >
-            <FileCode2 className="h-3 w-3" /> {t("globalSettings.prompt", "Prompt")}
-          </button>
-        )}
       </div>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <div>

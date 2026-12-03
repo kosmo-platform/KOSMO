@@ -35,7 +35,7 @@ def build_overview_prompt_messages(
         f"INSTRUCCIONES CRÍTICAS:\n"
         f"1. Redacta el documento Overview (Brief de Especificación) para el módulo '{spec_name}'.\n"
         f"2. Comienza DIRECTAMENTE con '# Overview: {spec_name}' sin preámbulos conversacionales ni bloques de herramientas.\n"
-        f"3. Cubre con rigurosidad las 4 secciones: Problema y Objetivo, Usuarios Involucrados, Alcance (In/Out) y Dependencias Upstream."
+        f"3. Cubre con rigurosidad las 5 secciones: Problema, Objetivo, Usuarios Involucrados, Alcance (Incluye/Excluye) y Dependencias y Restricciones."
     )
 
     return phase_prompt_messages(system_content, human_content, content_language, protected_terms=(spec_name,))

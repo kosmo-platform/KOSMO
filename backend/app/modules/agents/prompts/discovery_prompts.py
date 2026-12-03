@@ -24,7 +24,7 @@ def build_discovery_prompt_messages(project_info: Any, custom_template: str | No
         f"1. Redacta el Discovery Brief oficial basándote ESTRICTAMENTE en la información de '{product_name}' proporcionada arriba.\n"
         f"2. NUNCA utilices contenido genérico de tareas si el proyecto no es de tareas, ni menciones módulos técnicos o matrices de dependencias.\n"
         f"3. Mantén una redacción concisa, directa y ejecutiva con alta densidad de información (evita párrafos excesivamente largos o relleno).\n"
-        f"4. Comienza DIRECTAMENTE con el título '# {product_name}' y cubre las 11 secciones requeridas sin preámbulos."
+        f"4. Comienza DIRECTAMENTE con el título '# {product_name}' y cubre las 10 secciones requeridas sin preámbulos."
     )
 
     return phase_prompt_messages(system_content, human_content, content_language, protected_terms=(product_name,))

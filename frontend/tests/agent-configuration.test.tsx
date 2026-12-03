@@ -12,6 +12,7 @@ function configuredSlots() {
     [
       "code",
       "clarifier",
+      "chat",
       ...stages.flatMap((stage) => [`${stage}.creator`, `${stage}.reviewer`]),
     ].map((slot) => [slot, { provider: "deepseek", model: "deepseek-flash", system_prompt: "" }]),
   );

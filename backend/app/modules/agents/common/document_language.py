@@ -21,6 +21,8 @@ SECTION_LABELS = {
     "Casos de Uso Principales": "Main Use Cases",
     "Dentro del Alcance": "In Scope",
     "Fuera del Alcance": "Out of Scope",
+    "Incluye": "Includes",
+    "Excluye": "Excludes",
     "Problema y Objetivo": "Problem and Objective",
     "Usuarios Involucrados": "Users Involved",
     "Resumen Ejecutivo": "Executive Summary",

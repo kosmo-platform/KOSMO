@@ -68,20 +68,18 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
             "## Capacidades Clave\n"
             "## Casos de Uso Principales\n"
             "## Alcance\n"
-            "### Dentro del Alcance\n"
-            "### Fuera del Alcance\n"
+            "### Incluye\n"
+            "### Excluye\n"
             "## Supuestos y Dependencias\n"
-            "## Métricas de Éxito\n"
             "## Restricciones"
         ),
         "integration_guide": (
             "1. **PROHIBICIÓN ESTRICTA DE NUEVAS SECCIONES '##':** NUNCA crees nuevos encabezados '##' fuera de las secciones canónicas listadas arriba. NO agregues '## Integración con...', '## Modelo de...', '## Criterios de Aceptación...', etc. al final ni en ningún lugar.\n"
             "2. **Fusión en Secciones Existentes:**\n"
-            "   - Decisiones de alcance, modo de operación, APIs o integraciones externas -> se incorporan en '## Alcance (### Dentro del Alcance / ### Fuera del Alcance)'.\n"
+            "   - Decisiones de alcance, modo de operación, APIs o integraciones externas -> se incorporan en '## Alcance (### Incluye / ### Excluye)'.\n"
             "   - Decisiones sobre funcionalidades, recetas, QR o KDS -> se incorporan en '## Capacidades Clave' (ampliando o detallando los puntos existentes) o en '## Casos de Uso Principales'.\n"
             "   - Decisiones sobre infraestructura de red, conectividad o dependencias técnicas -> se incorporan en '## Supuestos y Dependencias'.\n"
             "   - Decisiones sobre limitaciones, presupuesto o licencias -> se incorporan en '## Restricciones'.\n"
-            "   - Metas de tiempo o reducción de desperdicio -> se incorporan en '## Métricas de Éxito'.\n"
             "3. **Copia Única Sin Duplicación:** Genera exactamente UNA única copia completa y limpia del documento de principio a fin."
         ),
     },
@@ -108,16 +106,17 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
         "name": "Overview (Visión General del Módulo)",
         "structure": (
             "# Overview: {Nombre del Módulo}\n\n"
-            "## 1. Problema y Objetivo\n"
-            "## 2. Usuarios Involucrados\n"
-            "## 3. Alcance (Scope)\n"
-            "### Dentro del Alcance (In)\n"
-            "### Fuera del Alcance (Out)\n\n"
-            "## 4. Dependencias y Restricciones"
+            "## 1. Problema\n"
+            "## 2. Objetivo\n"
+            "## 3. Usuarios Involucrados\n"
+            "## 4. Alcance\n"
+            "### Incluye\n"
+            "### Excluye\n\n"
+            "## 5. Dependencias y Restricciones"
         ),
         "integration_guide": (
-            "1. **PRESERVACIÓN ESTRICTA DE SECCIONES:** Mantén exclusivamente las secciones numeradas 1, 2, 3 (In/Out) y 4.\n"
-            "2. **Fusión en Secciones Existentes:** Integra las decisiones dentro de los usuarios, alcance (In/Out) o dependencias existentes.\n"
+            "1. **PRESERVACIÓN ESTRICTA DE SECCIONES:** Mantén exclusivamente las secciones numeradas 1, 2, 3, 4 (Incluye/Excluye) y 5.\n"
+            "2. **Fusión en Secciones Existentes:** Integra las decisiones dentro del problema, objetivo, usuarios, alcance (Incluye/Excluye) o dependencias existentes.\n"
             "3. **Copia Única Sin Duplicación:** Genera exactamente UNA única copia completa y limpia del documento."
         ),
     },

@@ -27,18 +27,14 @@ DISCOVERY_CREATOR_TEMPLATE = """## Secciones requeridas
 
 ## Alcance
 
-### Dentro del Alcance
+### Incluye
 - {{Funcionalidad incluida}}
 
-### Fuera del Alcance
+### Excluye
 - {{Funcionalidad excluida}}
 
 ### Supuestos y Dependencias
 - {{Supuesto o dependencia}}
-
-## Métricas de Éxito
-- **{{Métrica}}**: {{Valor objetivo}} en {{plazo}}
-(mínimo 2 métricas cuantificables)
 
 ## Restricciones
 - {{Limitación de negocio, técnica, legal o de presupuesto}}
@@ -58,8 +54,7 @@ DISCOVERY_RUBRIC = """
 - Tiene sección "## Propuesta de Valor" con contenido específico
 - Tiene sección "## Capacidades Clave" con al menos 4 capacidades numeradas
 - Tiene sección "## Casos de Uso Principales" con al menos 2 escenarios
-- Tiene sección "## Alcance" que cubre qué está dentro del alcance, qué está fuera, y los supuestos o dependencias del proyecto
-- Tiene sección "## Métricas de Éxito" con al menos 2 métricas
+- Tiene sección "## Alcance" con subsecciones Incluye, Excluye y Supuestos y Dependencias
 - Tiene sección "## Restricciones" con al menos 1 restricción
 """
 
@@ -127,25 +122,29 @@ SPECS_RUBRIC = """
 OVERVIEW_CREATOR_TEMPLATE = """## Secciones Requeridas
 # Overview: {{Nombre del Módulo}}
 
-## 1. Problema y Objetivo
-{{Cuál es el problema específico que este módulo resuelve y cuál es su objetivo principal}}
+## 1. Problema
+{{Cuál es el problema específico que este módulo resuelve}}
 
-## 2. Usuarios Involucrados
+## 2. Objetivo
+{{Cuál es el objetivo principal y el valor de negocio que aporta este módulo}}
+
+## 3. Usuarios Involucrados
 - **{{Rol}}**: {{Por qué interactúa con este módulo}}
 
-## 3. Alcance (Scope)
-### Dentro del Alcance (In)
+## 4. Alcance
+### Incluye
 - {{Límites claros de lo que se construirá aquí}}
-### Fuera del Alcance (Out)
-- {{Qué se excluye explícitamente para evitar expandir el módulo (scope creep)}}
+### Excluye
+- {{Qué se excluye explícitamente para evitar expandir el módulo}}
 
-## 4. Dependencias y Restricciones
+## 5. Dependencias y Restricciones
 - **Upstream**: {{Menciona explícitamente los módulos de los que dependes, basándote en el Roadmap. Si en el roadmap dice que no dependes de nada, escribe "Ninguna. Este es un módulo fundacional."}}
 """
 
 OVERVIEW_RUBRIC = """
 - El documento aborda EXCLUSIVAMENTE el módulo descrito, sin abarcar todo el proyecto.
-- La sección de "Fuera del Alcance" (Out) es explícita y realista.
+- Separa claramente las secciones de Problema y Objetivo.
+- La sección "Excluye" dentro de Alcance es explícita y realista.
 - Se identifican claramente los usuarios/roles que interactuarán con el módulo.
 - NO contiene requisitos técnicos de bajo nivel ni casos de prueba.
 """

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AgentSlotKey, AgentsConfig } from "@/lib/types";
+import type { AgentsConfig } from "@/lib/types";
 import { useApiKeys } from "@/hooks/use-api-keys";
-import { PromptEditorModal } from "@/components/kosmo/agents/PromptEditorModal";
 import { FlowCanvas, type FlowPhaseKey } from "./FlowCanvas";
 import { PhaseConfigModal } from "./PhaseConfigModal";
 import { TranslatorConfigCard } from "./TranslatorConfigCard";
+import { ChatAgentCard, updateChatAgent } from "./ChatConfigCard";
 
 export function CodingAgentsTab({
   agents,
@@ -23,16 +23,12 @@ export function CodingAgentsTab({
 }) {
   const { t } = useTranslation();
   const { keys } = useApiKeys();
-  const promptScope: "global" | string = scope === "global" ? "global" : scopeId;
 
   // Selected phase opened in the modal
   const [modalPhase, setModalPhase] = useState<FlowPhaseKey | null>(null);
 
   // Selected phase tracked on the visual canvas
   const [selectedPhase, setSelectedPhase] = useState<FlowPhaseKey>("code");
-
-  // Prompt editing modal state
-  const [editingSlot, setEditingSlot] = useState<AgentSlotKey | null>(null);
 
   const handleSelectPhase = (phase: FlowPhaseKey) => {
     setSelectedPhase(phase);
@@ -86,7 +82,14 @@ export function CodingAgentsTab({
       <TranslatorConfigCard
         projectId={scope === "project" ? scopeId : undefined}
         onOpenApiKeys={onOpenApiKeys}
-      />
+      >
+        <ChatAgentCard
+          spec={agents.chat}
+          keys={keys}
+          onChange={(patch) => updateChatAgent(agents, setAgents, patch)}
+          onOpenApiKeys={onOpenApiKeys}
+        />
+      </TranslatorConfigCard>
 
       {/* Phase Configuration Modal (Opens upon phase click) */}
       {modalPhase && (
@@ -96,17 +99,7 @@ export function CodingAgentsTab({
           setAgents={setAgents}
           keys={keys}
           onOpenApiKeys={onOpenApiKeys}
-          onEditPrompt={(slot) => setEditingSlot(slot)}
           onClose={() => setModalPhase(null)}
-        />
-      )}
-
-      {/* Prompt Editor Modal */}
-      {editingSlot && (
-        <PromptEditorModal
-          scope={promptScope}
-          slot={editingSlot}
-          onClose={() => setEditingSlot(null)}
         />
       )}
     </div>

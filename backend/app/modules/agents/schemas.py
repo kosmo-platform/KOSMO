@@ -17,11 +17,6 @@ class GenerateRequest(BaseModel):
 class AgentConfigRequest(BaseModel):
     provider: str = Field(min_length=0, max_length=50)
     model: str = Field(min_length=0, max_length=100)
-    system_prompt: str | None = Field(default=None, max_length=10000)
-
-
-class PromptUpdateRequest(BaseModel):
-    system_prompt: str = Field(default="", max_length=10000)
 
 
 class AgentConfigsResponse(BaseModel):

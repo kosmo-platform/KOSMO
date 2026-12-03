@@ -96,7 +96,6 @@ import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { usePromptTemplate } from "@/hooks/use-prompt-template";
 import {
   useDeletedProjects,
   useGenerated,
@@ -419,20 +418,6 @@ export function MissingKeyHint({
           {t("globalSettings.add", "Agregar")}
         </button>
       )}
-    </div>
-  );
-}
-
-export function PromptEditButton({ onClick }: { onClick: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <div className="mt-3 flex justify-end">
-      <button
-        onClick={onClick}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-      >
-        <FileCode2 className="h-3 w-3" /> {t("globalSettings.editPrompt")}
-      </button>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { FileCode2, AlertCircle, ExternalLink, ChevronDown } from "lucide-react";
+import { AlertCircle, ExternalLink, ChevronDown } from "lucide-react";
 import type { AgentSpec, ApiKeys, ProviderKey } from "@/lib/types";
 import {
   useProviderCatalog,
@@ -20,7 +20,6 @@ interface AgentConfigCardProps {
   filterOpenCode?: boolean;
   onChange?: (patch: Partial<AgentSpec>) => void;
   onOpenApiKeys?: () => void;
-  onEditPrompt?: () => void;
 }
 
 export function AgentConfigCard({
@@ -33,7 +32,6 @@ export function AgentConfigCard({
   filterOpenCode = false,
   onChange,
   onOpenApiKeys,
-  onEditPrompt,
 }: AgentConfigCardProps) {
   const { t } = useTranslation();
   const catalog = useProviderCatalog();
@@ -66,18 +64,6 @@ export function AgentConfigCard({
             <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">{description}</p>
           </div>
         </div>
-
-        {onEditPrompt && (
-          <button
-            type="button"
-            onClick={onEditPrompt}
-            title={t("globalSettings.editPrompt", "Editar prompt del agente")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shrink-0 shadow-2xs cursor-pointer"
-          >
-            <FileCode2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-            <span>{t("globalSettings.prompt")}</span>
-          </button>
-        )}
       </div>
 
       {/* Inputs Row: Proveedor & Modelo */}

@@ -13,7 +13,7 @@ DISCOVERY_CREATOR_SYSTEM = """You are an expert Principal Product Manager. Gener
 
 ## Responsibilities and Formatting
 - Generate the document STRICTLY following the provided "User Template".
-- Do NOT generate specs or architectural dependency matrices — only the product brief (Executive Summary, Problem, Target Audience, Value Proposition, Key Capabilities, Core Use Cases, Scope, Assumptions & Dependencies, Success Metrics, Constraints).
+- Do NOT generate specs or architectural dependency matrices — only the product brief (Executive Summary, Problem, Target Audience, Value Proposition, Key Capabilities, Core Use Cases, Scope with Includes/Excludes & Assumptions & Dependencies, Constraints).
 - Use the actual project name, description, and target audience provided in the context.
 
 ## Critical Rules
@@ -85,8 +85,8 @@ This document defines the BOUNDARIES and business objectives of the spec before 
 
 ## Quality Rules
 - Strict Scope Boundaries:
-  - 'Dentro del Alcance' (In Scope): Define with surgical precision the functional business capabilities belonging to this area.
-  - 'Fuera del Alcance' (Out of Scope): Explicitly enumerate what will NOT be built here to actively prevent scope creep.
+  - 'Incluye' (Includes): Define with surgical precision the functional business capabilities belonging to this area.
+  - 'Excluye' (Excludes): Explicitly enumerate what will NOT be built here to actively prevent expanding scope unnecessarily.
 - Users and Roles: Clearly identify which business actors interact with this area and their expected benefit.
 - Upstream Traceability: State upstream areas depended upon and why.
 - Zero conversational filler. Do NOT include low-level technical code details or test cases; those belong to subsequent phases.

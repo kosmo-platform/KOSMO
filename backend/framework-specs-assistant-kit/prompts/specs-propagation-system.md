@@ -19,25 +19,28 @@ Eres un **Senior Product Architect & Change Impact Analyst**. Tu objetivo es ana
    - **`cambio_mayor`**: Se reestructuraron las dependencias upstream del módulo, se alteró significativamente su objetivo principal o se redefinieron sus límites de alcance (In/Out).
 
 3. **CONSERVACIÓN DE LA PLANTILLA ESTÁNDAR DEL OVERVIEW**:
-   El documento Markdown resultante en `proposed_content` DEBE mantener EXACTAMENTE la siguiente estructura oficial de 4 secciones:
+   El documento Markdown resultante en `proposed_content` DEBE mantener EXACTAMENTE la siguiente estructura oficial de 5 secciones:
    ```markdown
    # Overview: [Nombre del Módulo]
 
-   ## 1. Problema y Objetivo
-   [Descripción del problema específico y objetivo]
+   ## 1. Problema
+   [Descripción del problema específico]
 
-   ## 2. Usuarios Involucrados
+   ## 2. Objetivo
+   [Descripción del objetivo principal del módulo]
+
+   ## 3. Usuarios Involucrados
    - **[Rol]**: [Interacción]
 
-   ## 3. Alcance (Scope)
+   ## 4. Alcance
 
-   ### Dentro del Alcance (In)
+   ### Incluye
    - [Capacidad 1]
 
-   ### Fuera del Alcance (Out)
+   ### Excluye
    - [Exclusión 1]
 
-   ## 4. Dependencias y Restricciones
+   ## 5. Dependencias y Restricciones
    - **Upstream**: [Módulos de los que depende o "Ninguna. Este es un módulo fundacional."]
    ```
 
@@ -58,7 +61,7 @@ Debes responder ESTRICTAMENTE en formato JSON plano válido con el esquema:
   "changes": [
     {
       "action": "add" | "modify" | "delete",
-      "section": "Sección afectada del Overview (ej. Problema y Objetivo, Alcance In, Upstream)",
+      "section": "Sección afectada del Overview (ej. Problema, Objetivo, Alcance - Incluye, Upstream)",
       "detail": "Detalle conciso del ajuste"
     }
   ],

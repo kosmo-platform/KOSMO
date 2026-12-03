@@ -27,7 +27,6 @@ from app.modules.agents.schemas import (
     AgentConfigsResponse,
     ChatRequest,
     GenerateRequest,
-    PromptUpdateRequest,
 )
 from app.modules.agents.service import (
     PhaseExecutionContext,
@@ -211,7 +210,7 @@ async def generate_discovery_stream(
             rev_provider = provider
             rev_model = model_name
             rev_api_key = api_key
-        rev_rubric = reviewer_slot_config.get("system_prompt")
+        rev_rubric = None
 
         deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
         execution_context = PhaseExecutionContext(
@@ -221,7 +220,7 @@ async def generate_discovery_stream(
             api_key=api_key,
             provider=provider,
             model_name=model_name,
-            custom_template=slot_config.get("system_prompt"),
+            custom_template=None,
             evaluation_listener=on_eval,
             status_listener=on_status,
             spec_id=body.spec_id if body else None,
@@ -245,7 +244,7 @@ async def generate_discovery_stream(
                 api_key,
                 provider,
                 model_name,
-                slot_config.get("system_prompt"),
+                None,
                 on_eval,
                 on_status,
                 body.spec_id if body else None,
@@ -342,29 +341,16 @@ def save_config(
     body: AgentConfigRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    if slot_key.startswith("project_"):
+        project_id = slot_key[len("project_"):].split(".", 1)[0]
+        assert_project_owner(project_id, current_user.id)
     return AgentConfigService().save(
         current_user.access_token,
         current_user.id,
         slot_key,
         body.provider,
         body.model,
-        body.system_prompt,
-    )
-
-
-@router.patch("/configs/{slot_key}")
-@rate_limit("30/minute")
-def update_prompt(
-    slot_key: str,
-    request: Request,
-    body: PromptUpdateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
-):
-    return AgentConfigService().update_prompt(
-        current_user.access_token,
-        current_user.id,
-        slot_key,
-        body.system_prompt,
+        None,
     )
 
 
@@ -418,7 +404,13 @@ def project_phase_chat(
     if dk == "brief":
         dk = "discovery"
     slot_key = f"{dk}.creator"
-    slot_config = configs.get(slot_key, {})
+    chat_slot = configs.get("chat", {})
+    creator_slot = configs.get(slot_key, {})
+    slot_config = (
+        chat_slot
+        if chat_slot.get("provider") and chat_slot.get("model")
+        else creator_slot
+    )
 
     provider = (body.provider if body and body.provider else None) or slot_config.get(
         "provider", "openai"
@@ -588,7 +580,13 @@ async def project_phase_chat_stream(
     if dk == "brief":
         dk = "discovery"
     slot_key = f"{dk}.creator"
-    slot_config = configs.get(slot_key, {})
+    chat_slot = configs.get("chat", {})
+    creator_slot = configs.get(slot_key, {})
+    slot_config = (
+        chat_slot
+        if chat_slot.get("provider") and chat_slot.get("model")
+        else creator_slot
+    )
 
     provider = (body.provider if body and body.provider else None) or slot_config.get(
         "provider", "openai"
