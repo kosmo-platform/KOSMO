@@ -48,7 +48,7 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "KOSMO is a spec-driven development platform for designing, specifying, and shipping software with AI agents.",
+          "KOSMO is an AI-powered low-code platform for designing, specifying, and shipping software with AI agents.",
       },
       { property: "og:title", content: "KOSMO" },
       { property: "og:description", content: "Design, specify, and ship software with AI agents." },
@@ -90,7 +90,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [theme, setTheme] = useLocal<"light" | "dark">("kosmo_theme", "light");
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   const visibleProjects = useVisibleProjects();
@@ -599,18 +599,20 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
         <div className="flex-1 min-h-0 overflow-hidden">
           {view.kind === "home" && (
             <HomeView
-              onOpenProject={(id) =>
-                setView({ kind: "workspace", projectId: id, specId: null, doc: "brief" })
-              }
+              onOpenProject={(id) => {
+                setChatOpen(false);
+                setView({ kind: "workspace", projectId: id, specId: null, doc: "brief" });
+              }}
               onNew={() => setView({ kind: "new-project" })}
               onOpenWorkspace={() => setView({ kind: "my-workspace" })}
             />
           )}
           {view.kind === "my-workspace" && (
             <MyWorkspaceView
-              onOpenProject={(id) =>
-                setView({ kind: "workspace", projectId: id, specId: null, doc: "brief" })
-              }
+              onOpenProject={(id) => {
+                setChatOpen(false);
+                setView({ kind: "workspace", projectId: id, specId: null, doc: "brief" });
+              }}
               onSettings={(id) =>
                 setView({ kind: "project-settings", projectId: id, tab: "General" })
               }

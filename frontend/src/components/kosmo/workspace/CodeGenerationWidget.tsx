@@ -35,6 +35,7 @@ export function CodeGenerationWidget() {
     filesCount,
     durationMinutes,
     lastError,
+    lastErrorCode,
     runs,
     activeCount,
     selectedKey,
@@ -197,7 +198,11 @@ export function CodeGenerationWidget() {
                   ? t("codegen.filesGenerated", { count: filesCount })
                   : t("codegen.filesInServerWorkspace")
                 : isError
-                  ? (lastError ?? "").slice(0, 80)
+                  ? lastErrorCode
+                    ? t(`codegen.errors.${lastErrorCode}`, {
+                        defaultValue: t("codegen.generationError"),
+                      })
+                    : t("codegen.generationError")
                   : activeStepTitle || ""}
             </span>
           </div>
@@ -298,7 +303,11 @@ export function CodeGenerationWidget() {
                 <p>
                   {lastError?.toLowerCase().includes("balance") || lastError?.includes("402")
                     ? t("codegen.providerBalanceDepleted")
-                    : lastError}
+                    : lastErrorCode
+                      ? t(`codegen.errors.${lastErrorCode}`, {
+                          defaultValue: t("codegen.generationError"),
+                        })
+                      : t("codegen.generationError")}
                 </p>
               </div>
             )}

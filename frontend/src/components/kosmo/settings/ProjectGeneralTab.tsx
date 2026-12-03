@@ -182,16 +182,38 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
         <div className="mt-5">
           <PField label={t("projectSettings.projectName", "Project name")}>
             <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
+            <div className="mt-1 flex justify-end">
+              <span
+                className={`text-[11px] tabular-nums ${
+                  name.length > 120
+                    ? "text-rose-600 dark:text-rose-400 font-medium"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {name.length} / 120
+              </span>
+            </div>
           </PField>
         </div>
         <div className="mt-4">
-          <PField label={t("projectSettings.description", "Description")}>
+          <PField label={t("projectSettings.description", "Project description")}>
             <textarea
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
               rows={3}
               className={inputCls}
             />
+            <div className="mt-1 flex justify-end">
+              <span
+                className={`text-[11px] tabular-nums ${
+                  desc.length > 2000
+                    ? "text-rose-600 dark:text-rose-400 font-medium"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {desc.length} / 2000
+              </span>
+            </div>
           </PField>
         </div>
         <div className="mt-4">

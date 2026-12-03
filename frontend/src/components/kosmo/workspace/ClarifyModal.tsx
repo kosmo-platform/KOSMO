@@ -380,11 +380,13 @@ export function ClarifyModal({
             <span>
               {showSummary
                 ? t("qualityGates.clarify.summary", "Resumen de Aclaraciones")
-                : t("qualityGates.clarify.questionOf", {
-                    current: currentIndex + 1,
-                    total: totalQuestions,
-                    defaultValue: `Pregunta ${currentIndex + 1} de ${totalQuestions}`,
-                  })}
+                : loading || totalQuestions === 0
+                  ? t("common.loading", "Cargando...")
+                  : t("qualityGates.clarify.questionOf", {
+                      current: currentIndex + 1,
+                      total: totalQuestions,
+                      defaultValue: `Pregunta ${currentIndex + 1} de ${totalQuestions}`,
+                    })}
             </span>
           </div>
 

@@ -177,7 +177,7 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       {/* Key display / input */}
       {mode === "view" && hasSavedKey ? (
         <div className="flex items-center gap-2 mb-2">
-          <code className="flex-1 rounded-md bg-slate-50 border border-border px-3 py-2 text-sm font-mono text-slate-600 select-all">
+          <code className="flex-1 min-w-0 overflow-x-auto break-all rounded-md bg-slate-50 border border-border px-3 py-2 text-sm font-mono text-slate-600 select-all">
             {revealedKey ?? maskedKey}
           </code>
           {revealedKey && (

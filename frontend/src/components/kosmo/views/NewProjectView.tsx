@@ -119,6 +119,17 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
                 : "border-border focus:border-indigo-500 focus:ring-indigo-500/30"
             }`}
           />
+          <div className="mt-1 flex justify-end">
+            <span
+              className={`text-[11px] tabular-nums ${
+                name.length > 120
+                  ? "text-rose-600 dark:text-rose-400 font-medium"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {name.length} / 120
+            </span>
+          </div>
           {isDuplicateName && (
             <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400 font-medium flex items-center gap-1.5">
               <AlertCircle className="h-3 w-3 shrink-0" />
@@ -132,7 +143,7 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
           )}
 
           <label className="mt-5 block text-xs font-medium text-slate-600 dark:text-slate-300">
-            {t("newProject.projectIdea", "Idea del proyecto")}
+            {t("newProject.projectIdea", "Descripción del proyecto")}
           </label>
           <textarea
             value={idea}
@@ -147,6 +158,17 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
             rows={5}
             className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
+          <div className="mt-1 flex justify-end">
+            <span
+              className={`text-[11px] tabular-nums ${
+                idea.length > 2000
+                  ? "text-rose-600 dark:text-rose-400 font-medium"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {idea.length} / 2000
+            </span>
+          </div>
 
           <div className="mt-5">
             <ProjectLanguageField

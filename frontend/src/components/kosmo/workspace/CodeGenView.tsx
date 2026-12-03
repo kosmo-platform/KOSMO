@@ -562,9 +562,19 @@ export function CodeGenView({
               {!commitSha && (
                 <div className="space-y-2">
                   {isPushFailed && lastError && (
-                    <p className="text-[11px] text-red-700 dark:text-red-400 font-mono break-words">
-                      {lastError}
-                    </p>
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] text-red-700 dark:text-red-300 leading-relaxed break-words">
+                        {t("codegen.errors.github_push_failed")}
+                      </p>
+                      <details className="text-[10px]">
+                        <summary className="cursor-pointer select-none font-medium text-red-600 dark:text-red-400 hover:underline">
+                          {t("codegen.viewTechnicalDetails", "Ver detalle técnico")}
+                        </summary>
+                        <p className="mt-1 text-red-700/90 dark:text-red-400/90 font-mono break-words">
+                          {lastError}
+                        </p>
+                      </details>
+                    </div>
                   )}
                   <p className="text-[11px] text-muted-foreground">
                     {t("codegen.publishBeforeDeploy")}
@@ -651,9 +661,23 @@ export function CodeGenView({
                 {t("common.close")}
               </button>
             </div>
-            <p className="text-xs text-red-700 dark:text-red-400 font-mono break-words">
-              {lastErrorCode ? t(`codegen.errors.${lastErrorCode}`, lastError) : lastError}
+            <p className="text-xs text-red-800 dark:text-red-300 leading-relaxed break-words">
+              {lastErrorCode
+                ? t(`codegen.errors.${lastErrorCode}`, {
+                    defaultValue: t("codegen.generationError"),
+                  })
+                : t("codegen.generationError")}
             </p>
+            {lastError && (
+              <details className="pt-1 border-t border-red-200/70 dark:border-red-900/40">
+                <summary className="cursor-pointer select-none text-[10px] font-medium text-red-700 dark:text-red-400 hover:underline">
+                  {t("codegen.viewTechnicalDetails", "Ver detalle técnico")}
+                </summary>
+                <p className="mt-1.5 text-[10px] text-red-700/90 dark:text-red-400/90 font-mono break-words whitespace-pre-wrap">
+                  {lastError}
+                </p>
+              </details>
+            )}
             <div className="flex flex-wrap gap-2">
               {lastErrorCode === "agent_code_not_configured" && onOpenAgents && (
                 <button

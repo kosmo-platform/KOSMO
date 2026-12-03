@@ -217,7 +217,7 @@ export function ProjectDangerZone({
           )}
         </p>
         <div className="mt-5">
-          <label className="text-xs font-medium text-red-700">
+          <label className="block mb-1.5 text-xs font-medium text-red-700">
             {t("projectSettings.typeToConfirm", "Type")}{" "}
             <span className="font-mono font-semibold">{project.name}</span>{" "}
             {t("projectSettings.toConfirm", "to confirm")}

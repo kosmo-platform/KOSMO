@@ -128,7 +128,7 @@ function AuthPage() {
           <div>
             <div className="text-xl font-semibold tracking-tight">KOSMO</div>
             <div className="text-[11px] uppercase tracking-[0.18em] text-white/70">
-              {t("auth.tagline", "Plataforma Low-Code · Agentes IA")}
+              {t("auth.tagline", "Plataforma low-code impulsada por IA")}
             </div>
           </div>
         </div>

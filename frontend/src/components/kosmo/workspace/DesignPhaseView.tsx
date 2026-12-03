@@ -569,7 +569,7 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
             </div>
 
             <div className="text-[10px] text-slate-400 border-t border-slate-200 dark:border-slate-800 pt-2 text-right">
-              KOSMO SDD Architecture Visualizer
+              KOSMO Architecture Visualizer
             </div>
           </div>
         )}

@@ -1404,12 +1404,12 @@ export function Workspace({
                       onClick={() => setAnalyzeOpen(true)}
                       title={t(
                         "qualityGates.analyze.tooltip",
-                        "Auditar: Consistencia y trazabilidad entre fases",
+                        "Analizar: Consistencia y trazabilidad entre fases",
                       )}
                       className="inline-flex items-center gap-1.5 rounded-md border border-violet-300 dark:border-violet-700/70 bg-violet-50/90 dark:bg-violet-950/50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-violet-900/60 shadow-2xs transition-colors cursor-pointer"
                     >
                       <BarChart3 className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-                      <span>{t("qualityGates.analyze.title", "Auditar")}</span>
+                      <span>{t("qualityGates.analyze.title", "Analizar")}</span>
                     </button>
                   )}
 
@@ -1418,12 +1418,12 @@ export function Workspace({
                       onClick={() => setChecklistOpen(true)}
                       title={t(
                         "qualityGates.checklist.tooltip",
-                        "Checklist: Validar calidad y completitud de requisitos",
+                        "Verificar: Validar calidad y completitud de requisitos",
                       )}
                       className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-700/70 bg-blue-50/90 dark:bg-blue-950/50 px-2.5 py-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 shadow-2xs transition-colors cursor-pointer"
                     >
                       <ClipboardCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>{t("qualityGates.checklist.title", "Checklist")}</span>
+                      <span>{t("qualityGates.checklist.title", "Verificar")}</span>
                     </button>
                   )}
                 </>

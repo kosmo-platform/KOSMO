@@ -8,7 +8,6 @@ import {
   Layers,
   Bot,
   ShieldCheck,
-  Mail,
   ExternalLink,
   Code2,
   Wand2,
@@ -40,7 +39,7 @@ export function AboutView() {
                 </span>
                 <span className="h-1 w-1 rounded-full bg-slate-300 dark:bg-slate-700" />
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  {t("about.tagline", "KOSMO · Plataforma Low-Code Asistida por IA")}
+                  {t("about.tagline", "KOSMO · Plataforma low-code impulsada por IA")}
                 </span>
               </div>
 
@@ -104,7 +103,7 @@ export function AboutView() {
               k: t("about.featQuality", "Control y calidad"),
               d: t(
                 "about.featQualityDesc",
-                "Clarify, Analyze y Checklist con aprobación humana en cada etapa.",
+                "Aclarar, Analizar y Verificar con aprobación humana en cada etapa.",
               ),
             },
             {
@@ -226,7 +225,7 @@ restriction…`}
               },
               { k: "Auth", v: "PostgreSQL Local Auth (JWT + Bcrypt)" },
               { k: t("about.ai", "IA"), v: "Multi-proveedor: OpenAI, Anthropic, Google, DeepSeek" },
-              { k: t("about.sandbox", "Sandboxing"), v: "Docker aislado · OpenCode Runner" },
+              { k: t("about.sandbox", "Sandboxing"), v: "Entorno aislado · Ejecución segura" },
               { k: t("about.git", "Control de versiones"), v: "GitHub API (Sincronización Git)" },
               { k: t("about.deploy", "Despliegue"), v: "Blueprints en la nube (Render / Docker)" },
             ].map((s) => (
@@ -277,12 +276,6 @@ restriction…`}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Github className="h-4 w-4" /> {t("about.repository", "Repositorio")}
-            </a>
-            <a
-              href="mailto:kosmo@epn.edu.ec"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <Mail className="h-4 w-4" /> {t("about.contact", "Contacto")}
             </a>
           </div>
         </section>

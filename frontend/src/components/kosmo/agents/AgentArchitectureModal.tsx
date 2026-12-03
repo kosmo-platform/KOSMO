@@ -115,7 +115,7 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
             <p>
               {t(
                 "agentModal.transversalText",
-                "El Agente Clarificador interviene de manera interactiva para refinar dudas tempranas en la visión y en los requerimientos. Las Puertas de Calidad (Checklist y Analizador de Coherencia) auditan la completitud y trazabilidad cruzada antes de que el código sea generado.",
+                "El Agente Clarificador interviene de manera interactiva para refinar dudas tempranas en la visión y en los requerimientos. Las Puertas de Calidad (Verificador y Analizador de Coherencia) revisan la completitud y trazabilidad cruzada antes de que el código sea generado.",
               )}
             </p>
           </div>
@@ -124,12 +124,12 @@ export function AgentArchitectureModal({ onClose }: AgentArchitectureModalProps)
           <div className="rounded-xl border border-border/70 bg-slate-50/60 dark:bg-slate-900/30 p-4 space-y-2">
             <div className="flex items-center gap-2 font-semibold text-foreground text-xs">
               <Terminal className="h-4 w-4 text-emerald-500" />
-              <span>{t("agentModal.codeTitle", "4. Generación de Código con OpenCode")}</span>
+              <span>{t("agentModal.codeTitle", "4. Generación de Código con IA")}</span>
             </div>
             <p>
               {t(
                 "agentModal.codeText",
-                "La fase final toma las especificaciones refinadas e invoca a OpenCode en un entorno aislado. El código debe pasar verificaciones estrictas (linters, pruebas automatizadas y compilación) antes de realizar el commit y push definitivo a tu repositorio de GitHub.",
+                "La fase final toma las especificaciones refinadas y ejecuta el agente de generación de código en un entorno aislado. El código debe pasar verificaciones estrictas (linters, pruebas automatizadas y compilación) antes de realizar el commit y push definitivo a tu repositorio de GitHub.",
               )}
             </p>
           </div>

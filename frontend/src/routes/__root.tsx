@@ -85,31 +85,22 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "KOSMO" },
       {
         name: "description",
-        content: "KOSMO Prototype is a React component for a Spec-Driven Development platform.",
+        content:
+          "KOSMO is an AI-powered low-code platform for designing and generating web applications.",
       },
-      { name: "author", content: "Lovable" },
       { property: "og:title", content: "KOSMO" },
       {
         property: "og:description",
-        content: "KOSMO Prototype is a React component for a Spec-Driven Development platform.",
+        content:
+          "KOSMO is an AI-powered low-code platform for designing and generating web applications.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "twitter:site", content: "@Lovable" },
       { name: "twitter:title", content: "KOSMO" },
       {
         name: "twitter:description",
-        content: "KOSMO Prototype is a React component for a Spec-Driven Development platform.",
-      },
-      {
-        property: "og:image",
         content:
-          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/bcf12031-3803-4c0a-90c1-11a0a446bea9/id-preview-69b26f33--50047ff7-545d-4df6-8ef4-4630cf0dc43b.lovable.app-1780867785072.png",
-      },
-      {
-        name: "twitter:image",
-        content:
-          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/bcf12031-3803-4c0a-90c1-11a0a446bea9/id-preview-69b26f33--50047ff7-545d-4df6-8ef4-4630cf0dc43b.lovable.app-1780867785072.png",
+          "KOSMO is an AI-powered low-code platform for designing and generating web applications.",
       },
     ],
     links: [

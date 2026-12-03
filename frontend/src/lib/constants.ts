@@ -239,7 +239,7 @@ export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
 };
 
 export const DEFAULT_PROMPTS: Record<AgentSlotKey, string> = {
-  clarifier: `# Agente Clarificador\n\nEres el primer agente en la cadena SDD. Tu rol es **refinar el prompt inicial** del usuario antes de pasarlo a las etapas posteriores.\n\n## Responsabilidades\n- Detectar ambigüedades en la idea del proyecto.\n- Formular preguntas concisas cuando falte contexto crítico.\n- Reescribir el prompt en formato estructurado.\n\n## Formato de salida\n\`\`\`md\n## Objetivo\n...\n## Contexto\n...\n## Restricciones\n...\n\`\`\`\n`,
+  clarifier: `# Agente Clarificador\n\nEres el primer agente en el flujo guiado de KOSMO. Tu rol es **refinar el prompt inicial** del usuario antes de pasarlo a las etapas posteriores.\n\n## Responsabilidades\n- Detectar ambigüedades en la idea del proyecto.\n- Formular preguntas concisas cuando falte contexto crítico.\n- Reescribir el prompt en formato estructurado.\n\n## Formato de salida\n\`\`\`md\n## Objetivo\n...\n## Contexto\n...\n## Restricciones\n...\n\`\`\`\n`,
   "discovery.creator": `## Secciones requeridas
 
 # {{TÍTULO DEL PRODUCTO}}
