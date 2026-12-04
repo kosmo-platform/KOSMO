@@ -550,7 +550,7 @@ export function ProjectTree({
               </div>
             )}
             {specs.map((s) => {
-              const open = openSpecs[s.id] ?? true;
+              const open = openSpecs[s.id] ?? false;
               return (
                 <div key={s.id} className="mt-0.5">
                   <button
