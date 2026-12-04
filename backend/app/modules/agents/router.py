@@ -679,6 +679,7 @@ async def update_message_proposal_status_endpoint(
         message_id=message_id,
         status=body.status,
         user_id=current_user.id,
+        project_id=project_id,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Message not found or update failed")

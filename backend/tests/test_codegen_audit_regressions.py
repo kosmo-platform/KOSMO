@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from app.core.config import settings
 from app.modules.codegen import static_gates
 from app.modules.codegen.alembic_templates import ALEMBIC_ENV, SCRIPT_PY_MAKO
 from app.modules.codegen.events import error_event, event
@@ -439,6 +440,7 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
     )
     assert any("Faltan migraciones Alembic" in m for m in CodegenService._migration_guard(tmp_path))
 
+    monkeypatch.setattr(settings, "codegen_db_engine", "postgres")
     # Simula fallo de PostgresSandbox: _evaluate_verification_problems NO debe abortar antes de SandboxVerifier
     monkeypatch.setattr(PostgresSandbox, "start", MagicMock(side_effect=RuntimeError("pg down")))
     ran_checks: list[str] = []
@@ -1106,7 +1108,7 @@ def test_static_gates_catch_cors_wildcard_length_mismatch_null_index_and_service
     len_msgs = "\n".join(static_gates._pydantic_column_length_issues(be_pkg))
     assert "String(12)" in len_msgs
 
-    int_msgs = "\n".join(static_gates._backend_integrity_issues(be_pkg))
+    int_msgs = "\n".join(static_gates._backend_integrity_issues(be_pkg, db_engine="postgres"))
     assert "postgresql_nulls_not_distinct=True" in int_msgs
     assert "cancel_order" in int_msgs
     assert "bulk_import" in int_msgs

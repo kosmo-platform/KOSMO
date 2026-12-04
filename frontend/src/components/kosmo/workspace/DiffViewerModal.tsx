@@ -39,6 +39,137 @@ import {
 } from "@/lib/apollon-parser";
 import dagre from "dagre";
 
+const HIDDEN_INTERNAL_DOC_KEYS = new Set(["design", "tasks"]);
+
+type MarkdownSectionBlock = {
+  heading: string;
+  normalized: string;
+  num: string;
+  content: string;
+};
+
+function normalizeSectionHeading(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/\b(?:requisito|requirement|módul?o|module|sección|section)\b\s*/gi, "")
+    .replace(/^\d+\s*[.):-]?\s*/g, "")
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractHeadingNumber(raw: string): string {
+  const m =
+    raw.match(/(?:requisito|requirement|módul?o|#)?\s*(\d+)\s*[:.)-]/i) ||
+    raw.match(/^#{1,6}\s*(\d+)\b/);
+  return m ? m[1] : "";
+}
+
+function splitMarkdownSections(markdown: string): {
+  preamble: string;
+  sections: MarkdownSectionBlock[];
+} {
+  const lines = (markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const preambleLines: string[] = [];
+  const sections: MarkdownSectionBlock[] = [];
+  let currentHeading: string | null = null;
+  let currentLines: string[] = [];
+
+  for (const line of lines) {
+    if (/^#{1,6}\s+\S/.test(line)) {
+      if (currentHeading !== null) {
+        sections.push({
+          heading: currentHeading,
+          normalized: normalizeSectionHeading(currentHeading),
+          num: extractHeadingNumber(currentHeading),
+          content: currentLines.join("\n").trim(),
+        });
+      }
+      currentHeading = line;
+      currentLines = [line];
+    } else if (currentHeading !== null) {
+      currentLines.push(line);
+    } else {
+      preambleLines.push(line);
+    }
+  }
+  if (currentHeading !== null) {
+    sections.push({
+      heading: currentHeading,
+      normalized: normalizeSectionHeading(currentHeading),
+      num: extractHeadingNumber(currentHeading),
+      content: currentLines.join("\n").trim(),
+    });
+  }
+  return { preamble: preambleLines.join("\n").trim(), sections };
+}
+
+function findSectionIndex(sections: MarkdownSectionBlock[], sectionLabel: string): number {
+  const targetNum = extractHeadingNumber(sectionLabel);
+  const targetNorm = normalizeSectionHeading(sectionLabel);
+  return sections.findIndex((s) => {
+    if (targetNum && s.num && s.num === targetNum) return true;
+    if (!targetNorm || !s.normalized) return false;
+    return (
+      s.normalized === targetNorm ||
+      s.normalized.includes(targetNorm) ||
+      targetNorm.includes(s.normalized)
+    );
+  });
+}
+
+/**
+ * Deterministically merge partially accepted/rejected proposal changes across Markdown headings.
+ */
+export function mergeProposalContent(
+  originalContent: string,
+  proposedContent: string,
+  changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }>,
+  decisionsMap: Record<number, "pending" | "accepted" | "rejected">,
+): string {
+  if (!changes || changes.length === 0) return proposedContent;
+  const accepted = changes.filter((_, idx) => decisionsMap[idx] !== "rejected");
+  if (accepted.length === 0) return originalContent;
+  if (accepted.length === changes.length) return proposedContent;
+
+  const origParsed = splitMarkdownSections(originalContent);
+  const propParsed = splitMarkdownSections(proposedContent);
+  if (propParsed.sections.length === 0) {
+    return proposedContent;
+  }
+
+  const workingSections = propParsed.sections.map((s) => ({ ...s }));
+  const rejectedIndices = changes
+    .map((_, idx) => idx)
+    .filter((idx) => decisionsMap[idx] === "rejected");
+
+  for (const idx of rejectedIndices) {
+    const ch = changes[idx];
+    const propIdx = findSectionIndex(workingSections, ch.section);
+    const origIdx = findSectionIndex(origParsed.sections, ch.section);
+
+    if (ch.action === "add") {
+      if (propIdx !== -1) {
+        workingSections.splice(propIdx, 1);
+      }
+    } else if (ch.action === "delete") {
+      if (propIdx === -1 && origIdx !== -1) {
+        const restored = { ...origParsed.sections[origIdx] };
+        const insertAt = Math.min(origIdx, workingSections.length);
+        workingSections.splice(insertAt, 0, restored);
+      }
+    } else if (propIdx !== -1 && origIdx !== -1) {
+      workingSections[propIdx] = { ...origParsed.sections[origIdx] };
+    }
+  }
+
+  const parts = [propParsed.preamble, ...workingSections.map((s) => s.content)].filter(Boolean);
+  return parts.join("\n\n").trim();
+}
+
 export type DownstreamImpact = {
   doc_key: string;
   spec_id: string | null;
@@ -1460,28 +1591,30 @@ export function DiffViewerModal({
           : currentContent || "",
         proposed_content: proposal?.proposed_content || "",
       },
-      ...(proposal?.downstream_impacts || []).map((imp) => {
-        const isImpSub = ["overview", "requirements", "design"].includes(imp.doc_key);
-        const impCategory: "global" | "spec" = isImpSub || imp.spec_id ? "spec" : "global";
-        const isLocked = Boolean(imp.spec_id && lockedSet.has(imp.spec_id));
-        return {
-          key: `${imp.doc_key}_${imp.spec_id || "global"}`,
-          label: getDocLabel(imp.doc_key),
-          doc_key: imp.doc_key,
-          spec_id: imp.spec_id,
-          spec_name: specDisplayName(specs?.find((s) => s.id === imp.spec_id)) || imp.spec_name,
-          category: impCategory,
-          impact_level: isLocked ? "sin_cambio" : imp.impact_level,
-          isLocked,
-          reasoning: imp.reasoning,
-          proposed_summary: imp.proposed_summary,
-          changes: imp.changes || [],
-          original_content: isProposalApplied
-            ? imp.proposed_content || ""
-            : imp.original_content || "",
-          proposed_content: imp.proposed_content || "",
-        };
-      }),
+      ...(proposal?.downstream_impacts || [])
+        .filter((imp) => !HIDDEN_INTERNAL_DOC_KEYS.has(imp.doc_key))
+        .map((imp) => {
+          const isImpSub = ["overview", "requirements", "design"].includes(imp.doc_key);
+          const impCategory: "global" | "spec" = isImpSub || imp.spec_id ? "spec" : "global";
+          const isLocked = Boolean(imp.spec_id && lockedSet.has(imp.spec_id));
+          return {
+            key: `${imp.doc_key}_${imp.spec_id || "global"}`,
+            label: getDocLabel(imp.doc_key),
+            doc_key: imp.doc_key,
+            spec_id: imp.spec_id,
+            spec_name: specDisplayName(specs?.find((s) => s.id === imp.spec_id)) || imp.spec_name,
+            category: impCategory,
+            impact_level: isLocked ? "sin_cambio" : imp.impact_level,
+            isLocked,
+            reasoning: imp.reasoning,
+            proposed_summary: imp.proposed_summary,
+            changes: imp.changes || [],
+            original_content: isProposalApplied
+              ? imp.proposed_content || ""
+              : imp.original_content || "",
+            proposed_content: imp.proposed_content || "",
+          };
+        }),
     ],
     [
       specs,
@@ -1910,7 +2043,29 @@ export function DiffViewerModal({
 
     const synthesizedPrimaryContent = primaryAllRejected
       ? currentContent
-      : proposal.proposed_content;
+      : mergeProposalContent(
+          currentContent,
+          proposal.proposed_content,
+          primaryChanges,
+          primaryDecisionsMap,
+        );
+
+    const isSpecReqsAllRejected = (targetSpecId: string | null): boolean => {
+      if (!targetSpecId) return false;
+      if (primaryDocKey === "requirements" && primarySpecId === targetSpecId) {
+        return primaryAllRejected;
+      }
+      const reqImp = (proposal.downstream_impacts || []).find(
+        (cand) => cand.doc_key === "requirements" && cand.spec_id === targetSpecId,
+      );
+      if (!reqImp) return false;
+      const reqKey = `${reqImp.doc_key}_${reqImp.spec_id || "global"}`;
+      const reqDecisions = decisions[reqKey] || {};
+      const reqChanges = reqImp.changes || [];
+      return (
+        reqChanges.length > 0 && reqChanges.every((_, idx) => reqDecisions[idx] === "rejected")
+      );
+    };
 
     // 2. Downstream Impacts
     const synthesizedImpacts: DownstreamImpact[] = (proposal.downstream_impacts || []).map(
@@ -1923,18 +2078,37 @@ export function DiffViewerModal({
             proposed_content: imp.original_content,
           };
         }
+        if (HIDDEN_INTERNAL_DOC_KEYS.has(imp.doc_key)) {
+          if (isSpecReqsAllRejected(imp.spec_id)) {
+            return {
+              ...imp,
+              impact_level: "sin_cambio",
+              changes: [],
+              proposed_content: imp.original_content,
+            };
+          }
+          return imp;
+        }
         const phaseKey = `${imp.doc_key}_${imp.spec_id || "global"}`;
         const impDecisionsMap = decisions[phaseKey] || {};
         const impChanges = imp.changes || [];
         // Changes that are NOT explicitly rejected are accepted
         const impAccepted = impChanges.filter((_, idx) => impDecisionsMap[idx] !== "rejected");
         const impAllRejected = impChanges.length > 0 && impAccepted.length === 0;
+        const mergedContent = impAllRejected
+          ? imp.original_content
+          : mergeProposalContent(
+              imp.original_content,
+              imp.proposed_content,
+              impChanges,
+              impDecisionsMap,
+            );
 
         return {
           ...imp,
           impact_level: impAllRejected ? "sin_cambio" : imp.impact_level,
           changes: impAccepted,
-          proposed_content: impAllRejected ? imp.original_content : imp.proposed_content,
+          proposed_content: mergedContent,
         };
       },
     );
@@ -1954,7 +2128,12 @@ export function DiffViewerModal({
   const totalSpecsCount = specs?.length || 0;
   const impactedSpecIds = new Set(
     (proposal?.downstream_impacts || [])
-      .filter((imp) => imp.spec_id && imp.impact_level !== "sin_cambio")
+      .filter(
+        (imp) =>
+          imp.spec_id &&
+          imp.impact_level !== "sin_cambio" &&
+          !HIDDEN_INTERNAL_DOC_KEYS.has(imp.doc_key),
+      )
       .map((imp) => imp.spec_id),
   );
   const impactedSpecsCount = impactedSpecIds.size;

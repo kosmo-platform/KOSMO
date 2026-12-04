@@ -56,6 +56,91 @@ def read_generated_text(path: Path, max_bytes: int = 2_000_000) -> str:
         return ""
 
 
+def _resolve_db_engine(workspace: Path | None = None) -> str:
+    """Resuelve el motor objetivo ('sqlite' | 'postgres') sin acoplar .kosmo/check.py a app.*."""
+    env_val = os.environ.get("KOSMO_DB_ENGINE", "").strip().lower()
+    if env_val in ("sqlite", "postgres", "postgresql"):
+        return "postgres" if env_val == "postgresql" else env_val
+    if workspace is not None:
+        meta_path = workspace / ".kosmo" / "spec_meta.json"
+        if meta_path.exists():
+            try:
+                meta = json.loads(read_generated_text(meta_path))
+                raw_meta = str(meta.get("db_engine") or "").strip().lower()
+                if raw_meta in ("sqlite", "postgres", "postgresql"):
+                    return "postgres" if raw_meta == "postgresql" else raw_meta
+            except (OSError, ValueError, TypeError):
+                pass
+    try:
+        from app.core.config import settings
+
+        raw = str(getattr(settings, "codegen_db_engine", "sqlite") or "sqlite").strip().lower()
+        return "postgres" if raw in ("postgres", "postgresql") else "sqlite"
+    except Exception:
+        return "sqlite"
+
+
+def _workspace_from_backend_root(root: Path) -> Path | None:
+    for candidate in (root, root.parent, root.parent.parent, root.parent.parent.parent):
+        if (candidate / ".kosmo" / "spec_meta.json").exists() or (candidate / "src" / "backend").is_dir():
+            return candidate
+    return None
+
+
+def _sqlite_compatibility_issues(workspace: Path, *, scope: str = "all") -> list[str]:
+    """Detecta tipos SQL y sentencias exclusivas de PostgreSQL cuando el proyecto usa SQLite."""
+    if _resolve_db_engine(workspace) != "sqlite":
+        return []
+    issues: list[str] = []
+    backend_pkg = workspace / "src" / "backend" / "backend"
+    if backend_pkg.exists():
+        for py_file in sorted(backend_pkg.rglob("*.py")):
+            if "tests" in py_file.parts:
+                continue
+            text = read_generated_text(py_file)
+            if not text:
+                continue
+            rel = py_file.relative_to(workspace)
+            if "sqlalchemy.dialects.postgresql" in text:
+                issues.append(
+                    f"{rel}: importa `sqlalchemy.dialects.postgresql` (incompatible con SQLite); "
+                    "usa tipos SQLAlchemy portables (`sa.Uuid(as_uuid=True)`, `sa.JSON`, `sa.String`)."
+                )
+            if scope in ("backend", "all"):
+                if re.search(r"DROP\s+SCHEMA\b.*\bCASCADE", text, re.IGNORECASE):
+                    issues.append(
+                        f"{rel}: usa `DROP SCHEMA ... CASCADE` (exclusivo de PostgreSQL) incompatible con SQLite."
+                    )
+                if re.search(r"TRUNCATE\s+TABLE\b.*\bCASCADE", text, re.IGNORECASE):
+                    issues.append(
+                        f"{rel}: usa `TRUNCATE TABLE ... CASCADE` (incompatible con SQLite); usa DELETE ORM/Core."
+                    )
+                if "::jsonb" in text.lower() or "::uuid" in text.lower():
+                    issues.append(
+                        f"{rel}: usa cast SQL tipo `::jsonb`/`::uuid` exclusivo de PostgreSQL e incompatible con SQLite."
+                    )
+
+    if scope in ("backend", "all"):
+        backend_tests = workspace / "src" / "backend" / "tests"
+        if backend_tests.exists():
+            for test_file in sorted(backend_tests.rglob("*.py")):
+                text = read_generated_text(test_file)
+                if not text:
+                    continue
+                lowered = text.lower()
+                rel = test_file.relative_to(workspace)
+                if (
+                    re.search(r"TRUNCATE\s+(?:TABLE\s+)?[^\n]*CASCADE", text, re.IGNORECASE)
+                    and "postgresql" not in lowered
+                    and "sqlite" not in lowered
+                ):
+                    issues.append(
+                        f"{rel}: ejecuta `TRUNCATE ... CASCADE` sin detectar dialecto (fallará en SQLite); "
+                        "usa `DELETE` en orden inverso de `Base.metadata.sorted_tables`."
+                    )
+    return issues
+
+
 def _backend_py_files(workspace: Path) -> list[Path]:
     pkg = workspace / "src" / "backend" / "backend"
     if not pkg.exists():
@@ -143,8 +228,11 @@ def deploy_contract_warnings(workspace: Path) -> list[str]:
                 "CORS no proviene de variable de entorno (usa settings/os.environ: BACKEND_CORS_ORIGINS)"
             )
         if "database_url" not in all_text:
+            db_engine = _resolve_db_engine(workspace)
             warnings.append(
                 "La BD no lee DATABASE_URL del entorno (Render usa PostgreSQL)"
+                if db_engine == "postgres"
+                else "La BD no lee DATABASE_URL del entorno"
             )
         # Advisory: schemas *Out definidos sin response_model= en routes.py del mismo módulo
         backend_pkg = workspace / "src" / "backend" / "backend"
@@ -986,9 +1074,11 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
     return issues
 
 
-def _backend_integrity_issues(root: Path) -> list[str]:
+def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> list[str]:
     """Detecta fallos genéricos por módulo de concurrencia, unicidad con NULLs e invariantes."""
     issues: list[str] = []
+    workspace = _workspace_from_backend_root(root)
+    resolved_engine = db_engine or _resolve_db_engine(workspace)
     protected_flags = ("is_primary_admin", "is_system", "is_protected", "is_immutable", "is_locked")
     flags_by_mod: dict[Path, set[str]] = {}
 
@@ -1049,7 +1139,7 @@ def _backend_integrity_issues(root: Path) -> list[str]:
                 and kw.value.value is True
                 for kw in node.keywords
             )
-            if not is_unique or has_nulls_nd:
+            if not is_unique or has_nulls_nd or resolved_engine != "postgres":
                 continue
             idx_cols = {
                 arg.value
@@ -1629,6 +1719,7 @@ def quality_contract_issues(
         if backend_pkg.exists():
             issues.extend(_pydantic_column_length_issues(backend_pkg))
             issues.extend(_backend_integrity_issues(backend_pkg))
+        issues.extend(_sqlite_compatibility_issues(workspace, scope="backend"))
         backend_tests = workspace / "src" / "backend" / "tests"
         if backend_tests.exists():
             conftest_py = backend_tests / "conftest.py"
@@ -1637,9 +1728,13 @@ def quality_contract_issues(
                 if "sqlite" in conf_text.lower() and not any(
                     env_name in conf_text for env_name in ("TEST_DATABASE_URL", "KOSMO_POSTGRES_DEV_URL", "DATABASE_URL")
                 ):
+                    db_engine = _resolve_db_engine(workspace)
                     issues.append(
                         "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`KOSMO_POSTGRES_DEV_URL`; "
                         "lee la URL del entorno y usa SQLite solo como fallback."
+                        if db_engine == "postgres"
+                        else "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`DATABASE_URL`; "
+                        "lee la URL del entorno y usa un archivo SQLite temporal como fallback."
                     )
             backend_pkg = workspace / "src" / "backend" / "backend"
             uses_uuid_col = False
@@ -2160,10 +2255,12 @@ def run_stage(
             if pwd_issue:
                 errors.append(pwd_issue)
             errors.extend(_pydantic_column_length_issues(backend_pkg))
+        errors.extend(_sqlite_compatibility_issues(workspace, scope="schemas"))
         errors.extend(security_contract_issues(workspace, spec_id))
         errors.extend(legacy_path_issues(workspace, scope="schemas"))
     elif stage == "backend":
         errors.extend(deploy_contract_fatal(workspace, include_frontend=False))
+        errors.extend(_sqlite_compatibility_issues(workspace, scope="backend"))
         errors.extend(security_contract_issues(workspace, spec_id))
         errors.extend(auth_contract_issues(workspace, spec_id))
         errors.extend(quality_contract_issues(workspace, spec_id, scope="backend"))
@@ -2177,6 +2274,7 @@ def run_stage(
         errors.extend(legacy_path_issues(workspace, scope="frontend"))
     else:
         errors.extend(deploy_contract_fatal(workspace, include_frontend=True))
+        errors.extend(_sqlite_compatibility_issues(workspace, scope="all"))
         errors.extend(check_spec_implementation(workspace, spec_id, spec_name))
         errors.extend(quality_contract_issues(workspace, spec_id, scope="all"))
         errors.extend(security_contract_issues(workspace, spec_id))
@@ -2185,7 +2283,7 @@ def run_stage(
         errors.extend(standalone_traceability_issues(workspace, spec_id))
         warnings.extend(deploy_contract_warnings(workspace))
 
-    return {"errors": errors, "warnings": warnings}
+    return {"errors": list(dict.fromkeys(errors)), "warnings": list(dict.fromkeys(warnings))}
 
 
 def main(argv: list[str] | None = None) -> int:

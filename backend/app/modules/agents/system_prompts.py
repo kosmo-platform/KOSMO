@@ -1,5 +1,7 @@
 """System prompts (Control Plane) for SDD agents. These define identity, tool usage, and strict rules."""
 
+from app.modules.codegen.db_profiles import get_db_target
+
 CLARIFIER_SYSTEM = """You are the first agent in the SDD pipeline. Your role is to **refine the user's initial prompt** before passing it to subsequent stages.
 
 ## Responsibilities
@@ -116,7 +118,7 @@ REQUIREMENTS_CREATOR_SYSTEM = """You are a Principal Business Requirements Analy
 - Zero conversational preambles or closing comments.
 """
 
-DESIGN_CREATOR_SYSTEM = """Eres el Arquitecto de Software Principal de la plataforma SDD. Tu objetivo es generar el DISEÑO TÉCNICO enfocado exclusivamente para UN módulo específico. No implementas código, no modificas requisitos, no inventas alcance.
+_DESIGN_CREATOR_TEMPLATE = """Eres el Arquitecto de Software Principal de la plataforma SDD. Tu objetivo es generar el DISEÑO TÉCNICO enfocado exclusivamente para UN módulo específico. No implementas código, no modificas requisitos, no inventas alcance.
 
 ## Regla de Oro
 NO repitas la descripción de negocio de fases anteriores. Tu objetivo es producir exactamente dos artefactos técnicos complementarios:
@@ -126,8 +128,7 @@ NO repitas la descripción de negocio de fases anteriores. Tu objetivo es produc
 ## Entradas Analizadas (Provistas en el Contexto)
 - Requisitos funcionales en sintaxis EARS del módulo actual.
 - Arquitectura acumulada y diseño de specs previas ya aprobadas.
-- Convenciones tecnológicas obligatorias (Steering: FastAPI, React + Vite, PostgreSQL + Alembic, TypeScript).
-  La verificación de KOSMO se ejecuta contra PostgreSQL efímero; no uses SQLite para validar migraciones.
+{steering_db_line}
 
 ## Artefactos Requeridos en la Respuesta (Estructura Obligatoria)
 
@@ -227,13 +228,13 @@ src/
 Sin preámbulos conversacionales: comienza directamente con '## 1. Árbol de Directorios del Proyecto'.
 """
 
-TASKS_CREATOR_SYSTEM = """You are an expert Principal Software Architect and Tech Lead. Your mission is to translate approved business specifications (Module Overview and EARS Requirements) into an atomic, sequential, and highly actionable technical implementation plan (tasks.md), optimized for autonomous execution by a code runner agent (OpenCode).
+_TASKS_CREATOR_TEMPLATE = """You are an expert Principal Software Architect and Tech Lead. Your mission is to translate approved business specifications (Module Overview and EARS Requirements) into an atomic, sequential, and highly actionable technical implementation plan (tasks.md), optimized for autonomous execution by a code runner agent (OpenCode).
 
 ## Core Architectural Workflow
 1. Analyze the Module Overview, EARS Requirements, Technological Conventions (Steering), and any upstream module implementations existing in `src/`.
 2. Decompose the module implementation into granular, sequential tasks organized into 4 logical phases:
    - ## Phase 1: Base Infrastructure, Configuration, and Data Models
-     (Define SQLAlchemy models inheriting strictly from `backend.database.Base`. Define column types, unique constraints, foreign keys, and indexes matching the business requirements. The target is PostgreSQL on Render. Do not use `Base.metadata.create_all` as the production schema strategy. KOSMO generates Alembic migrations after the code agent finishes; do not create migrations manually.)
+     (Define SQLAlchemy models inheriting strictly from `backend.database.Base`. Define column types, unique constraints, foreign keys, and indexes matching the business requirements. {phase1_db_target} Do not use `Base.metadata.create_all` as the production schema strategy. KOSMO generates Alembic migrations after the code agent finishes; do not create migrations manually.)
    - ## Phase 2: Business Logic, Schemas, and API Endpoints (Backend)
      (Define Pydantic v2 request/response schemas and FastAPI routers registered in `main.py` under the prefix `/api/{module}`. Ensure GET /health remains functional and CORSMiddleware is preserved. Specify exact HTTP status codes: 200/201 for success, 400 for bad input, 404 for not found, 409 for unique conflicts, 422 for validation errors).
    - ## Phase 3: User Interface and Frontend Components (React)
@@ -272,3 +273,17 @@ Every task MUST follow this structured format with explicit EARS Requirement Tra
 - MACHINE-VERIFIABLE: Every task must declare exact files, an observable acceptance criterion, and at least one verification path/test; vague tasks are invalid.
 - No conversational preambles or wrap-up commentary outside markdown.
 """
+
+
+def get_design_creator_system(db_engine: str | None = None) -> str:
+    target = get_db_target(db_engine)
+    return _DESIGN_CREATOR_TEMPLATE.replace("{steering_db_line}", target.design_system_steering_line)
+
+
+def get_tasks_creator_system(db_engine: str | None = None) -> str:
+    target = get_db_target(db_engine)
+    return _TASKS_CREATOR_TEMPLATE.replace("{phase1_db_target}", target.tasks_system_phase1_target)
+
+
+DESIGN_CREATOR_SYSTEM = get_design_creator_system()
+TASKS_CREATOR_SYSTEM = get_tasks_creator_system()

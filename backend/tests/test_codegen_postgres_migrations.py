@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.core.config import settings
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenError, CodegenService
@@ -38,7 +39,8 @@ def _task(tmp_path: Path) -> CodegenTask:
     )
 
 
-def test_render_blueprint_uses_postgres_free_and_database_reference():
+def test_render_blueprint_uses_postgres_free_and_database_reference(monkeypatch):
+    monkeypatch.setattr(settings, "codegen_db_engine", "postgres")
     yaml = render_yaml_for("fastapi-react", "demo")
     assert "databases:" in yaml
     assert "plan: free" in yaml
@@ -54,7 +56,8 @@ def test_dockerfile_runs_migrations_before_uvicorn():
     assert "uvicorn backend.main:app" in dockerfile
 
 
-def test_base_scaffold_creates_postgres_alembic_infrastructure(tmp_path):
+def test_base_scaffold_creates_postgres_alembic_infrastructure(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "codegen_db_engine", "postgres")
     write_base_scaffold(tmp_path, _task(tmp_path))
     backend = tmp_path / "src" / "backend"
     assert (backend / "alembic.ini").exists()
@@ -83,7 +86,8 @@ def test_architecture_contract_allows_alembic_paths():
     assert "src/backend/migrations/" in contract.render_for_prompt()
 
 
-def test_verification_includes_postgres_migration_gate(tmp_path):
+def test_verification_includes_postgres_migration_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "codegen_db_engine", "postgres")
     write_base_scaffold(tmp_path, _task(tmp_path))
     checks = CodegenService._verification_checks(tmp_path, "full")
     migration_checks = [item for item in checks if item[0] == "migrations postgres"]

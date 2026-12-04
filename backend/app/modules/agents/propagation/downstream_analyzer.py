@@ -56,7 +56,44 @@ _OVERVIEW_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-overview-assistant-ki
 _REQUIREMENTS_PROPAGATION_SYSTEM_PATH = _BASE_DIR / "framework-requirements-assistant-kit" / "prompts" / "requirements-propagation-system.md"
 
 
-def _load_propagation_system(source_doc_key: str = "discovery") -> str:
+_DESIGN_PROPAGATION_SYSTEM_PROMPT = (
+    "# System Prompt — Analizador de Impacto Aguas Abajo (Requisitos -> Diseño Técnico JSON)\n\n"
+    "Eres un Senior Software Architect. Analizas si un cambio en los Requisitos de un módulo afecta "
+    "el Diseño Técnico actual del módulo (`design` JSON con 'classes' y 'relationships').\n\n"
+    "REGLAS CRÍTICAS:\n"
+    "1. Conserva exactamente la estructura JSON semántica del diseño ('classes' con name, stereotype, attributes, methods; y 'relationships' con source, target, type).\n"
+    "2. Si los cambios en Requisitos no obligan a modificar clases, atributos, métodos o relaciones, devuelve impact_level='sin_cambio', changes=[] y proposed_content igual al JSON actual.\n"
+    "3. Responde ESTRICTAMENTE en JSON válido con claves: 'impact_level' ('sin_cambio'|'cambio_menor'|'cambio_mayor'), "
+    "'reasoning', 'proposed_summary', 'changes' (lista de {'action': 'add'|'modify'|'delete', 'section': str, 'detail': str}) "
+    "y 'proposed_content' (JSON string válido completo de design).\n"
+)
+
+
+def _normalize_proposed_design_json(raw_proposed: Any, orig_content: str) -> str | None:
+    """Validate and serialize proposed design JSON; return None if invalid."""
+    parsed_obj: Any = None
+    if isinstance(raw_proposed, dict):
+        parsed_obj = raw_proposed
+    elif isinstance(raw_proposed, str) and raw_proposed.strip():
+        candidate = raw_proposed.strip()
+        try:
+            parsed_obj = json.loads(candidate)
+        except Exception:
+            try:
+                parsed_obj = json_repair.loads(candidate)
+            except Exception:
+                return None
+    if not isinstance(parsed_obj, dict):
+        return None
+    classes = parsed_obj.get("classes")
+    if not isinstance(classes, list) or not classes:
+        return None
+    return json.dumps(parsed_obj, ensure_ascii=False, indent=2)
+
+
+def _load_propagation_system(source_doc_key: str = "discovery", art_doc_key: str = "") -> str:
+    if art_doc_key == "design":
+        return _DESIGN_PROPAGATION_SYSTEM_PROMPT
     dk = source_doc_key.lower()
     path_map = {
         "brief": _DISCOVERY_PROPAGATION_SYSTEM_PATH,
@@ -196,7 +233,7 @@ def analyze_downstream_impact(
     art_spec_id = downstream_artifact.get("spec_id")
     art_spec_name = downstream_artifact.get("spec_name")
 
-    system_prompt = _load_propagation_system(source_doc_key=source_doc_key)
+    system_prompt = _load_propagation_system(source_doc_key=source_doc_key, art_doc_key=art_doc_key)
     dk = source_doc_key.lower()
 
     if dk in ("brief", "discovery"):
@@ -272,6 +309,20 @@ def analyze_downstream_impact(
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
+    elif dk == "requirements" and art_doc_key == "design":
+        user_prompt = (
+            f"REQUISITOS ANTERIORES DEL MÓDULO:\n"
+            f"```markdown\n{source_original_content}\n```\n\n"
+            f"REQUISITOS PROPUESTOS DEL MÓDULO:\n"
+            f"```markdown\n{source_proposed_content}\n```\n\n"
+            f"RESUMEN DEL CAMBIO EN REQUISITOS:\n"
+            f"{proposed_change_summary}\n\n"
+            f"DISEÑO TÉCNICO ACTUAL DEL MÓDULO (design JSON):\n"
+            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
+            f"- Contenido Actual:\n```json\n{orig_content}\n```\n\n"
+            "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
+            "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content' (JSON serializado válido)."
+        )
     elif dk == "requirements":
         user_prompt = (
             f"REQUISITOS ANTERIORES DEL MÓDULO (UPSTREAM):\n"
@@ -327,10 +378,22 @@ def analyze_downstream_impact(
             raw_changes = parsed.get("changes") if isinstance(parsed.get("changes"), list) else []
             changes = _consolidate_changes(raw_changes)
 
-            p_content = str(parsed.get("proposed_content", ""))
-            if impact_level == "sin_cambio" or not p_content.strip():
-                p_content = orig_content
-                changes = []
+            raw_proposed = parsed.get("proposed_content", "")
+            if art_doc_key == "design" and impact_level != "sin_cambio":
+                normalized_design = _normalize_proposed_design_json(raw_proposed, orig_content)
+                if normalized_design is None:
+                    logger.warning("[analyze_downstream_impact] Invalid proposed design JSON for %s; falling back to sin_cambio", art_name)
+                    impact_level = "sin_cambio"
+                    p_content = orig_content
+                    changes = []
+                    proposed_summary = "Sin cambios necesarios."
+                else:
+                    p_content = normalized_design
+            else:
+                p_content = str(raw_proposed or "")
+                if impact_level == "sin_cambio" or not p_content.strip():
+                    p_content = orig_content
+                    changes = []
 
             return DownstreamImpact(
                 doc_key=art_doc_key,

@@ -59,7 +59,8 @@ export function ProjectDescriptionEditor({
     editor.commands.setContent(mdToHtml(value || ""));
   }, [editor, value, resetKey]);
 
-  const tooLong = value.length > maxLength;
+  const trimmedLength = value.trim().length;
+  const tooLong = trimmedLength > maxLength;
 
   return (
     <div className="mt-1">
@@ -171,7 +172,7 @@ export function ProjectDescriptionEditor({
                 : "relative"
             }
           >
-            {!value && placeholder && (
+            {!value && (editor?.isEmpty ?? true) && placeholder && (
               <span className="pointer-events-none absolute top-2.5 left-3 right-3 text-sm leading-relaxed text-slate-400 select-none">
                 {placeholder}
               </span>
@@ -190,7 +191,7 @@ export function ProjectDescriptionEditor({
             tooLong ? "text-rose-600 dark:text-rose-400 font-medium" : "text-muted-foreground"
           }`}
         >
-          {value.length} / {maxLength}
+          {trimmedLength} / {maxLength}
         </span>
       </div>
     </div>

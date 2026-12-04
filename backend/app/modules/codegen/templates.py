@@ -27,6 +27,7 @@ from app.modules.codegen.alembic_templates import (
     SCRIPT_PY_MAKO,
 )
 from app.modules.codegen.contracts import ArchitectureContract
+from app.modules.codegen.db_profiles import get_db_target
 from app.modules.codegen.project_context import build_project_context
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
@@ -96,35 +97,36 @@ def _slugify(name: str, salt: str | None = None) -> str:
     return s or "app"
 
 
-DEPLOY_RULES_FASTAPI_REACT = (
-    "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
-    "1. backend/database.py: usa DATABASE_URL del entorno. En producción Render usa PostgreSQL; "
-    "SQLite solo se usa en pruebas locales aisladas; PostgreSQL es el motor de producción y verificación. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base.\n"
-    "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins desde BACKEND_CORS_ORIGINS y allow_credentials=True (nunca uses allow_origin_regex wildcard como https://.*\\.onrender\\.com con allow_credentials=True). "
-    "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
-    "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
-    "4. frontend: ESTÁ ESTRICTAMENTE PROHIBIDO usar 'http://localhost' o 'http://127.0.0.1' en componentes, hooks o páginas. "
-    "En producción (Render) el frontend corre en el navegador del usuario y no puede alcanzar localhost.\n"
-    "5. frontend/src/api/client.ts: TODO request al backend DEBE importar y usar `apiRequest` de `src/api/client.ts` "
-    "(o `@/api/client`). apiRequest ya normaliza URLs, maneja VITE_API_URL y absorbe arranques en frío de Render.\n"
-    "6. backend: Todos los routers de módulos funcionales se registran en main.py con prefijo `/api/{modulo}`.\n"
-    "7. El paquete Python del backend DEBE importarse como `backend.main` (carpeta src/backend/backend/ con __init__.py y main.py) — "
-    "el Dockerfile canónico ejecuta migraciones y `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
-    "8. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
-    "9. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href> o window.location.\n"
-    "10. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil hardcodeado en producción.\n"
-    "11. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
-    "12. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
-    "13. PROHIBIDO usar Base.metadata.create_all como mecanismo de producción. El esquema se crea y evoluciona "
-    "con migraciones Alembic versionadas.\n"
-    "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/migrations/`. No los elimines ni "
-    "modifiques migraciones anteriores; KOSMO ejecuta `alembic revision --autogenerate` después del agente.\n"
-    "15. SQLite solo se usa para pruebas locales aisladas. La verificación y Render usan PostgreSQL.\n"
-    "16. No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación. KOSMO usa un PostgreSQL efímero.\n"
-)
+def _deploy_rules_fastapi_react() -> str:
+    target = get_db_target()
+    return (
+        "REGLAS DE DESPLIEGUE (código deployable en Render):\n"
+        f"{target.deploy_rule_persistence}\n"
+        "2. backend/main.py: CORSMiddleware es OBLIGATORIO. Conserva allow_origins desde BACKEND_CORS_ORIGINS y allow_credentials=True (nunca uses allow_origin_regex wildcard como https://.*\\.onrender\\.com con allow_credentials=True). "
+        "NUNCA elimines ni comentes el middleware de CORS al registrar los routers.\n"
+        "3. backend/main.py: endpoint GET /health que devuelva {\"status\": \"ok\"} (health check de Render).\n"
+        "4. frontend: ESTÁ ESTRICTAMENTE PROHIBIDO usar 'http://localhost' o 'http://127.0.0.1' en componentes, hooks o páginas. "
+        "En producción (Render) el frontend corre en el navegador del usuario y no puede alcanzar localhost.\n"
+        "5. frontend/src/api/client.ts: TODO request al backend DEBE importar y usar `apiRequest` de `src/api/client.ts` "
+        "(o `@/api/client`). apiRequest ya normaliza URLs, maneja VITE_API_URL y absorbe arranques en frío de Render.\n"
+        "6. backend: Todos los routers de módulos funcionales se registran en main.py con prefijo `/api/{modulo}`.\n"
+        "7. El paquete Python del backend DEBE importarse como `backend.main` (carpeta src/backend/backend/ con __init__.py y main.py) — "
+        "el Dockerfile canónico ejecuta migraciones y `uvicorn backend.main:app`. NO uses otros nombres de paquete.\n"
+        "8. El build del frontend debe generar dist/ con `bun run build` (coincide con staticPublishPath).\n"
+        "9. Toda navegación del frontend usa Link/useNavigate de react-router: PROHIBIDO <a href> o window.location.\n"
+        "10. SECRET_KEY (si el backend firma tokens/cifra): léela del env SECRET_KEY; sin default débil hardcodeado en producción.\n"
+        "11. El título/nombre visible de la app usa el NOMBRE DEL PROYECTO (no el dominio de la spec).\n"
+        "12. PROHIBIDO modificar render.yaml o Dockerfile (los escribe KOSMO; se validan antes del push).\n"
+        "13. PROHIBIDO usar Base.metadata.create_all como mecanismo de producción. El esquema se crea y evoluciona "
+        "con migraciones Alembic versionadas.\n"
+        "14. El proyecto generado incluye `src/backend/alembic.ini` y `src/backend/migrations/`. No los elimines ni "
+        "modifiques migraciones anteriores; KOSMO ejecuta `alembic revision --autogenerate` después del agente.\n"
+        f"{target.deploy_rules_closing}"
+    )
 
 
 def _dockerfile_fastapi_react() -> str:
+    target = get_db_target()
     return (
         "FROM python:3.12-slim\n\n"
         "WORKDIR /app\n\n"
@@ -137,7 +139,7 @@ def _dockerfile_fastapi_react() -> str:
         "COPY src/backend ./backend\n"
         "RUN pip install --no-cache-dir --no-deps ./backend\n\n"
         "EXPOSE 8000\n"
-        'CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
+        f"{target.dockerfile_cmd}"
     )
 
 
@@ -163,16 +165,13 @@ def _dockerignore_fastapi_react() -> str:
 
 
 def _render_yaml_fastapi_react(slug: str) -> str:
+    target = get_db_target()
     return (
         "# Blueprint de Render generado por KOSMO (NO modificar manualmente).\n"
         "# Los nombres de servicio son deterministas: {slug}-api / {slug}-web\n"
         "# -> URLs https://{slug}-api.onrender.com y https://{slug}-web.onrender.com\n"
-        "# PostgreSQL Free persiste los datos, pero Render lo elimina 30 días después\n"
-        "# de su creación. Para producción real: plan pago o PostgreSQL externo.\n"
-        "databases:\n"
-        f"  - name: {slug}-db\n"
-        "    plan: free\n"
-        f"    databaseName: {slug.replace('-', '_')}\n"
+        f"{target.render_yaml_header_note()}"
+        f"{target.render_yaml_databases_block(slug)}"
         "services:\n"
         "  - type: web\n"
         f"    name: {slug}-api\n"
@@ -181,10 +180,7 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "    plan: free\n"
         "    healthCheckPath: /health\n"
         "    envVars:\n"
-        "      - key: DATABASE_URL\n"
-        "        fromDatabase:\n"
-        f"          name: {slug}-db\n"
-        "          property: connectionString\n"
+        f"{target.render_yaml_database_env(slug)}"
         "      - key: BACKEND_CORS_ORIGINS\n"
         f"        value: https://{slug}-web.onrender.com,http://localhost:5173,http://localhost:3000\n"
         "      - key: PYTHON_VERSION\n"
@@ -215,7 +211,7 @@ def _render_yaml_fastapi_react(slug: str) -> str:
 STACK_REGISTRY: dict[str, dict[str, Any]] = {
     "fastapi-react": {
         "label": "FastAPI + React (Vite)",
-        "deploy_rules": DEPLOY_RULES_FASTAPI_REACT,
+        "deploy_rules": _deploy_rules_fastapi_react,
         "render_yaml": _render_yaml_fastapi_react,
         "dockerfile": _dockerfile_fastapi_react,
     },
@@ -242,7 +238,8 @@ def dockerfile_for(stack: str) -> str:
 
 
 def deploy_rules_for(stack: str) -> str:
-    return str(stack_config(stack)["deploy_rules"])
+    rules = stack_config(stack)["deploy_rules"]
+    return str(rules() if callable(rules) else rules)
 
 
 def level_config(level: str) -> dict[str, Any]:
@@ -330,7 +327,7 @@ def verification_rules(level: str) -> str:
         "   - Resumen de `.kosmo/check.py`: `--stage schemas` valida `min_length>=8` en password, `String(N)` >= max regex y rutas canónicas; `--stage backend` valida `/health`, CORS, `Depends` de auth simétrico en rutas hermanas, cero `X-Actor-*`, no auto-llamar `/auth/dev-session` en frontend si hay login real y trazabilidad; `--stage frontend` valida `VITE_API_URL`, cero `localhost`, paridad API-UI y `data-testid`/`name=` del manifiesto E2E.",
         "   - Agrupa los tests backend en **2 a 4 archivos** (p. ej. por área o bloque) usando `@pytest.mark.parametrize` y los tests frontend en **1 a 2 archivos** `*.test.tsx` (evita crear 7+ micro-archivos de tests ni partir servicios sin necesidad). NO crees un `e2e-manifest.json` duplicado dentro de `src/frontend/`; el único manifiesto E2E ejecutado es `.kosmo/e2e/manifest.json`.",
         "   - Capa 1 (models.py + schemas.py): `cd src/backend && uv sync && uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` y luego `python3 .kosmo/check.py --stage schemas` desde la raíz.",
-        "   - Capa 2 (services.py + routes.py + tests): corre `uv run ruff check . && uv run python -m compileall backend && uv run python -c \"from backend.main import app\"` y SOLO los tests nuevos de esta spec (`uv run pytest <archivos_test_del_modulo> -q`, p. ej. `tests/test_<modulo>*.py`, más tests de otro módulo únicamente si modificaste su código), y luego `python3 .kosmo/check.py --stage backend` desde la raíz. NO desperdicies turnos corriendo toda la suite histórica acumulada en OpenCode: Fase 4 de KOSMO ejecuta la regresión completa en PostgreSQL justo después de tu turno.\n"
+        f"   - Capa 2 (services.py + routes.py + tests): corre `uv run ruff check . && uv run python -m compileall backend && uv run python -c \"from backend.main import app\"` y SOLO los tests nuevos de esta spec (`uv run pytest <archivos_test_del_modulo> -q`, p. ej. `tests/test_<modulo>*.py`, más tests de otro módulo únicamente si modificaste su código), y luego `python3 .kosmo/check.py --stage backend` desde la raíz. NO desperdicies turnos corriendo toda la suite histórica acumulada en OpenCode: Fase 4 de KOSMO ejecuta la regresión completa en {get_db_target().label} justo después de tu turno.\n"
         "   - Capa 3 (views React + App.tsx + tests): `cd src/frontend && bun install && bunx tsc --noEmit && bunx vitest run src/views/<modulo_slug>/ && bun run build` (en la primera spec o si tocaste vistas previas usa `bun run test`; `bunx eslint .` SOLO si existe config de eslint) y luego `python3 .kosmo/check.py --stage frontend` desde la raíz.\n"
         "   - Capa 4 (cierre único sin repetir suites completas ni simular E2E por script): ejecuta `python3 .kosmo/check.py --stage all` desde la raíz; solo vuelve a correr `ruff`/tests del módulo/`tsc`/`build` si modificaste archivos después de Capa 2 o 3.",
         "1. Instala dependencias: uv sync (backend) y bun install (frontend, si aplica).",
@@ -610,7 +607,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"     * CALIDAD FRONTEND OBLIGATORIA: si el contrato técnico indica UI, crea tests de componentes en `src/frontend/src/**/*.test.tsx` con Vitest + Testing Library (importados desde `vitest.config.ts`). Cubre formularios, guards por rol, estados loading/empty/error, acciones principales y al menos casos negativos (`422` por campo, `403`, `409`). Añade `data-testid` estables también en estados vacíos iniciales (p. ej. si E2E espera `*-list`, ese `data-testid` debe existir incluso con 0 registros). No uses mocks de la API propia en E2E.\n"
         f"     * E2E REAL (ALINEADO DESDE ESTA PASADA): revisa `.kosmo/e2e/manifest.json` antes de terminar y estás AUTORIZADO desde esta pasada inicial a ajustarlo (manteniendo los `id` de flujos de `quality.json`) para que sea 100% ejecutable sobre una BD recién migrada vacía: (a) completa `/setup` y crea usuarios/datos base vía UI o pasos `api` (`capture` + `${{var}}`) antes de `/login`; (b) usa emails con dominio estándar (`@example.com` o `@empresa.com`, NUNCA `.test`/`.invalid`/`.local` porque `EmailStr` los rechaza con 422); (c) si un flujo cambia de usuario respecto al flujo anterior, cierra sesión (`api` `POST /auth/logout` o logout UI) antes de ir a `/login`; (d) tras cualquier `click` de submit en `/login` o `/setup`, pon `expect_visible` sobre un selector autenticado común (p. ej. botón logout / usuario en sesión) o `expect_url` coincidente con la ruta real `destinoPorPermisos` de ese rol (NO asumas que un rol transversal como gerencia aterriza directo en el módulo nuevo) ANTES del siguiente `goto`; y (e) verifica que toda entidad/código usado en flujos posteriores haya sido creado antes en el mismo manifiesto. Marca los flujos de solo lectura con `read_only: true`; los demás deben producir una mutación real (POST/PATCH/PUT/DELETE). PROHIBIDO usar placeholders o convertir 409/403/422 esperados en éxito. Cita testids con espacios/@ y usa `api` solo para precondiciones, nunca para simular la operación bajo prueba.\n"
         f"     * PORTABILIDAD WINDOWS/MAC/LINUX: los scripts de `package.json` y archivos de test/setup (`setup.ts`, `vitest.config.ts`) NO deben asignar `NODE_ENV=...` ni usar `process.env.NODE_ENV = 'test'`. En pytest usa `tmp_path`/`tempfile`, nunca rutas fijas `/tmp`.\n"
-        f"     * SEGURIDAD, INTEGRIDAD DE DATOS Y CONCURRENCIA: si `quality.has_auth=true` y no existe ya autenticación en un módulo upstream (si ya existe en `src/`, reutiliza sus dependencias `get_current_user` / `/auth/login` / `AuthContext` sin duplicar `/setup` ni `/auth/login`), implementa autenticación real (`password_hash`, `POST /auth/login`, `POST /auth/logout`, vista `/login` que redirija según el rol del usuario, contraseña obligatoria en `/setup` y soporte de contraseña inicial o activación al crear/importar usuarios si existen múltiples cuentas/roles) y valida setup (`423`), rol y estado activo simétricamente en TODOS los endpoints hermanos de `routes.py` (autorizando `403` antes de buscar `404`), y en ambos extremos de cualquier relación o consulta entre entidades. `AuthContext`/`SessionProvider` debe validar la sesión con el backend al iniciar aunque `localStorage` esté vacío (cookies `HttpOnly`) y limpiar tanto usuario como token almacenado ante `401`. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o selector de rol. Si existe login real con contraseña (`POST /auth/login`), NO crees `/auth/dev-session` ni lo autollames nunca desde el frontend ante `401` o `403` (ante `401` deja `user=null` / redirige a `/login`; ante `403` muestra estado bloqueado). Solo en apps sin contraseñas que expongan `/auth/dev-session` para E2E, bloquéalo salvo `ALLOW_DEV_SESSION == '1'` o `ENVIRONMENT != 'production'`. Replica `samesite`/`secure` (`none`/`True` bajo HTTPS/Render, `lax`/`False` local) tanto al emitir como al borrar cookies (`delete_cookie`). En `PATCH` usa `payload.model_fields_set`; expón `GET .../me/...` junto a `PATCH .../me/...` si aplica. En `models.py`/`schemas.py` usa `lambda: datetime.now(UTC)` (nunca `datetime.utcnow`), usa `joinedload`/`selectinload` en listados con relaciones para evitar `N+1`, si existen FKs mutuas/circulares o múltiples FKs entre dos tablas asigna un `name=\"fk_...\"` explícito (y `use_alter=True` si hay ciclo) para que `Base.metadata.drop_all` y Alembic en PostgreSQL funcionen sin errores de constraint sin nombre, sincroniza `String(N)` ORM con la longitud máxima TOTAL del regex Pydantic (incluyendo prefijos como `\\+?` / dígitos fijos), aplica `BeforeValidator(strip)` antes de `EmailStr` y rechaza strings con solo espacios o teléfonos/códigos sin dígitos, normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), y define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` si hay columnas nullable. Usa lock transaccional / constraint singleton en `/setup`, captura `IntegrityError` -> `409` (incluido `get_or_create` bajo `GET`), valida que el registro siga activo (`is_active`) antes de cerrarlo/reasignarlo/cancelarlo, y en procesos lote/sync protege banderas del sistema (`is_primary_admin`/`is_system`/`is_protected`) registrando auditoría y capturando `DataError`/`IntegrityError` por fila con `db.begin_nested()`. En `tests/*.py`, envuelve strings UUID JSON en `uuid.UUID(...)` al llamar `db.get(...)` sobre columnas `Uuid(as_uuid=True)`.\n"
+        f"     * SEGURIDAD, INTEGRIDAD DE DATOS Y CONCURRENCIA: si `quality.has_auth=true` y no existe ya autenticación en un módulo upstream (si ya existe en `src/`, reutiliza sus dependencias `get_current_user` / `/auth/login` / `AuthContext` sin duplicar `/setup` ni `/auth/login`), implementa autenticación real (`password_hash`, `POST /auth/login`, `POST /auth/logout`, vista `/login` que redirija según el rol del usuario, contraseña obligatoria en `/setup` y soporte de contraseña inicial o activación al crear/importar usuarios si existen múltiples cuentas/roles) y valida setup (`423`), rol y estado activo simétricamente en TODOS los endpoints hermanos de `routes.py` (autorizando `403` antes de buscar `404`), y en ambos extremos de cualquier relación o consulta entre entidades. `AuthContext`/`SessionProvider` debe validar la sesión con el backend al iniciar aunque `localStorage` esté vacío (cookies `HttpOnly`) y limpiar tanto usuario como token almacenado ante `401`. PROHIBIDO autorizar con X-Actor-Rol/X-Actor-Id, localStorage o selector de rol. Si existe login real con contraseña (`POST /auth/login`), NO crees `/auth/dev-session` ni lo autollames nunca desde el frontend ante `401` o `403` (ante `401` deja `user=null` / redirige a `/login`; ante `403` muestra estado bloqueado). Solo en apps sin contraseñas que expongan `/auth/dev-session` para E2E, bloquéalo salvo `ALLOW_DEV_SESSION == '1'` o `ENVIRONMENT != 'production'`. Replica `samesite`/`secure` (`none`/`True` bajo HTTPS/Render, `lax`/`False` local) tanto al emitir como al borrar cookies (`delete_cookie`). En `PATCH` usa `payload.model_fields_set`; expón `GET .../me/...` junto a `PATCH .../me/...` si aplica. En `models.py`/`schemas.py` usa `lambda: datetime.now(UTC)` (nunca `datetime.utcnow`), usa `joinedload`/`selectinload` en listados con relaciones para evitar `N+1`, {get_db_target().build_prompt_model_db_rule}. Usa lock transaccional / constraint singleton en `/setup`, captura `IntegrityError` -> `409` (incluido `get_or_create` bajo `GET`), valida que el registro siga activo (`is_active`) antes de cerrarlo/reasignarlo/cancelarlo, y en procesos lote/sync protege banderas del sistema (`is_primary_admin`/`is_system`/`is_protected`) registrando auditoría y capturando `DataError`/`IntegrityError` por fila con `db.begin_nested()`. En `tests/*.py`, envuelve strings UUID JSON en `uuid.UUID(...)` al llamar `db.get(...)` sobre columnas `Uuid(as_uuid=True)`.\n"
         f"     * SERVICIOS EXTERNOS/IA: si la spec usa APIs de terceros o modelos de IA, las claves viven solo en backend/.env; nunca en frontend, logs, fixtures reales ni respuestas. Añade timeout, manejo de errores y tests con fakes. No inventes integraciones que la spec no pida.\n"
         f"     * IDENTIDAD/OPERACIONES DESTRUCTIVAS: usa solo las claves de identidad declaradas (email, teléfono, ISBN, etc.). No uses aproximaciones como primer nombre. Toda consolidación/borrado/purga debe validar pertenencia al grupo detectado, conservar vínculos y tener tests de falsos positivos e IDs ajenos.\n"
         f"     * ENTORNO BACKEND: verifica siempre con `uv run ...` dentro de `src/backend`; no uses el Python del sistema ni agregues fallbacks caseros de JWT/hash/EmailStr. PROHIBIDO modificar pyproject/uv.lock para sortear red/caché, guardar wheels en vendor/, usar no-index o quitar ruff/pytest/httpx del grupo dev.\n"
@@ -622,7 +619,7 @@ def build_prompt(task: CodegenTask) -> str:
         f"10. {implemented_line}\n"
         f"11. {verification_rules(task.level)}\n"
         "12. REGLAS DE DESPLIEGUE (Render): cumple estrictamente la sección 'Despliegue (Render)' de `AGENTS.md` "
-        "(PostgreSQL vía `DATABASE_URL`, `CORSMiddleware` con `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` sin `localhost`, "
+        f"{get_db_target().build_prompt_deploy_summary}"
         "paquete `backend.main`, `bun run build` -> `dist/`, Alembic sin `create_all`, y PROHIBIDO editar `render.yaml` o `Dockerfile`).\n"
         "13. AUTONOMÍA DE CONFIGURACIÓN Y BUILD:\n"
         + (
@@ -677,10 +674,7 @@ def project_readme(task: CodegenTask) -> str:
         "(para cookies HttpOnly seguras sin bloqueo cross-site), rewrite SPA `/*` -> `index.html` y `VITE_API_URL=/api`.\n"
         "El nombre del Blueprint en Render es libre (solo es una etiqueta); los nombres de\n"
         "los servicios y sus URLs los define este `render.yaml`.\n"
-        "El Blueprint crea PostgreSQL Free y conecta `DATABASE_URL` automáticamente.\n"
-        "ATENCIÓN: PostgreSQL Free de Render expira a los 30 días. Para producción real,\n"
-        "usa un plan pago o un PostgreSQL externo. El contenedor ejecuta\n"
-        "`alembic upgrade head` al arrancar.\n"
+        f"{get_db_target().readme_deploy_note}\n"
     )
 
 
@@ -798,7 +792,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     main_py = backend_pkg / "main.py"
     if not main_py.exists():
         main_py.write_text(
-            "import os\n"
+            "import os\n\n"
             "from fastapi import FastAPI\n"
             "from fastapi.middleware.cors import CORSMiddleware\n\n"
             f'app = FastAPI(title={json.dumps(task.project_name)})\n\n'
@@ -818,8 +812,10 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             encoding="utf-8",
         )
 
+    target = get_db_target()
     pyproject = workspace / "src" / "backend" / "pyproject.toml"
     if not pyproject.exists():
+        db_dep = '    "psycopg[binary]>=3.2.0",\n' if target.include_psycopg else ""
         pyproject.write_text(
             '[project]\n'
             'name = "backend"\n'
@@ -832,7 +828,7 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             '    "pydantic>=2.6.0",\n'
             '    "email-validator>=2.1.0",\n'
             '    "alembic>=1.13.0",\n'
-            '    "psycopg[binary]>=3.2.0",\n'
+            f"{db_dep}"
             ']\n\n'
             '[dependency-groups]\n'
             'dev = ["ruff>=0.9.0", "pytest>=8.0", "httpx>=0.27"]\n\n'
@@ -861,19 +857,8 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
             "jobs:\n"
             "  backend:\n"
             "    runs-on: ubuntu-latest\n"
-            "    services:\n"
-            "      postgres:\n"
-            "        image: postgres:16-alpine\n"
-            "        env:\n"
-            "          POSTGRES_USER: postgres\n"
-            "          POSTGRES_PASSWORD: postgres\n"
-            "          POSTGRES_DB: app_test\n"
-            "        ports: ['5432:5432']\n"
-            "        options: >-\n"
-            "          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10\n"
-            "    env:\n"
-            "      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/app_test\n"
-            "      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/app_test\n"
+            f"{target.ci_backend_services_block()}"
+            f"{target.ci_backend_env_block()}"
             "    steps:\n"
             "      - uses: actions/checkout@v4\n"
             "      - uses: actions/setup-python@v5\n"
@@ -1244,7 +1229,9 @@ def _write_real_e2e_script(workspace: Path) -> None:
         'if [ "${KOSMO_E2E_RESET_DB:-1}" = "1" ]; then\n'
         '  py - <<\'PYRESET\'\n'
         'import os\n'
+        'from pathlib import Path\n'
         'from sqlalchemy import create_engine, text\n'
+        'from sqlalchemy.engine import make_url\n'
         'url = os.environ.get("DATABASE_URL", "").strip()\n'
         'if url.startswith("postgres://"):\n'
         '    url = "postgresql+psycopg://" + url[len("postgres://"):]\n'
@@ -1255,6 +1242,13 @@ def _write_real_e2e_script(workspace: Path) -> None:
         '    with engine.begin() as conn:\n'
         '        conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))\n'
         '        conn.execute(text("CREATE SCHEMA public"))\n'
+        'elif url.startswith("sqlite"):\n'
+        '    db_path_str = make_url(url).database or ""\n'
+        '    if db_path_str and db_path_str != ":memory:":\n'
+        '        db_path = Path(db_path_str)\n'
+        '        db_path.parent.mkdir(parents=True, exist_ok=True)\n'
+        '        for suffix in ("", "-wal", "-shm"):\n'
+        '            Path(f"{db_path}{suffix}").unlink(missing_ok=True)\n'
         'PYRESET\n'
         'fi\n'
         'if [ -f alembic.ini ]; then py -m alembic -c alembic.ini upgrade head; fi\n'
@@ -1299,6 +1293,8 @@ def write_workspace_gitignore(workspace: Path) -> None:
                 "dist/",
                 "build/",
                 "*.db",
+                "*.db-wal",
+                "*.db-shm",
                 "*.sqlite",
                 "*.sqlite3",
                 "*.egg-info/",
@@ -1394,6 +1390,7 @@ def write_kosmo_verification_assets(
                     "spec_id": task.spec_id,
                     "spec_name": task.spec_name,
                     "module_slug": ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug,
+                    "db_engine": get_db_target().engine_id,
                 },
                 indent=2,
                 ensure_ascii=False,
@@ -1553,9 +1550,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
         "- Arquitectura Canónica: Backend en src/backend/backend/<nombre_modulo>/ (se importa como `backend.<nombre_modulo>`).\n"
         "- Frontend en src/frontend/src/views/<nombre_modulo>/ y registro en App.tsx.\n"
         "- Configuración y Build: Si faltan archivos de configuración base (package.json, vite.config.ts, tsconfig.json, pyproject.toml) o dependencias para compilar y empaquetar, tienes autorización total para crearlos o ajustarlos antes de concluir.\n"
-        "- Persistencia: PostgreSQL en Render; SQLite solo para pruebas locales aisladas. No uses `Base.metadata.create_all` en producción.\n"
-        "- Migraciones: no escribas migraciones manualmente ni ejecutes `alembic revision/upgrade/downgrade` temporales en tu turno; KOSMO corre `alembic` determinísticamente al terminar.\n"
-        "- En `src/backend/tests/conftest.py`, lee `TEST_DATABASE_URL` o `KOSMO_POSTGRES_DEV_URL` para ejecutar `pytest` contra PostgreSQL real (SQLite solo como fallback si no están definidas), y limpia PostgreSQL entre tests con un único `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` (dejando `DELETE` por tabla solo para SQLite).\n\n"
+        f"{get_db_target().agents_db_rules}"
         "## Verificación incremental por capas (sin levantar servidores sueltos)\n"
         "Valida al terminar CADA capa (no esperes al final con todos los archivos sin probar):\n"
         "- Capa 1 (models + schemas): `uv run python -c \"import backend.<slug>.models, backend.<slug>.schemas\"` + `python3 .kosmo/check.py --stage schemas`\n"

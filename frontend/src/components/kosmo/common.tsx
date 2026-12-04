@@ -314,7 +314,15 @@ export function Donut({
         viewBox={`0 0 ${size} ${size}`}
         className="-rotate-90 overflow-visible"
       >
-        <circle cx={c} cy={c} r={r} fill="none" stroke="#f1f5f9" strokeWidth={stroke} />
+        <circle
+          cx={c}
+          cy={c}
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          className="text-slate-100 dark:text-slate-800"
+          strokeWidth={stroke}
+        />
         {segments.map((s, i) => {
           const isHovered = hoveredIdx === i;
           return (
@@ -339,7 +347,9 @@ export function Donut({
 
       {/* Center Label always fixed */}
       <div className="absolute inset-0 flex items-center justify-center text-center pointer-events-none">
-        <div className="text-sm font-semibold tracking-tight text-slate-900">{centerLabel}</div>
+        <div className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          {centerLabel}
+        </div>
       </div>
 
       {/* Floating Callout Mini Modal Tooltip */}
@@ -352,21 +362,21 @@ export function Donut({
             transform: `translate(${pointerInfo.isRight ? "8px" : "calc(-100% - 8px)"}, ${pointerInfo.isBottom ? "0px" : "-100%"})`,
           }}
         >
-          <div className="flex items-center gap-2.5 rounded-lg border border-slate-200/90 bg-white/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md whitespace-nowrap">
+          <div className="flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md whitespace-nowrap">
             <span
-              className="h-2.5 w-2.5 rounded-full ring-2 ring-white shadow-sm flex-shrink-0"
+              className="h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 shadow-sm flex-shrink-0"
               style={{ background: pointerInfo.seg.color }}
             />
             <div className="flex flex-col">
-              <span className="font-semibold text-slate-800 text-[11px] leading-tight">
+              <span className="font-semibold text-slate-800 dark:text-slate-200 text-[11px] leading-tight">
                 {pointerInfo.seg.label}
               </span>
               <div className="flex items-center gap-1.5 mt-0.5">
-                <span className="font-bold text-slate-900 text-xs">
+                <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">
                   {fmtCost(pointerInfo.seg.cost || 0)}
                 </span>
                 {totalVal > 0 && pointerInfo.seg.cost ? (
-                  <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-600">
+                  <span className="rounded bg-indigo-50 dark:bg-indigo-950/60 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
                     {((pointerInfo.seg.cost / totalVal) * 100).toFixed(0)}%
                   </span>
                 ) : null}
@@ -441,7 +451,7 @@ export function ProjectTree({
   const [specsRootOpen, setSpecsRootOpen] = useState(true);
   const [openSpecs, setOpenSpecs] = useLocal<Record<string, boolean>>(
     `kosmo.project.${projectId}.openSpecs`,
-    Object.fromEntries(specs.map((s) => [s.id, true])),
+    {},
   );
   const isActive = (specId: string | null, doc: DocKey) =>
     view.kind === "workspace" &&
@@ -540,11 +550,11 @@ export function ProjectTree({
               </div>
             )}
             {specs.map((s) => {
-              const open = !!openSpecs[s.id];
+              const open = openSpecs[s.id] ?? true;
               return (
                 <div key={s.id} className="mt-0.5">
                   <button
-                    onClick={() => setOpenSpecs({ ...openSpecs, [s.id]: !open })}
+                    onClick={() => setOpenSpecs((prev) => ({ ...prev, [s.id]: !open }))}
                     className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
                   >
                     {open ? (
@@ -840,10 +850,10 @@ export const inputCls =
   "w-full rounded-md border border-border bg-card px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500";
 export function PField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="block">
-      <span className="text-xs font-medium text-slate-600">{label}</span>
+    <div role="group" className="block">
+      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</span>
       <div className="mt-1">{children}</div>
-    </label>
+    </div>
   );
 }
 

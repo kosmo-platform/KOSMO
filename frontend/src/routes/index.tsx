@@ -171,9 +171,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
     }, 220);
   };
 
-  // Sync theme with Apollon (data-theme attribute on root element)
+  // Sync theme with Apollon (data-theme) and global root portals/toasters (.dark class)
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
   // Auto-expand and smoothly scroll to active project in sidebar when opening a project workspace or settings

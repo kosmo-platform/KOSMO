@@ -54,7 +54,7 @@ def create_app() -> FastAPI:
         )
         err_detail = (
             f"Internal Server Error (Ref: {error_id}): {exc}"
-            if settings.app_env != "production"
+            if settings.app_env.lower() not in ("production", "prod")
             else f"Internal Server Error (Ref: {error_id})"
         )
         return JSONResponse(

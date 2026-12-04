@@ -188,7 +188,7 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
     if (phase === "code") {
       const p = agents.code?.provider;
       const m = agents.code?.model;
-      if (p && m) return "configured";
+      if (p && m && keys[p]?.trim()) return "configured";
       if (p || m) return "partial";
       return "pending";
     }

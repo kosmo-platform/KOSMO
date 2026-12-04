@@ -380,42 +380,46 @@ export function Workspace({
       isFinished: false,
     });
 
-    // 1. Apply primary document
+    // 1. Apply primary document only when changed
+    const primaryChanged =
+      (proposalObj.proposed_content || "").trim() !== (proposalObj.original_content || "").trim();
     try {
-      const primaryContent = proposalObj.proposed_content;
-      const htmlContent = primaryContent.trim().startsWith("<")
-        ? sanitizeHtml(primaryContent)
-        : mdToHtml(primaryContent);
+      if (primaryChanged) {
+        const primaryContent = proposalObj.proposed_content;
+        const htmlContent = primaryContent.trim().startsWith("<")
+          ? sanitizeHtml(primaryContent)
+          : mdToHtml(primaryContent);
 
-      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
+        const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
 
-      if (slot.doc === "design") {
-        try {
-          const apollonKey = `kosmo.apollon.${projectId}.${slot.specId ? `${slot.specId}_design` : "design"}`;
-          let model = null;
+        if (slot.doc === "design") {
           try {
-            model = JSON.parse(primaryContent);
-          } catch {
-            const { parseApollonDesign } = await import("@/lib/apollon-parser");
-            model = parseApollonDesign(primaryContent);
+            const apollonKey = `kosmo.apollon.${projectId}.${slot.specId ? `${slot.specId}_design` : "design"}`;
+            let model = null;
+            try {
+              model = JSON.parse(primaryContent);
+            } catch {
+              const { parseApollonDesign } = await import("@/lib/apollon-parser");
+              model = parseApollonDesign(primaryContent);
+            }
+            if (model && Array.isArray(model.nodes) && model.nodes.length > 0) {
+              localStorage.setItem(apollonKey, JSON.stringify(model));
+            }
+          } catch (e) {
+            console.warn("Could not sync Apollon model in localStorage:", e);
           }
-          if (model && Array.isArray(model.nodes) && model.nodes.length > 0) {
-            localStorage.setItem(apollonKey, JSON.stringify(model));
-          }
-        } catch (e) {
-          console.warn("Could not sync Apollon model in localStorage:", e);
         }
-      }
 
-      if (!token) {
-        throw new Error(t("chat.signInRequired"));
-      }
-      const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
-      await persistProjectDocument(token, projectId, realDocKey, primaryContent, slot.specId);
+        if (!token) {
+          throw new Error(t("chat.signInRequired"));
+        }
+        const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
+        await persistProjectDocument(token, projectId, realDocKey, primaryContent, slot.specId);
 
-      localStorage.setItem(storageKey, htmlContent);
-      setCurrentDocContent(htmlContent);
-      setGenerated((prev) => ({ ...prev, [currentKey]: true }));
+        localStorage.setItem(storageKey, htmlContent);
+        setCurrentDocContent(htmlContent);
+        setGenerated((prev) => ({ ...prev, [currentKey]: true }));
+      }
 
       // Update primary step to completed
       setApplyingModalState((prev) => ({
@@ -696,6 +700,9 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("Error applying clarify batch in workspace:", err);
+      const errMsg = err instanceof Error ? err.message : t("proposalApply.errorDescription");
+      setApplyErrorBanner(errMsg);
+      toast.error(errMsg);
       setApplyingModalState((prev) => ({
         ...prev,
         isFinished: true,
@@ -811,6 +818,9 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("Error applying analyze remediations in workspace:", err);
+      const errMsg = err instanceof Error ? err.message : t("proposalApply.errorDescription");
+      setApplyErrorBanner(errMsg);
+      toast.error(errMsg);
       setApplyingModalState((prev) => ({
         ...prev,
         isFinished: true,
@@ -940,6 +950,9 @@ export function Workspace({
       }));
     } catch (err) {
       console.error("Error applying checklist remediations in workspace:", err);
+      const errMsg = err instanceof Error ? err.message : t("proposalApply.errorDescription");
+      setApplyErrorBanner(errMsg);
+      toast.error(errMsg);
       setApplyingModalState((prev) => ({
         ...prev,
         isFinished: true,
@@ -1008,7 +1021,7 @@ export function Workspace({
     );
     phaseNavigationPending.current = true;
     try {
-      if (targetIndex > idx && phaseEditorRef.current) {
+      if (targetIndex !== idx && phaseEditorRef.current) {
         if (!(await phaseEditorRef.current.prepareToLeave())) return;
       }
       onNav(targetSpecId, targetDoc);
@@ -1055,9 +1068,12 @@ export function Workspace({
       if (token) {
         await persistProjectDocument(token, projectId, realDocKey, proposedContent, slot.specId);
       }
+      localStorage.setItem(storageKey, htmlContent);
+      setCurrentDocContent(htmlContent);
       setEditorKey((k) => k + 1);
     } catch (e) {
       console.error("Error applying proposal content:", e);
+      toast.error(e instanceof Error ? e.message : t("proposalApply.errorDescription"));
     }
   };
 

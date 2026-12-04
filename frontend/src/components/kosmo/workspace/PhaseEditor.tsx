@@ -262,6 +262,7 @@ export function PhaseEditor({
     onUpdate: ({ editor }) => {
       const html = editor.getHTML();
       if (html !== seedRef.current) {
+        userEditedRef.current = true;
         setDirty(true);
       } else {
         setDirty(false);
@@ -288,9 +289,22 @@ export function PhaseEditor({
   // Re-seed editor whenever the active doc/scope changes. Load saved content
   // from localStorage (per project + scope) if any, else use the template.
   const [allSpecs] = useProjectSpecs(projectId);
+  const userEditedRef = useRef(false);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   useEffect(() => {
     if (!editor) return;
+    userEditedRef.current = false;
+    const ctrl = new AbortController();
     let html = "";
     try {
       html = localStorage.getItem(storageKey) ?? "";
@@ -307,20 +321,19 @@ export function PhaseEditor({
       }, 0);
     };
 
-    // 1. If we have local storage content, display it immediately
+    // 1. Show cached localStorage optimistically while syncing from authoritative backend DB
     const cleanHtml = html.replace(/<[^>]*>?/gm, "").trim();
-    if (html && cleanHtml.length > 0) {
+    const hasLocalPreview = Boolean(html && cleanHtml.length > 0);
+    if (hasLocalPreview) {
       const contentToSet = html.trim().startsWith("<") ? sanitizeHtml(html) : mdToHtml(html);
       setEditorContent(contentToSet);
       setLoadedFromBackend(true);
-      return;
+    } else {
+      setEditorContent("");
+      setLoadedFromBackend(false);
     }
 
-    // 2. No local storage, clear the editor so old content doesn't linger while fetching
-    setEditorContent("");
-    setLoadedFromBackend(false);
-
-    // 3. Try fetching from backend
+    // 2. Always fetch authoritative content from backend when authenticated
     if (token) {
       const backendUrl =
         (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
@@ -328,11 +341,16 @@ export function PhaseEditor({
       let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${doc}`;
       if (specId) url += `?spec_id=${specId}`;
 
-      authenticatedFetch(url, { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => r.json())
+      authenticatedFetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: ctrl.signal,
+      })
+        .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (data?.content && !editor.isDestroyed) {
-            const htmlContent = mdToHtml(data.content);
+          if (ctrl.signal.aborted || editor.isDestroyed || userEditedRef.current) return;
+          if (data?.content) {
+            const raw = String(data.content);
+            const htmlContent = raw.trim().startsWith("<") ? sanitizeHtml(raw) : mdToHtml(raw);
             try {
               localStorage.setItem(storageKey, htmlContent);
             } catch {}
@@ -357,40 +375,48 @@ export function PhaseEditor({
             if (fetchCleanHtml.length > 0) {
               setEditorContent(htmlContent);
               setLoadedFromBackend(true);
-            } else {
+            } else if (!hasLocalPreview) {
               setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
             }
-          } else if (!editor.isDestroyed) {
+          } else if (!hasLocalPreview) {
             setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
           }
         })
         .catch((err) => {
+          if (ctrl.signal.aborted) return;
           console.error("[PhaseEditor] Failed to load document from backend:", err);
-          if (!editor.isDestroyed) {
+          if (!editor.isDestroyed && !hasLocalPreview) {
             setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
           }
         });
-      return;
+      return () => ctrl.abort();
     }
 
-    // 4. No token: show template or empty synchronously
-    setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
+    // 3. No token: show template or empty synchronously when no cache exists
+    if (!hasLocalPreview) {
+      setEditorContent(isGenerated ? phaseInitialHtml(doc, specName) : "");
+    }
+    return () => ctrl.abort();
   }, [storageKey, doc, specName, isGenerated, projectId, token, specId, editor]);
 
   const persistDocument = useCallback(async (): Promise<boolean> => {
     if (isSaving || !editor || editor.isDestroyed || readOnly) return false;
     const html = editor.getHTML();
+    const dummy = document.createElement("div");
+    dummy.innerHTML = sanitizeHtml(html);
+    const mdContent = htmlToMd(dummy).trim();
     setIsSaving(true);
     try {
       await apiClient.put(
         `/projects/${projectId}/documents/${doc}`,
-        { content: html, spec_id: specId || null },
+        { content: mdContent || html, spec_id: specId || null },
         token,
       );
       // Only cache a version after the server has accepted that exact snapshot.
       try {
         localStorage.setItem(storageKey, html);
       } catch {}
+      userEditedRef.current = false;
       seedRef.current = html;
       const unchanged = !editor.isDestroyed && editor.getHTML() === html;
       setDirty(!unchanged);

@@ -65,6 +65,7 @@ export function useAgentPrefs() {
       return res;
     },
     initialData: () => getCachedAgentConfigs(userId),
+    initialDataUpdatedAt: 0,
   });
 
   // Derive AgentsConfig reactively from backend data
@@ -133,6 +134,7 @@ export function useProjectAgents(projectId: string) {
       return res;
     },
     initialData: () => getCachedAgentConfigs(userId, projectId),
+    initialDataUpdatedAt: 0,
   });
 
   const agents = useMemo<AgentsConfig>(() => {

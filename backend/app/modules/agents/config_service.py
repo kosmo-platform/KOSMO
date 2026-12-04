@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import inspect, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.crypto import decrypt_keys
 from app.core.provider_catalog import (
@@ -181,30 +182,43 @@ class AgentConfigService:
         existing_project_slots = {
             row.slot_key for row in rows if row.slot_key.startswith(prefix)
         }
-        if any(not sk.endswith(".translator") for sk in existing_project_slots):
-            return []
         record = session.get(ApiKey, user_uuid)
         keys = decrypt_keys(record.encrypted_keys, user_id=str(user_uuid)) if record and record.encrypted_keys else {}
         global_cfg = cls._build_global_defaults(rows, keys)
+        pending_entries = [
+            (f"{prefix}{slot}", cfg)
+            for slot, cfg in global_cfg.items()
+            if slot != "translator" and f"{prefix}{slot}" not in existing_project_slots and cfg.get("provider")
+        ]
+        if not pending_entries:
+            return []
+
         created: list[AgentConfig] = []
-        for slot, cfg in global_cfg.items():
-            if slot == "translator":
-                continue
-            slot_key = f"{prefix}{slot}"
-            if slot_key in existing_project_slots or not cfg.get("provider"):
-                continue
-            new_cfg = AgentConfig(
-                user_id=user_uuid,
-                slot_key=slot_key,
-                provider=cfg["provider"],
-                model=cfg.get("model") or "",
-                system_prompt="",
+        try:
+            # Add and flush inside a savepoint so concurrent GET requests don't fail or taint the session.
+            with session.begin_nested():
+                for slot_key, cfg in pending_entries:
+                    new_cfg = AgentConfig(
+                        user_id=user_uuid,
+                        slot_key=slot_key,
+                        provider=cfg["provider"],
+                        model=cfg.get("model") or "",
+                        system_prompt="",
+                    )
+                    session.add(new_cfg)
+                    created.append(new_cfg)
+                session.flush()
+            return created
+        except IntegrityError:
+            refreshed = list(
+                session.execute(
+                    select(AgentConfig).where(
+                        AgentConfig.user_id == user_uuid,
+                        AgentConfig.slot_key.startswith(prefix),
+                    )
+                ).scalars().all()
             )
-            session.add(new_cfg)
-            created.append(new_cfg)
-        if created:
-            session.flush()
-        return created
+            return refreshed
 
     def get_or_default(
         self, access_token: str, user_id: str, project_id: str | None = None
@@ -216,11 +230,19 @@ class AgentConfigService:
             rows = list(session.execute(stmt).scalars().all())
             record = session.get(ApiKey, user_uuid)
             keys = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
+            merged = self._build_global_defaults(rows, keys)
             if project_id:
                 prefix = f"project_{project_id}."
                 local_overrides = [r for r in rows if r.slot_key.startswith(prefix)]
-                if not any(not r.slot_key.endswith(".translator") for r in local_overrides):
-                    # Lazily snapshot legacy existing projects on first read if project exists in DB.
+                existing_non_translator_slots = {
+                    r.slot_key for r in local_overrides if not r.slot_key.endswith(".translator")
+                }
+                has_missing_snapshot = any(
+                    k != "translator" and v.get("provider") and f"{prefix}{k}" not in existing_non_translator_slots
+                    for k, v in merged.items()
+                )
+                if has_missing_snapshot:
+                    # Lazily snapshot missing project slots when project exists in DB.
                     try:
                         p_uuid = uuid.UUID(project_id)
                     except ValueError:
@@ -235,13 +257,13 @@ class AgentConfigService:
                             is not None
                         )
                         if exists:
-                            local_overrides.extend(
-                                self.snapshot_project_configs_in_session(
-                                    session, user_uuid, project_id, rows
-                                )
+                            snap_rows = self.snapshot_project_configs_in_session(
+                                session, user_uuid, project_id, rows
                             )
-
-        merged = self._build_global_defaults(rows, keys)
+                            by_slot = {r.slot_key: r for r in local_overrides}
+                            for r in snap_rows:
+                                by_slot[r.slot_key] = r
+                            local_overrides = list(by_slot.values())
 
         if project_id:
             prefix = f"project_{project_id}."

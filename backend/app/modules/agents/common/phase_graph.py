@@ -82,10 +82,34 @@ def _parse_reviewer_json(raw_text: str) -> RubricReviewResult | None:
         data = json_repair.loads(raw_text)
         if isinstance(data, dict):
             raw_status = str(data.get("status", "")).lower().strip()
-            status: Literal["satisfied", "needs_revision"] = (
-                "satisfied" if "satisf" in raw_status else "needs_revision"
+            negative_markers = (
+                "unsatisf",
+                "not_satisf",
+                "not satisf",
+                "no_satisf",
+                "no satisf",
+                "insatisf",
+                "need",
+                "fail",
+                "reject",
+                "rechaz",
             )
-            score = int(data.get("score", 100 if status == "satisfied" else 60))
+            is_negative = any(marker in raw_status for marker in negative_markers)
+            status: Literal["satisfied", "needs_revision"] = (
+                "satisfied"
+                if ("satisf" in raw_status and not is_negative)
+                or raw_status in {"approved", "aprobado", "ok", "pass", "passed"}
+                else "needs_revision"
+            )
+            default_score = 100 if status == "satisfied" else 60
+            raw_score = data.get("score", default_score)
+            try:
+                if isinstance(raw_score, str) and "/" in raw_score:
+                    raw_score = raw_score.split("/", 1)[0].strip()
+                score = int(float(raw_score)) if raw_score is not None else default_score
+            except (TypeError, ValueError):
+                score = default_score
+            score = max(0, min(100, score))
             explanation = str(data.get("explanation", "Evaluación completada."))
             feedback = str(data.get("feedback", ""))
 
@@ -334,12 +358,23 @@ def execute_phase_creator_reviewer_graph(
                 logger.warning("[PHASE-GRAPH] Error en invocación directa del Revisor: %s", exc)
 
         if not review_result:
+            # Never auto-approve when reviewer output is missing or unparseable; force revision/warning.
+            logger.warning("[PHASE-GRAPH] Revisor sin veredicto válido en iteración %s; marcando needs_revision.", iteration)
             review_result = RubricReviewResult(
-                status="satisfied",
-                score=100,
-                explanation="Especificación generada y verificada correctamente.",
-                criteria=[RubricCriterion(name="Verificación estructural", passed=True)],
-                feedback="",
+                status="needs_revision",
+                score=0,
+                explanation="El agente revisor no devolvió una evaluación válida; se requiere verificación o revisión.",
+                criteria=[
+                    RubricCriterion(
+                        name="Verificación del revisor",
+                        passed=False,
+                        gap="El revisor falló o devolvió un formato no válido.",
+                    )
+                ],
+                feedback=(
+                    "Revisa la completitud estructural y todos los criterios de la rúbrica, "
+                    "asegurando que cada sección requerida esté completa y sin inconsistencias."
+                ),
             )
 
         eval_dict = {

@@ -1,6 +1,6 @@
 import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { ProjectDescriptionEditor } from "@/components/kosmo/common/ProjectDescriptionEditor";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Wrench, AlertCircle, CheckCircle2, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useProjectById, useUpdateProject, useVisibleProjects } from "@/hooks/use-project";
@@ -34,17 +34,8 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
   const [tagDraft, setTagDraft] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
-
-  // Sync only when switching to another project (never overwrite mid-typing on background refetch).
-  useEffect(() => {
-    setName(project.name);
-    setDesc(project.description);
-    setTags(project.tags ?? []);
-    setTagDraft("");
-    setSaveError(null);
-    setSaveSuccess(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id]);
+  const submittingRef = useRef(false);
+  const prevProjectIdRef = useRef(project.id);
 
   const effectiveTags = tagDraft.trim() ? mergeTags(tags, tagDraft) : tags;
   const trimmedName = name.trim();
@@ -68,6 +59,21 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
         trimmedDesc !== (project.description || "").trim())) ||
     JSON.stringify(effectiveTags) !== JSON.stringify(project.tags ?? []);
 
+  // Sync on project switch, or when hydrated server fields change while the form has no unsaved edits.
+  useEffect(() => {
+    const projectSwitched = prevProjectIdRef.current !== project.id;
+    if (!projectSwitched && isDirty) return;
+    prevProjectIdRef.current = project.id;
+    setName(project.name);
+    setDesc(project.description);
+    setTags(project.tags ?? []);
+    if (projectSwitched) {
+      setTagDraft("");
+      setSaveError(null);
+      setSaveSuccess(false);
+    }
+  }, [project.id, project.name, project.description, project.tags, isDirty]);
+
   const commitTagDraft = (raw: string) => {
     const merged = mergeTags(tags, raw);
     setTags(merged);
@@ -81,7 +87,8 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
   };
 
   const handleSave = async () => {
-    if (!isDirty || nameError || descError || update.isPending) return;
+    if (!isDirty || nameError || descError || update.isPending || submittingRef.current) return;
+    submittingRef.current = true;
     setSaveError(null);
     setSaveSuccess(false);
     const nextTags = tagDraft.trim() ? mergeTags(tags, tagDraft) : tags;
@@ -104,6 +111,8 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
         (e as Error)?.message ||
         t("projectSettings.saveError", "No se pudieron guardar los cambios.");
       setSaveError(msg);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -119,6 +128,18 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
             {t("projectSettings.generalInfoDesc", "Identify and describe the project.")}
           </p>
         </div>
+
+        {metadataLocked && (
+          <div className="mt-4 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>
+              {t(
+                "projectSettings.metadataLockedHint",
+                "El nombre y la descripción quedan en solo lectura una vez iniciada la generación del proyecto. Aún puedes editar sus etiquetas.",
+              )}
+            </span>
+          </div>
+        )}
 
         <div className="mt-5">
           <PField label={t("projectSettings.projectName", "Project name")}>

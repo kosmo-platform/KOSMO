@@ -88,7 +88,11 @@
     "or": "or",
     "understand": "Got it",
     "done": "Done",
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "remove": "Remove",
+    "error": "Error",
+    "retry": "Retry",
+    "markdownSupported": "Supports Markdown"
   },
   "sidebar": {
     "home": "Home",
@@ -300,7 +304,11 @@
     "projectIdeaPlaceholder": "Describe in a few lines the problem it solves and for whom…",
     "createProject": "Create project",
     "creating": "Creating…",
-    "errorCreating": "Error creating project"
+    "errorCreating": "Error creating project",
+    "nameMinLength": "Minimum 2 characters.",
+    "nameMaxLength": "Maximum 120 characters.",
+    "ideaMinLength": "Description must be at least 6 characters.",
+    "ideaMaxLength": "Description cannot exceed 2000 characters."
   },
   "codegen": {
     "projectGeneratingLocked": "Generating code for {{name}} (locked)...",
@@ -387,7 +395,7 @@
     "stackFrontend": "Frontend",
     "stackBackend": "Backend",
     "stackDatabase": "Database",
-    "stackDatabaseValue": "PostgreSQL (cloud) · SQLite (local) · Alembic",
+    "stackDatabaseValue": "SQLite · SQLAlchemy 2.0 · Alembic",
     "backgroundGeneration": "Generation continues in the background",
     "openWidget": "Open widget",
     "viewDetailedLogs": "View detailed logs",
@@ -975,7 +983,16 @@
     "deletingProjectDesc": "Deleting documents, specifications, and data for",
     "projectFallbackName": "Project",
     "oauthConnectDesc": "Authorize KOSMO using the GitHub code to select repositories or create a new one.",
-    "deleteSuccess": "Project \"{{name}}\" deleted successfully"
+    "deleteSuccess": "Project \"{{name}}\" deleted successfully",
+    "deleteError": "Could not delete the project. Please try again.",
+    "tagsChipPlaceholder": "Type and press Enter or comma…",
+    "tagsLimitReached": "Maximum 12 tags",
+    "saveError": "Could not save changes.",
+    "changesSaved": "Changes saved.",
+    "upToDate": "All changes are saved.",
+    "metadataLockedHint": "Project name and description become read-only once generation has started. You can still edit tags.",
+    "createRepoIntro": "Your GitHub account is connected. Create a new private repository to sync the code and specifications of this project.",
+    "invalidRepoName": "Only letters, numbers, dots, hyphens and underscores are allowed (no spaces or '/')."
   },
   "constitution": {
     "projectTitle": "Project Technical Constitution (Steering)",
@@ -1011,7 +1028,9 @@
     "copyMarkdown": "Copy .md",
     "restoreTitle": "Restore the official Technical Constitution",
     "placeholder": "Write the Technical Constitution in Markdown...",
-    "copied": "Copied"
+    "copied": "Copied",
+    "readOnlyBadge": "Read-only (official KOSMO standard)",
+    "officialReference": "Read-only technical reference"
   },
   "projectMonitoring": {
     "loading": "Loading project monitoring telemetry...",
@@ -1095,7 +1114,8 @@
     "tags": "Tags",
     "tokens": "Tokens",
     "cost": "Cost",
-    "ready": "Ready"
+    "ready": "Ready",
+    "allTags": "All"
   },
   "stages": {
     "discovery": {
@@ -1277,7 +1297,9 @@
     "enterUrl": "Enter URL:",
     "strike": "Strikethrough",
     "blockquote": "Blockquote",
-    "separator": "Divider"
+    "separator": "Divider",
+    "inlineCode": "Code",
+    "visual": "Visual"
   },
   "design": {
     "classDiagram": "Class Diagram",
@@ -1599,7 +1621,16 @@
     "profile_not_found": "Profile not found.",
     "specs_document_invalid": "The specifications could not be recognized. Review their headings, descriptions and dependencies before applying the changes.",
     "specs_dependencies_invalid": "The dependencies include an unknown reference or a cycle. Review the specifications proposal.",
-    "specs_removal_has_documents": "A specification with existing documents or code cannot be removed. Review the specifications missing from the proposal."
+    "specs_removal_has_documents": "A specification with existing documents or code cannot be removed. Review the specifications missing from the proposal.",
+    "project_metadata_locked": "Project name and description are locked once generation has started.",
+    "steering_read_only": "Project technical standards are read-only.",
+    "clarify_invalid_response": "The assistant did not return valid questions. Please try again.",
+    "clarify_integration_failed": "Could not integrate the clarification decisions into the document. Please try again.",
+    "analyze_integration_failed": "Could not integrate the audit remediations into the document. Please try again.",
+    "checklist_integration_failed": "Could not apply the checklist remediations into the document. Please try again.",
+    "clarify_remediation_unsupported_doc_key": "This phase does not support automatic Clarify integration.",
+    "analyze_remediation_unsupported_doc_key": "This phase does not support automatic audit remediation.",
+    "checklist_remediation_unsupported_doc_key": "This phase does not support automatic checklist remediation."
   },
   "translation": {
     "agentTitle": "Translation agent",

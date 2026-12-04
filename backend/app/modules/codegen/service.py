@@ -63,6 +63,7 @@ from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.codegen import static_gates
 from app.modules.codegen.contracts import ArchitectureContract, workspace_file_summary
+from app.modules.codegen.db_profiles import get_db_target
 from app.modules.codegen.engine import (
     OpenCodeEngine,
     resolve_binary,
@@ -125,7 +126,12 @@ from app.modules.codegen.templates import (
     write_workspace_gitignore,
 )
 from app.modules.codegen.traceability import build_traceability, verify_executed_tests
-from app.modules.codegen.verification import PostgresSandbox, SandboxVerifier
+from app.modules.codegen.verification import (
+    DatabaseSandbox,
+    PostgresSandbox,
+    SandboxVerifier,
+    create_db_sandbox,
+)
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
 
@@ -160,7 +166,7 @@ class CodegenService:
     _project_locks: ClassVar[dict[str, asyncio.Lock]] = {}
     _runs: ClassVar[dict[str, CodegenTask]] = {}
     _active_verifiers: ClassVar[dict[str, SandboxVerifier]] = {}
-    _active_postgres: ClassVar[dict[str, PostgresSandbox]] = {}
+    _active_postgres: ClassVar[dict[str, DatabaseSandbox]] = {}
     _active_git_procs: ClassVar[dict[str, Any]] = {}
     _bg_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
 
@@ -259,9 +265,9 @@ class CodegenService:
         # se invalida el contrato y el plan de tareas aunque los IDs REQ sigan iguales.
         if spec_id:
             spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
-            requirements_text = str(spec_documents.get("requirements") or "")
-            overview_text = str(spec_documents.get("overview") or "")
-            design_text = str(spec_documents.get("design") or "")
+            requirements_text = str(spec_documents.get("requirements") or "").strip()
+            overview_text = str(spec_documents.get("overview") or "").strip()
+            design_text = str(spec_documents.get("design") or "").strip()
             spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_text}"
             technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
             if technical_raw and requirements_text:
@@ -1146,10 +1152,14 @@ class CodegenService:
                     "; ".join(e2e_issues[:4]),
                 )
 
-        spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_classes}"
+        spec_inputs_text = (
+            f"{str(requirements_text or '').strip()}\n---\n"
+            f"{str(overview_text or '').strip()}\n---\n"
+            f"{str(design_classes or '').strip()}"
+        )
         value = with_generation_state(
             value,
-            requirements_text=requirements_text,
+            requirements_text=str(requirements_text or "").strip(),
             spec_inputs_text=spec_inputs_text,
         )
         raw = json.dumps(value, ensure_ascii=False, indent=2)
@@ -1197,8 +1207,8 @@ class CodegenService:
                     with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
                         technical_value = json.loads(technical_raw)
                         spec_inputs_text = (
-                            f"{requirements_text}\n---\n{spec_documents.get('overview') or ''}"
-                            f"\n---\n{spec_documents.get('design') or ''}"
+                            f"{requirements_text}\n---\n{str(spec_documents.get('overview') or '').strip()}"
+                            f"\n---\n{str(spec_documents.get('design') or '').strip()}"
                         )
                         technical_value = with_generation_state(
                             technical_value,
@@ -1416,14 +1426,25 @@ class CodegenService:
             if session_id and not task.session_id:
                 task.session_id = session_id
             return ev
-        if ev.kind in ("error", "text") and task.api_keys:
+        if task.api_keys:
             from app.core.crypto import redact_secrets
 
             secrets_vals = task.api_keys.values()
-            if "message" in ev.payload and isinstance(ev.payload["message"], str):
-                ev.payload["message"] = redact_secrets(ev.payload["message"], secrets_vals)
-            if "text" in ev.payload and isinstance(ev.payload["text"], str):
-                ev.payload["text"] = redact_secrets(ev.payload["text"], secrets_vals)
+
+            def _redact_nested(val: Any) -> Any:
+                if isinstance(val, str):
+                    return redact_secrets(val, secrets_vals)
+                if isinstance(val, dict):
+                    return {k: _redact_nested(v) for k, v in val.items()}
+                if isinstance(val, list):
+                    return [_redact_nested(item) for item in val]
+                return val
+
+            for key in ("message", "text", "output"):
+                if key in ev.payload and isinstance(ev.payload[key], str):
+                    ev.payload[key] = redact_secrets(ev.payload[key], secrets_vals)
+            if "args" in ev.payload and ev.payload["args"] is not None:
+                ev.payload["args"] = _redact_nested(ev.payload["args"])
         task.seq_counter += 1
         ev.seq = task.seq_counter
         task.event_log.append({"kind": ev.kind, "payload": dict(ev.payload), "seq": ev.seq})
@@ -1604,8 +1625,10 @@ class CodegenService:
             normalized = str(uuid.UUID(str(project_id).strip()))
         except (ValueError, TypeError, AttributeError):
             normalized = str(project_id)
-        for t in cls._runs.values():
-            if t.project_id == normalized and (not t.finished or getattr(t, "_cleanup_pending", False)):
+        for t in list(cls._runs.values()):
+            if getattr(t, "project_id", None) == normalized and (
+                not t.finished or getattr(t, "_cleanup_pending", False)
+            ):
                 return t
         return None
 
@@ -1645,11 +1668,18 @@ class CodegenService:
         El streaming (inicial y reconexiones) lee de `attach()`, que hace replay del
         `event_log` y luego transmite en vivo — el pipeline no conoce al consumidor.
         """
+        existing = self.active_run(task.project_id)
+        if existing is not None and existing.run_id != task.run_id:
+            raise CodegenError(
+                "project_busy",
+                "Hay otra ejecución activa en este proyecto",
+                409,
+            )
         limit = settings.codegen_max_concurrent_per_user
         if limit > 0:
             active_for_user = sum(
                 1
-                for run in self._runs.values()
+                for run in list(self._runs.values())
                 if run.user_id == task.user_id and (not run.finished or getattr(run, "_cleanup_pending", False))
             )
             if active_for_user >= limit:
@@ -2043,7 +2073,7 @@ class CodegenService:
             self._schedule_eviction(task)
             return
         handle = None
-        shared_postgres: PostgresSandbox | None = None
+        shared_postgres: DatabaseSandbox | None = None
         push_ok = False
         commit_info: dict[str, Any] = {}
         artifacts = CodegenArtifacts()
@@ -2144,20 +2174,21 @@ class CodegenService:
 
                 prior_git_head = self._git_head_sha(task.workspace_dir)
 
-                if isinstance(strategy, ContainerStrategy) and task.level == "full":
+                if task.level == "full" and (
+                    isinstance(strategy, ContainerStrategy) or get_db_target().engine_id == "sqlite"
+                ):
+                    db_target = get_db_target()
                     try:
-                        shared_postgres = await asyncio.to_thread(PostgresSandbox(task).start)
+                        shared_postgres = await asyncio.to_thread(create_db_sandbox(task).start)
                         self._active_postgres[task.run_id] = shared_postgres
-                        handle.network_name = shared_postgres.network_name
-                        if shared_postgres.dev_database_url:
-                            handle.extra_env.update(
-                                {
-                                    "KOSMO_POSTGRES_DEV_URL": shared_postgres.dev_database_url,
-                                    "TEST_DATABASE_URL": shared_postgres.dev_database_url,
-                                }
-                            )
+                        if isinstance(strategy, ContainerStrategy):
+                            handle.network_name = shared_postgres.network_name
+                            if shared_postgres.dev_database_url:
+                                handle.extra_env["TEST_DATABASE_URL"] = shared_postgres.dev_database_url
+                                if db_target.engine_id == "postgres":
+                                    handle.extra_env["KOSMO_POSTGRES_DEV_URL"] = shared_postgres.dev_database_url
                     except Exception as exc:
-                        logger.warning("No se pudo pre-iniciar PostgresSandbox para OpenCode: %s", exc)
+                        logger.warning("No se pudo pre-iniciar %s para OpenCode: %s", type(shared_postgres).__name__ if shared_postgres else "db_sandbox", exc)
                         if shared_postgres is not None:
                             shared_postgres.close()
                         shared_postgres = None
@@ -3082,7 +3113,7 @@ class CodegenService:
         if (workspace / "src" / "backend" / "alembic.ini").exists():
             checks.append(
                 (
-                    "migrations postgres",
+                    get_db_target().migration_check_name,
                     "src/backend",
                     cls._migration_check_command(workspace),
                 )
@@ -3197,10 +3228,7 @@ class CodegenService:
             "4. Si el fallo es de compilación (build frontend) o backend (import app / smoke / ruff / pytest):\n"
             "   - Corrige los errores de TypeScript/JSX, imports o tests indicados en el error.\n"
             "   - Asegura que `from backend.main import app` y `pytest` pasen limpiamente.\n\n"
-            "5. Si el fallo es de migraciones PostgreSQL/Alembic:\n"
-            "   - Asegúrate de que todos los modelos sean importables desde `backend.*.models`.\n"
-            "   - No borres ni reescribas migraciones anteriores. Corrige los modelos; KOSMO volverá a autogenerar.\n"
-            "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n\n"
+            f"{get_db_target().remediation_migration_hint}"
             "6. Validación local rápida y acotada antes de responder:\n"
             "   - `.venv` y `node_modules` ya están instalados en el contenedor persistente: NO re-ejecutes `uv sync` ni `bun install` salvo que hayas editado `pyproject.toml` o `package.json`, y para tests frontend usa `bun run test` (nunca `vitest` directo).\n"
             "   - NO pierdas turnos leyendo `.kosmo/check.py` ni `.kosmo/e2e/runner.mjs`; edita directamente los archivos afectados y valida una sola vez con `python3 .kosmo/check.py --stage all` (y `ruff`, únicamente los `tests/test_*.py` / `vitest` fallidos o del módulo afectado, `tsc` y `bun run build` solo de las capas modificadas; KOSMO re-ejecutará la suite completa en Fase 4).\n"
@@ -3282,6 +3310,14 @@ class CodegenService:
             elif target.is_file():
                 with contextlib.suppress(OSError):
                     target.unlink(missing_ok=True)
+        for db_dir in (workspace, workspace / "src" / "backend"):
+            if not db_dir.is_dir():
+                continue
+            for pattern in ("*.db", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3"):
+                for db_file in db_dir.glob(pattern):
+                    if db_file.is_file():
+                        with contextlib.suppress(OSError):
+                            db_file.unlink(missing_ok=True)
 
     @staticmethod
     def _security_scan_text(path: Path, text: str) -> str:
@@ -3318,6 +3354,7 @@ class CodegenService:
             "sandbox_failed",
             "codegen_host_workspace_root",
             "postgresql de verificación no disponible",
+            "sqlite de verificación no disponible",
             "bun is unable to write files to tempdir",
             "erofs",
             "playwright omitido",
@@ -3785,6 +3822,7 @@ class CodegenService:
             "tsc frontend",
             "eslint frontend",
             "migrations postgres",
+            "migrations sqlite",
             "pytest backend",
             "test frontend",
         }
@@ -3818,7 +3856,7 @@ class CodegenService:
                         self._frontend_deps_hash(ws / "src" / "frontend"),
                         encoding="utf-8",
                     )
-            if ok and name == "migrations postgres":
+            if ok and name in {"migrations postgres", "migrations sqlite"}:
                 guard_issues = self._migration_guard(ws)
                 migration_guard_checked = True
                 if guard_issues:
@@ -3857,11 +3895,11 @@ class CodegenService:
         fail_fast: bool = True,
         ignore_advisory: bool = False,
         advisory_out: list[str] | None = None,
-        postgres: PostgresSandbox | None = None,
+        postgres: DatabaseSandbox | None = None,
         audit_fn: Callable[[], list[str]] | None = None,
         audit_out: dict[str, Any] | None = None,
     ) -> tuple[list[str], list[str]]:
-        """Ejecuta prechecks y toda la toolchain en 1 PostgresSandbox + 1 SandboxVerifier."""
+        """Ejecuta prechecks y toda la toolchain en 1 DatabaseSandbox + 1 SandboxVerifier."""
         ws = task.workspace_dir
         _remove_symlinks(ws)
         (ws / ".kosmo").mkdir(parents=True, exist_ok=True)
@@ -3924,24 +3962,25 @@ class CodegenService:
                 if postgres is not None:
                     await asyncio.to_thread(postgres.reset_verify_database)
                 else:
-                    postgres = PostgresSandbox(task)
+                    postgres = create_db_sandbox(task)
                     owns_postgres = True
                     try:
                         await asyncio.to_thread(postgres.start)
                     except Exception as exc:
+                        db_label = "PostgreSQL" if isinstance(postgres, PostgresSandbox) else "SQLite"
                         fatal_problems.append(
-                            f"PostgreSQL de verificación no disponible: {exc}"
+                            f"{db_label} de verificación no disponible: {exc}"
                         )
                         await asyncio.to_thread(postgres.close)
                         postgres = None
                         postgres_failed = True
             if postgres_failed:
-                # Aun sin PostgresSandbox, ejecutar checks deterministas (ruff, pytest, tsc, build)
+                # Aun sin sandbox de BD, ejecutar checks deterministas (ruff, pytest, tsc, build)
                 # para que OpenCode reciba el diagnóstico real del código y no oculte errores.
                 stage1_checks = [
                     check
                     for check in stage1_checks
-                    if check[0] not in {"migrations postgres", "e2e frontend (real)"}
+                    if check[0] not in {"migrations postgres", "migrations sqlite", "e2e frontend (real)"}
                 ]
                 if not stage1_checks:
                     return fatal_problems, warnings
@@ -4069,8 +4108,10 @@ class CodegenService:
                         "ruff backend",
                         "import app",
                         "migrations postgres",
+                        "migrations sqlite",
                         "sandbox_unavailable",
                         "PostgreSQL de verificación",
+                        "SQLite de verificación",
                     )
                 )
                 if blocked_audit:
@@ -4176,7 +4217,7 @@ class CodegenService:
 
     def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
         runs = []
-        for task in self._runs.values():
+        for task in list(self._runs.values()):
             if task.user_id != user_id:
                 continue
             if project_id and task.project_id != project_id:

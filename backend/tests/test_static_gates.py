@@ -782,7 +782,10 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
 
         full_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
         self.assertNotIn("eslint frontend", full_checks)
-        self.assertGreater(full_checks.index("smoke backend"), full_checks.index("migrations postgres"))
+        self.assertGreater(full_checks.index("smoke backend"), full_checks.index("migrations sqlite"))
+        with patch("app.core.config.settings.codegen_db_engine", "postgres"):
+            pg_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+            self.assertGreater(pg_checks.index("smoke backend"), pg_checks.index("migrations postgres"))
 
     def test_cancel_notifies_subscribers_and_resolve_slot_cold_start(self) -> None:
         service = CodegenService()

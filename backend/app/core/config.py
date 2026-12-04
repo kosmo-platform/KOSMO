@@ -1,7 +1,10 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DbEngine = Literal["sqlite", "postgres"]
 
 # Public identifier for the shared KOSMO OAuth App; this is not a credential.
 DEFAULT_GITHUB_CLIENT_ID = "Ov23liVKBmHHgKKF9vld"
@@ -44,11 +47,27 @@ class Settings(BaseSettings):
     codegen_skills_path: str = ""
     codegen_strategy: str = "docker"  # docker | container | local | cloud
     codegen_container_image: str = "kosmo-codegen-runner:latest"
+    codegen_db_engine: DbEngine = "sqlite"  # sqlite (MVP default) | postgres
     codegen_postgres_image: str = "postgres:16-alpine"
     codegen_container_cpus: float = 2.5
     codegen_container_memory: str = "2.5g"
     codegen_postgres_cpus: float = 1.0
     codegen_postgres_memory: str = "768m"
+
+    @field_validator("codegen_db_engine", mode="before")
+    @classmethod
+    def normalize_codegen_db_engine(cls, value):
+        if value is None:
+            return "sqlite"
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if not cleaned:
+                return "sqlite"
+            if cleaned == "postgresql":
+                return "postgres"
+            if cleaned in ("sqlite", "postgres"):
+                return cleaned
+        raise ValueError("CODEGEN_DB_ENGINE debe ser 'sqlite' o 'postgres'.")
     codegen_pkg_cache_volume: str = ""
     codegen_retention: str = "delete"  # keep | delete (delete exige repo y borra tras push exitoso)
     codegen_sync_github: bool = True  # True: commit+push obligatorio al terminar (preflight exige GitHub)

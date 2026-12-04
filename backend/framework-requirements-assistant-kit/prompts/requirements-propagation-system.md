@@ -40,8 +40,8 @@ Debes responder ESTRICTAMENTE en formato JSON plano válido con el esquema:
   "changes": [
     {
       "section": "Nombre de la sección o requisito afectado",
-      "action": "modified" | "added" | "removed",
-      "description": "Detalle concreto del cambio aplicado."
+      "action": "add" | "modify" | "delete",
+      "detail": "Detalle concreto del cambio aplicado."
     }
   ],
   "proposed_content": "# Requisitos: [Nombre]\n\n[Documento Markdown íntegro actualizado]"

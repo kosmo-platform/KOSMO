@@ -2,7 +2,8 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from app.modules.agents.system_prompts import TASKS_CREATOR_SYSTEM
+from app.modules.agents.system_prompts import get_tasks_creator_system
+from app.modules.codegen.db_profiles import get_db_target
 
 
 def _extract_spec_property(spec_info: Any, property_name: str, fallback_value: str = "") -> str:
@@ -106,10 +107,11 @@ def build_tasks_prompt_messages(
             + "\n".join(f"- {error}" for error in validation_errors)
             + "\n\n"
         )
+    tasks_system = get_tasks_creator_system()
     system_content = (
-        f"{TASKS_CREATOR_SYSTEM}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template}"
+        f"{tasks_system}\n\n## Plantilla del Usuario (Obligatoria)\n{custom_template}"
         if custom_template
-        else TASKS_CREATOR_SYSTEM
+        else tasks_system
     )
     compact_tech = _compact_technical_requirements_for_tasks(technical_requirements)
     human_content = (
@@ -139,7 +141,7 @@ def build_tasks_prompt_messages(
         f"3. FLEXIBILIDAD CONTROLADA: Puedes proponer archivos auxiliares solo dentro de las carpetas canónicas indicadas en el CONTRATO DE ARQUITECTURA. No crees wrappers, rutas de compatibilidad ni dupliques routers.\n"
         f"4. Usa EXACTAMENTE todos los nombres `test_...` de `required_tests` del contrato técnico. Planifica al menos un test por cada Criterio de Aceptación (y por cada rama: p. ej. tutor inactivo vs estudiante inactivo) más pruebas frontend Vitest + Testing Library para cada vista/acción requerida; no uses mocks de la API propia en E2E ni repitas tests triviales de framework (`405`).\n"
         f"4.b CONCISIÓN OBLIGATORIA (evita truncamiento en 16k tokens): consolida el plan en **12 a 16 tareas** telegráficas (2-3 líneas cortas por tarea, sin repetir párrafos de `requirements.md`), asegurando que el documento cierre limpio.\n"
-        f"5. Persistencia: PostgreSQL es el motor de producción y verificación; Alembic gestiona el esquema. No crees migraciones manualmente ni verifiques migraciones contra SQLite; KOSMO ejecutará autogenerate y validará con PostgreSQL.\n"
+        f"{get_db_target().tasks_prompt_persistence_rule}"
         f"5.b PORTABILIDAD: el proyecto debe funcionar en Linux, Windows y macOS. No uses rutas fijas `/tmp` en tests, no uses `NODE_ENV=...` en scripts de package.json y usa APIs multiplataforma.\n"
         f"5.c SEGURIDAD ADAPTATIVA: si `quality.has_auth` es true, planifica autenticación real en backend (hash, token firmado o sesión server-side), autorización por rol en cada endpoint, y tests 401/403/elevación con cabeceras o localStorage. Prohibido usar X-Actor-Rol/X-Actor-Id o localStorage como autoridad. Si creas credenciales/contraseña, incluye login real y tests; si el alcance es solo setup, no crees contraseñas inutilizables. Si has_auth es false, no inventes auth.\n"
         f"5.d E2E: cada página/listado/formulario debe tener data-testid estable; usa select/fill/check correctamente y flujos autocontenidos; no uses UUIDs estáticos ni asumas datos de mocks. Marca consultas como `read_only: true`; los demás flujos deben producir una mutación real. Usa pasos `api` solo para precondiciones/seed, nunca para simular la operación; prohibido convertir 409/403/422 en éxito. No inventes endpoints de usuarios/roles solo para E2E; cita testids con espacios/@ y espera el login antes de navegar.\n"

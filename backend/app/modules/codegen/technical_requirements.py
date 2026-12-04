@@ -15,6 +15,7 @@ from typing import Any
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from app.modules.codegen.contracts import ArchitectureContract
+from app.modules.codegen.db_profiles import get_db_target
 from app.modules.codegen.tasks_contract import requirement_ids_from_text
 
 DOC_KEY = "technical_requirements"
@@ -36,7 +37,7 @@ _E2E_RULES_BLOCK = (
     "- Un flujo de solo lectura debe declarar `\"read_only\": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API.\n"
 )
 
-SYSTEM_PROMPT = """Eres un arquitecto de software senior. Traduce requisitos de negocio y funcionalidades visibles a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
+_SYSTEM_PROMPT_TEMPLATE = """Eres un arquitecto de software senior. Traduce requisitos de negocio y funcionalidades visibles a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
 
 Devuelve ÚNICAMENTE un objeto JSON válido, sin markdown, sin explicaciones y sin bloques de código.
 
@@ -93,9 +94,7 @@ Reglas:
 - Cada test debe ser independiente y determinista; usa fixtures compartidos, `@example.com` o `@empresa.com` para emails de prueba (NUNCA `.test`, `.invalid`, `.local` ni `.localhost` porque `EmailStr` los rechaza con 422) y `tmp_path`/`tempfile` para archivos. No dependas del orden de ejecución.
 - Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
 - Cada test obligatorio debe contener assertions significativas; los tests vacíos, con solo `pass` o con solo un status son inválidos.
-- La persistencia de producción y verificación es PostgreSQL. SQLite solo se usa en pruebas locales aisladas. El esquema se gestiona con migraciones Alembic; no uses `Base.metadata.create_all` como estrategia de producción.
-- No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación.
-- No diseñes migraciones manuales: KOSMO ejecuta `alembic revision --autogenerate` después del agente y valida con `alembic check`.
+{db_rules}- No diseñes migraciones manuales: KOSMO ejecuta `alembic revision --autogenerate` después del agente y valida con `alembic check`.
 - Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
 - No incluyas secretos, tokens, contraseñas reales ni datos personales.
 - El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
@@ -117,6 +116,13 @@ Reglas:
 - Si usas EmailStr, garantiza que `email-validator` esté instalado en el `.venv` generado. No elimines validación de email ni agregues fallbacks caseros de JWT/hash.
 - No modifiques `pyproject.toml` ni `uv.lock` para sortear fallos de caché/red, no guardes wheels en `vendor/`, no uses `no-index` y no elimines `ruff`, `pytest` o `httpx` del grupo dev. El verificador usa el `.venv` ya creado; los hacks de dependencias ocultan el problema y degradan el proyecto.
 """
+
+
+def get_technical_requirements_system_prompt(db_engine: str | None = None) -> str:
+    return _SYSTEM_PROMPT_TEMPLATE.replace("{db_rules}", get_db_target(db_engine).technical_requirements_db_rules)
+
+
+SYSTEM_PROMPT = get_technical_requirements_system_prompt()
 
 
 def content_hash(value: str | None) -> str:
@@ -187,7 +193,7 @@ def normalize_quality(value: dict[str, Any]) -> dict[str, Any]:
                 isinstance(item, dict) and item.get("data_rules")
                 for item in value.get("requirements", [])
             )
-            or any(word in text for word in ("postgresql", "sqlalchemy", "alembic", "base de datos")),
+            or any(word in text for word in ("sqlite", "postgresql", "sqlalchemy", "alembic", "base de datos")),
         )
     )
     has_ui_obligations = any(
@@ -374,7 +380,7 @@ def build_messages(
         f"=== REQUISITOS FUNCIONALES VISIBLES ===\n{requirements_text}\n\n"
         "Genera el contrato técnico completo. No omitas ningún REQ-XX."
     )
-    return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
+    return [SystemMessage(content=get_technical_requirements_system_prompt()), HumanMessage(content=human)]
 
 
 def build_global_metadata_messages(
@@ -461,7 +467,7 @@ def build_batch_messages(
         f"Genera ÚNICAMENTE este JSON (NO devuelvas 'ui' ni 'quality', solo 'module' y 'requirements' con exactamente {', '.join(target_ids)}):\n"
         '{"module": "' + contract.module_slug + '", "requirements": [...]}'
     )
-    return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
+    return [SystemMessage(content=get_technical_requirements_system_prompt()), HumanMessage(content=human)]
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:

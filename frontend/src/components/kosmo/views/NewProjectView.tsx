@@ -1,6 +1,6 @@
 import { ProjectLanguageField } from "@/components/kosmo/common/ProjectLanguageField";
 import { ProjectDescriptionEditor } from "@/components/kosmo/common/ProjectDescriptionEditor";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertCircle, Plus } from "lucide-react";
 import { useVisibleProjects, useCreateProject } from "@/hooks/use-project";
 
@@ -17,6 +17,7 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const createProject = useCreateProject();
+  const submittingRef = useRef(false);
 
   const trimmedName = name.trim();
   const trimmedIdea = idea.trim();
@@ -39,7 +40,8 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
     !createProject.isPending;
 
   const handleCreate = async () => {
-    if (!canCreate) return;
+    if (!canCreate || submittingRef.current) return;
+    submittingRef.current = true;
     setErrorMessage(null);
     try {
       const id = await createProject.mutateAsync({
@@ -51,6 +53,8 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
     } catch (e: unknown) {
       const msg = (e as Error)?.message ?? t("newProject.errorCreating", "Error creando proyecto");
       setErrorMessage(msg);
+    } finally {
+      submittingRef.current = false;
     }
   };
 

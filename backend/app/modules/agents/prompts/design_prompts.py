@@ -2,7 +2,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from app.modules.agents.system_prompts import DESIGN_CREATOR_SYSTEM
+from app.modules.agents.system_prompts import get_design_creator_system
 
 
 def build_design_prompt_messages(
@@ -35,7 +35,7 @@ def build_design_prompt_messages(
         "Los componentes, endpoints y servicios nuevos introducidos por este módulo se marcan como [Nuevo]."
     )
 
-    system_content = DESIGN_CREATOR_SYSTEM
+    system_content = get_design_creator_system()
     if custom_template:
         system_content += f"\n\n## Instrucciones adicionales del usuario\n{custom_template}"
     system_content += (

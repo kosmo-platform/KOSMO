@@ -316,73 +316,86 @@ export function streamChatMessage(
         let eventType = "";
         let terminalEvent = false;
 
+        const processLine = (line: string): "stop" | void => {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            eventType = "";
+            return;
+          }
+          if (line.startsWith("event: ")) {
+            eventType = line.slice(7).trim();
+          } else if (line.startsWith("data: ")) {
+            const data = line.slice(6);
+            if (eventType === "raw_chunk") {
+              if (onRawChunk) {
+                try {
+                  const parsed = JSON.parse(data);
+                  const rawDelta = parsed.text || (typeof parsed === "string" ? parsed : "");
+                  if (rawDelta) onRawChunk(rawDelta);
+                } catch {
+                  if (data) onRawChunk(data);
+                }
+              }
+            } else if (eventType === "chunk" || eventType === "reply_chunk") {
+              try {
+                const parsed = JSON.parse(data);
+                const textDelta =
+                  parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
+                if (textDelta) onChunk(textDelta);
+              } catch {
+                onChunk(data);
+              }
+            } else if (eventType === "log" || eventType === "status") {
+              if (onLog) {
+                try {
+                  const parsed = JSON.parse(data);
+                  const logText = assistantProgressMessage(parsed);
+                  if (logText) onLog(logText);
+                } catch {
+                  if (data) onLog(data);
+                }
+              }
+            } else if (eventType === "complete" || eventType === "final_response") {
+              terminalEvent = true;
+              try {
+                const parsed = JSON.parse(data);
+                onComplete(parsed);
+              } catch (parseErr) {
+                console.error("[streamChatMessage] Error parsing complete payload:", parseErr);
+                onError("Error al procesar la respuesta completa del chat.");
+              }
+              return "stop";
+            } else if (eventType === "error") {
+              terminalEvent = true;
+              try {
+                const parsed = JSON.parse(data);
+                onError(parsed.error || parsed.message || "Error en el chat");
+              } catch {
+                onError("Error en el chat");
+              }
+              return "stop";
+            }
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            const tail = buffer + decoder.decode();
+            if (tail) {
+              for (const line of tail.split("\n")) {
+                if (processLine(line) === "stop") return;
+              }
+            }
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
 
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
 
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) {
-              eventType = "";
-              continue;
-            }
-            if (line.startsWith("event: ")) {
-              eventType = line.slice(7).trim();
-            } else if (line.startsWith("data: ")) {
-              const data = line.slice(6);
-              if (eventType === "raw_chunk") {
-                if (onRawChunk) {
-                  try {
-                    const parsed = JSON.parse(data);
-                    const rawDelta = parsed.text || (typeof parsed === "string" ? parsed : "");
-                    if (rawDelta) onRawChunk(rawDelta);
-                  } catch {
-                    if (data) onRawChunk(data);
-                  }
-                }
-              } else if (eventType === "chunk" || eventType === "reply_chunk") {
-                try {
-                  const parsed = JSON.parse(data);
-                  const textDelta =
-                    parsed.text || parsed.chunk || (typeof parsed === "string" ? parsed : "");
-                  if (textDelta) onChunk(textDelta);
-                } catch {
-                  onChunk(data);
-                }
-              } else if (eventType === "log" || eventType === "status") {
-                if (onLog) {
-                  try {
-                    const parsed = JSON.parse(data);
-                    const logText = assistantProgressMessage(parsed);
-                    if (logText) onLog(logText);
-                  } catch {
-                    if (data) onLog(data);
-                  }
-                }
-              } else if (eventType === "complete" || eventType === "final_response") {
-                terminalEvent = true;
-                try {
-                  const parsed = JSON.parse(data);
-                  onComplete(parsed);
-                } catch (parseErr) {
-                  console.error("[streamChatMessage] Error parsing complete payload:", parseErr);
-                }
-                return;
-              } else if (eventType === "error") {
-                terminalEvent = true;
-                try {
-                  const parsed = JSON.parse(data);
-                  onError(parsed.error || "Error en el chat");
-                } catch {
-                  onError("Error en el chat");
-                }
-                return;
-              }
-            }
+            if (processLine(line) === "stop") return;
           }
         }
         if (!terminalEvent) {

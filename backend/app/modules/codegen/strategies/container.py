@@ -40,6 +40,7 @@ class _ContainerProcessAdapter:
     def kill(self) -> None:
         with contextlib.suppress(Exception):
             self.container.stop(timeout=5)
+        with contextlib.suppress(Exception):
             self.container.remove(force=True)
 
     def terminate(self) -> None:

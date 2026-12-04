@@ -896,6 +896,7 @@ function connect(key: string) {
 }
 
 export function resetCodeGenState() {
+  resumeInFlight = null;
   for (const key of runs.keys()) {
     controllers.get(key)?.abort();
     stopReconnect(key);

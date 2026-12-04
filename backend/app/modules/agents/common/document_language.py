@@ -59,6 +59,17 @@ def localize_instruction(
                 piece if piece in terms else localize_instruction(piece, language)
                 for piece in pieces
             )
+        text = re.sub(
+            r"(?:En español usa conectores naturales[^.\n]*;\s*)?"
+            r"NUNCA dejes (?:palabras clave en inglés|`When`)[^.\n]*\.",
+            "Write conditions, triggers and system behaviors naturally in clear English.",
+            text,
+        )
+        text = re.sub(
+            r",?\s*sin mezclar palabras(?: clave)? en inglés[^.\n]*",
+            " written strictly in clear English",
+            text,
+        )
         text = text.replace("en español", "in the configured project language")
         for source, target in SECTION_LABELS.items():
             text = text.replace(source, target)

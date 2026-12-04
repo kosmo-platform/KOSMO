@@ -54,7 +54,7 @@ function summarizeCitizenWarnings(warnings: string[], t: TFunction): string[] {
       lower.includes("prepare frontend")
     ) {
       summary = t("codegen.warningSummary.frontend");
-    } else if (lower.includes("migrations postgres") || lower.includes("alembic")) {
+    } else if (lower.includes("migrations ") || lower.includes("alembic")) {
       summary = t("codegen.warningSummary.database");
     } else if (
       lower.includes("trazabilidad") ||

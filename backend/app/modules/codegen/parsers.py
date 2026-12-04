@@ -30,6 +30,16 @@ class EngineEventParser(Protocol):
         ...
 
 
+def _redact_args(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_secrets(value)[:MAX_TEXT]
+    if isinstance(value, dict):
+        return {k: _redact_args(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_args(item) for item in value]
+    return value
+
+
 def _stringify(value: Any) -> str:
     if value is None:
         return ""
@@ -214,7 +224,7 @@ class OpenCodeEventParser:
         if etype == "tool.execute":
             tool = props.get("tool") or props.get("name") or props.get("command") or ""
             if tool:
-                yield event("tool_call", tool=_stringify(tool), args=props.get("args") or {}, output="")
+                yield event("tool_call", tool=_stringify(tool), args=_redact_args(props.get("args") or {}), output="")
             return
 
         # Otros tipos (session.idle, etc.): ignorar (tolerancia).
@@ -244,7 +254,7 @@ class OpenCodeEventParser:
             if raw_output in (None, ""):
                 raw_output = state.get("error")
             output = _stringify(raw_output)
-            yield event("tool_call", tool=tool, args=args, output=output, status=status or "")
+            yield event("tool_call", tool=tool, args=_redact_args(args), output=output, status=status or "")
             if status == "completed" and tool in FILE_TOOLS:
                 # v1.18 usa input.filePath (camelCase) en write; otros tools usan file_path.
                 meta = state.get("metadata") or {}

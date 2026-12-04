@@ -268,21 +268,18 @@ def clean_integrated_document(text: str, doc_key: str, original_content: str = "
             if cleaned_req_matches:
                 cleaned_numbers = {int(m.group(2)) for m in cleaned_req_matches}
                 last_cleaned_num = max(cleaned_numbers)
+                missing_matches = [m for m in orig_req_matches if int(m.group(2)) > last_cleaned_num]
 
-                # Clean any broken dangling sentence at the end of cleaned
-                last_line = cleaned.split("\n")[-1].strip()
-                if last_line and not (last_line.endswith(".") or last_line.endswith("```") or last_line.endswith(")")):
-                    # Remove the incomplete dangling line
-                    lines = cleaned.split("\n")
-                    cleaned = "\n".join(lines[:-1]).strip()
+                # Only recover truncated trailing requirements when output actually shrank noticeably.
+                if missing_matches and len(cleaned) < int(len(original_content) * 0.9):
+                    last_line = cleaned.split("\n")[-1].strip()
+                    if last_line and not last_line.endswith((".", "!", "?", "```", ")", "]", '"', "*", "|", ":")):
+                        lines = cleaned.split("\n")
+                        cleaned = "\n".join(lines[:-1]).strip()
 
-                # Find missing requirements from original
-                for m in orig_req_matches:
-                    orig_num = int(m.group(2))
-                    if orig_num > last_cleaned_num:
-                        # Extract the requirement block from original
+                    for m in missing_matches:
+                        orig_num = int(m.group(2))
                         start_pos = m.start()
-                        # Find end of this requirement in original (next ### or end)
                         next_match = next((nm for nm in orig_req_matches if int(nm.group(2)) > orig_num), None)
                         end_pos = next_match.start() if next_match else len(original_content)
                         missing_block = original_content[start_pos:end_pos].strip()

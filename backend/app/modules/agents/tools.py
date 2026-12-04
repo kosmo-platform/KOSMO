@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from app.db.session import get_sync_session
+from app.modules.codegen.db_profiles import get_db_target
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 
 try:
@@ -141,7 +142,10 @@ def _get_design_schema():
     return _DESIGN_SCHEMA
 
 
-DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
+def get_default_steering(db_engine: str | None = None) -> str:
+    """Construye la constitución técnica por defecto acorde a ``CODEGEN_DB_ENGINE``."""
+    target = get_db_target(db_engine)
+    return f"""## Convenciones Tecnológicas del Proyecto
 
 ### Frontend
 - Framework: React 19 con Vite
@@ -154,18 +158,13 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 
 ### Backend
 - Framework: FastAPI
-- ORM: SQLAlchemy 2.0; PostgreSQL vía DATABASE_URL (SQLite solo en pruebas locales aisladas)
+{target.steering_orm_line}
 - Validación: Pydantic v2
-- Health Check: Endpoint GET `/health` obligatorio devolviendo {"status": "ok"}
+- Health Check: Endpoint GET `/health` obligatorio devolviendo {{"status": "ok"}}
 - CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
 
 ### Base de Datos
-- Desarrollo local: SQLite solo como respaldo aislado de pruebas.
-- Producción y verificación: PostgreSQL vía DATABASE_URL.
-- Migraciones: Alembic versionado; `alembic upgrade head` al arrancar.
-- Prohibido usar `Base.metadata.create_all` como estrategia de producción.
-- Prohibido verificar migraciones contra SQLite o crear `app.db` como base de verificación.
-- No modificar migraciones publicadas; los cambios de esquema requieren una nueva revisión.
+{target.steering_db_section}
 
 ### API
 - Estilo: REST
@@ -176,6 +175,9 @@ DEFAULT_STEERING = """## Convenciones Tecnológicas del Proyecto
 - Compatible con ejecución local y despliegue autónomo en la nube (Render Blueprint)
 - Sin dependencias de servicios externos obligatorios; totalmente autocontenido
 """
+
+
+DEFAULT_STEERING = get_default_steering()
 
 
 # ── Tools ─────────────────────────────────────────────────────────────────────
@@ -599,7 +601,7 @@ def read_steering() -> str:
     content = _read_document(ctx["project_id"], "steering", spec_id=None)
     if content:
         return content
-    return DEFAULT_STEERING
+    return get_default_steering()
 
 
 @tool

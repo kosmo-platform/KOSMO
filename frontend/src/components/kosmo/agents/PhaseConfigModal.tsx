@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   Wand2,
   ShieldCheck,
@@ -40,6 +41,13 @@ export function PhaseConfigModal({
   onClose,
 }: PhaseConfigModalProps) {
   const { t } = useTranslation();
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
   // Helper updaters
   const updateClarifier = (patch: Partial<AgentSpec>) => {
     setAgents({ ...agents, clarifier: { ...agents.clarifier, ...patch }, configured: true });
@@ -127,15 +135,19 @@ export function PhaseConfigModal({
 
   const isPhaseConfigured = () => {
     if (selectedPhase === "code") {
-      return Boolean(agents.code?.provider && agents.code?.model);
+      return Boolean(
+        agents.code?.provider && agents.code?.model && keys[agents.code.provider]?.trim(),
+      );
     }
     const stage = agents[selectedPhase];
     if (!stage) return false;
     return Boolean(
       stage.creator?.provider &&
       stage.creator?.model &&
+      keys[stage.creator.provider]?.trim() &&
       stage.reviewer?.provider &&
-      stage.reviewer?.model,
+      stage.reviewer?.model &&
+      keys[stage.reviewer.provider]?.trim(),
     );
   };
 

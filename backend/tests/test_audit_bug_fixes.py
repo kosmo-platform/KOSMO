@@ -1,0 +1,476 @@
+"""Regression tests for critical/high bugs fixed in the KOSMO full-repo audit."""
+from __future__ import annotations
+
+import json
+import pathlib
+import uuid
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
+
+import pytest
+from fastapi import HTTPException
+from langchain_core.messages import AIMessage
+from sqlalchemy import JSON, create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+
+from app.modules.agents.common.document_language import localize_instruction
+from app.modules.agents.common.execution_context import PhaseExecutionContext
+from app.modules.agents.common.phase_graph import (
+    _parse_reviewer_json,
+    execute_phase_creator_reviewer_graph,
+)
+from app.modules.agents.config_service import AgentConfigService
+from app.modules.agents.models import AgentConfig
+from app.modules.agents.propagation.downstream_analyzer import analyze_downstream_impact
+from app.modules.api_keys.models import ApiKey
+from app.modules.api_keys.service import ApiKeysService
+from app.modules.codegen.events import CodegenEvent
+from app.modules.codegen.parsers import OpenCodeEventParser, _redact_args
+from app.modules.codegen.schemas import CodegenTask
+from app.modules.codegen.service import CodegenService
+from app.modules.deployments.models import Deployment
+from app.modules.deployments.schemas import DeploymentUpdateRequest
+from app.modules.deployments.service import DeploymentService
+from app.modules.github.service import _sanitize_git_workspace
+from app.modules.projects.models import Document, Project, Spec
+from app.modules.quality_gates import analyze_service, checklist_service, clarify_service
+from app.modules.quality_gates.models import AnalysisReport, Checklist, ClarifySession
+from app.modules.quality_gates.utils import clean_integrated_document
+
+
+@pytest.fixture()
+def audit_db(monkeypatch):
+    for model_cls in (Project, Spec, Document, Deployment, ClarifySession, AnalysisReport, Checklist):
+        for col in model_cls.__table__.columns:
+            if type(col.type).__name__ in ("ARRAY", "JSONB"):
+                monkeypatch.setattr(col, "type", col.type.with_variant(JSON(), "sqlite"))
+    engine = create_engine("sqlite:///:memory:", future=True)
+    ApiKey.__table__.create(engine)
+    AgentConfig.__table__.create(engine)
+    Project.__table__.create(engine)
+    Spec.__table__.create(engine)
+    Document.__table__.create(engine)
+    Deployment.__table__.create(engine)
+    ClarifySession.__table__.create(engine)
+    AnalysisReport.__table__.create(engine)
+    Checklist.__table__.create(engine)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    @contextmanager
+    def fake_session():
+        db = session_factory()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    for mod in (
+        "app.modules.api_keys.service",
+        "app.modules.agents.config_service",
+        "app.modules.deployments.service",
+        "app.modules.quality_gates.clarify_service",
+        "app.modules.quality_gates.analyze_service",
+        "app.modules.quality_gates.checklist_service",
+        "app.modules.quality_gates.context_builder",
+    ):
+        monkeypatch.setattr(f"{mod}.get_sync_session", fake_session, raising=False)
+    monkeypatch.setattr("app.db.session.get_sync_session", fake_session)
+    return fake_session
+
+
+def test_parse_reviewer_json_rejects_unsatisfied_and_parses_scores():
+    unsat = _parse_reviewer_json('{"status": "unsatisfied", "score": "42/100", "feedback": "Falta X"}')
+    assert unsat is not None
+    assert unsat.status == "needs_revision"
+    assert unsat.score == 42
+
+    not_sat = _parse_reviewer_json('{"status": "not_satisfied", "score": null}')
+    assert not_sat is not None
+    assert not_sat.status == "needs_revision"
+    assert not_sat.score == 60
+
+    ok = _parse_reviewer_json('{"status": "satisfied", "score": "104.9"}')
+    assert ok is not None
+    assert ok.status == "satisfied"
+    assert ok.score == 100
+
+
+@patch("app.modules.agents.common.phase_graph.get_chat_model")
+def test_phase_graph_never_auto_approves_when_reviewer_fails(mock_get_model):
+    creator_mock = MagicMock()
+    creator_mock.invoke.return_value = AIMessage(
+        content="# Documento\n\nContenido válido con suficiente longitud para superar el mínimo estructural."
+    )
+    reviewer_mock = MagicMock()
+    reviewer_mock.with_structured_output.side_effect = RuntimeError("structured unavailable")
+    reviewer_mock.invoke.side_effect = RuntimeError("reviewer network error")
+    mock_get_model.side_effect = [creator_mock, reviewer_mock]
+
+    evaluations: list[dict] = []
+    ctx = PhaseExecutionContext(
+        project_id=str(uuid.uuid4()),
+        user_id=str(uuid.uuid4()),
+        access_token="t",
+        api_key="k",
+        provider="openai",
+        model_name="gpt-4o",
+        max_iterations=1,
+        evaluation_listener=evaluations.append,
+    )
+    result = execute_phase_creator_reviewer_graph(
+        context=ctx,
+        stage="brief",
+        base_messages=[],
+        reviewer_rubric="Rubric",
+    )
+    assert evaluations
+    assert evaluations[0]["result"] == "needs_revision"
+    assert result["evaluations"][0]["result"] == "needs_revision"
+
+
+def test_config_service_partial_snapshot_and_integrity_error_recovery(audit_db, monkeypatch):
+    user_id = str(uuid.uuid4())
+    user_uuid = uuid.UUID(user_id)
+    proj_id = str(uuid.uuid4())
+    proj_uuid = uuid.UUID(proj_id)
+
+    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", lambda *args: (True, None))
+    keys_svc = ApiKeysService()
+    agents_svc = AgentConfigService()
+    keys_svc.save_key("", user_id, "deepseek", "sk-" + ("a" * 24))
+
+    with audit_db() as db:
+        db.add(Project(id=proj_uuid, owner_id=user_uuid, name="Demo", description="Desc"))
+        db.add(
+            AgentConfig(
+                user_id=user_uuid,
+                slot_key=f"project_{proj_id}.discovery.creator",
+                provider="deepseek",
+                model="deepseek-chat",
+                system_prompt="",
+            )
+        )
+
+    configs = agents_svc.get_or_default("", user_id, proj_id)
+    assert configs["discovery.creator"]["provider"] == "deepseek"
+    assert configs["roadmap.creator"]["provider"] == "deepseek"
+
+    # Simulate concurrent IntegrityError during snapshot flush
+    with audit_db() as db, patch.object(
+        db, "flush", side_effect=IntegrityError("dup", {}, Exception("unique"))
+    ):
+        refreshed = AgentConfigService.snapshot_project_configs_in_session(
+            db, user_uuid, str(uuid.uuid4())
+        )
+        assert isinstance(refreshed, list)
+
+
+def test_deployments_partial_urls_and_none_repo_name(audit_db):
+    user_uuid = uuid.uuid4()
+    proj_uuid = uuid.uuid4()
+    with audit_db() as db:
+        db.add(
+            Project(
+                id=proj_uuid,
+                owner_id=user_uuid,
+                name="App sin Repo",
+                description="Desc",
+                github_repo_name=None,
+            )
+        )
+        db.add(
+            Deployment(
+                project_id=proj_uuid,
+                provider="render",
+                status="live",
+                web_url="https://web.onrender.com",
+                api_url=None,
+                slug="",
+            )
+        )
+
+    svc = DeploymentService()
+    state, _deploy_url, expected = svc.get_state("", str(user_uuid), str(proj_uuid))
+    assert state is not None
+    assert state.urls == {"web": "https://web.onrender.com"}
+    assert "api" not in state.urls
+    assert "web" in expected
+
+    updated, _url, _exp = svc.update_status(
+        "",
+        str(user_uuid),
+        str(proj_uuid),
+        DeploymentUpdateRequest(status="awaiting_blueprint"),
+    )
+    assert updated.status == "awaiting_blueprint"
+
+
+def test_github_sanitize_removes_gitdir_file(tmp_path):
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    git_file = ws / ".git"
+    git_file.write_text("gitdir: /etc/sensitive\n", encoding="utf-8")
+    _sanitize_git_workspace(ws)
+    assert not git_file.exists()
+
+
+def test_codegen_redacts_tool_call_args_and_api_keys(tmp_path):
+    secret = "custom-provider-token-987654"
+    redacted = _redact_args({"cmd": f"curl -H 'X-Key: {secret}'", "nested": ["sk-" + ("b" * 24)]})
+    assert "sk-" + ("b" * 24) not in str(redacted["nested"])
+
+    parser = OpenCodeEventParser()
+    ev_list = list(
+        parser.parse_line(
+            json.dumps(
+                {
+                    "type": "tool.execute",
+                    "part": {},
+                    "properties": {"tool": "bash", "args": {"command": f"echo sk-{'c' * 24}"}},
+                }
+            )
+        )
+    )
+    assert ev_list and "sk-" + ("c" * 24) not in str(ev_list[0].payload["args"])
+
+    service = CodegenService()
+    task = CodegenTask(
+        run_id="r1",
+        user_id="u1",
+        project_id=str(uuid.uuid4()),
+        project_name="Demo",
+        spec_id=None,
+        spec_name="Demo",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi+react",
+        prompt="build",
+        provider="deepseek",
+        model="deepseek-chat",
+        workspace_dir=tmp_path,
+        repo_name="org/demo",
+        branch="main",
+        access_token="t",
+        api_keys={"custom": secret},
+    )
+    ev = CodegenEvent(
+        kind="tool_call",
+        payload={"tool": "bash", "args": {"env": secret}, "output": f"leaked {secret}"},
+    )
+    published = service._publish(task, ev)
+    assert secret not in str(published.payload["args"])
+    assert secret not in published.payload["output"]
+
+
+def test_clean_integrated_document_keeps_non_period_final_lines():
+    original = (
+        "# Requisitos: Pedidos\n\n"
+        "### Requisito 1: Crear pedido\n"
+        "Como mesero, quiero registrar pedidos.\n\n"
+        "#### Funcionalidades\n"
+        "1. Validar mesa activa:"
+    )
+    cleaned = clean_integrated_document(original, "requirements", original)
+    assert cleaned.endswith("1. Validar mesa activa:")
+
+
+def test_quality_gates_fail_closed_and_guard_design(audit_db, monkeypatch):
+    user_id = str(uuid.uuid4())
+    user_uuid = uuid.UUID(user_id)
+    proj_id = str(uuid.uuid4())
+    proj_uuid = uuid.UUID(proj_id)
+    spec_id = str(uuid.uuid4())
+    spec_uuid = uuid.UUID(spec_id)
+    report_id = str(uuid.uuid4())
+    clarify_id = str(uuid.uuid4())
+    chk_id = str(uuid.uuid4())
+
+    content_md = "# Requisitos: Demo\n\n" + ("Texto válido de especificación. " * 4)
+    with audit_db() as db:
+        db.add(Project(id=proj_uuid, owner_id=user_uuid, name="Demo", description="Desc"))
+        db.add(Document(project_id=proj_uuid, spec_id=spec_uuid, doc_key="requirements", content=content_md, generated=True))
+        db.add(Document(project_id=proj_uuid, spec_id=spec_uuid, doc_key="design", content='{"classes": []}', generated=True))
+        db.add(
+            AnalysisReport(
+                id=uuid.UUID(report_id),
+                project_id=proj_uuid,
+                spec_id=spec_uuid,
+                doc_key="requirements",
+                findings=[{"id": "F1", "category": "gap", "severity": "high", "summary": "S", "recommendation": "R", "status": "open"}],
+                coverage_map=[],
+                metrics={"requirements_count": 1, "tasks_count": 0, "coverage_percentage": 80.0},
+            )
+        )
+        db.add(
+            ClarifySession(
+                id=uuid.UUID(clarify_id),
+                project_id=proj_uuid,
+                spec_id=spec_uuid,
+                doc_key="requirements",
+                status="active",
+                history=[{"question_id": "Q1", "question_number": 1, "category": "General", "question": "¿Flujo?", "why_it_matters": "Impacta flujo", "question_type": "short_answer", "status": "pending", "options": []}],
+            )
+        )
+        db.add(
+            Checklist(
+                id=uuid.UUID(chk_id),
+                project_id=proj_uuid,
+                spec_id=spec_uuid,
+                doc_key="design",
+                items=[{"id": "C1", "dimension": " completeness", "scenario_type": "nominal", "question": "ok?", "status": "failed"}],
+            )
+        )
+
+    broken_model = MagicMock()
+    broken_model.invoke.side_effect = RuntimeError("provider down")
+    for mod in (analyze_service, clarify_service):
+        monkeypatch.setattr(mod, "_resolve_model", lambda *args, **kwargs: broken_model)
+
+    with pytest.raises(HTTPException) as exc1:
+        analyze_service.apply_analyze_remediations(
+            access_token="t",
+            project_id=proj_id,
+            report_id=report_id,
+            doc_key="requirements",
+            spec_id=spec_id,
+            accepted_finding_ids=["F1"],
+            remediations_map={"F1": "Resolver F1"},
+            user_id=user_id,
+        )
+    assert exc1.value.status_code == 502
+
+    noop_analyze = analyze_service.apply_analyze_remediations(
+        access_token="t",
+        project_id=proj_id,
+        report_id=report_id,
+        doc_key="requirements",
+        spec_id=spec_id,
+        accepted_finding_ids=[],
+        remediations_map={},
+        user_id=user_id,
+    )
+    assert noop_analyze.findings[0].status == "open"
+
+    with pytest.raises(HTTPException) as exc2:
+        clarify_service.apply_clarify_batch_proposals(
+            access_token="t",
+            project_id=proj_id,
+            session_id=clarify_id,
+            doc_key="requirements",
+            spec_id=spec_id,
+            question_ids=["Q1"],
+            answers={"Q1": "Usar flujo síncrono"},
+            user_id=user_id,
+        )
+    assert exc2.value.status_code == 502
+
+    # Explicit empty question_ids=[] should NOT apply Q1
+    noop = clarify_service.apply_clarify_batch_proposals(
+        access_token="t",
+        project_id=proj_id,
+        session_id=clarify_id,
+        doc_key="requirements",
+        spec_id=spec_id,
+        question_ids=[],
+        answers={},
+        user_id=user_id,
+    )
+    assert noop.history[0].status == "pending"
+
+    with pytest.raises(HTTPException) as exc3:
+        checklist_service.apply_checklist_remediations(
+            access_token="t",
+            project_id=proj_id,
+            checklist_id=chk_id,
+            doc_key="design",
+            spec_id=spec_id,
+            failed_item_ids=["C1"],
+            user_id=user_id,
+        )
+    assert exc3.value.status_code == 400
+
+
+def test_design_propagation_uses_json_and_prompt_schema():
+    prompt_path = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "framework-requirements-assistant-kit"
+        / "prompts"
+        / "requirements-propagation-system.md"
+    )
+    prompt_txt = prompt_path.read_text(encoding="utf-8")
+    assert '"add" | "modify" | "delete"' in prompt_txt
+    assert '"detail"' in prompt_txt
+
+    mock_model = MagicMock()
+    mock_model.invoke.return_value.content = json.dumps(
+        {
+            "impact_level": "cambio_menor",
+            "reasoning": "Se agregó método de validación.",
+            "proposed_summary": "Se actualizó AuthService.",
+            "changes": [{"action": "modify", "section": "AuthService", "detail": "Método verify()"}],
+            "proposed_content": {
+                "classes": [{"name": "AuthService", "stereotype": "service", "attributes": [], "methods": ["verify() -> bool"]}],
+                "relationships": [],
+            },
+        }
+    )
+    res = analyze_downstream_impact(
+        model=mock_model,
+        source_original_content="# Requisitos",
+        source_proposed_content="# Requisitos actualizados",
+        proposed_change_summary="Agregar verify",
+        downstream_artifact={
+            "doc_key": "design",
+            "spec_id": "s1",
+            "spec_name": "Auth",
+            "name": "Diseño Técnico: Auth",
+            "content": '{"classes": [{"name": "AuthService"}], "relationships": []}',
+        },
+        source_doc_key="requirements",
+    )
+    assert res.impact_level == "cambio_menor"
+    parsed_design = json.loads(res.proposed_content)
+    assert parsed_design["classes"][0]["methods"] == ["verify() -> bool"]
+
+    # Non-JSON proposed_content falls back safely to sin_cambio
+    mock_model.invoke.return_value.content = json.dumps(
+        {
+            "impact_level": "cambio_mayor",
+            "reasoning": "x",
+            "proposed_summary": "y",
+            "changes": [{"action": "modify", "section": "S", "detail": "D"}],
+            "proposed_content": "# Markdown invalido para design JSON",
+        }
+    )
+    res_bad = analyze_downstream_impact(
+        model=mock_model,
+        source_original_content="A",
+        source_proposed_content="B",
+        proposed_change_summary="C",
+        downstream_artifact={
+            "doc_key": "design",
+            "spec_id": "s1",
+            "spec_name": "Auth",
+            "name": "Diseño",
+            "content": '{"classes": [{"name": "AuthService"}], "relationships": []}',
+        },
+        source_doc_key="requirements",
+    )
+    assert res_bad.impact_level == "sin_cambio"
+    assert res_bad.proposed_content.startswith('{"classes"')
+
+
+def test_localize_instruction_en_cleans_spanish_ears_prohibitions():
+    es_instr = (
+        "En español usa conectores naturales (\"Cuando...\", \"El sistema debe...\"); "
+        "NUNCA dejes palabras clave en inglés como \"When\", \"If\"."
+    )
+    en_instr = localize_instruction(es_instr, "en")
+    assert "NUNCA dejes palabras clave en inglés" not in en_instr
+    assert "English" in en_instr

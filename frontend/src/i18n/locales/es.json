@@ -88,7 +88,11 @@
     "or": "o",
     "understand": "Entendido",
     "done": "Listo",
-    "loading": "Cargando..."
+    "loading": "Cargando...",
+    "remove": "Quitar",
+    "error": "Error",
+    "retry": "Reintentar",
+    "markdownSupported": "Soporta Markdown"
   },
   "sidebar": {
     "home": "Inicio",
@@ -372,7 +376,7 @@
     "stackFrontend": "Frontend",
     "stackBackend": "Backend",
     "stackDatabase": "Base de datos",
-    "stackDatabaseValue": "PostgreSQL (nube) · SQLite (local) · Alembic",
+    "stackDatabaseValue": "SQLite · SQLAlchemy 2.0 · Alembic",
     "backgroundGeneration": "La generación continúa en segundo plano",
     "openWidget": "Abrir widget",
     "viewDetailedLogs": "Ver registros detallados",
@@ -777,7 +781,11 @@
     "projectIdeaPlaceholder": "Describe en pocas líneas el problema que resuelve y para quién…",
     "creating": "Creando…",
     "createProject": "Crear proyecto",
-    "errorCreating": "Error creando proyecto"
+    "errorCreating": "Error creando proyecto",
+    "nameMinLength": "Mínimo 2 caracteres.",
+    "nameMaxLength": "Máximo 120 caracteres.",
+    "ideaMinLength": "La descripción debe tener al menos 6 caracteres.",
+    "ideaMaxLength": "La descripción no puede superar 2000 caracteres."
   },
   "globalSettings": {
     "title": "Configuración del Workspace",
@@ -975,7 +983,16 @@
     "deletingProjectDesc": "Se están eliminando los documentos, especificaciones y datos de",
     "projectFallbackName": "Proyecto",
     "oauthConnectDesc": "Autoriza KOSMO con el código de GitHub para seleccionar repositorios o crear uno nuevo.",
-    "deleteSuccess": "Proyecto \"{{name}}\" eliminado exitosamente"
+    "deleteSuccess": "Proyecto \"{{name}}\" eliminado exitosamente",
+    "deleteError": "No se pudo eliminar el proyecto. Inténtalo de nuevo.",
+    "tagsChipPlaceholder": "Escribe y presiona Enter o coma…",
+    "tagsLimitReached": "Máximo 12 etiquetas",
+    "saveError": "No se pudieron guardar los cambios.",
+    "changesSaved": "Cambios guardados.",
+    "upToDate": "Todos los cambios están guardados.",
+    "metadataLockedHint": "El nombre y la descripción quedan en solo lectura una vez iniciada la generación del proyecto. Aún puedes editar sus etiquetas.",
+    "createRepoIntro": "Tu cuenta de GitHub está conectada. Crea un repositorio privado nuevo para sincronizar el código y las especificaciones de este proyecto.",
+    "invalidRepoName": "Solo se permiten letras, números, puntos, guiones y guiones bajos (sin espacios ni '/')."
   },
   "constitution": {
     "projectTitle": "Constitución Técnica del Proyecto (Steering)",
@@ -1011,7 +1028,9 @@
     "copyMarkdown": "Copiar .md",
     "restoreTitle": "Restablecer a la Constitución Técnica oficial",
     "placeholder": "Escribe la Constitución Técnica en Markdown...",
-    "copied": "Copiado"
+    "copied": "Copiado",
+    "readOnlyBadge": "Solo lectura (estándar oficial KOSMO)",
+    "officialReference": "Referencia técnica en solo lectura"
   },
   "projectMonitoring": {
     "loading": "Cargando telemetría de monitoreo del proyecto...",
@@ -1095,7 +1114,8 @@
     "tags": "Tags",
     "tokens": "Tokens",
     "cost": "Costo",
-    "ready": "Listos"
+    "ready": "Listos",
+    "allTags": "Todos"
   },
   "stages": {
     "discovery": {
@@ -1277,7 +1297,9 @@
     "enterUrl": "Ingresa la URL:",
     "strike": "Tachado",
     "blockquote": "Cita",
-    "separator": "Separador"
+    "separator": "Separador",
+    "inlineCode": "Código",
+    "visual": "Visual"
   },
   "design": {
     "classDiagram": "Diagrama de Clases",
@@ -1599,7 +1621,16 @@
     "profile_not_found": "Perfil no encontrado.",
     "specs_document_invalid": "No se pudieron reconocer las especificaciones. Revisa sus títulos, descripciones y dependencias antes de aplicar los cambios.",
     "specs_dependencies_invalid": "Las dependencias incluyen una referencia no reconocida o un ciclo. Revisa la propuesta de especificaciones.",
-    "specs_removal_has_documents": "No se puede quitar una especificación que ya tiene documentos o código. Revisa las especificaciones que faltan en la propuesta."
+    "specs_removal_has_documents": "No se puede quitar una especificación que ya tiene documentos o código. Revisa las especificaciones que faltan en la propuesta.",
+    "project_metadata_locked": "El nombre y la descripción del proyecto quedan bloqueados una vez iniciada la generación.",
+    "steering_read_only": "Los estándares técnicos del proyecto son de solo lectura.",
+    "clarify_invalid_response": "El asistente no devolvió preguntas válidas. Inténtalo de nuevo.",
+    "clarify_integration_failed": "No se pudieron integrar las aclaraciones en el documento. Inténtalo de nuevo.",
+    "analyze_integration_failed": "No se pudieron integrar las correcciones de auditoría en el documento. Inténtalo de nuevo.",
+    "checklist_integration_failed": "No se pudieron aplicar las remediaciones en el documento. Inténtalo de nuevo.",
+    "clarify_remediation_unsupported_doc_key": "Esta fase no admite integración automática desde Clarify.",
+    "analyze_remediation_unsupported_doc_key": "Esta fase no admite remediación automática desde Auditar.",
+    "checklist_remediation_unsupported_doc_key": "Esta fase no admite remediación automática desde Verificar."
   },
   "translation": {
     "agentTitle": "Agente traductor",

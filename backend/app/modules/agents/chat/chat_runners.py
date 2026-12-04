@@ -781,9 +781,8 @@ async def stream_chat_agent(
 ):
     """Async generator for streaming chat agent responses with real-time SSE chunks and multi-turn history."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    raw_doc_key = doc_key
-    if doc_key == "brief":
-        raw_doc_key = "brief"
+    raw_doc_key = "brief" if doc_key in ("brief", "discovery", "") else doc_key
+    spec_info: dict = {}
 
     if raw_doc_key == "specs":
         if current_content and current_content.strip() and "###" in current_content:
@@ -870,11 +869,18 @@ async def stream_chat_agent(
         upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}{overview_sec}{reqs_sec}{steering_sec}"
         doc_label = f"Diseño ({spec_name})"
 
-    else:
+    elif raw_doc_key == "brief":
         current_doc = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
         system_prompt = _load_discovery_chat_system()
         upstream_context = ""
         doc_label = "Discovery Brief"
+
+    else:
+        yield {
+            "event": "error",
+            "data": {"code": "unsupported_doc_key", "message": f"Unsupported chat phase: {doc_key}"},
+        }
+        return
 
     proj_info = _read_project_info_from_db(access_token, project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
@@ -967,6 +973,25 @@ async def stream_chat_agent(
             "has_proposal": False,
         }
     else:
+        domain_eval = parsed_result.get("domain_evaluation") if isinstance(parsed_result.get("domain_evaluation"), dict) else {}
+        eval_status = str(domain_eval.get("status", "")).lower()
+        if eval_status == "incompatible" or parsed_result.get("is_domain_conflict"):
+            parsed_result["has_proposal"] = False
+            parsed_result["proposal"] = None
+            conflict_reason = (
+                domain_eval.get("reasoning")
+                or parsed_result.get("reply_text")
+                or "La funcionalidad solicitada pertenece a un dominio ajeno que rompe la frontera conceptual del producto."
+            )
+            parsed_result["architecture_alert"] = {
+                "title": "Conflicto de Arquitectura y Dominio Detectado",
+                "conflict_type": "incompatible_domain",
+                "conflict": conflict_reason,
+                "description": conflict_reason,
+                "impact": "Incompatibilidad de Dominio y Coherencia de Producto.",
+                "recommendation": "Mantener el alcance acotado al dominio central definido en el Discovery Brief o considerar la creación de un producto independiente.",
+            }
+
         if parsed_result.get("has_proposal") and isinstance(parsed_result.get("proposal"), dict):
             from app.modules.agents.propagation.downstream_analyzer import _consolidate_changes
             raw_changes = parsed_result["proposal"].get("changes", [])

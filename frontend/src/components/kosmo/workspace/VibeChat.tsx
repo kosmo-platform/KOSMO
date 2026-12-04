@@ -202,15 +202,20 @@ export function VibeChat({
 
     // 3. Fetch remote DB chat history
     if (!token) return;
+    const ctrl = new AbortController();
     const backendUrl =
       (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
       "http://localhost:8000";
     let url = `${backendUrl}/api/v1/agents/projects/${projectId}/chat-history?doc_key=${docKey}`;
     if (specId) url += `&spec_id=${specId}`;
 
-    authenticatedFetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    authenticatedFetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ctrl.signal,
+    })
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
+        if (ctrl.signal.aborted) return;
         if (Array.isArray(data) && data.length > 0) {
           const remoteMsgs: Msg[] = data.map(
             (item: {
@@ -273,6 +278,7 @@ export function VibeChat({
         }
       })
       .catch(() => {});
+    return () => ctrl.abort();
   }, [
     projectId,
     docKey,

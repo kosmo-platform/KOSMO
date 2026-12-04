@@ -169,14 +169,20 @@ class CodegenVerificationTests(unittest.TestCase):
 
     def test_verification_checks_lints_again_after_migration_generation(self):
         (self.backend / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
-        checks = CodegenService._verification_checks(self.workspace, "full")
-        names = [check[0] for check in checks]
-        self.assertIn("migrations postgres", names)
-        self.assertIn("ruff backend (final)", names)
+        sqlite_names = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+        self.assertIn("migrations sqlite", sqlite_names)
         self.assertGreater(
-            names.index("ruff backend (final)"),
-            names.index("migrations postgres"),
+            sqlite_names.index("ruff backend (final)"),
+            sqlite_names.index("migrations sqlite"),
         )
+        with patch("app.core.config.settings.codegen_db_engine", "postgres"):
+            names = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+            self.assertIn("migrations postgres", names)
+            self.assertIn("ruff backend (final)", names)
+            self.assertGreater(
+                names.index("ruff backend (final)"),
+                names.index("migrations postgres"),
+            )
 
     def test_verification_checks_includes_playwright_smoke(self):
         frontend_dir = self.workspace / "src/frontend"

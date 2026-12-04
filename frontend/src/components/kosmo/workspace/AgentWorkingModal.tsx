@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   Bot,
   Eye,
@@ -121,8 +122,18 @@ export function AgentWorkingModal({
   onOpenApiKeys?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const queryClient = useContext(QueryClientContext);
+  const sseTokenRef = useRef(sseToken);
+  const tRef = useRef(t);
+  useEffect(() => {
+    sseTokenRef.current = sseToken;
+  }, [sseToken]);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+  const hasSseToken = Boolean(sseToken);
   // SSE real solo si hay sesión, proyecto, proveedor y modelo configurados.
-  const useSSE = !!(sseToken && sseProjectId && sseProvider && sseModel);
+  const useSSE = !!(hasSseToken && sseProjectId && sseProvider && sseModel);
   const notConfigured = !useSSE;
 
   // SSE state
@@ -148,29 +159,29 @@ export function AgentWorkingModal({
 
   // SSE connection
   useEffect(() => {
-    if (!useSSE) return;
-    if (!sseToken || !sseProjectId || !sseProvider || !sseModel) return;
+    const activeToken = sseTokenRef.current;
+    if (!useSSE || !activeToken || !sseProjectId || !sseProvider || !sseModel) return;
 
     setSseFinished(false);
     setSseError(null);
     setSseEvaluations([]);
     setSseContent("");
     setElapsedSeconds(0);
-    setLiveStatus(t("agentWorking.processingRequirements"));
+    setLiveStatus(tRef.current("agentWorking.processingRequirements"));
 
     let disposed = false;
     // Defer startup so React StrictMode cleanup does not launch a duplicate request.
     queueMicrotask(() => {
       if (disposed) return;
       const ctrl = streamDiscovery(
-        sseToken,
+        activeToken,
         sseProjectId,
         sseProvider,
         sseModel,
         sseDocKey || "brief",
         (evaluation) => {
           setSseEvaluations((prev) => [...prev, evaluation]);
-          setLiveStatus(t("agentWorking.evaluatingRubric"));
+          setLiveStatus(tRef.current("agentWorking.evaluatingRubric"));
         },
         async (data) => {
           if (disposed) return;
@@ -204,7 +215,9 @@ export function AgentWorkingModal({
             setSseContent((data.content as string) || "");
           }
           setSseFinished(true);
-          setLiveStatus(t("agentWorking.generationCompleted"));
+          setLiveStatus(tRef.current("agentWorking.generationCompleted"));
+          void queryClient?.invalidateQueries({ queryKey: ["projects"] });
+          void queryClient?.invalidateQueries({ queryKey: ["project", sseProjectId] });
         },
         (error) => {
           setSseError(error);
@@ -222,7 +235,17 @@ export function AgentWorkingModal({
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [useSSE, sseToken, sseProjectId, sseProvider, sseModel, sseDocKey, sseSpecId, mode, t]);
+  }, [
+    useSSE,
+    hasSseToken,
+    sseProjectId,
+    sseProvider,
+    sseModel,
+    sseDocKey,
+    sseSpecId,
+    mode,
+    queryClient,
+  ]);
 
   // Auto scroll
   useEffect(() => {

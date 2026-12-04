@@ -163,6 +163,15 @@ export function ClarifyModal({
     currentQ?.options?.[0]?.id ||
     "";
 
+  useEffect(() => {
+    if (!currentQ) {
+      setCustomText("");
+      return;
+    }
+    const rec = userAnswers[currentQ.question_id];
+    setCustomText(rec && !rec.isSkipped && !rec.optionId ? rec.answerText : "");
+  }, [currentQ?.question_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 2. Client-side instant answer selection (0ms latency!)
   const handleSelectOption = (optId: string) => {
     if (!currentQ) return;
@@ -329,16 +338,16 @@ export function ClarifyModal({
 
     setLoading(true);
     setErrorMsg(null);
-    setAppliedSuccess(false);
-    setShowSummary(false);
-    setCurrentIndex(0);
-    setUserAnswers({});
-    setSelectedToApply({});
-    setCustomText("");
 
     try {
       await resetClarifySession(token, projectId, docKey, specId);
       const newSession = await clarifyTurn(token, projectId, docKey, specId);
+      setAppliedSuccess(false);
+      setShowSummary(false);
+      setCurrentIndex(0);
+      setUserAnswers({});
+      setSelectedToApply({});
+      setCustomText("");
       hydrateClarifySession(newSession);
     } catch (err) {
       console.error("Error resetting clarify session:", err);

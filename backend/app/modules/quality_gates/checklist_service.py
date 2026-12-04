@@ -250,6 +250,8 @@ def apply_checklist_remediations(
     updating the document inline and marking resolved items as 'satisfied'.
     """
     real_doc_key = normalize_qg_doc_key(doc_key)
+    if real_doc_key in ("specs", "design"):
+        raise HTTPException(status_code=400, detail="checklist_remediation_unsupported_doc_key")
     c_uuid = uuid.UUID(checklist_id)
     p_uuid = uuid.UUID(project_id)
     s_uuid = uuid.UUID(spec_id) if spec_id else None
@@ -325,30 +327,43 @@ def apply_checklist_remediations(
         f"ESTÁ ESTRICTAMENTE PROHIBIDO crear nuevas secciones '##'. Devuelve exactamente UNA copia completa del documento."
     )
 
-    resolved_model = project_document_model(
-        _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
-    )
-    res = resolved_model.invoke([
-        SystemMessage(content=integration_system_prompt),
-        HumanMessage(content=user_prompt),
-    ])
-
-    if user_id and access_token:
-        _log_chat_token_usage(
-            project_id,
-            user_id,
-            access_token,
-            provider,
-            model_name,
-            f"Checklist:Remediate:{real_doc_key}",
-            user_prompt,
-            res,
-            agent_role="Checklist (Remediación)",
+    try:
+        resolved_model = project_document_model(
+            _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
         )
+        res = resolved_model.invoke([
+            SystemMessage(content=integration_system_prompt),
+            HumanMessage(content=user_prompt),
+        ])
 
-    raw_res = extract_response_text(res)
+        if user_id and access_token:
+            _log_chat_token_usage(
+                project_id,
+                user_id,
+                access_token,
+                provider,
+                model_name,
+                f"Checklist:Remediate:{real_doc_key}",
+                user_prompt,
+                res,
+                agent_role="Checklist (Remediación)",
+            )
 
-    updated_content = clean_integrated_document(raw_res, real_doc_key, current_content)
+        raw_res = extract_response_text(res)
+        updated_content = clean_integrated_document(raw_res, real_doc_key, current_content)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=502,
+            detail="checklist_integration_failed",
+        ) from e
+
+    if not updated_content or len(updated_content) <= 50:
+        raise HTTPException(
+            status_code=502,
+            detail="checklist_integration_failed",
+        )
 
     # 4. Save updated document and checklist to DB via SQLAlchemy
     with get_sync_session() as session:

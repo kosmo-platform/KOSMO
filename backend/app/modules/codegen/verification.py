@@ -14,13 +14,17 @@ import logging
 import posixpath
 import secrets
 import shlex
+import tempfile
 import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+
+from sqlalchemy.engine import make_url
 
 from app.core.config import settings
+from app.modules.codegen.db_profiles import resolve_db_engine
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.strategies._container_runtime import (
     RuntimeEnvironment,
@@ -45,6 +49,87 @@ def _is_ruff_command(cmd: Sequence[str]) -> bool:
     if Path(cmd[0]).name.lower().startswith("ruff"):
         return True
     return len(cmd) >= 3 and cmd[1:3] == ["-m", "ruff"]
+
+
+class DatabaseSandbox(Protocol):
+    """Contrato común para sandboxes efímeros de BD (SQLite / PostgreSQL)."""
+
+    network_name: str | None
+    database_url: str
+    dev_database_url: str
+
+    def start(self) -> DatabaseSandbox: ...
+    def reset_verify_database(self) -> None: ...
+    def reset_dev_database(self) -> None: ...
+    def attach_container(self, container: Any) -> None: ...
+    def close(self) -> None: ...
+
+
+class SqliteSandbox:
+    """SQLite efímero y aislado para validar migraciones, pytest y E2E sin red."""
+
+    def __init__(self, task: CodegenTask, *, container_mode: bool | None = None) -> None:
+        self.task = task
+        self.container_mode = (
+            settings.codegen_strategy.strip().lower() in ("container", "docker")
+            if container_mode is None
+            else bool(container_mode)
+        )
+        self.network_name: str | None = None
+        self.database_url = ""
+        self.dev_database_url = ""
+        self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
+
+    def start(self) -> SqliteSandbox:
+        if self.container_mode:
+            # Cada contenedor Docker tiene su propio tmpfs en /tmp (RAM pura y sin tocar /workspace).
+            self.database_url = "sqlite:////tmp/kosmo_verify.db"
+            self.dev_database_url = "sqlite:////tmp/kosmo_dev.db"
+            return self
+        self._temp_dir = tempfile.TemporaryDirectory(
+            prefix=f"kosmo-sqlite-{self.task.run_id[:8] or 'run'}-"
+        )
+        root = Path(self._temp_dir.name)
+        self.database_url = f"sqlite:///{(root / 'verify.db').as_posix()}"
+        self.dev_database_url = f"sqlite:///{(root / 'dev.db').as_posix()}"
+        return self
+
+    @staticmethod
+    def _unlink_sqlite_files(raw_url: str) -> None:
+        if not raw_url.startswith("sqlite"):
+            return
+        db_name = make_url(raw_url).database or ""
+        if not db_name or db_name == ":memory:":
+            return
+        base = Path(db_name)
+        for suffix in ("", "-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                Path(f"{base}{suffix}").unlink(missing_ok=True)
+
+    def reset_verify_database(self) -> None:
+        if not self.container_mode:
+            self._unlink_sqlite_files(self.database_url)
+
+    def reset_dev_database(self) -> None:
+        if self.container_mode:
+            proc = getattr(self.task, "process", None)
+            container = getattr(proc, "container", None)
+            if container is not None:
+                with contextlib.suppress(Exception):
+                    container.exec_run(
+                        ["sh", "-c", "rm -f /tmp/kosmo_dev.db /tmp/kosmo_dev.db-wal /tmp/kosmo_dev.db-shm"]
+                    )
+            return
+        self._unlink_sqlite_files(self.dev_database_url)
+
+    def attach_container(self, container: Any) -> None:
+        return None
+
+    def close(self) -> None:
+        if self._temp_dir is not None:
+            with contextlib.suppress(OSError):
+                self._temp_dir.cleanup()
+            self._temp_dir = None
 
 
 class PostgresSandbox:
@@ -230,6 +315,14 @@ class PostgresSandbox:
             self.network = None
 
 
+def create_db_sandbox(task: CodegenTask, db_engine: str | None = None) -> DatabaseSandbox:
+    """Fábrica simple de sandbox de verificación según ``CODEGEN_DB_ENGINE``."""
+    resolved = resolve_db_engine(db_engine)
+    if resolved == "postgres":
+        return PostgresSandbox(task)
+    return SqliteSandbox(task)
+
+
 class SandboxVerifier:
     def __init__(
         self,
@@ -302,6 +395,7 @@ class SandboxVerifier:
         if self._container is not None:
             with contextlib.suppress(Exception):
                 self._container.stop(timeout=2)
+            with contextlib.suppress(Exception):
                 self._container.remove(force=True)
             self._container = None
 

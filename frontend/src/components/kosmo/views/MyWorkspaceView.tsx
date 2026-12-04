@@ -159,11 +159,11 @@ export function MyWorkspaceView({
   const [view, setViewMode] = useState<"grid" | "list">("grid");
   let items = PROJECTS.filter((p) => {
     if (q.trim()) {
-      const s = q.toLowerCase();
+      const s = q.trim().toLowerCase();
       if (
         !p.name.toLowerCase().includes(s) &&
         !p.description.toLowerCase().includes(s) &&
-        !p.tags.some((t) => t.includes(s))
+        !p.tags.some((tag) => tag.toLowerCase().includes(s))
       )
         return false;
     }
@@ -306,8 +306,17 @@ export function MyWorkspaceView({
                     </p>
                   </div>
                   <button
-                    onClick={() => onSettings(p.id)}
-                    className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    onClick={() => {
+                      if (isGeneratingThis) {
+                        toast.info(t("codegen.projectGeneratingFollowProgress"));
+                        return;
+                      }
+                      onSettings(p.id);
+                    }}
+                    disabled={isGeneratingThis}
+                    className={`grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 ${
+                      isGeneratingThis ? "opacity-40 cursor-not-allowed" : ""
+                    }`}
                     title={t("sidebar.settings")}
                   >
                     <Settings className="h-3.5 w-3.5" />
@@ -340,7 +349,7 @@ export function MyWorkspaceView({
                     <div className="text-[10px] uppercase text-slate-400 tracking-wider">
                       {t("myWorkspace.cost", "Costo")}
                     </div>
-                    <div className="text-sm font-semibold tabular-nums">${p.cost.toFixed(0)}</div>
+                    <div className="text-sm font-semibold tabular-nums">${p.cost.toFixed(2)}</div>
                   </div>
                 </div>
                 {!agents.configured && (
@@ -364,7 +373,7 @@ export function MyWorkspaceView({
                   {isGeneratingThis ? (
                     <span className="inline-flex items-center gap-1.5 font-medium text-xs text-amber-700 bg-amber-100/80 px-2 py-1 rounded-md cursor-not-allowed">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
-                      En generación
+                      {t("codegen.generatingTitle")}
                     </span>
                   ) : (
                     <button
@@ -455,7 +464,7 @@ export function MyWorkspaceView({
                       {isGeneratingThis ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
                           <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
-                          Generando...
+                          {t("codegen.generatingTitle")}
                         </span>
                       ) : (
                         <StatusBadge status={p.status} />
@@ -497,8 +506,17 @@ export function MyWorkspaceView({
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <button
-                        onClick={() => onSettings(p.id)}
-                        className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        onClick={() => {
+                          if (isGeneratingThis) {
+                            toast.info(t("codegen.projectGeneratingFollowProgress"));
+                            return;
+                          }
+                          onSettings(p.id);
+                        }}
+                        disabled={isGeneratingThis}
+                        className={`grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 ${
+                          isGeneratingThis ? "opacity-40 cursor-not-allowed" : ""
+                        }`}
                         title={t("sidebar.settings")}
                       >
                         <Settings className="h-3.5 w-3.5" />

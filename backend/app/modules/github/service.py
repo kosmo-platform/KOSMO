@@ -347,6 +347,8 @@ class GitHubService:
             gh_token = self._get_gh_token(access_token, user_id)
             ws = Path(workspace_dir)
             url = f"https://github.com/{repo_name}"
+            if (ws / ".git").exists() or (ws / ".git").is_symlink():
+                _sanitize_git_workspace(ws)
             initialized = (ws / ".git").exists()
             if initialized:
                 remote = _run_git(["remote", "get-url", "origin"], cwd=ws)
@@ -497,7 +499,7 @@ def _sanitize_git_workspace(cwd: Path) -> None:
     credentials in the backend process when Git runs.
     """
     git_dir = cwd / ".git"
-    if git_dir.is_symlink():
+    if git_dir.is_symlink() or git_dir.is_file():
         git_dir.unlink()
         return
     if not git_dir.exists() or not git_dir.is_dir():

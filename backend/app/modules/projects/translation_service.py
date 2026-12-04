@@ -225,7 +225,10 @@ def apply_batch(
         if manifest(project_id, user_id)[1] != expected:
             raise HTTPException(409, detail="translation_source_changed")
         if f"project-desc:{project.id}" in translations:
-            project.description = translations[f"project-desc:{project.id}"].strip()
+            desc_val = str(translations[f"project-desc:{project.id}"] or "").strip()
+            if len(desc_val) > 2000:
+                desc_val = desc_val[:2000].rstrip()
+            project.description = desc_val
         for doc in docs:
             if str(doc.id) in translations:
                 doc.content = translations[str(doc.id)]

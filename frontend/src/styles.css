@@ -618,14 +618,23 @@
   background-color: oklch(0.95 0.02 270 / 0.4);
 }
 
-.dark .prose-kosmo {
-  color: oklch(0.95 0.005 250);
+.dark .prose-kosmo,
+.dark .prose-kosmo p,
+.dark .prose-kosmo li,
+.dark .markdown-body p,
+.dark .markdown-body li {
+  color: oklch(0.93 0.008 250) !important;
 }
 .dark .prose-kosmo h1,
 .dark .prose-kosmo h2,
 .dark .prose-kosmo h3,
 .dark .prose-kosmo h4,
-.dark .prose-kosmo strong {
+.dark .prose-kosmo strong,
+.dark .markdown-body h1,
+.dark .markdown-body h2,
+.dark .markdown-body h3,
+.dark .markdown-body h4,
+.dark .markdown-body strong {
   color: oklch(0.99 0.003 250) !important;
 }
 .dark .prose-kosmo blockquote {

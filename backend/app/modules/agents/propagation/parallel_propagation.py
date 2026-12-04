@@ -376,7 +376,14 @@ async def _cascade_from_specs(
     if not changed_requirements:
         return results
 
-    # Wave: Design (Class Diagram) in PARALLEL for modules where Requirements CHANGED
+    seen_targets: set[tuple[str, str | None]] = {
+        (r_imp.doc_key, r_imp.spec_id)
+        for req_list in req_impact_lists
+        for r_imp in req_list
+    }
+    eval_lock_targets: set[tuple[str, str | None]] = set(seen_targets)
+
+    # Wave: Design (Class Diagram) & dependent DAG requirements in PARALLEL
     notify(progress_message("downstream", phase="design", count=len(changed_requirements)))
 
     async def _eval_design_for_changed_reqs(req_imp: DownstreamImpact) -> list[DownstreamImpact]:
@@ -392,6 +399,10 @@ async def _cascade_from_specs(
 
         design_results = []
         for d_art in design_artifacts:
+            target_key = (d_art.get("doc_key", ""), d_art.get("spec_id"))
+            if target_key in eval_lock_targets:
+                continue
+            eval_lock_targets.add(target_key)
             d_imp = await _run_in_thread(
                 analyze_downstream_impact,
                 model=model,
@@ -518,9 +529,18 @@ async def _cascade_from_requirements(
     if not design_artifacts:
         return results
 
-    notify(progress_message("downstream", phase="design", count=len(design_artifacts)))
+    seen_targets: set[tuple[str, str | None]] = set()
+    deduped_artifacts = []
+    for art in design_artifacts:
+        key = (art.get("doc_key", ""), art.get("spec_id"))
+        if key not in seen_targets:
+            seen_targets.add(key)
+            deduped_artifacts.append(art)
 
-    async def _eval_design(art: dict[str, Any]) -> DownstreamImpact:
+    dep_req_arts = [a for a in deduped_artifacts if a.get("doc_key") == "requirements"]
+    design_only_arts = [a for a in deduped_artifacts if a.get("doc_key") != "requirements"]
+
+    async def _eval_art(art: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
             analyze_downstream_impact,
             model=model,
@@ -531,11 +551,22 @@ async def _cascade_from_requirements(
             source_doc_key="requirements",
         )
 
-    design_impacts: list[DownstreamImpact] = await asyncio.gather(
-        *[_eval_design(art) for art in design_artifacts],
-        return_exceptions=False,
-    )
-    results.extend(design_impacts)
+    if dep_req_arts:
+        notify(progress_message("downstream", phase="requirements", count=len(dep_req_arts)))
+        dep_impacts: list[DownstreamImpact] = await asyncio.gather(
+            *[_eval_art(art) for art in dep_req_arts],
+            return_exceptions=False,
+        )
+        results.extend(dep_impacts)
+
+    if design_only_arts:
+        notify(progress_message("downstream", phase="design", count=len(design_only_arts)))
+        design_impacts: list[DownstreamImpact] = await asyncio.gather(
+            *[_eval_art(art) for art in design_only_arts],
+            return_exceptions=False,
+        )
+        results.extend(design_impacts)
+
     return results
 
 

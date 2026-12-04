@@ -92,14 +92,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [cleanupSession]);
 
   const signOut = async () => {
+    if (signingOutRef.current) return;
     signingOutRef.current = true;
-    saveAuthSession(null);
-    cleanupSession();
-    setSession(null);
     try {
       await fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include" });
     } catch {
       // Local logout remains valid even when the network is unavailable.
+    } finally {
+      saveAuthSession(null);
+      cleanupSession();
+      setSession(null);
+      signingOutRef.current = false;
     }
   };
 

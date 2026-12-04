@@ -455,7 +455,7 @@ def apply_analyze_remediations(
         raw_findings = rep_data.findings or []
         if (rep_data.metrics or {}).get("translation_stale"):
             raise HTTPException(status_code=409, detail="translation_source_changed")
-        allowed_ids = set(accepted_finding_ids) if accepted_finding_ids else None
+        allowed_ids = set(accepted_finding_ids) if accepted_finding_ids is not None else None
         rem_map = remediations_map or {}
 
         approved_findings = []
@@ -491,7 +491,10 @@ def apply_analyze_remediations(
         old_metrics = rep_data.metrics or {}
 
     # 3. LLM refinement if there are approved findings
-    if approved_findings and current_content and real_doc_key != "specs":
+    if approved_findings and real_doc_key in ("specs", "design"):
+        raise HTTPException(status_code=400, detail="analyze_remediation_unsupported_doc_key")
+
+    if approved_findings and current_content and real_doc_key not in ("specs", "design"):
         ctx = build_quality_gates_context(access_token, project_id, doc_key, spec_id)
         decisions_summary_lines = []
         for f in approved_findings:
@@ -537,12 +540,21 @@ def apply_analyze_remediations(
                 )
 
             raw_res = extract_response_text(res)
-
             cleaned_text = clean_integrated_document(raw_res, real_doc_key, current_content)
-            if cleaned_text and len(cleaned_text) > 50:
-                current_content = cleaned_text
+        except HTTPException:
+            raise
         except Exception as e:
-            print(f"[Analyze] Warning: LLM rewrite failed ({e})", flush=True)
+            raise HTTPException(
+                status_code=502,
+                detail="analyze_integration_failed",
+            ) from e
+
+        if not cleaned_text or len(cleaned_text) <= 50:
+            raise HTTPException(
+                status_code=502,
+                detail="analyze_integration_failed",
+            )
+        current_content = cleaned_text
 
     # 4. Save to Database via SQLAlchemy
     with get_sync_session() as session:

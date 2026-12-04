@@ -24,11 +24,12 @@ def save_chat_message_to_db(
         project_uuid = uuid.UUID(project_id)
         user_uuid = uuid.UUID(user_id)
         spec_uuid = uuid.UUID(spec_id) if spec_id else None
+        normalized_doc_key = "brief" if doc_key in ("brief", "discovery", "") else doc_key
         with get_sync_session() as session:
             chat_record = ChatMessage(
                 project_id=project_uuid,
                 user_id=user_uuid,
-                doc_key=doc_key or "brief",
+                doc_key=normalized_doc_key,
                 spec_id=spec_uuid,
                 role=role,
                 agent_name=agent_name,
@@ -63,10 +64,16 @@ def get_chat_history_from_db(
     try:
         project_uuid = uuid.UUID(project_id)
         spec_uuid = uuid.UUID(spec_id) if spec_id else None
+        normalized_doc_key = "brief" if doc_key in ("brief", "discovery", "") else doc_key
         with get_sync_session() as session:
+            doc_key_filter = (
+                ChatMessage.doc_key.in_(["brief", "discovery"])
+                if normalized_doc_key == "brief"
+                else ChatMessage.doc_key == normalized_doc_key
+            )
             statement = select(ChatMessage).where(
                 ChatMessage.project_id == project_uuid,
-                ChatMessage.doc_key == doc_key,
+                doc_key_filter,
             )
             if spec_uuid:
                 statement = statement.where(ChatMessage.spec_id == spec_uuid)
@@ -99,14 +106,18 @@ def update_chat_message_proposal_status(
     message_id: str,
     status: str,
     user_id: str = "",
+    project_id: str | None = None,
 ) -> dict | None:
     try:
         message_uuid = uuid.UUID(message_id)
         user_uuid = uuid.UUID(user_id) if user_id else None
+        project_uuid = uuid.UUID(project_id) if project_id else None
         with get_sync_session() as session:
             message_record = session.get(ChatMessage, message_uuid)
             if message_record:
                 if user_uuid and message_record.user_id != user_uuid:
+                    return None
+                if project_uuid and message_record.project_id != project_uuid:
                     return None
                 proposal_data = dict(message_record.proposal_json or {})
                 proposal_data["status"] = status

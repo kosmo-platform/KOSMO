@@ -264,7 +264,7 @@ export function CodeGenerationWidget() {
                   )}
                   {repoUrl && commitSha && (
                     <a
-                      href={repoUrl}
+                      href={`${repoUrl.replace(/\/+$/, "")}/commit/${commitSha}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 transition-colors"
@@ -328,7 +328,7 @@ export function CodeGenerationWidget() {
                 <span>{t("codegen.viewDetails")}</span>
               </button>
 
-              {!isDone && !isCancelled ? (
+              {!isDone && !isCancelled && !isError ? (
                 <button
                   onClick={() => void cancelGeneration()}
                   className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 px-2 py-1.5 cursor-pointer transition-colors"

@@ -154,6 +154,7 @@ def handle_clarify_turn(
             .where(
                 ClarifySession.project_id == p_uuid,
                 ClarifySession.doc_key.in_([doc_key, real_doc_key]),
+                ClarifySession.spec_id == s_uuid if s_uuid else ClarifySession.spec_id.is_(None),
             )
             .order_by(desc(ClarifySession.updated_at))
             .limit(5)
@@ -262,12 +263,12 @@ def handle_clarify_turn(
                     raw_change = q_dict.get("proposed_change")
                     if raw_change and isinstance(raw_change, dict):
                         prop_change = ClarifyProposedChange(
-                            doc_key=raw_change.get("doc_key", real_doc_key),
-                            spec_id=raw_change.get("spec_id", spec_id),
-                            section=raw_change.get("section", "Especificación"),
-                            original_text=raw_change.get("original_text", ""),
-                            proposed_text=raw_change.get("proposed_text", ""),
-                            summary=raw_change.get("summary", ""),
+                            doc_key=str(raw_change.get("doc_key") or real_doc_key),
+                            spec_id=raw_change.get("spec_id") if raw_change.get("spec_id") is not None else spec_id,
+                            section=str(raw_change.get("section") or "Especificación"),
+                            original_text=str(raw_change.get("original_text") or ""),
+                            proposed_text=str(raw_change.get("proposed_text") or ""),
+                            summary=str(raw_change.get("summary") or ""),
                         )
 
                     generated_questions.append(
@@ -406,7 +407,7 @@ def apply_clarify_batch_proposals(
         current_content = doc_obj.content if doc_obj and doc_obj.content else ""
         original_content = current_content
 
-    allowed_ids = set(question_ids) if question_ids else None
+    allowed_ids = set(question_ids) if question_ids is not None else None
     answers_map = answers or {}
 
     applied_changes_summary: list[str] = []
@@ -436,7 +437,10 @@ def apply_clarify_batch_proposals(
         updated_history.append(item_copy)
 
     # ── CANONICAL LLM INLINE INTEGRATION ─────────────────────────────────────
-    if applied_count > 0 and current_content and real_doc_key != "specs":
+    if applied_count > 0 and real_doc_key in ("specs", "design"):
+        raise HTTPException(status_code=400, detail="clarify_remediation_unsupported_doc_key")
+
+    if applied_count > 0 and current_content and real_doc_key not in ("specs", "design"):
         ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
         system_instruction = get_canonical_integration_prompt("clarify", real_doc_key)
 
@@ -446,7 +450,7 @@ def apply_clarify_batch_proposals(
             f"```markdown\n{current_content}\n```\n\n"
             f"A continuación se detallan las aclaraciones y decisiones tomadas por el usuario:\n"
             f"{decisions_block}\n\n"
-            "INTEGRA estas decisiones de manera precisa y orgánica en el cuerpo del documento. "
+            "INTEGRA estos decisiones de manera precisa y orgánica en el cuerpo del documento. "
             "Devuelve únicamente el documento markdown completo resultante."
         )
 
@@ -474,15 +478,21 @@ def apply_clarify_batch_proposals(
                 )
 
             raw_res = extract_response_text(res)
-
             cleaned_refined_text = clean_integrated_document(raw_res, real_doc_key, current_content)
-            if cleaned_refined_text and len(cleaned_refined_text) > 50:
-                current_content = cleaned_refined_text
+        except HTTPException:
+            raise
         except Exception as e:
-            print(
-                f"[Clarify] Warning: LLM inline integration failed ({e}), falling back to structured update",
-                flush=True,
+            raise HTTPException(
+                status_code=502,
+                detail="clarify_integration_failed",
+            ) from e
+
+        if not cleaned_refined_text or len(cleaned_refined_text) <= 50:
+            raise HTTPException(
+                status_code=502,
+                detail="clarify_integration_failed",
             )
+        current_content = cleaned_refined_text
 
     # ── PERSISTENCE VIA SQLALCHEMY ───────────────────────────────────────────
     with get_sync_session() as session:

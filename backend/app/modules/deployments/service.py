@@ -82,10 +82,15 @@ class DeploymentService:
                 dep = session.scalar(select(Deployment).where(Deployment.project_id == p_uuid))
                 dep_dict = None
                 if dep:
+                    urls = {
+                        k: v
+                        for k, v in (("web", dep.web_url), ("api", dep.api_url))
+                        if v
+                    }
                     dep_dict = {
                         "provider": dep.provider,
                         "status": dep.status,
-                        "urls": {"web": dep.web_url, "api": dep.api_url} if (dep.web_url or dep.api_url) else {},
+                        "urls": urls,
                         "slug": dep.slug,
                         "updated_at": dep.updated_at.isoformat() if dep.updated_at else None,
                     }
@@ -187,9 +192,7 @@ class DeploymentService:
         current, deploy_url, expected = self.get_state(access_token, user_id, project_id)
         slug = (current.slug if current and current.slug else None) or (
             slugify(
-                self._project_row(access_token, project_id, user_id=user_id)
-                .get("github_repo_name", "")
-                .split("/")[-1],
+                (self._project_row(access_token, project_id, user_id=user_id).get("github_repo_name") or "").split("/")[-1],
                 salt=project_id,
             )
         )
