@@ -56,6 +56,7 @@ DISCOVERY_RUBRIC = """
 - Tiene sección "## Casos de Uso Principales" con al menos 2 escenarios
 - Tiene sección "## Alcance" con subsecciones Incluye, Excluye y Supuestos y Dependencias
 - Tiene sección "## Restricciones" con al menos 1 restricción
+- Se mantiene a nivel estratégico de Discovery Brief de producto (sin derivar en especificaciones detalladas tipo RF/RNF, historias de usuario con criterios de aceptación, modelo de datos, reglas de negocio o matriz de trazabilidad)
 """
 
 ROADMAP_CREATOR_TEMPLATE = """## Formato Requerido del Roadmap

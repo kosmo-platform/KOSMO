@@ -259,6 +259,75 @@ class TestPhaseGraph(unittest.TestCase):
         # 1 invocacion inicial + 4 continuaciones = 5 invocaciones maximas
         self.assertEqual(creator_mock.invoke.call_count, 5)
 
+    @patch("app.modules.agents.common.phase_graph.get_chat_model")
+    def test_phase_graph_uses_default_rubric_and_restricts_scope_when_rubric_omitted(self, mock_get_model):
+        """Sin rubric explícito, el revisor DEBE recibir DEFAULT_RUBRICS[stage] y no inventar requisitos de otras fases."""
+        from app.modules.agents.config_service import DEFAULT_RUBRICS
+
+        for stage in ("discovery", "roadmap", "overview", "requirements", "tasks"):
+            creator_mock = MagicMock()
+            creator_mock.invoke.return_value = AIMessage(
+                content="# Documento Válido\n\nContenido suficiente de prueba para superar la longitud mínima requerida."
+            )
+            captured_review_msgs = []
+            reviewer_mock = MagicMock()
+            structured_mock = MagicMock()
+
+            def _capture_review(msgs, _out=captured_review_msgs, **_kwargs):
+                _out.append(msgs)
+                return RubricReviewResult(
+                    status="satisfied",
+                    score=95,
+                    explanation="Aprobado contra rúbrica oficial.",
+                    criteria=[RubricCriterion(name="Rúbrica oficial", passed=True)],
+                    feedback="",
+                )
+
+            structured_mock.invoke.side_effect = _capture_review
+            reviewer_mock.with_structured_output.return_value = structured_mock
+            mock_get_model.side_effect = [creator_mock, reviewer_mock]
+
+            context = PhaseExecutionContext(
+                project_id=self.context.project_id,
+                user_id=self.context.user_id,
+                access_token=self.context.access_token,
+                api_key=self.context.api_key,
+                provider="openai",
+                model_name="gpt-4o",
+                reviewer_rubric=None,
+                max_iterations=2,
+            )
+            res = execute_phase_creator_reviewer_graph(
+                context=context,
+                stage=stage,
+                base_messages=[HumanMessage(content="Contexto de prueba")],
+            )
+            self.assertEqual(res["status"], "satisfied")
+            review_sys = captured_review_msgs[-1][0].content
+            self.assertIn(DEFAULT_RUBRICS[stage].strip(), review_sys)
+            self.assertNotIn("mejores prácticas de ingeniería de software", review_sys)
+            self.assertIn("PROHIBIDO exigir secciones adicionales", review_sys)
+
+    def test_discovery_prompts_rubric_and_canonical_rules_aligned(self):
+        from pathlib import Path
+
+        from app.modules.agents.prompts.discovery_prompts import build_discovery_prompt_messages
+        from app.modules.agents.prompts.templates import DISCOVERY_RUBRIC
+        from app.modules.quality_gates.utils import CANONICAL_PHASE_RULES
+
+        router_src = (
+            Path(__file__).resolve().parent.parent / "app" / "modules" / "agents" / "router.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("rev_rubric = DEFAULT_RUBRICS.get(stage_key)", router_src)
+
+        msgs = build_discovery_prompt_messages({"name": "LibrosShare", "description": "Intercambio de libros"})
+        human = msgs[-1].content
+        self.assertNotIn("10 secciones", human)
+        self.assertIn("sin preámbulos ni secciones adicionales", human)
+        self.assertNotIn("Métricas de Éxito", DISCOVERY_RUBRIC)
+        self.assertIn("nivel estratégico de Discovery Brief", DISCOVERY_RUBRIC)
+        self.assertIn("### Supuestos y Dependencias", CANONICAL_PHASE_RULES["brief"]["structure"])
+
 
 if __name__ == "__main__":
     unittest.main()

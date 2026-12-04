@@ -70,7 +70,7 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
             "## Alcance\n"
             "### Incluye\n"
             "### Excluye\n"
-            "## Supuestos y Dependencias\n"
+            "### Supuestos y Dependencias\n"
             "## Restricciones"
         ),
         "integration_guide": (
@@ -78,7 +78,7 @@ CANONICAL_PHASE_RULES: dict[str, dict[str, str]] = {
             "2. **Fusión en Secciones Existentes:**\n"
             "   - Decisiones de alcance, modo de operación, APIs o integraciones externas -> se incorporan en '## Alcance (### Incluye / ### Excluye)'.\n"
             "   - Decisiones sobre funcionalidades, recetas, QR o KDS -> se incorporan en '## Capacidades Clave' (ampliando o detallando los puntos existentes) o en '## Casos de Uso Principales'.\n"
-            "   - Decisiones sobre infraestructura de red, conectividad o dependencias técnicas -> se incorporan en '## Supuestos y Dependencias'.\n"
+            "   - Decisiones sobre infraestructura de red, conectividad o dependencias técnicas -> se incorporan en '### Supuestos y Dependencias' dentro de '## Alcance'.\n"
             "   - Decisiones sobre limitaciones, presupuesto o licencias -> se incorporan en '## Restricciones'.\n"
             "3. **Copia Única Sin Duplicación:** Genera exactamente UNA única copia completa y limpia del documento de principio a fin."
         ),

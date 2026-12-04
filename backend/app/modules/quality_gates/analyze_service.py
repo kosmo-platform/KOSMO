@@ -150,10 +150,16 @@ def run_cross_artifact_analysis(
 
     scope = "full" if ctx.tasks else "pre_task"
     system_prompt = _load_analyze_system_prompt(ctx.content_language)
+    brief_scope_hint = (
+        "NOTA DE FASE (Discovery Brief): Evalúa únicamente la coherencia estratégica de producto y su alcance según su plantilla canónica; NO reportes como faltantes secciones de fases posteriores (RF/RNF, historias de usuario, modelo de datos, métricas ni matriz de trazabilidad).\n"
+        if doc_key == "brief"
+        else ""
+    )
     user_prompt = (
         f"Realiza un análisis cruzado (Cross-Artifact Analysis) exhaustivo sobre la fase '{ctx.target_doc_label}' "
         f"contrastando con todos sus artefactos aguas arriba y la Constitución (Steering).\n"
-        f"Alcance del análisis: '{scope}'.\n\n"
+        f"Alcance del análisis: '{scope}'.\n"
+        f"{brief_scope_hint}\n"
         f"{formatted_context}"
         f"{resolved_history_sec}\n"
         "Devuelve únicamente el JSON con el formato especificado."

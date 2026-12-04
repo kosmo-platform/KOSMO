@@ -184,10 +184,13 @@ def execute_phase_creator_reviewer_graph(
     creator_model = project_document_model(creator_model, context.project_id, stage, language=context.content_language)
     reviewer_model = project_document_model(reviewer_model, context.project_id, stage, language=context.content_language)
 
+    from app.modules.agents.config_service import DEFAULT_RUBRICS
+
     rubric_text = (
         reviewer_rubric
         or context.reviewer_rubric
-        or "Evalúa que el documento sea completo, coherente y cumpla con las mejores prácticas de ingeniería de software."
+        or DEFAULT_RUBRICS.get(stage)
+        or "Evalúa únicamente que el documento cumpla de forma completa y coherente con la estructura oficial de la fase actual."
     )
     max_iter = max(1, context.max_iterations or 3)
 
@@ -317,8 +320,8 @@ def execute_phase_creator_reviewer_graph(
             }
 
         review_system = (
-            "Eres el Agente Revisor de Calidad de KOSMO. Tu rol es auditar con rigor técnico "
-            "la especificación producida por el Agente Creador contra la siguiente RÚBRICA OFICIAL.\n\n"
+            "Eres el Agente Revisor de Calidad de KOSMO. Tu rol es auditar la entrega "
+            "producida por el Agente Creador aplicando ESTRICTAMENTE la siguiente RÚBRICA OFICIAL.\n\n"
             f"RÚBRICA DE EVALUACIÓN:\n{state['reviewer_rubric']}\n\n"
             "Debes responder ÚNICAMENTE un objeto JSON válido con este esquema:\n"
             "{\n"
@@ -330,7 +333,10 @@ def execute_phase_creator_reviewer_graph(
             "  ],\n"
             '  "feedback": "Instrucciones de corrección claras y directas para el Creador"\n'
             "}\n"
-            "REGLA DE APROBACIÓN: Si todos los criterios esenciales se cumplen razonablemente, asigna status: 'satisfied'."
+            "REGLAS ESTRICTAS DE EVALUACIÓN:\n"
+            "1. Evalúa EXCLUSIVAMENTE contra los criterios de la RÚBRICA OFICIAL de esta fase.\n"
+            "2. PROHIBIDO exigir secciones adicionales, requisitos funcionales/no funcionales, historias de usuario, modelo de datos, tablas técnicas o métricas que no figuren en la rúbrica de esta fase.\n"
+            "3. Si todos los criterios esenciales de la rúbrica se cumplen razonablemente, asigna status: 'satisfied'."
         )
 
         review_messages = [

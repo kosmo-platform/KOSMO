@@ -210,7 +210,7 @@ async def generate_discovery_stream(
             rev_provider = provider
             rev_model = model_name
             rev_api_key = api_key
-        rev_rubric = None
+        rev_rubric = DEFAULT_RUBRICS.get(stage_key)
 
         deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
         execution_context = PhaseExecutionContext(
