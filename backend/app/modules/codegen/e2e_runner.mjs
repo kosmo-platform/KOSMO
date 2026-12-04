@@ -136,7 +136,26 @@ function loadManifest() {
   }
 }
 
+function stripSelectorQuotes(raw) {
+  const trimmed = String(raw || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
 function pickLocator(page, spec = {}) {
+  if (typeof spec.selector === 'string') {
+    const rawSelector = spec.selector.trim();
+    const labelMatch = rawSelector.match(/^label=(.+)$/i);
+    if (labelMatch) return page.getByLabel(stripSelectorQuotes(labelMatch[1])).first();
+    const testIdMatch = rawSelector.match(/^test-?id=(.+)$/i);
+    if (testIdMatch) return page.getByTestId(stripSelectorQuotes(testIdMatch[1])).first();
+    return page.locator(normalizeSelector(rawSelector)).first();
+  }
   if (spec.selector) return page.locator(normalizeSelector(spec.selector)).first();
   if (spec.testId) return page.getByTestId(spec.testId).first();
   if (spec.role) return page.getByRole(spec.role, spec.name ? { name: spec.name } : undefined).first();

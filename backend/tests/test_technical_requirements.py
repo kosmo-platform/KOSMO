@@ -416,3 +416,110 @@ def test_technical_contract_allows_extra_critical_tests():
     )
     assert value is not None
     assert not issues
+
+
+def test_prompts_are_domain_agnostic_and_encode_invariant_principles(tmp_path):
+    from pathlib import Path
+
+    from app.modules.codegen.technical_requirements import get_technical_requirements_system_prompt
+    from app.modules.codegen.templates import build_prompt, verification_rules
+
+    tech_prompt = get_technical_requirements_system_prompt("sqlite")
+    for leaked in ("tutor o del estudiante", "multi-tutor", "tutor inactivo"):
+        assert leaked not in tech_prompt
+    assert "403" in tech_prompt and "404" in tech_prompt
+    assert "SQLite" in tech_prompt
+
+    task = CodegenTask(
+        user_id="user",
+        access_token="",
+        project_id="project",
+        project_name="Demo",
+        spec_id="spec-1",
+        spec_name="Catálogo",
+        level="full",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        prompt="",
+        provider="",
+        model="",
+        api_keys={},
+        repo_name=None,
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={"project": {}, "specs": {"spec-1": {"technical_requirements": _contract()}}},
+        specs=[{"id": "spec-1", "name": "Catálogo", "dependencies": []}],
+    )
+    prompt = build_prompt(task)
+    for leaked in ("como Tarjeta", "como gerencia", "tutor o del estudiante", "p. ej. BOM"):
+        assert leaked not in prompt
+    assert "efecto resultante" in prompt
+    assert "Invariantes simétricas" in prompt
+    assert "403` ANTES" in prompt
+
+    sqlite_rules = verification_rules("full")
+    assert "migraciones SQLite" in sqlite_rules
+    assert "no ejecutes migraciones contra SQLite" not in sqlite_rules
+
+    skill_path = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "modules"
+        / "codegen"
+        / "skills"
+        / "kosmo-self-review"
+        / "SKILL.md"
+    )
+    skill_text = skill_path.read_text(encoding="utf-8")
+    assert "assigned tutor" not in skill_text
+    assert "resulting operational state" in skill_text
+
+
+def test_e2e_runner_pick_locator_normalizes_label_and_testid_prefixes():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    runner = Path(__file__).resolve().parents[1] / "app" / "modules" / "codegen" / "e2e_runner.mjs"
+    source = runner.read_text(encoding="utf-8")
+    assert "page.getByLabel(stripSelectorQuotes" in source
+    assert "page.getByTestId(stripSelectorQuotes" in source
+
+    runtime = shutil.which("bun") or shutil.which("node")
+    assert runtime is not None
+    end = source.index("function matchesExpectedPath(")
+    # Extract normalizeSelector + stripSelectorQuotes + pickLocator safely without running main()
+    fn_slice = (
+        source[source.index("function normalizeSelector(") : source.index("async function readSessionToken(")]
+        + "\n"
+        + source[source.index("function stripSelectorQuotes(") : end]
+    )
+    script = (
+        fn_slice
+        + """
+const calls = [];
+const wrap = (kind, arg) => ({ first: () => { calls.push([kind, arg]); return { kind, arg }; } });
+const fakePage = {
+  locator: (s) => wrap('locator', s),
+  getByLabel: (s) => wrap('label', s),
+  getByTestId: (s) => wrap('testid', s),
+  getByRole: (r, opts) => wrap('role', [r, opts]),
+  getByText: (t) => wrap('text', t),
+};
+pickLocator(fakePage, { selector: 'label=Nombre' });
+pickLocator(fakePage, { selector: 'label="Correo electrónico"' });
+pickLocator(fakePage, { selector: "testid='btn-guardar'" });
+pickLocator(fakePage, { selector: '[data-testid=a@b.com]' });
+console.log(JSON.stringify(calls));
+"""
+    )
+    res = subprocess.run([runtime, "-e", script], capture_output=True, text=True, check=True)
+    import json
+
+    assert json.loads(res.stdout) == [
+        ["label", "Nombre"],
+        ["label", "Correo electrónico"],
+        ["testid", "btn-guardar"],
+        ["locator", '[data-testid="a@b.com"]'],
+    ]
