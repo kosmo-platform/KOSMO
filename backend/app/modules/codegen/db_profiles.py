@@ -145,7 +145,7 @@ _SQLITE_TARGET = DatabaseTarget(
         "para que `Base.metadata.drop_all` y Alembic batch mode en SQLite funcionen sin errores de constraint sin nombre, "
         "sincroniza `String(N)` ORM con la longitud máxima TOTAL del regex Pydantic (incluyendo prefijos como `\\+?` / dígitos fijos), "
         "aplica `BeforeValidator(strip)` antes de `EmailStr` y rechaza strings con solo espacios o teléfonos/códigos sin dígitos, "
-        "normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), y recuerda que SQLite permite múltiples `NULL` en índices `unique=True`: "
+        "normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), usa `sa.String(N)` en lugar de `sa.Enum(..., native_enum=False)` para columnas de estado evolutivas (valida valores en Pydantic `Literal[...]` y servicios para que Alembic no deje `CHECK` constraints desfasados en SQLite), nunca combines `nullable=False` con `ondelete=\"SET NULL\"`, y recuerda que SQLite permite múltiples `NULL` en índices `unique=True`: "
         "usa `sqlite_where=sa.text(\"col IS NOT NULL\")` para unicidad parcial no nula o valida unicidad/singleton explícitamente en servicios"
     ),
     build_prompt_deploy_summary=(
@@ -219,7 +219,7 @@ _POSTGRES_TARGET = DatabaseTarget(
         "para que `Base.metadata.drop_all` y Alembic en PostgreSQL funcionen sin errores de constraint sin nombre, "
         "sincroniza `String(N)` ORM con la longitud máxima TOTAL del regex Pydantic (incluyendo prefijos como `\\+?` / dígitos fijos), "
         "aplica `BeforeValidator(strip)` antes de `EmailStr` y rechaza strings con solo espacios o teléfonos/códigos sin dígitos, "
-        "normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), y define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` si hay columnas nullable"
+        "normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), usa `sa.String(N)` en lugar de `sa.Enum(..., native_enum=False)` para columnas de estado evolutivas (valida valores en Pydantic `Literal[...]` y servicios), nunca combines `nullable=False` con `ondelete=\"SET NULL\"`, y define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` si hay columnas nullable"
     ),
     build_prompt_deploy_summary=(
         "(PostgreSQL vía `DATABASE_URL`, `CORSMiddleware` con `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` sin `localhost`, "

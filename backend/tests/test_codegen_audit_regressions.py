@@ -1600,3 +1600,56 @@ def test_fatal_provider_errors_abort_synthesis_and_fallback_never_reused(tmp_pat
     assert refreshed["requirements"][0]["api_contracts"] == ["POST /api/erp/setup -> 201"]
 
 
+def test_universal_prompt_rules_and_static_gates_prevent_cross_spec_regressions(tmp_path: Path) -> None:
+    from app.modules.codegen import static_gates, templates
+    from app.modules.codegen.technical_requirements import get_technical_requirements_system_prompt
+
+    prompt = templates.build_prompt(_task(tmp_path))
+    assert "IDIOMA DE INTERFAZ Y DOMINIO" in prompt
+    assert "sa.String(N)" in prompt
+    assert "get_current_user_optional" in prompt
+    assert "AbortController" in prompt
+
+    tr_prompt = get_technical_requirements_system_prompt("sqlite")
+    assert "IDIOMA DEL CONTRATO Y UI" in tr_prompt
+
+    be = tmp_path / "src" / "backend"
+    pkg = be / "backend" / "catalogo"
+    tests_dir = be / "tests"
+    pkg.mkdir(parents=True, exist_ok=True)
+    tests_dir.mkdir(parents=True, exist_ok=True)
+    (be / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "models.py").write_text(
+        "import sqlalchemy as sa\n"
+        "class Item:\n"
+        "    estado = sa.Column(sa.Enum('a', 'b', name='estado', native_enum=False), nullable=False)\n"
+        "    actor_id = sa.Column(sa.Integer, sa.ForeignKey('users.id', ondelete='SET NULL'), nullable=False)\n",
+        encoding="utf-8",
+    )
+    (pkg / "security.py").write_text(
+        "def get_current_user_optional(token: str):\n"
+        "    payload = decode_session_token(token)\n"
+        "    return payload\n",
+        encoding="utf-8",
+    )
+    (tests_dir / "conftest.py").write_text(
+        'import os\nos.environ["DATABASE_URL"] = "sqlite:///./test.db"\n',
+        encoding="utf-8",
+    )
+    q_dir = tmp_path / ".kosmo" / "specs" / "spec-1"
+    q_dir.mkdir(parents=True, exist_ok=True)
+    (q_dir / "quality.json").write_text('{"has_ui": false, "has_auth": false}', encoding="utf-8")
+
+    sqlite_msgs = "\n".join(static_gates._sqlite_compatibility_issues(tmp_path, scope="backend"))
+    assert "native_enum=False" in sqlite_msgs
+
+    integrity_msgs = "\n".join(static_gates._backend_integrity_issues(be / "backend"))
+    assert "SET NULL" in integrity_msgs
+    assert "get_current_user_optional" in integrity_msgs
+
+    quality_msgs = "\n".join(static_gates.quality_contract_issues(tmp_path, "spec-1", scope="backend"))
+    assert "conftest.py" in quality_msgs
+
+
+

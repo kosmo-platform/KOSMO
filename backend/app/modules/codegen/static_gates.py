@@ -106,6 +106,15 @@ def _sqlite_compatibility_issues(workspace: Path, *, scope: str = "all") -> list
                     f"{rel}: importa `sqlalchemy.dialects.postgresql` (incompatible con SQLite); "
                     "usa tipos SQLAlchemy portables (`sa.Uuid(as_uuid=True)`, `sa.JSON`, `sa.String`)."
                 )
+            if py_file.name == "models.py" and re.search(
+                r"\b(?:sa\.)?Enum\([^)]*native_enum\s*=\s*False",
+                text,
+                re.DOTALL,
+            ):
+                issues.append(
+                    f"{rel}: usa `Enum(..., native_enum=False)` en SQLite; "
+                    "usa `sa.String(N)` y valida valores en Pydantic/servicios para evitar CHECK constraints desfasados en Alembic."
+                )
             if scope in ("backend", "all"):
                 if re.search(r"DROP\s+SCHEMA\b.*\bCASCADE", text, re.IGNORECASE):
                     issues.append(
@@ -1268,9 +1277,9 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
         if "tests" in py_file.parts or py_file.name.startswith("test_"):
             continue
         p_text = read_generated_text(py_file)
-        if not p_text or "delete_cookie" not in p_text:
+        if not p_text:
             continue
-        if "samesite" in p_text:
+        if "delete_cookie" in p_text and "samesite" in p_text:
             for dc_m in re.finditer(r"\.delete_cookie\(([^)]*)\)", p_text, re.DOTALL):
                 if "samesite" not in dc_m.group(1) or "secure" not in dc_m.group(1):
                     issues.append(
@@ -1278,6 +1287,44 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
                         "por lo que el logout puede fallar en cookies cross-origin HTTPS."
                     )
                     break
+
+        # 5) nullable=False incompatible con ondelete="SET NULL" en Column(...)
+        if py_file.name == "models.py" and "SET NULL" in p_text:
+            with contextlib.suppress(SyntaxError):
+                tree = ast.parse(p_text)
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    fn_name = (
+                        node.func.attr
+                        if isinstance(node.func, ast.Attribute)
+                        else (node.func.id if isinstance(node.func, ast.Name) else "")
+                    )
+                    if fn_name != "Column":
+                        continue
+                    col_src = ast.unparse(node)
+                    if re.search(r"ondelete\s*=\s*['\"]SET NULL['\"]", col_src) and re.search(
+                        r"nullable\s*=\s*False\b", col_src
+                    ):
+                        issues.append(
+                            f"{py_file.relative_to(root)}:{node.lineno}: define `nullable=False` junto con `ondelete=\"SET NULL\"`; "
+                            "haz la columna nullable=True o usa `RESTRICT`/`CASCADE`."
+                        )
+                        break
+
+        # 6) get_current_user_optional no debe propagar 401 al decodificar token inválido/expirado
+        if "def get_current_user_optional" in p_text:
+            with contextlib.suppress(SyntaxError):
+                tree = ast.parse(p_text)
+                for fn in ast.walk(tree):
+                    if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == "get_current_user_optional":
+                        fn_src = ast.unparse(fn)
+                        if "decode" in fn_src and not any(isinstance(sub, ast.Try) for sub in ast.walk(fn)):
+                            issues.append(
+                                f"{py_file.relative_to(root)}:{fn.lineno} (`get_current_user_optional`): "
+                                "decodifica el token sin `try/except`; captura tokens inválidos/expirados y devuelve `None`."
+                            )
+                        break
     return issues
 
 
@@ -1725,8 +1772,15 @@ def quality_contract_issues(
             conftest_py = backend_tests / "conftest.py"
             if (workspace / "src" / "backend" / "alembic.ini").exists() and conftest_py.exists():
                 conf_text = read_generated_text(conftest_py)
-                if "sqlite" in conf_text.lower() and not any(
-                    env_name in conf_text for env_name in ("TEST_DATABASE_URL", "KOSMO_POSTGRES_DEV_URL", "DATABASE_URL")
+                if (
+                    "sqlite" in conf_text.lower()
+                    and not any(
+                        env_name in conf_text
+                        for env_name in ("TEST_DATABASE_URL", "KOSMO_POSTGRES_DEV_URL", "DATABASE_URL")
+                    )
+                ) or (
+                    re.search(r'os\.environ\[["\']DATABASE_URL["\']\]\s*=', conf_text)
+                    and "TEST_DATABASE_URL" not in conf_text
                 ):
                     db_engine = _resolve_db_engine(workspace)
                     issues.append(

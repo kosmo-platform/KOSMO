@@ -117,6 +117,7 @@ Reglas:
 - Si hay contraseñas, exige mínimo 8 caracteres en backend y frontend, y prueba que una contraseña débil devuelve 422. No guardes tokens en localStorage si la spec exige sesión segura; prefiere memoria/sessionStorage y cookie httpOnly cuando aplique.
 - Si usas EmailStr, garantiza que `email-validator` esté instalado en el `.venv` generado. No elimines validación de email ni agregues fallbacks caseros de JWT/hash.
 - No modifiques `pyproject.toml` ni `uv.lock` para sortear fallos de caché/red, no guardes wheels en `vendor/`, no uses `no-index` y no elimines `ruff`, `pytest` o `httpx` del grupo dev. El verificador usa el `.venv` ya creado; los hacks de dependencias ocultan el problema y degradan el proyecto.
+- IDIOMA DEL CONTRATO Y UI: conserva estrictamente el idioma del documento de requisitos recibido para `business_goal`, mensajes literales de error, etiquetas UI y criterios de aceptación (no traduzcas ni mezcles español/inglés si el requisito está en otro idioma).
 """
 
 
