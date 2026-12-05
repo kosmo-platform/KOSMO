@@ -128,14 +128,25 @@ class QualityGatesContext:
         sections = []
 
         # 1. Project & Constitution (Steering)
-        sections.append(
-            f"## 1. INFORMACIÓN DEL PROYECTO Y CONSTITUCIÓN TÉCNICA (STEERING)\n"
-            f"- **Proyecto:** {self.project_name}\n"
-            f"- **Descripción:** {self.project_description}\n"
-            f"- **Fase Evaluada:** {self.target_doc_label}\n\n"
-            f"### Principios y Reglas Globales (Constitution):\n"
-            f"```markdown\n{self.steering}\n```"
-        )
+        # En Clarify sobre Discovery (brief), omitimos el Steering técnico para enfocar las
+        # aclaraciones en negocio, usuarios, capacidades y alcance del producto.
+        omit_steering = skill_type == "clarify" and self.doc_key in ("brief", "discovery")
+        if omit_steering:
+            sections.append(
+                f"## 1. INFORMACIÓN DEL PROYECTO\n"
+                f"- **Proyecto:** {self.project_name}\n"
+                f"- **Descripción:** {self.project_description}\n"
+                f"- **Fase Evaluada:** {self.target_doc_label}"
+            )
+        else:
+            sections.append(
+                f"## 1. INFORMACIÓN DEL PROYECTO Y CONSTITUCIÓN TÉCNICA (STEERING)\n"
+                f"- **Proyecto:** {self.project_name}\n"
+                f"- **Descripción:** {self.project_description}\n"
+                f"- **Fase Evaluada:** {self.target_doc_label}\n\n"
+                f"### Principios y Reglas Globales (Constitution):\n"
+                f"```markdown\n{self.steering}\n```"
+            )
 
         # 2. Upstream Artifacts
         upstream_parts = []

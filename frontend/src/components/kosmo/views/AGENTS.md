@@ -6,7 +6,7 @@ Estas vistas componen la navegación principal desde `routes/index.tsx`: `HomeVi
 
 - `HomeView.tsx`: dashboard inicial con estado reciente y accesos rápidos.
 - `MyWorkspaceView.tsx`: listado de proyectos (`specsCount`, estado `agents.configured`), bloqueo visual durante generación activa (`isGeneratingThis`) y toasts informativos en `CODEGEN_LOCK_MODE=blocking`.
-- `NewProjectView.tsx`: alta de proyecto (`MAX_PROJECTS = 10`), validación de nombre duplicado y selector `<ProjectLanguageField>`.
+- `NewProjectView.tsx`: alta de proyecto (sin límite fijo de proyectos), validación de nombre duplicado y selector `<ProjectLanguageField>`.
 - `GlobalSettingsView.tsx`: 5 tabs (`General`, `API Keys`, `Coding Agents`, `Integrations`, `Global Monitoring`).
 - `ProjectSettingsView.tsx`: tabs `General`, `Constitution`, `Repository` (`RepositoryTab` inline), `Coding Agents`, `Monitoring` y `Danger Zone`.
 

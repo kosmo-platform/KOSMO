@@ -183,17 +183,21 @@ def handle_clarify_turn(
         )
 
     system_prompt = _load_clarify_system_prompt(ctx.content_language)
-    brief_scope_hint = (
-        "\nIMPORTANTE PARA DISCOVERY BRIEF: Este documento define el producto a nivel estratégico y de alcance "
-        "(sin requisitos técnicos detallados RF/RNF, modelo de datos ni métricas); enfoca tus preguntas en "
-        "clarificar necesidades de negocio, usuarios, capacidades o límites de alcance.\n"
+    task_intro = (
+        f"Analiza en profundidad el documento '{ctx.target_doc_label}' para identificar entre 1 y 5 "
+        "ambigüedades de negocio, público objetivo, propuesta de valor, capacidades clave, casos de uso "
+        "o límites de alcance que requieran aclaración inmediata.\n"
+        "IMPORTANTE PARA DISCOVERY BRIEF: Este documento define el producto a nivel estratégico y de alcance "
+        "(sin stack tecnológico, arquitectura, modelo de datos ni requisitos técnicos RF/RNF); "
+        "enfoca tus preguntas exclusivamente en negocio, usuarios, capacidades y límites de alcance."
         if real_doc_key == "brief"
-        else ""
+        else (
+            f"Analiza en profundidad la especificación '{ctx.target_doc_label}' para identificar entre 1 y 5 decisiones "
+            "de diseño, arquitectura, modelo de datos o reglas de negocio de alto nivel que requieran aclaración inmediata."
+        )
     )
     user_prompt = (
-        f"Analiza en profundidad la especificación '{ctx.target_doc_label}' para identificar entre 1 y 5 decisiones "
-        f"de diseño, arquitectura, modelo de datos o reglas de negocio de alto nivel que requieran aclaración inmediata.\n"
-        f"{brief_scope_hint}\n"
+        f"{task_intro}\n\n"
         f"{past_decisions_block}"
         f"{formatted_context}\n\n"
         f"Devuelve un objeto JSON con el arreglo 'questions' conteniendo todas las preguntas necesarias con sus alternativas y recomendación, "

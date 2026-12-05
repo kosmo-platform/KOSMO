@@ -148,6 +148,38 @@ class TestQualityGatesContext(unittest.TestCase):
         self.assertIn("- **Dependencias:** Catálogo de Productos, Directorio de Clientes", specs_doc)
         self.assertNotIn("uuid-cat", specs_doc)
 
+    def test_clarify_on_brief_omits_technical_steering_while_other_phases_keep_it(self):
+        ctx_brief = QualityGatesContext(
+            project_id="proj-1",
+            doc_key="brief",
+            project_name="LibrosShare",
+            project_description="Plataforma de intercambio de libros",
+            discovery="# LibrosShare\n## Resumen Ejecutivo\nIntercambio entre lectores.",
+            steering="## Tech Stack\nFastAPI + SQLAlchemy + React + SQLite",
+        )
+        clarify_brief = ctx_brief.to_formatted_context(skill_type="clarify")
+        self.assertIn("## 1. INFORMACIÓN DEL PROYECTO", clarify_brief)
+        self.assertIn("LibrosShare", clarify_brief)
+        self.assertIn("Intercambio entre lectores.", clarify_brief)
+        self.assertNotIn("Principios y Reglas Globales (Constitution)", clarify_brief)
+        self.assertNotIn("FastAPI + SQLAlchemy", clarify_brief)
+
+        # Analyze on brief and Clarify on requirements MUST still include Steering
+        analyze_brief = ctx_brief.to_formatted_context(skill_type="analyze")
+        self.assertIn("Principios y Reglas Globales (Constitution)", analyze_brief)
+        self.assertIn("FastAPI + SQLAlchemy", analyze_brief)
+
+        ctx_req = QualityGatesContext(
+            project_id="proj-1",
+            doc_key="requirements",
+            project_name="LibrosShare",
+            requirements="### Requisito 1",
+            steering="## Tech Stack\nFastAPI + SQLAlchemy + React + SQLite",
+        )
+        clarify_req = ctx_req.to_formatted_context(skill_type="clarify")
+        self.assertIn("Principios y Reglas Globales (Constitution)", clarify_req)
+        self.assertIn("FastAPI + SQLAlchemy", clarify_req)
+
 
 if __name__ == "__main__":
     unittest.main()
