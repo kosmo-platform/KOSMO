@@ -383,6 +383,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                             <ProjectTree
                               projectId={p.id}
                               view={view}
+                              strictSpecOrder={codegenSettings.strict_spec_order}
                               onPick={(specId, doc) => {
                                 setChatOpen(false);
                                 setView({ kind: "workspace", projectId: p.id, specId, doc });
@@ -430,6 +431,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                       <ProjectTree
                         projectId={p.id}
                         view={view}
+                        strictSpecOrder={codegenSettings.strict_spec_order}
                         onPick={(specId, doc) => {
                           setChatOpen(false);
                           setView({ kind: "workspace", projectId: p.id, specId, doc });

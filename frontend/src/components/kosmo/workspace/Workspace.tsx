@@ -1696,6 +1696,7 @@ export function Workspace({
                   generated={generated}
                   generatedLoaded={generatedLoaded}
                   locked={lock.projectLocked}
+                  strictSpecOrder={settings.strict_spec_order}
                   onNavigateSpec={navigateTo}
                   chatOpen={chatOpen}
                   onToggleChat={onToggleChat}

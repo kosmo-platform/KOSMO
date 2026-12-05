@@ -392,6 +392,13 @@ def project_phase_chat(
     _project=Depends(get_authorized_project),
 ):
     """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
+    if body and body.spec_id:
+        _assert_phase_writable(
+            current_user.access_token,
+            project_id,
+            body.doc_key or "overview",
+            body.spec_id,
+        )
     keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
     configs = AgentConfigService().get_or_default(
         current_user.access_token,
@@ -565,6 +572,14 @@ async def project_phase_chat_stream(
     _project=Depends(get_authorized_project),
 ):
     """SSE streaming endpoint for in-context chat assistant per phase. Streams real-time chunks and completes with proposal."""
+    if body and body.spec_id:
+        await asyncio.to_thread(
+            _assert_phase_writable,
+            current_user.access_token,
+            project_id,
+            body.doc_key or "overview",
+            body.spec_id,
+        )
     keys = await asyncio.to_thread(
         ApiKeysService().get_keys, current_user.access_token, current_user.id
     )

@@ -10,12 +10,13 @@ import {
   Terminal,
   Compass,
   GitFork,
+  Lock,
   MessageSquare,
 } from "lucide-react";
 import type { DocKey, SpecRef } from "@/lib/types";
 import { DOCS, SPEC_DOCS } from "@/lib/constants";
 import { docKey } from "@/lib/storage";
-import { Badge } from "@/components/kosmo/common";
+import { Badge, isSpecOrderUnlocked } from "@/components/kosmo/common";
 
 import { useTranslation } from "react-i18next";
 
@@ -97,6 +98,7 @@ export function SpecsOverview({
   generated,
   generatedLoaded,
   locked = false,
+  strictSpecOrder = true,
   onNavigateSpec,
   onGenerateSpecs,
   chatOpen,
@@ -107,6 +109,7 @@ export function SpecsOverview({
   generated: Record<string, boolean>;
   generatedLoaded: boolean;
   locked?: boolean;
+  strictSpecOrder?: boolean;
   onNavigateSpec: (specId: string, doc: DocKey) => void;
   onGenerateSpecs?: () => void;
   chatOpen?: boolean;
@@ -200,8 +203,16 @@ export function SpecsOverview({
             const allDone = completedPhases === totalPhases;
             const progressPercent = Math.round((completedPhases / totalPhases) * 100);
             const deps = getDependencies(spec, specs);
+            const specUnlocked = isSpecOrderUnlocked(
+              specs,
+              generated,
+              generatedLoaded,
+              spec.id,
+              strictSpecOrder,
+            );
 
             const handleSpecClick = () => {
+              if (!specUnlocked) return;
               // Expand the spec folder in the sidebar
               const storageKey = `kosmo.project.${projectId}.openSpecs`;
               try {
@@ -222,18 +233,28 @@ export function SpecsOverview({
               <button
                 key={spec.id}
                 onClick={handleSpecClick}
-                className="group relative flex flex-col sm:flex-row sm:items-center justify-between text-left rounded-2xl border border-border bg-card p-5 shadow-sm hover:shadow-md hover:border-indigo-200 hover:ring-1 hover:ring-indigo-100 transition-all duration-200 active:scale-[0.99] gap-6 w-full"
+                disabled={!specUnlocked}
+                title={!specUnlocked ? t("apiErrors.spec_out_of_order") : undefined}
+                className={`group relative flex flex-col sm:flex-row sm:items-center justify-between text-left rounded-2xl border border-border bg-card p-5 shadow-sm transition-all duration-200 gap-6 w-full ${
+                  specUnlocked
+                    ? "hover:shadow-md hover:border-indigo-200 hover:ring-1 hover:ring-indigo-100 active:scale-[0.99] cursor-pointer"
+                    : "opacity-60 cursor-not-allowed"
+                }`}
               >
                 {/* Left side: Icon + Title + Description + Dependencies */}
                 <div className="flex items-start gap-4 flex-1 min-w-0">
                   <div
                     className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl transition ${
-                      allDone
-                        ? "bg-emerald-100 text-emerald-600"
-                        : "bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100"
+                      !specUnlocked
+                        ? "bg-slate-100 text-slate-400"
+                        : allDone
+                          ? "bg-emerald-100 text-emerald-600"
+                          : "bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100"
                     }`}
                   >
-                    {allDone ? (
+                    {!specUnlocked ? (
+                      <Lock className="h-6 w-6" />
+                    ) : allDone ? (
                       <CheckCircle2 className="h-6 w-6" />
                     ) : (
                       <ClipboardList className="h-6 w-6" />
@@ -309,9 +330,11 @@ export function SpecsOverview({
                 </div>
 
                 {/* Arrow indicator on hover */}
-                <div className="absolute right-5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all duration-200 hidden sm:block pointer-events-none">
-                  <ArrowRight className="h-5 w-5 text-indigo-400" />
-                </div>
+                {specUnlocked && (
+                  <div className="absolute right-5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all duration-200 hidden sm:block pointer-events-none">
+                    <ArrowRight className="h-5 w-5 text-indigo-400" />
+                  </div>
+                )}
               </button>
             );
           })}

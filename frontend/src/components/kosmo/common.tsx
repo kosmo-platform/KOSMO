@@ -432,18 +432,51 @@ export function MissingKeyHint({
   );
 }
 
+export function isSpecOrderUnlocked(
+  specs: Array<{ id: string }>,
+  generated: Record<string, boolean>,
+  generatedLoaded: boolean,
+  specId: string,
+  strictSpecOrder = true,
+): boolean {
+  if (!strictSpecOrder) return true;
+  const idx = specs.findIndex((s) => s.id === specId);
+  if (idx <= 0) return true;
+  if (!generatedLoaded) return false;
+  return specs.slice(0, idx).every((s) => Boolean(generated[docKey(s.id, "code")]));
+}
+
+export function isSpecPhaseUnlockedFor(
+  specs: Array<{ id: string }>,
+  generated: Record<string, boolean>,
+  generatedLoaded: boolean,
+  specId: string,
+  doc: DocKey,
+  strictSpecOrder = true,
+): boolean {
+  if (!isSpecOrderUnlocked(specs, generated, generatedLoaded, specId, strictSpecOrder)) {
+    return false;
+  }
+  const phaseIndex = SPEC_DOCS.indexOf(doc);
+  if (phaseIndex <= 0) return true;
+  if (!generatedLoaded) return false;
+  return SPEC_DOCS.slice(0, phaseIndex).every((phase) => Boolean(generated[docKey(specId, phase)]));
+}
+
 export function ProjectTree({
   projectId,
   view,
   onPick,
   onSettings,
   disabled = false,
+  strictSpecOrder = true,
 }: {
   projectId: string;
   view: View;
   onPick: (specId: string | null, doc: DocKey) => void;
   onSettings: () => void;
   disabled?: boolean;
+  strictSpecOrder?: boolean;
 }) {
   const { t } = useTranslation();
   const [specs] = useProjectSpecs(projectId);
@@ -468,16 +501,9 @@ export function ProjectTree({
     }
   }, [view.kind, viewSpecId, setOpenSpecs]);
 
-  // Dentro de una especificación, cada fase requiere que todas las anteriores estén generadas.
-  // Overview es siempre el punto de entrada de la especificación.
-  const isSpecPhaseUnlocked = (specId: string, doc: DocKey) => {
-    const phaseIndex = SPEC_DOCS.indexOf(doc);
-    if (phaseIndex <= 0) return true;
-    if (!generatedLoaded) return false;
-    return SPEC_DOCS.slice(0, phaseIndex).every((phase) =>
-      Boolean(generated[docKey(specId, phase)]),
-    );
-  };
+  // Orden spec-por-spec (strictSpecOrder) + orden interno de fases dentro de la spec.
+  const isSpecPhaseUnlocked = (specId: string, doc: DocKey) =>
+    isSpecPhaseUnlockedFor(specs, generated, generatedLoaded, specId, doc, strictSpecOrder);
 
   const disabledCls = "opacity-40 cursor-not-allowed pointer-events-none";
 
@@ -572,6 +598,13 @@ export function ProjectTree({
                         const Icon = D.icon;
                         const active = isActive(s.id, d);
                         const isGen = generatedLoaded && !!generated[docKey(s.id, d)];
+                        const specUnlocked = isSpecOrderUnlocked(
+                          specs,
+                          generated,
+                          generatedLoaded,
+                          s.id,
+                          strictSpecOrder,
+                        );
                         const phaseUnlocked = isSpecPhaseUnlocked(s.id, d);
                         return (
                           <button
@@ -579,7 +612,11 @@ export function ProjectTree({
                             onClick={() => phaseUnlocked && !disabled && onPick(s.id, d)}
                             disabled={disabled || !phaseUnlocked}
                             title={
-                              !phaseUnlocked ? t("workspace.completePreviousPhaseFirst") : undefined
+                              !specUnlocked
+                                ? t("apiErrors.spec_out_of_order")
+                                : !phaseUnlocked
+                                  ? t("workspace.completePreviousPhaseFirst")
+                                  : undefined
                             }
                             className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] transition-colors ${
                               active
