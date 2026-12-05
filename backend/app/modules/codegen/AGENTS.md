@@ -416,19 +416,20 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   orden se relaja. Exclusión mutua siempre: `project_busy` (rechazo
   inmediato, no cola silenciosa). NO importa CodegenService (el estado del run activo lo
   pasa el caller vía `CodegenService.active_run(project_id)`).
-- `verification.py` — `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`, `reset_verify_database`, `attach_container`) y `SandboxVerifier` persistente (`exec_run` por etapas en contenedor aislado sin secretos LLM).
+- `verification.py` — `create_db_sandbox()` (`SqliteSandbox` por defecto con `CODEGEN_DB_ENGINE=sqlite`, o `PostgresSandbox` dual `kosmo_verify` + `kosmo_dev`, `reset_verify_database`, `attach_container` si `postgres`) y `SandboxVerifier` persistente (`exec_run` por etapas en contenedor aislado sin secretos LLM).
+- `db_profiles.py` — Patrón Strategy (`DatabaseTarget`, `DB_TARGETS`, `resolve_db_engine`, `get_db_target`) que selecciona las plantillas, `render.yaml`, `Dockerfile`, `database.py`, `conftest.py`, CI y gates según `CODEGEN_DB_ENGINE` (`sqlite` default | `postgres` opt-in).
 - `static_gates.py` — Fuente única de reglas estáticas (AST password, seguridad, auth, paridad, calidad, trazabilidad standalone) y `--stage smoke` cerrado (`backend_smoke_script`, `playwright_smoke_script`); se copia a `.kosmo/check.py` en cada workspace.
 - `project_context.py` — Resumen incremental de contratos e interfaces ya implementadas en specs previas (`build_project_context_from_docs`).
 - `technical_requirements.py` — Generador/validador del contrato técnico oculto por spec (`technical_requirements`).
 - `traceability.py` — Matriz requisito ↔ tarea ↔ test ↔ archivos (`.kosmo/specs/<id>/traceability.json`).
 - `alembic_templates.py` — Plantillas `alembic.ini`, `env.py`, `script.py.mako` inyectadas por `write_base_scaffold`.
-- `e2e_runner.mjs` — Runner Playwright E2E copiado a `.kosmo/e2e/runner.mjs`.
+- `e2e_runner.mjs` — Runner Playwright E2E copiado a `.kosmo/e2e/runner.mjs`; `normalizeSelector` cita `[data-testid=...]` con espacios/`@` y `pickLocator` normaliza prefijos `label=` (`getByLabel`) y `testid=`/`test-id=` (`getByTestId`).
 - `skills/` — Skills copiadas a `.opencode/skills/` en cada workspace (incluye `kosmo-self-review`, `backend-security`, `frontend-design`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`). Ver [skills/NOTICE.md](skills/NOTICE.md).
 - `strategies/` — Subsistema de estrategias de ejecución (patrón Strategy: `provision` → `execute` → `collect` → `cleanup`). Ver [strategies/AGENTS.md](strategies/AGENTS.md).
   - `__init__.py` — Re-exporta `CodegenStrategy`, `LocalStrategy`, `ContainerStrategy`, alias `DockerStrategy` y la factoría `strategy_for(kind)`.
   - `base.py` — `CodegenStrategy` (ABC; `execute` recibe `prompt_override`).
   - `local.py` — `LocalStrategy` (subproceso en host con executor + queue asíncrona).
-  - `container.py` — `ContainerStrategy` (1 contenedor persistente por run con `sleep` + `exec_create`/`exec_start`, red Postgres adjunta, streaming NDJSON y montaje bind del workspace).
+  - `container.py` — `ContainerStrategy` (1 contenedor persistente por run con `sleep` + `exec_create`/`exec_start`, red del sandbox adjunta cuando aplica, streaming NDJSON y montaje bind del workspace).
   - `_container_runtime.py` — Detección de SO, resolución de volúmenes host/DooD (host root obligatorio), `build_persistent_container_config`, `build_opencode_command`, cliente Docker y sanitización de env.
   - `cloud.py` — `CloudSandboxStrategy` (firma para proveedores sandbox remotos).
 - `runner/` — Activos de empaquetado del contenedor runner de ejecución (`OPENCODE_VERSION=1.18.34`). Ver [runner/AGENTS.md](runner/AGENTS.md).
@@ -436,7 +437,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
 - `events.py` — `CodegenEvent` (contrato canónico), constructores, `to_sse`. NO conoce a opencode.
 - `contracts.py` — contrato canónico de arquitectura y resumen del workspace para planificación incremental.
 - `tasks_contract.py` — parser/validador determinista del plan de tareas y verificación de archivos declarados.
-- `templates.py` — Funciones modulares (`level_config`, `STACK_REGISTRY`/`stack_config`, `write_workspace`, `write_base_scaffold`, `write_deploy_files`, `write_manifest`, `build_prompt`, `verification_rules`, `.gitignore` ampliado + copia de `.kosmo/check.py` y `skills/`).
+- `templates.py` — Funciones modulares (`level_config`, `STACK_REGISTRY`/`stack_config`, `write_workspace`, `write_base_scaffold`, `write_deploy_files`, `write_manifest`, `build_prompt`, `verification_rules`, `.gitignore` ampliado + copia de `.kosmo/check.py` y `skills/`) parametrizadas por `get_db_target()` con principios generales de invariantes simétricas, supervivencia de cuentas privilegiadas y fronteras `401 -> 403 -> 404`.
 - `cli.py` — pruebas de consola (dev, admin client, sin uvicorn/React).
 
 ## Reglas

@@ -19,8 +19,8 @@ flowchart TB
         CR["codegen-runner (perfil codegen/runner -> kosmo-codegen-runner:latest)"] -. "auto-build o perfil" .-> DD
     end
     subgraph RUN["Ejecución Codegen dentro de DinD"]
-        DD --> OCR["Contenedor OpenCode persistente (bridge + red interna Postgres)"]
-        DD --> PG["PostgresSandbox dual (kosmo_verify + kosmo_dev)"]
+        DD --> OCR["Contenedor OpenCode persistente (bridge + red interna si Postgres)"]
+        DD --> PG["Sandbox BD: SqliteSandbox (default) o PostgresSandbox dual (si CODEGEN_DB_ENGINE=postgres)"]
         DD --> SV["SandboxVerifier persistente (alembic, pytest, build, E2E)"]
     end
 ```
@@ -42,7 +42,7 @@ flowchart TB
 - **Redes:**
   - En `docker-compose.yml`: red interna única **`kosmo_network`**.
   - En `install/compose.yaml`: dos redes separadas (**`app`** y **`codegen`**), aislando `db`/`frontend` de `codegen-daemon`/`codegen-init`.
-  - En runtime de codegen: cada verificación con Postgres crea una red interna efímera **`kosmo-verify-<suffix>`** conectada al `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`), adjuntada temporalmente al contenedor persistente de OpenCode (`bridge` + red interna) y al `SandboxVerifier`.
+  - En runtime de codegen: con `CODEGEN_DB_ENGINE=sqlite` (default) usa archivos SQLite efímeros aislados vía `SqliteSandbox`; con `CODEGEN_DB_ENGINE=postgres` crea una red interna efímera **`kosmo-verify-<suffix>`** conectada al `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`), adjuntada temporalmente al contenedor persistente de OpenCode (`bridge` + red interna) y al `SandboxVerifier`.
 - **Volúmenes Persistentes:**
   - `postgres_data` (`kosmo_postgres_data` en dev): datos de PostgreSQL.
   - `workspaces` (en dev es bind `./generated_projects:/workspaces`, montado también en DinD como `/generated_projects`).

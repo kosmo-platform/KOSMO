@@ -2,7 +2,7 @@
 
 ## Responsabilidades
 
-- `config.py`: configuración tipada cargada de variables de entorno (incl. `codegen_max_remediation_attempts=2`, `codegen_postgres_image`, `codegen_postgres_cpus=1.0`, `codegen_postgres_memory="768m"`, `codegen_pkg_cache_volume=""`, `codegen_strict_spec_order`, `codegen_lock_mode`, `codegen_max_concurrent=5`, `codegen_max_concurrent_per_user=2`, `codegen_stack="fastapi-react"`, `pricing_sync_enabled`, `pricing_models_dev_url`, `pricing_cache_ttl_seconds`, `pricing_request_timeout_seconds`).
+- `config.py`: configuración tipada cargada de variables de entorno (incl. `codegen_db_engine="sqlite"`, `codegen_max_remediation_attempts=2`, `codegen_postgres_image`, `codegen_postgres_cpus=1.0`, `codegen_postgres_memory="768m"`, `codegen_pkg_cache_volume=""`, `codegen_strict_spec_order`, `codegen_lock_mode`, `codegen_max_concurrent=5`, `codegen_max_concurrent_per_user=2`, `codegen_stack="fastapi-react"`, `pricing_sync_enabled`, `pricing_models_dev_url`, `pricing_cache_ttl_seconds`, `pricing_request_timeout_seconds`).
 - `crypto.py`: cifrado, descifrado y enmascarado de claves de proveedores.
 - `errors.py`: construcción uniforme de errores HTTP (`http_error()`).
 - `limiter.py`: limitación de tasa en memoria por ventana deslizante (`SlidingWindowLimiter`).

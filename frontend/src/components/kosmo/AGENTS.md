@@ -8,18 +8,18 @@ Este árbol implementa la experiencia SDD-PIIF: vistas de aplicación, configura
 flowchart TD
     K["kosmo/ + barrels {agents,common,views,workspace}.tsx"] --> V["views/ (Home, MyWorkspace, NewProject, Settings, Profile, About)"]
     K --> W["workspace/ (Workspace, SpecsOverview, PhaseEditor, CodeGenView, VibeChat, Modales)"]
-    K --> A["agents/ (FlowCanvas, CodingAgentsTab, ModelSelector, Monitoring)"]
-    K --> S["settings/ (WorkspaceGeneral, ProjectGeneral, Standards, ApiKeys, GitHub)"]
+    K --> A["agents/ (FlowCanvas, CodingAgentsTab, ChatConfigCard, ModelSelector, Monitoring)"]
+    K --> S["settings/ (WorkspaceGeneral, ProjectGeneral, Standards [solo lectura], ApiKeys, GitHub)"]
     K --> M["modals/ (GitPanelModal, ProjectTranslationModal, TranslationDialogView, ProjectDangerZone)"]
-    K --> C["common/ (LanguageFlag, ProjectLanguageField) + common.tsx"]
+    K --> C["common/ (LanguageFlag, ProjectLanguageField, ProjectDescriptionEditor) + common.tsx"]
 ```
 
 - `views/`: pantallas de alto nivel.
 - `workspace/`: flujo por proyecto/spec, documentos, chat, diseño Apollon (`@tumaet/apollon`) y generación de código.
-- `agents/`: configuración de fases, traductor, prompts y monitoreo.
-- `settings/`: claves de proveedor, idioma/tema de UI, constitución (`StandardsTab`) y ajustes del proyecto.
+- `agents/`: configuración de proveedor/modelo por fase, traductor, slot `chat` y monitoreo (sin edición de prompts).
+- `settings/`: claves de proveedor, idioma/tema de UI, constitución (`StandardsTab` en solo lectura) y ajustes del proyecto.
 - `modals/`: operaciones modales de GitHub (`GitPanelModal`), zona de peligro (`ProjectDangerZone`) y traducción de proyecto (`ProjectTranslationModal`, `TranslationDialogView`).
-- `common/` y `common.tsx`: piezas compartidas (`ProjectTree`, toasts, confirmaciones y selector de idioma/banderas). No existe `MermaidRenderer`.
+- `common/` y `common.tsx`: piezas compartidas (`ProjectTree` con specs colapsadas por defecto y bloqueo estricto `isSpecOrderUnlocked`/`isSpecPhaseUnlockedFor`, `ProjectDescriptionEditor`, toasts, confirmaciones y selector de idioma/banderas). No existe `MermaidRenderer`.
 
 ## Reglas
 
@@ -42,6 +42,6 @@ flowchart TD
 
 ## Estado actual de producto
 
-- La Constitución Técnica (`steering`) es por proyecto y se edita en Project Settings → Constitution; no hay tab global.
-- Las etiquetas se editan en Project Settings → General. El filtro “Todas las etiquetas” del listado está oculto.
+- La Constitución Técnica (`steering`) es un documento de **solo lectura** por proyecto (`StandardsTab` en Project Settings → Constitution); no hay tab global ni editor.
+- Las etiquetas se editan en Project Settings → General (con guardado explícito y bloqueo de `name`/`description` una vez iniciada la generación). El filtro “Todas las etiquetas” del listado está oculto.
 - El refresh token vive en cookie HttpOnly; el access token sigue en `localStorage` para el flujo SPA.

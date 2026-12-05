@@ -9,7 +9,7 @@ flowchart LR
     FE["Frontend (React + TanStack Router)"] -->|"REST / SSE"| BE["Backend FastAPI"]
     BE -->|"SQLAlchemy 2.0 + Alembic (head 20261120_0001)"| DB["PostgreSQL 16"]
     BE -->|"LangGraph / 1-Turn"| LLM["Proveedores IA (OpenAI, Anthropic, Google, DeepSeek)"]
-    BE -->|"ContainerStrategy (DinD / Docker)"| CG["OpenCode Persistente + PostgresSandbox dual + SandboxVerifier"]
+    BE -->|"ContainerStrategy (DinD / Docker)"| CG["OpenCode Persistente + Sandbox BD (SQLite default / PostgresSandbox) + SandboxVerifier"]
     BE -->|"Git + Device Flow"| GH["GitHub -> Render"]
 ```
 
@@ -45,7 +45,7 @@ KOSMO/
 │   │       ├── projects/         # Proyectos, specs, dependencias, traducción y documentos
 │   │       ├── agents/           # Fases SDD (LangGraph 5 fases / 1-Turn 2 fases), chat y propagación
 │   │       ├── quality_gates/    # Clarify, Analyze y Checklist
-│   │       ├── codegen/          # OpenCode persistente, static_gates (.kosmo/check.py), PostgresSandbox dual, SandboxVerifier
+│   │       ├── codegen/          # OpenCode persistente, static_gates (.kosmo/check.py), db_profiles (SQLite default / Postgres), SandboxVerifier
 │   │       ├── deployments/      # Blueprint 1-Click hacia Render
 │   │       └── github/           # OAuth Device Flow + clone/commit/push nativos
 └── frontend/
@@ -151,6 +151,6 @@ La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para
 ## Producto actual: Citizen Developer, Constitución y Codegen
 
 - **Fases visibles vs headless:** Proyectos muestran `Brief`, `Roadmap`, `Specs`; cada Spec muestra `Visión (overview)`, `Requisitos` y `Código`. `design`/`design_files`, `tasks` y `technical_requirements` se generan en segundo plano (headless) para Codegen.
-- **Codegen (estrategia contenedor):** `ContainerStrategy` reutiliza 1 contenedor persistente conectado a un `PostgresSandbox` dual (`kosmo_dev` para OpenCode y `kosmo_verify` para KOSMO), valida en sesión vía `.kosmo/check.py` (`schemas|backend|frontend|smoke|all`) y `kosmo-self-review`, intenta hasta `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` remediaciones y realiza entrega **no-bloqueante** con advertencias (`warnings`) tras agotar intentos.
-- La **Constitución Técnica (steering)** es un documento por proyecto en `Project Settings → Constitution`; no existe una pestaña global. Se usa en Quality Gates y en el contexto de agentes.
+- **Codegen (estrategia contenedor):** `ContainerStrategy` reutiliza 1 contenedor persistente conectado al sandbox de base de datos seleccionado por `CODEGEN_DB_ENGINE` (`sqlite` por defecto mediante `SqliteSandbox` para despliegues multi-proyecto en Render Free, o `postgres` opt-in mediante `PostgresSandbox` dual `kosmo_dev`/`kosmo_verify`), valida en sesión vía `.kosmo/check.py` (`schemas|backend|frontend|smoke|all`) y `kosmo-self-review`, intenta hasta `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` remediaciones y realiza entrega **no-bloqueante** con advertencias (`warnings`) tras agotar intentos.
+- La **Constitución Técnica (steering)** es un documento de solo lectura por proyecto en `Project Settings → Constitution`; no existe una pestaña global. Se usa en Quality Gates y en el contexto de agentes (omitiéndose únicamente en `Clarify` de `brief`/`discovery` para no sesgar preguntas de negocio con detalles de stack).
 - Las etiquetas de proyecto se editan en `Project Settings → General` y se guardan en `projects.tags`. El filtro “Todas las etiquetas” del listado está oculto por decisión de producto; no se debe reactivar sin una revisión de UX.

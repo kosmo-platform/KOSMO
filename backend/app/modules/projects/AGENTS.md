@@ -33,7 +33,8 @@ erDiagram
 - Al iterar `spec.dependencies`, la relación secundaria resuelve directamente a instancias de `Spec` (usa `d.id`, no campos de la tabla intermedia).
 - Conserva el orden y las dependencias de specs; verifica que los cambios no creen ciclos ni rompan fases posteriores.
 - Los documentos se identifican por claves canónicas (`brief`, `roadmap`, `specs`, `overview`, `requirements`, `design`, `design_files`, `design_doc`, `design_research`, `design_review`, `design_routes`, `design_api`, `design_json`, `tasks`, `technical_requirements`, `code`).
-- `steering` es la Constitución Técnica **por proyecto**; se edita en Project Settings → Constitution. No hay constitución global en la UI. Al guardar documentos con `spec_id`, valida que la spec pertenezca al proyecto.
+- `steering` es la Constitución Técnica **por proyecto** (solo lectura en Project Settings → Constitution). No hay constitución global en la UI. Al guardar documentos con `spec_id`, valida que la spec pertenezca al proyecto.
+- **Bloqueo de metadatos (`metadata_locked`)**: `ProjectResponse` expone `metadata_locked` (`true` cuando existen documentos generados); `ProjectService.update_project` rechaza cambios a `name` o `description` con `409 project_metadata_locked` mientras permite actualizar `tags`.
 - Las etiquetas se editan en Project Settings → General y se persisten en `projects.tags`. El filtro de etiquetas del listado está oculto por producto; no lo reactives sin revisar UX.
 - Cambios de métricas o consumo deben partir de datos persistidos mediante SQLAlchemy; no introduzcas valores simulados en endpoints de monitoreo.
 - **Documentos internos**: `HIDDEN_DOCUMENT_KEYS = {"technical_requirements"}` se excluye de `GET /documents` y `GET/PUT /documents/{doc_key}`; `INTERNAL_DOCUMENT_KEYS = {"technical_requirements", "code"}` protege ambos contra `PUT` y traducción (`translation_service.py`), aunque `doc_key="code"` sí es legible en `GET /documents` y `GET /documents/{doc_key}`.

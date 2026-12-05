@@ -41,10 +41,7 @@ sequenceDiagram
 - **Validación de URLs**: `DeploymentUpdateRequest` solo acepta claves `web`/`api` y valores `http://`/`https://`.
 - **Sin secretos**: este flujo no guarda ninguna credencial de Render. El único requisito
   previo es GitHub (PAT, ya usado por codegen) + repo vinculado.
-- **Render Blueprint**: crea PostgreSQL Free (`databases:`) y conecta `DATABASE_URL`
-  mediante `fromDatabase`. La base persiste, pero Render Free la elimina a los 30 días.
-  El contenedor ejecuta `alembic upgrade head` al arrancar; no hay `preDeployCommand`
-  en Free. Para producción real se requiere plan pago o PostgreSQL externo.
+- **Render Blueprint**: con `CODEGEN_DB_ENGINE=sqlite` (default) despliega `sqlite:///./app.db` (`--workers 1` en Docker) sin bloque `databases:`, permitiendo múltiples proyectos en Render Free (nota: el disco del plan Free es efímero tras redeploys/reinicios). Con `CODEGEN_DB_ENGINE=postgres`, crea PostgreSQL Free (`databases:`) y conecta `DATABASE_URL` mediante `fromDatabase` (expira a los 30 días y Render Free limita a 1 BD gratuita). El contenedor ejecuta `alembic upgrade head` al arrancar; no hay `preDeployCommand` en Free. Para producción real se requiere plan pago o PostgreSQL externo.
 - **Errores tipados**: `project_not_found` (404), `repo_not_linked` (400 en `mark_awaiting_blueprint`),
   `deployment_storage_error` (500). El resto del manejo de errores de Render es del
   usuario dentro del wizard (KOSMO no puede verlos sin API: por eso existe el estado

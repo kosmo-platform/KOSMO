@@ -5,7 +5,7 @@ Esta área reúne los 7 componentes de ajustes globales y por proyecto (`Workspa
 ## Reglas
 
 - `WorkspaceGeneralTab` administra únicamente idioma de la UI (`es`/`en`) y tema claro/oscuro (`kosmo_lang`, `kosmo_theme`).
-- `ProjectGeneralTab` integra `<ProjectLanguageField>` y dispara el evento `kosmo:translate-project` cuando cambia el idioma base del proyecto.
+- `ProjectGeneralTab` integra `<ProjectLanguageField>` y `<ProjectDescriptionEditor>`, usa guardado explícito (`handleSave`, `isDirty`, sin autoguardado para evitar el bug de `tags` con coma), respeta `metadataLocked` (bloquea `name` y `description` cuando ya hay fases generadas manteniendo `tags` editables) y ofrece traducción manual mediante el botón que dispara `kosmo:translate-project` (sin disparo automático).
 
 - El cliente nunca es autoridad sobre valores de claves: usa `useApiKeys` y las rutas enmascaradas del backend.
 - Conserva el modelo de configuración global más override por proyecto.
@@ -14,7 +14,7 @@ Esta área reúne los 7 componentes de ajustes globales y por proyecto (`Workspa
   Los metadatos de proveedor (label, keyUrl, keyPrefix) se leen de `useProviderCatalog`.
 - El vínculo GitHub por proyecto vive en la BD (`useProjectGithub`); no uses localStorage para repo/branch.
 - Las etiquetas se editan en `ProjectGeneralTab` y se guardan en `projects.tags`; el filtro de etiquetas del listado está oculto por producto.
-- La Constitución Técnica es `steering` por proyecto (`StandardsTab`, tab Constitution). No hay editor global; no la reubiques a Settings globales sin backend global real.
+- La Constitución Técnica es `steering` por proyecto (`StandardsTab`, tab Constitution) en modo **solo lectura** (`Solo lectura (estándar oficial KOSMO)`, reflejando SQLite como motor por defecto en `CANONICAL_CONSTITUTION`, con vista previa/raw y copia al portapapeles). No hay editor global.
 - `ApiKeysTab` separa "Proveedores de modelos" (`MODEL_PROVIDER_KEYS`, con inputs de API key mediante `ProviderKeyCard`, que incluye el desplegable opcional `"Ver modelos y precios"` para abrir la tabla `ProviderPricingCatalog` solo cuando el usuario lo presiona) de "Integraciones"
   (GitHub gestionado mediante `GitHubOAuthCard` con OAuth Device Flow, sin campos de entrada manual de token; el despliegue a Render usa el flujo Blueprint
   sin API key, no hay slot render).

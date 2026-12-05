@@ -12,7 +12,7 @@ Este módulo almacena por usuario un conjunto cifrado de API keys, permite proba
 - Nunca loguees, devuelvas sin máscara, fijes en pruebas ni escribas una API key en documentación.
 - Cifra antes de persistir y enmascara las respuestas de listado; revelar una clave requiere la confirmación definida por el contrato.
 - Valida `provider` contra la lista permitida antes de invocar al proveedor.
-- Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.
+- Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, sin reescribir elecciones de proveedor/modelo válidas de otros slots.
 
 ## Integración
 
@@ -21,12 +21,11 @@ Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `PO
 - La lista de proveedores y el modelo de auto-asignación provienen de
   `app/core/provider_catalog.py` (`default_model_for`); no dupliques listas de modelos aquí.
 - Una clave LLM validada completa los slots globales ausentes de `DEFAULT_CONFIGS`,
-  incluyendo código. GitHub no es proveedor LLM. Preserva elecciones y prompts existentes;
-  los proyectos heredan la configuración global salvo sobrescritura propia.
+  incluyendo `code`, `translator` y `chat`. GitHub no es proveedor LLM. Preserva elecciones existentes;
+  los proyectos nuevos copian un snapshot de la configuración global al crearse, sin mutar proyectos existentes.
 - `warm_provider_catalog_from_saved_keys()` recorre al arrancar las cuentas existentes en `api_keys` (descifrando por `user_id`) para poblar/actualizar `provider_models` tras migraciones o TTL vencido.
 - `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_test_provider_key` usa `deactivate_missing=False` para aislar modelos entre tenants.
 - Serializa las escrituras de claves por usuario para evitar pérdidas en guardados concurrentes.
-- Mantén en sincronía las configuraciones de agente que dependen de una clave eliminada, pero no sobrescribas prompts personalizados involuntariamente.
 
 ---
 

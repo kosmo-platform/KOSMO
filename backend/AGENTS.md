@@ -29,7 +29,7 @@ backend/
 │       ├── auth/                 # Identidad, perfiles de usuario y hashing de credenciales
 │       ├── projects/             # Proyectos, specs, DAG, traducción multi-idioma y documentos
 │       ├── agents/               # Fases SDD (LangGraph 5 fases / 1-Turn 2 fases), chat, traducción y propagación
-│       ├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), PostgresSandbox dual, SandboxVerifier
+│       ├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), db_profiles (SQLite default / Postgres), SandboxVerifier
 │       ├── quality_gates/        # Checklists, análisis de consistencia de arquitectura y clarificación
 │       ├── deployments/          # Automatización de despliegues a infraestructura Cloud (Render)
 │       ├── api_keys/             # Bóveda cifrada (Fernet + PBKDF2HMAC) de claves API por usuario
@@ -42,7 +42,7 @@ backend/
 ├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
 ├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
-└── tests/                        # Suite automatizada (40 archivos, 407 passed / 25 skipped en BD descartable; 432 tests recolectados)
+└── tests/                        # Suite automatizada (44 archivos, 445 passed / 25 skipped en BD descartable; 470 tests recolectados)
 ```
 
 ---
@@ -109,4 +109,4 @@ alembic revision --autogenerate -m "descripcion_cambio"
    - *Prevención:* `app.core.config.validate_production_secrets()` se invoca al construir la app y aborta el inicio si `APP_ENV=production` y `JWT_SECRET_KEY` o `ENCRYPTION_KEY` son inseguras.
 6. **Aislamiento de Codegen y Verificación:**
    - El runner Docker usa socket Unix dedicado, sin acceso al socket del host, con `cap_drop=ALL`, `no-new-privileges`, `pids_limit`, `read_only` y una sola clave LLM.
-   - `PostgresSandbox` dual (`kosmo_dev`/`kosmo_verify`) y `SandboxVerifier` persistente ejecutan en contenedor aislado; tras `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `_pipeline` entrega con `delivery_warnings` (salvo `publish_only`, que valida contrato estricto).
+   - `create_db_sandbox()` (`SqliteSandbox` por defecto con `CODEGEN_DB_ENGINE=sqlite`, o `PostgresSandbox` dual `kosmo_dev`/`kosmo_verify` si `CODEGEN_DB_ENGINE=postgres`) y `SandboxVerifier` persistente ejecutan en contenedor aislado; tras `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `_pipeline` entrega con `delivery_warnings` (salvo `publish_only`, que valida contrato estricto).

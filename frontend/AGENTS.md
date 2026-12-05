@@ -25,11 +25,11 @@ frontend/
 │   ├── components/               # Componentes UI reutilizables
 │   │   ├── kosmo/                # Vistas de workspace, editores de fase, chat IA, traducción y generación
 │   │   └── ui/                   # Wrapper de Toaster (sonner.tsx)
-│   ├── hooks/                    # 18 hooks de lógica y estado (use-auth, use-project, use-codegen, use-project-lock, etc.)
+│   ├── hooks/                    # 17 hooks de lógica y estado (use-auth, use-project, use-codegen, use-project-lock, etc.)
 │   ├── icons/                    # Iconos locales de proveedores LLM
 │   ├── i18n/                     # Internacionalización (es/en)
 │   └── lib/                      # Clientes HTTP/SSE, traducción, estructura documental, markdown y storage
-├── tests/                        # 14 archivos de prueba (.test.ts/tsx) + fixtures (ejecución vía `bun test`)
+├── tests/                        # 15 archivos de prueba (.test.ts/tsx) + fixtures (ejecución vía `bun test`)
 ├── Dockerfile                    # Target dev (Bun), stage prod-deps (--production) y prod (serve.mjs; Nginx alternativo)
 ├── serve.mjs                     # Servidor SSR/estático y proxy /api en producción
 ├── nginx.conf                    # Alternativa Nginx para el target prod
@@ -58,7 +58,7 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
    - En el paradigma *Citizen Developer*, la UI presenta 3 fases a nivel proyecto (`brief`, `roadmap`, `specs`) y 3 fases a nivel especificación (`overview`, `requirements`, `code`). Las tareas técnicas se generan de forma *headless* en el backend antes de la fase de código.
 2. **Fase de Generación de Código (Código):**
    - Utiliza exclusivamente `CodeGenDetailModal` (`src/components/kosmo/workspace/CodeGenDetailModal.tsx`), `CodeGenView` y `CodeGenerationWidget`.
-   - La consola técnica y el panel de advertencias/remediaciones corresponden a esta fase, donde KOSMO ejecuta OpenCode persistente (`PostgresSandbox` + `SandboxVerifier`) y entrega con advertencias (`warnings`) o estado `push_failed`.
+   - La consola técnica y el panel de advertencias/remediaciones corresponden a esta fase, donde KOSMO ejecuta OpenCode persistente (`SqliteSandbox` por defecto o `PostgresSandbox` dual según `CODEGEN_DB_ENGINE` + `SandboxVerifier`) y entrega con advertencias (`warnings`) o estado `push_failed`.
 
 ---
 
@@ -92,7 +92,7 @@ Todas las comunicaciones con la API de FastAPI pasan a través de `apiClient` (`
    - _Amenaza:_ Exfiltración de tokens JWT mediante código de terceros o plugins del navegador.
    - _Prevención:_ el access token solo se envía al origen de la API; el refresh vive en cookie HttpOnly. No se imprimen tokens en consola ni se incluyen en URLs. La CSP no permite `unsafe-eval`; `_serverFn` se bloquea con 404 porque KOSMO no usa server functions.
 4. **Constitución y etiquetas:**
-   - La Constitución Técnica es un documento `steering` por proyecto (Project Settings → Constitution); no hay editor global.
+   - La Constitución Técnica es un documento `steering` de **solo lectura** por proyecto (Project Settings → Constitution); no hay editor global ni edición manual.
    - Las etiquetas se editan en Project Settings → General; el filtro de etiquetas del listado está oculto por producto.
 5. **Autorización GitHub Device Flow:**
    - La conexión usa el código visible y un botón que abre GitHub en una ventana emergente, con polling autenticado en `useGithubOAuth`. La ventana no conserva `opener` y se cierra al finalizar el intento. El backend valida la URL de verificación y mantiene las credenciales; el frontend no recibe tokens GitHub ni usa `postMessage`. Cancela intentos al cambiar usuario/desmontar y respeta intervalos de polling.

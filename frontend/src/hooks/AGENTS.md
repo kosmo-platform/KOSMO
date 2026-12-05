@@ -1,6 +1,6 @@
 # `src/hooks` — estado remoto y sesión
 
-Los 18 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-codegen-result`, `use-codegen-settings`, `use-project-lock`, `use-deployment`, `use-project-github`, `use-github-oauth`, `use-api-keys`, `use-agents`, `use-translator-config`, `use-provider-catalog`, `use-prompt-template`, `use-monitoring`, `use-local`, `use-profile`, `use-mobile`) encapsulan React Query, el sistema de autenticación local y el cliente API/SSE.
+Los 17 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-codegen-result`, `use-codegen-settings`, `use-project-lock`, `use-deployment`, `use-project-github`, `use-github-oauth`, `use-api-keys`, `use-agents`, `use-translator-config`, `use-provider-catalog`, `use-monitoring`, `use-local`, `use-profile`, `use-mobile`) encapsulan React Query, el sistema de autenticación local y el cliente API/SSE.
 
 ## Reglas
 
@@ -38,8 +38,7 @@ Los 18 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-
   durable `documents/code`; 4xx/auth son terminales. El estado `done` lleva `durationMinutes`.
 - **Bloqueos y resultado durable:** `use-project-lock.ts` sincroniza bloqueos de generación y `use-codegen-result.ts` lee el resultado persistido en BD (incluyendo `push_failed` y `warnings`, e invalidándose ante el evento `kosmo:refresh-generated`).
 - **Configuración de traducción:** `use-translator-config.ts` gestiona proveedor/modelo para `ProjectTranslationModal`.
-- **Prompt por ámbito**: `usePromptTemplate` usa `project_<id>.<slot>` y `GET /agents/configs?project_id=` para proyectos; no escribas siempre el prompt global.
-- **Aplicar propuesta**: no marques la propuesta como aplicada de forma optimista; espera al PUT principal y a los downstream. Si falla el principal, no se aplican downstream.
+- **Aplicar propuesta:** no marques la propuesta como aplicada de forma optimista; espera al PUT principal y a los downstream. Si falla el principal, no se aplican downstream.
 - **Etiquetas**: el filtro “Todas las etiquetas” está oculto; no reintroduzcas el selector sin decisión de producto. Las etiquetas siguen editándose en Project Settings → General.
 
 ---

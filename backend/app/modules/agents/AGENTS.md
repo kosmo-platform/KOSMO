@@ -54,8 +54,8 @@ app/modules/agents/
 ### 2. `router.py` (Transporte HTTP y Streaming SSE)
 - Expone el endpoint de streaming:
   `POST /agents/projects/{project_id}/generate/stream`
-- **Control de Bloqueo e Integridad**: Valida mediante `_assert_phase_writable` (`app/modules/codegen/lock.py`) que el proyecto no esté en ejecución activa de generación de código antes de iniciar una fase.
-- **Resolución de Configuración**: Obtiene claves API de `ApiKeysService` y configuraciones personalizadas de `AgentConfigService`.
+- **Control de Bloqueo e Integridad**: Valida mediante `_assert_phase_writable` (`app/modules/codegen/lock.py`) tanto en `POST /generate/stream` como en `POST /chat` y `POST /chat/stream` (cuando reciben `spec_id`) que el proyecto no esté en ejecución activa ni viole `CODEGEN_STRICT_SPEC_ORDER`.
+- **Resolución de Configuración**: Obtiene claves API de `ApiKeysService` y configuraciones por proyecto/globales de `AgentConfigService` (incluyendo el slot dedicado `chat` en `DEFAULT_CONFIGS` y el fallback `DEFAULT_RUBRICS` cuando no hay rúbrica personalizada en `AgentConfig`).
 - **Canal de Eventos SSE**:
   - Emite eventos `thinking` en tiempo real informando al usuario de cada paso (`Paso 1: Pre-cargando contexto...`, `Paso 2: Generando...`, `Paso 3: Persistiendo...`, `Paso 4: Validación aprobada...`).
   - Emite eventos `rubric_evaluation` con los criterios satisfechos.
@@ -83,7 +83,7 @@ Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`disco
 
 ### 6. `models.py` y `repository.py` (Persistencia de Agentes)
 - **`models.py`**:
-  - `AgentConfig`: Sobrescritura de prompts y modelos por usuario/proyecto.
+  - `AgentConfig`: Sobrescritura de proveedor y modelo por usuario/proyecto (la edición de prompts desde UI/API fue retirada; `PUT /configs/{slot_key}` limpia/ignora `system_prompt`).
   - `ChatMessage`: Historial de conversación interactiva por fase y spec.
   - `TokenUsageLog`: Registro granular de tokens de entrada/salida y costes.
 - **`repository.py`**:
@@ -95,8 +95,7 @@ Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`disco
 - Registra consumo y estima costos dinámicamente con `PricingCatalogService` (`models.dev` con caché L1 RAM / L2 PostgreSQL y fallback estático en `app/core/model_metadata.py`) para OpenAI, Anthropic, DeepSeek y Google; soporta descuentos de caché (`cache_read` / `cache_write`), `reasoning_tokens`, múltiples tramos de contexto (`context_tiers`) y `precalculated_costs` por paso (usado por Codegen).
 - Los metadatos normalizados y crudos del SDK son alternativas: nunca sumes ambos.
 - No inventes tarifas para modelos desconocidos ni recalcules el historial con tarifas nuevas.
-- La configuración efectiva combina valores base, globales y de proyecto. Completa slots
-  heredados con la primera clave LLM disponible; omitir un prompt al cambiar modelo lo conserva. Para el slot `code`, `AgentConfigService` resuelve el modelo por defecto vía `opencode_default_model_for(provider)` y valida en `save()` que pertenezca a `opencode_models_for(provider)` (`is_opencode_model_supported`), rechazando modelos incompatibles con `HTTP 400 ("opencode_unsupported_model")`.
+- La configuración efectiva combina valores base y snapshot por proyecto (sin herencia dinámica global que sobrescriba proyectos existentes). Completa slots ausentes con la primera clave LLM disponible (incluyendo `translator` y `chat`). Para el slot `code`, `AgentConfigService` resuelve el modelo por defecto vía `opencode_default_model_for(provider)` y valida en `save()` que pertenezca a `opencode_models_for(provider)` (`is_opencode_model_supported`), rechazando modelos incompatibles con `HTTP 400 ("opencode_unsupported_model")`.
 
 ---
 

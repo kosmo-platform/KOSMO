@@ -88,7 +88,8 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 | `GITHUB_CLIENT_ID` | String | Opcional | ID público compartido | Client ID público de la OAuth App de KOSMO para Device Flow. |
 | `CODEGEN_STRATEGY` | String | No | `docker` | Estrategia de aislamiento: `'docker'`/`'container'` (Docker), `'local'` o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
-| `CODEGEN_POSTGRES_IMAGE` | String | No | `postgres:16-alpine` | PostgreSQL efímero para validar migraciones y tests generados. |
+| `CODEGEN_DB_ENGINE` | String | No | `sqlite` | Motor de BD para el código generado (`sqlite` por defecto para Render Free multi-proyecto; `postgres` opt-in). |
+| `CODEGEN_POSTGRES_IMAGE` | String | No | `postgres:16-alpine` | PostgreSQL efímero para validar migraciones y tests generados (solo aplica si `CODEGEN_DB_ENGINE=postgres`). |
 
 > **Windows / macOS / Linux:** codegen and verification run inside Linux Docker
 > containers. On Windows and macOS, use Docker Desktop with Linux containers
@@ -97,8 +98,8 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 > all three host operating systems.
 | `CODEGEN_CONTAINER_CPUS` | Float | No | `2.5` | Cuota máxima de núcleos asignados por contenedor de generación. |
 | `CODEGEN_CONTAINER_MEMORY` | String | No | `2.5g` | Límite máximo de memoria física asignado por contenedor. |
-| `CODEGEN_POSTGRES_CPUS` | Float | No | `1.0` | Cuota de núcleos asignada al contenedor efímero `PostgresSandbox`. |
-| `CODEGEN_POSTGRES_MEMORY` | String | No | `768m` | Límite de memoria asignado al contenedor efímero `PostgresSandbox`. |
+| `CODEGEN_POSTGRES_CPUS` | Float | No | `1.0` | Cuota de núcleos asignada al contenedor efímero `PostgresSandbox` (solo si `CODEGEN_DB_ENGINE=postgres`). |
+| `CODEGEN_POSTGRES_MEMORY` | String | No | `768m` | Límite de memoria asignado al contenedor efímero `PostgresSandbox` (solo si `CODEGEN_DB_ENGINE=postgres`). |
 | `CODEGEN_PKG_CACHE_VOLUME` | String | No | `""` (`kosmo_pkg_cache` en Compose) | Nombre del volumen Docker compartido montado en `/kosmo-cache` para reutilizar wheels de Python (`uv`/`pip`) y paquetes de Bun/npm entre corridas. |
 | `GENERATED_CODE_ROOT` | Path | No | `generated_projects` | Carpeta en disco donde se generan los repositorios locales. |
 | `CODEGEN_MAX_CONCURRENT` | Int | No | `5` | Límite de tareas de generación de código simultáneas en el servidor. |

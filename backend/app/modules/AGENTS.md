@@ -13,7 +13,7 @@ app/modules/
 ├── auth/                 # Gestión de identidad, perfiles de usuario y validación de tokens JWT
 ├── projects/             # Gestión de proyectos, especificaciones (specs), matriz DAG de dependencias y documentos
 ├── agents/               # Fases SDD (LangGraph 5 fases / 1-Turn 2 fases), chat, traducción y propagación
-├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), PostgresSandbox dual, SandboxVerifier
+├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), db_profiles (SQLite default / Postgres), SandboxVerifier
 ├── quality_gates/        # Control de calidad previo al código: checklists, análisis cruzado y clarificación interactiva
 ├── deployments/          # Automatización de despliegues 1-Click a plataformas Cloud (Render Blueprint)
 ├── api_keys/             # Almacenamiento seguro cifrado (Fernet) y resolución de claves API de proveedores LLM
@@ -41,9 +41,10 @@ app/modules/
 - **Responsabilidad**: Transforma especificaciones aprobadas en código ejecutable mediante `opencode` y contratos ocultos (`technical_requirements.py`, `tasks_contract.py`, `project_context.py`, `contracts.py`, `traceability.py`).
 - **Componentes**:
   - `runner/`: Imagen Docker `kosmo-codegen-runner` (`OPENCODE_VERSION=1.18.34`) con Node 22, Bun, uv, `ripgrep`, Ruff, `playwright-core` + `chromium-headless-shell` (`/opt/playwright`) y OpenCode.
-  - `strategies/`: Local (desarrollo), `ContainerStrategy` persistente (`sleep` + `docker exec` conectado a `PostgresSandbox` y caché `/kosmo-cache`) y cloud placeholder.
+  - `strategies/`: Local (desarrollo), `ContainerStrategy` persistente (`sleep` + `docker exec` conectado al sandbox BD activo y caché `/kosmo-cache`) y cloud placeholder.
+  - `db_profiles.py`: Patrón Strategy (`DatabaseTarget` para `sqlite` por defecto y `postgres` opt-in) que gobierna `render.yaml`, `Dockerfile`, `database.py`, `conftest.py`, CI y prompts.
   - `static_gates.py`: Reglas estáticas compartidas entre KOSMO y `.kosmo/check.py` (incluye `--stage smoke` cerrado, navegación transversal e higiene compartida).
-  - `verification.py`: `PostgresSandbox` dual (`kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente con reverificación selectiva por huellas separadas BE/FE/E2E y checkpoint Git WIP; `_pipeline` entrega con `delivery_warnings` tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` (solo `publish_only` valida estricto).
+  - `verification.py`: `create_db_sandbox()` (`SqliteSandbox` por defecto o `PostgresSandbox` dual `kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente con reverificación selectiva por huellas separadas BE/FE/E2E y checkpoint Git WIP; `_pipeline` entrega con `delivery_warnings` tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` (solo `publish_only` valida estricto).
   - `lock.py`: `CodegenLock` para integridad durante runs y orden spec-por-spec.
 
 ### 4. `quality_gates/` — Puertas de Calidad y Validación Cruzada

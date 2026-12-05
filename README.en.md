@@ -12,9 +12,9 @@ flowchart LR
         P["Project: Brief -> Roadmap -> Specs"] --> S["Per Spec: Overview -> Requirements"]
         S --> H["Headless: Technical Contract + Tasks + Context"]
     end
-    subgraph CG["Codegen (Persistent Container + Dual Postgres)"]
-        H --> OC["OpenCode Runner (.kosmo/check.py + spec pytest on kosmo_dev + build)"]
-        OC --> K["KOSMO Seals (render.yaml, Dockerfile) + Alembic (kosmo_verify) + smoke + E2E"]
+    subgraph CG["Codegen (Persistent Container + SQLite default / Postgres opt-in)"]
+        H --> OC["OpenCode Runner (.kosmo/check.py + spec pytest + build)"]
+        OC --> K["KOSMO Seals (render.yaml, Dockerfile) + Alembic (SqliteSandbox / kosmo_verify) + smoke + E2E"]
         K -->|"Up to 2 hot remediations"| OC
         K -->|"Non-blocking delivery (+ warnings)"| GH["GitHub -> Render"]
     end
@@ -39,7 +39,7 @@ flowchart TB
     BE --> DB["db PostgreSQL 16 (:5432)"]
     BE -->|"/run/docker.sock"| DD["codegen-daemon (docker:29-dind)"]
     DD --> CR["kosmo-codegen-runner (OpenCode + Chromium)"]
-    DD --> PGV["Dual PostgresSandbox (kosmo_dev / kosmo_verify)"]
+    DD --> PGV["DB Sandbox (SqliteSandbox default / Dual PostgresSandbox if CODEGEN_DB_ENGINE=postgres)"]
     DD --> SV["SandboxVerifier (alembic, pytest, build, E2E)"]
 ```
 

@@ -16,4 +16,4 @@ Estas vistas componen la navegación principal desde `routes/index.tsx`: `HomeVi
 - Preserva los estados de autorización/carga antes de acceder a proyecto, sesión o perfil.
 - Mantén navegación por proyecto/spec coherente con `Workspace` y no dupliques su máquina de estado.
 - `MyWorkspaceView` no muestra el filtro “Todas las etiquetas”; las etiquetas se editan solo en Project Settings → General.
-- Project Settings mantiene las tabs General, Constitution, Repository, Coding Agents, Monitoring y Danger Zone. La Constitución es `steering` por proyecto.
+- Project Settings mantiene las tabs General, Constitution (`StandardsTab`, solo lectura), Repository, Coding Agents, Monitoring y Danger Zone. La Constitución es `steering` por proyecto.

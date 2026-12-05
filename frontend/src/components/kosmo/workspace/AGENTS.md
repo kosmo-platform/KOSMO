@@ -56,10 +56,8 @@ flowchart TD
   run activo se rechaza con `project_busy` (nunca cola silenciosa).
 - **Orden spec-por-spec de FASES** (`CODEGEN_STRICT_SPEC_ORDER`, default true): las fases de una
   spec (overview/requirements/code, así como los artefactos heredados design/tasks) solo se generan/editan cuando TODAS las specs
-  anteriores están terminadas (código generado). Frontend espejo: `lock.specUnlocked(specId)` →
-  editor en `readOnly`, botón de la fase actual deshabilitado con aviso "Termina
-  primero la spec anterior" y toast en `startGenerate`; backend: `assert_phase_order` en agents/
-  projects/quality_gates (409 `spec_out_of_order`). Con la bandera en `false`, el orden se relaja.
+  anteriores están terminadas (código generado). Frontend espejo: `lock.specUnlocked(specId)` en `Workspace.tsx` (editor en `readOnly`, botón deshabilitado con aviso `"Termina primero la spec anterior"` y toast en `startGenerate`), `isSpecPhaseUnlockedFor` en `ProjectTree` (`common.tsx`) y `isSpecOrderUnlocked` en `SpecsOverview.tsx` (tarjetas y `Visión` bloqueadas con candado y `cursor-not-allowed`); además las carpetas de specs en `ProjectTree` inician **colapsadas por defecto** (`openSpecs[s.id] ?? false`). Backend: `assert_phase_order` en agents/projects/quality_gates (`409 spec_out_of_order`, incluyendo `/chat` y `/chat/stream` con `spec_id`). Con la bandera en `false`, el orden se relaja.
+- **Trigger de Git en header oculto**: `Workspace.tsx` mantiene `GitPanelModal` cuando `gitOpen` está activo, pero no expone botón de Git en la barra superior de fase.
 - **ÚNICO punto de generación por fase**: la barra inferior de fases. `CodeGenView` NO tiene
   botones propios de generación (se quitaron "Generar Código"/"Iniciar Generación"): el botón de
   la barra inferior (etiqueta con prefijo: "Generar Visión", "Generar Requerimientos", "Generar Código", etc.) pasa por TODO el gating de

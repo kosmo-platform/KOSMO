@@ -6,7 +6,7 @@ FastAPI service for KOSMO (Spec-Driven Development platform). Requires **Python 
 flowchart LR
     API["FastAPI Routers (app/main.py)"] --> MODS["Domain Services (auth, projects, agents, quality_gates, codegen, deployments, github, api_keys)"]
     MODS --> DB["SQLAlchemy 2.0 ORM (asyncpg + psycopg) + Alembic (20261120_0001)"]
-    MODS --> CG["OpenCode Container + Dual PostgresSandbox (kosmo_dev / kosmo_verify) + SandboxVerifier"]
+    MODS --> CG["OpenCode Container + Sandbox BD (SqliteSandbox default / PostgresSandbox dual) + SandboxVerifier"]
 ```
 
 ## Environment Setup
@@ -52,7 +52,7 @@ uvicorn app.main:app --reload --port 8000
 
 ## Codegen & Quality Checks
 
-- **Codegen environment:** Default `CODEGEN_STRATEGY=container` requires Docker running locally (or set `CODEGEN_STRATEGY=local` with `opencode` in `PATH`). Key defaults: `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `CODEGEN_MAX_CONCURRENT=5`, `CODEGEN_MAX_CONCURRENT_PER_USER=2`, `CODEGEN_POSTGRES_IMAGE=postgres:16-alpine`, `CODEGEN_POSTGRES_CPUS=1.0`, `CODEGEN_POSTGRES_MEMORY=768m`, `CODEGEN_PKG_CACHE_VOLUME=kosmo_pkg_cache` (mounted at `/kosmo-cache` in containers).
+- **Codegen environment:** Default `CODEGEN_STRATEGY=container` requires Docker running locally (or set `CODEGEN_STRATEGY=local` with `opencode` in `PATH`). Key defaults: `CODEGEN_DB_ENGINE=sqlite` (SQLite embedded default for multi-project Render Free; `postgres` opt-in), `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2`, `CODEGEN_MAX_CONCURRENT=5`, `CODEGEN_MAX_CONCURRENT_PER_USER=2`, `CODEGEN_POSTGRES_IMAGE=postgres:16-alpine`, `CODEGEN_POSTGRES_CPUS=1.0`, `CODEGEN_POSTGRES_MEMORY=768m`, `CODEGEN_PKG_CACHE_VOLUME=kosmo_pkg_cache` (mounted at `/kosmo-cache` in containers).
 - **Lint & Tests:**
   ```bash
   cd backend
