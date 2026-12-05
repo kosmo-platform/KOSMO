@@ -392,7 +392,7 @@ def test_prompts_and_steering_reflect_active_codegen_db_engine(tmp_path, monkeyp
 
     write_workspace(tmp_path, task, {"project": {}, "specs": {}})
     agents_md = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
-    assert "SQLite vía `DATABASE_URL`" in agents_md
+    assert "SQLite via `DATABASE_URL`" in agents_md
     assert "TRUNCATE ... CASCADE" in agents_md
     assert "PostgreSQL en Render" not in agents_md
 

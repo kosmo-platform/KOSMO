@@ -170,11 +170,11 @@ def test_build_prompt_includes_tasks_rule_when_tasks_present(tmp_path):
     )
 
     prompt = build_prompt(task)
-    assert "PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL (specs/spec-auth/tasks.md)" in prompt
-    assert "FLEXIBILIDAD ESTRUCTURAL" in prompt
-    assert "Fase 1" in prompt
-    assert "EJECUCIÓN ESTRICTA DEL PLAN DE TAREAS" in prompt
-    assert "No requieres listas de tareas externas" not in prompt
+    assert "PRESCRIPTIVE SEQUENTIAL TASK PLAN (specs/spec-auth/tasks.md)" in prompt
+    assert "CANONICAL ARCHITECTURE & DOMAIN FLEXIBILITY" in prompt
+    assert "Phase 1" in prompt
+    assert "STRICT TASK PLAN EXECUTION" in prompt
+    assert "SELF-PLANNING & CONVENTIONS" not in prompt
 
 
 def test_invalid_existing_tasks_are_regenerated_with_canonical_contract():

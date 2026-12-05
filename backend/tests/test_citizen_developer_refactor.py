@@ -109,7 +109,7 @@ def test_codegen_build_prompt_citizen_architecture(tmp_path):
     assert "src/backend/backend/citas_medicas/" in prompt
     assert "src/frontend/src/views/citas_medicas/" in prompt
     assert "apiRequest" in prompt
-    assert "AUTO-PLANIFICACIÓN" in prompt
+    assert "SELF-PLANNING" in prompt
 
 
 def test_downstream_fetcher_requirements_propagates_to_dependent_specs():

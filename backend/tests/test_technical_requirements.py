@@ -160,7 +160,7 @@ def test_codegen_prompt_contains_hidden_technical_contract(tmp_path):
         specs=[{"id": "spec-1", "name": "Catálogo", "dependencies": []}],
     )
     prompt = build_prompt(task)
-    assert "CONTRATO TÉCNICO OCULTO" in prompt
+    assert "HIDDEN TECHNICAL CONTRACT" in prompt
     assert "POST /libros" in prompt
     assert "CONTEXTO DEL PROYECTO" in prompt
 
@@ -454,13 +454,13 @@ def test_prompts_are_domain_agnostic_and_encode_invariant_principles(tmp_path):
     prompt = build_prompt(task)
     for leaked in ("como Tarjeta", "como gerencia", "tutor o del estudiante", "p. ej. BOM"):
         assert leaked not in prompt
-    assert "efecto resultante" in prompt
-    assert "Invariantes simétricas" in prompt
-    assert "403` ANTES" in prompt
+    assert "resulting operational state" in prompt
+    assert "Symmetric invariants" in prompt
+    assert "403` BEFORE" in prompt
 
     sqlite_rules = verification_rules("full")
-    assert "migraciones SQLite" in sqlite_rules
-    assert "no ejecutes migraciones contra SQLite" not in sqlite_rules
+    assert "SQLite migrations" in sqlite_rules
+    assert "never run migrations against SQLite" not in sqlite_rules
 
     skill_path = (
         Path(__file__).resolve().parents[1]

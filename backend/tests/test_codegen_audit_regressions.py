@@ -1605,13 +1605,22 @@ def test_universal_prompt_rules_and_static_gates_prevent_cross_spec_regressions(
     from app.modules.codegen.technical_requirements import get_technical_requirements_system_prompt
 
     prompt = templates.build_prompt(_task(tmp_path))
-    assert "IDIOMA DE INTERFAZ Y DOMINIO" in prompt
+    assert "PROJECT UI & DOMAIN LANGUAGE: Spanish (es)." in prompt
     assert "sa.String(N)" in prompt
     assert "get_current_user_optional" in prompt
     assert "AbortController" in prompt
 
-    tr_prompt = get_technical_requirements_system_prompt("sqlite")
-    assert "IDIOMA DEL CONTRATO Y UI" in tr_prompt
+    en_task = _task(tmp_path)
+    en_task.content_language = "en"
+    en_prompt = templates.build_prompt(en_task)
+    assert "PROJECT UI & DOMAIN LANGUAGE: English (en)." in en_prompt
+    assert "Spanish" not in en_prompt
+
+    tr_prompt_es = get_technical_requirements_system_prompt("sqlite", content_language="es")
+    assert "PROJECT UI & DOMAIN LANGUAGE: Spanish (es)." in tr_prompt_es
+    tr_prompt_en = get_technical_requirements_system_prompt("sqlite", content_language="en")
+    assert "PROJECT UI & DOMAIN LANGUAGE: English (en)." in tr_prompt_en
+    assert "PROJECT UI & DOMAIN LANGUAGE: Spanish (es)." not in tr_prompt_en
 
     be = tmp_path / "src" / "backend"
     pkg = be / "backend" / "catalogo"

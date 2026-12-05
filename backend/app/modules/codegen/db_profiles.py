@@ -122,34 +122,34 @@ _SQLITE_TARGET = DatabaseTarget(
         "lee la URL del entorno y usa un archivo SQLite temporal (tempfile/tmp_path) como fallback."
     ),
     deploy_rule_persistence=(
-        "1. backend/database.py: usa DATABASE_URL del entorno (por defecto SQLite embebido `sqlite:///./app.db` con "
-        "`PRAGMA foreign_keys=ON` y modo WAL). SQLite es el motor de persistencia y verificación. Todos los modelos "
-        "SQLAlchemy del módulo deben heredar de backend.database.Base usando tipos SQLAlchemy portables "
-        "(`Uuid(as_uuid=True)`, `JSON`, `DateTime(timezone=True)`, `String(N)` — PROHIBIDO `sqlalchemy.dialects.postgresql`)."
+        "1. backend/database.py: read DATABASE_URL from env (default embedded SQLite `sqlite:///./app.db` with "
+        "`PRAGMA foreign_keys=ON` and WAL mode). SQLite is the persistence and verification engine. All SQLAlchemy "
+        "models MUST inherit from backend.database.Base using portable SQLAlchemy types "
+        "(`Uuid(as_uuid=True)`, `JSON`, `DateTime(timezone=True)`, `String(N)` — NEVER `sqlalchemy.dialects.postgresql`)."
     ),
     deploy_rules_closing=(
-        "15. El motor objetivo es SQLite vía `DATABASE_URL` (`sqlite:///./app.db` en Render). Usa SQLAlchemy estándar "
-        "compatible con SQLite y Alembic `render_as_batch=True`.\n"
-        "16. No ejecutes migraciones temporales ni crees archivos `.db` dentro del repositorio como artefacto de verificación; "
-        "KOSMO valida Alembic y E2E contra una BD SQLite efímera aislada.\n"
+        "15. Target DB engine is SQLite via `DATABASE_URL` (`sqlite:///./app.db` on Render). Use standard SQLAlchemy "
+        "compatible with SQLite and Alembic `render_as_batch=True`.\n"
+        "16. Do not run temporary migrations or leave `.db` files in the repo as verification artifacts; "
+        "KOSMO validates Alembic and real E2E against an isolated ephemeral SQLite DB.\n"
     ),
     agents_db_rules=(
-        "- Persistencia: SQLite vía `DATABASE_URL` (local y Render). Usa tipos estándar SQLAlchemy (NO `sqlalchemy.dialects.postgresql`) y no uses `Base.metadata.create_all` en producción.\n"
-        "- Migraciones: no escribas migraciones manualmente ni ejecutes `alembic revision/upgrade/downgrade` temporales en tu turno; KOSMO corre `alembic` con `render_as_batch=True` al terminar.\n"
-        "- Concurrencia SQLite: no dependas únicamente de `.with_for_update()` (es no-op en SQLite); garantiza unicidad con `UniqueConstraint`/`Index(..., unique=True)` + `try/except IntegrityError -> 409`.\n"
-        "- En `src/backend/tests/conftest.py`, lee `TEST_DATABASE_URL` o `DATABASE_URL` del entorno (usando un archivo SQLite temporal con `tempfile` como fallback si no están definidas), crea el esquema en fixture de sesión y limpia entre tests con `DELETE` en orden inverso de tablas (`reversed(Base.metadata.sorted_tables)`), nunca `TRUNCATE ... CASCADE`.\n\n"
+        "- Persistence: SQLite via `DATABASE_URL` (local and Render). Use portable SQLAlchemy types (NEVER `sqlalchemy.dialects.postgresql`) and never use `Base.metadata.create_all` in production.\n"
+        "- Migrations: do not write migrations manually or run temporary `alembic revision/upgrade/downgrade`; KOSMO runs `alembic` with `render_as_batch=True` at the end.\n"
+        "- SQLite concurrency: do not rely solely on `.with_for_update()` (no-op in SQLite); enforce uniqueness with `UniqueConstraint`/`Index(..., unique=True)` + `try/except IntegrityError -> 409`.\n"
+        "- In `src/backend/tests/conftest.py`, read `TEST_DATABASE_URL` or `DATABASE_URL` from env via `os.environ.get(...)` (falling back to a `tempfile` SQLite file only if unset), create schema in a session fixture, and clean between tests with `DELETE` in reverse `Base.metadata.sorted_tables` order (never `TRUNCATE ... CASCADE`).\n\n"
     ),
     build_prompt_model_db_rule=(
-        "usa tipos SQLAlchemy portables (`sa.Uuid(as_uuid=True)`, `sa.JSON`, `sa.DateTime(timezone=True)`, nunca `sqlalchemy.dialects.postgresql.*`), "
-        "si existen FKs mutuas/circulares o múltiples FKs entre dos tablas asigna un `name=\"fk_...\"` explícito (y `use_alter=True` si hay ciclo) "
-        "para que `Base.metadata.drop_all` y Alembic batch mode en SQLite funcionen sin errores de constraint sin nombre, "
-        "sincroniza `String(N)` ORM con la longitud máxima TOTAL del regex Pydantic (incluyendo prefijos como `\\+?` / dígitos fijos), "
-        "aplica `BeforeValidator(strip)` antes de `EmailStr` y rechaza strings con solo espacios o teléfonos/códigos sin dígitos, "
-        "normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), usa `sa.String(N)` en lugar de `sa.Enum(..., native_enum=False)` para columnas de estado evolutivas (valida valores en Pydantic `Literal[...]` y servicios para que Alembic no deje `CHECK` constraints desfasados en SQLite), nunca combines `nullable=False` con `ondelete=\"SET NULL\"`, y recuerda que SQLite permite múltiples `NULL` en índices `unique=True`: "
-        "usa `sqlite_where=sa.text(\"col IS NOT NULL\")` para unicidad parcial no nula o valida unicidad/singleton explícitamente en servicios"
+        "use portable SQLAlchemy types (`sa.Uuid(as_uuid=True)`, `sa.JSON`, `sa.DateTime(timezone=True)`, never `sqlalchemy.dialects.postgresql.*`), "
+        "for circular or multiple FKs between two tables assign an explicit `name=\"fk_...\"` (and `use_alter=True` on cycles) "
+        "so `Base.metadata.drop_all` and Alembic SQLite batch mode work cleanly, "
+        "match ORM `String(N)` max length to the TOTAL Pydantic regex max length (including prefixes like `\\+?` / fixed digits), "
+        "apply `BeforeValidator(strip)` before `EmailStr` and reject whitespace-only strings or phone/code values without digits, "
+        "normalize emails (`.strip().lower()`) and IDs/codes (`.strip()`), use `sa.String(N)` instead of `sa.Enum(..., native_enum=False)` for evolving status columns (validate values in Pydantic `Literal[...]` and services so Alembic never leaves stale SQLite `CHECK` constraints), never combine `nullable=False` with `ondelete=\"SET NULL\"`, and remember SQLite allows multiple `NULL`s in `unique=True` indexes: "
+        "use `sqlite_where=sa.text(\"col IS NOT NULL\")` for partial non-null uniqueness or enforce uniqueness/singleton explicitly in services"
     ),
     build_prompt_deploy_summary=(
-        "(SQLite vía `DATABASE_URL`, `CORSMiddleware` con `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` sin `localhost`, "
+        "(SQLite via `DATABASE_URL`, `CORSMiddleware` with `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` without `localhost`, "
     ),
     readme_deploy_note=(
         "El Blueprint configura `DATABASE_URL=sqlite:///./app.db` automáticamente en el API\n"
@@ -171,16 +171,16 @@ _SQLITE_TARGET = DatabaseTarget(
     design_system_steering_line="- Convenciones tecnológicas obligatorias (Steering: FastAPI, React + Vite, SQLite + Alembic, TypeScript).\n  La verificación de KOSMO se ejecuta contra SQLite efímero; no crees migraciones manuales.",
     tasks_system_phase1_target="The target is SQLite on Render via DATABASE_URL (use portable SQLAlchemy column types only, never vendor-specific dialect types).",
     technical_requirements_db_rules=(
-        "- La persistencia de ejecución y verificación es SQLite (vía `DATABASE_URL` con `PRAGMA foreign_keys=ON` y WAL). "
-        "El esquema se gestiona con migraciones Alembic (`render_as_batch=True`); usa tipos portables SQLAlchemy (nunca `sqlalchemy.dialects.postgresql`) y no uses `Base.metadata.create_all` como estrategia de producción.\n"
-        "- No ejecutes migraciones manuales ni dejes archivos `.db` de prueba dentro del repositorio.\n"
+        "- Persistence and verification run on SQLite (via `DATABASE_URL` with `PRAGMA foreign_keys=ON` and WAL). "
+        "Schema is managed via Alembic (`render_as_batch=True`); use portable SQLAlchemy types (never `sqlalchemy.dialects.postgresql`) and never use `Base.metadata.create_all` in production.\n"
+        "- Do not run manual migrations or leave `.db` test files in the repository.\n"
     ),
     remediation_migration_hint=(
-        "5. Si el fallo es de migraciones SQLite/Alembic:\n"
-        "   - Asegúrate de que todos los modelos sean importables desde `backend.*.models` y NO usen `sqlalchemy.dialects.postgresql`.\n"
-        "   - Asigna `name=\"fk_...\"` explícito si hay FKs múltiples/circulares para compatibilidad con Alembic batch mode en SQLite.\n"
-        "   - No borres ni reescribas migraciones anteriores. Corrige los modelos; KOSMO volverá a autogenerar.\n"
-        "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n\n"
+        "5. If the failure is in SQLite/Alembic migrations:\n"
+        "   - Ensure all models are importable from `backend.*.models` and NEVER use `sqlalchemy.dialects.postgresql`.\n"
+        "   - Assign explicit `name=\"fk_...\"` for multiple/circular FKs so Alembic SQLite batch mode succeeds.\n"
+        "   - Do not delete or rewrite prior migrations. Fix the models; KOSMO will re-run autogenerate.\n"
+        "   - Never use `Base.metadata.create_all` in production to hide a missing migration.\n\n"
     ),
 )
 
@@ -202,27 +202,27 @@ _POSTGRES_TARGET = DatabaseTarget(
         "lee la URL del entorno y usa SQLite solo como fallback."
     ),
     deploy_rule_persistence=(
-        "1. backend/database.py: usa DATABASE_URL del entorno. En producción Render usa PostgreSQL; "
-        "SQLite solo se usa en pruebas locales aisladas; PostgreSQL es el motor de producción y verificación. Todos los modelos SQLAlchemy del módulo deben heredar de backend.database.Base."
+        "1. backend/database.py: read DATABASE_URL from env. Render production uses PostgreSQL; "
+        "SQLite is only for isolated local unit tests; PostgreSQL is the production and verification engine. All SQLAlchemy models MUST inherit from backend.database.Base."
     ),
     deploy_rules_closing=(
-        "15. SQLite solo se usa para pruebas locales aisladas. La verificación y Render usan PostgreSQL.\n"
-        "16. No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación. KOSMO usa un PostgreSQL efímero.\n"
+        "15. SQLite is only for isolated local tests. Verification and Render use PostgreSQL.\n"
+        "16. Never run migrations against SQLite or create `app.db` as a verification database. KOSMO uses an ephemeral PostgreSQL DB.\n"
     ),
     agents_db_rules=(
-        "- Persistencia: PostgreSQL en Render; SQLite solo para pruebas locales aisladas. No uses `Base.metadata.create_all` en producción.\n"
-        "- Migraciones: no escribas migraciones manualmente ni ejecutes `alembic revision/upgrade/downgrade` temporales en tu turno; KOSMO corre `alembic` determinísticamente al terminar.\n"
-        "- En `src/backend/tests/conftest.py`, lee `TEST_DATABASE_URL` o `KOSMO_POSTGRES_DEV_URL` para ejecutar `pytest` contra PostgreSQL real (SQLite solo como fallback si no están definidas), y limpia PostgreSQL entre tests con un único `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` (dejando `DELETE` por tabla solo para SQLite).\n\n"
+        "- Persistence: PostgreSQL on Render; SQLite only for isolated local tests. Never use `Base.metadata.create_all` in production.\n"
+        "- Migrations: do not write migrations manually or run temporary `alembic revision/upgrade/downgrade`; KOSMO runs `alembic` deterministically at the end.\n"
+        "- In `src/backend/tests/conftest.py`, read `TEST_DATABASE_URL` or `KOSMO_POSTGRES_DEV_URL` via `os.environ.get(...)` to run `pytest` against real PostgreSQL (falling back to SQLite only if unset), and clean PostgreSQL between tests with a single `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` (keeping per-table `DELETE` only for SQLite).\n\n"
     ),
     build_prompt_model_db_rule=(
-        "si existen FKs mutuas/circulares o múltiples FKs entre dos tablas asigna un `name=\"fk_...\"` explícito (y `use_alter=True` si hay ciclo) "
-        "para que `Base.metadata.drop_all` y Alembic en PostgreSQL funcionen sin errores de constraint sin nombre, "
-        "sincroniza `String(N)` ORM con la longitud máxima TOTAL del regex Pydantic (incluyendo prefijos como `\\+?` / dígitos fijos), "
-        "aplica `BeforeValidator(strip)` antes de `EmailStr` y rechaza strings con solo espacios o teléfonos/códigos sin dígitos, "
-        "normaliza emails (`.strip().lower()`) e IDs/códigos (`.strip()`), usa `sa.String(N)` en lugar de `sa.Enum(..., native_enum=False)` para columnas de estado evolutivas (valida valores en Pydantic `Literal[...]` y servicios), nunca combines `nullable=False` con `ondelete=\"SET NULL\"`, y define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` si hay columnas nullable"
+        "for circular or multiple FKs between two tables assign an explicit `name=\"fk_...\"` (and `use_alter=True` on cycles) "
+        "so `Base.metadata.drop_all` and Alembic on PostgreSQL work cleanly, "
+        "match ORM `String(N)` max length to the TOTAL Pydantic regex max length (including prefixes like `\\+?` / fixed digits), "
+        "apply `BeforeValidator(strip)` before `EmailStr` and reject whitespace-only strings or phone/code values without digits, "
+        "normalize emails (`.strip().lower()`) and IDs/codes (`.strip()`), use `sa.String(N)` instead of `sa.Enum(..., native_enum=False)` for evolving status columns (validate values in Pydantic `Literal[...]` and services), never combine `nullable=False` with `ondelete=\"SET NULL\"`, and define `Index(..., unique=True, postgresql_nulls_not_distinct=True)` for nullable unique columns"
     ),
     build_prompt_deploy_summary=(
-        "(PostgreSQL vía `DATABASE_URL`, `CORSMiddleware` con `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` sin `localhost`, "
+        "(PostgreSQL via `DATABASE_URL`, `CORSMiddleware` with `BACKEND_CORS_ORIGINS`, `GET /health`, `apiRequest` without `localhost`, "
     ),
     readme_deploy_note=(
         "El Blueprint crea PostgreSQL Free y conecta `DATABASE_URL` automáticamente.\n"
@@ -246,14 +246,14 @@ _POSTGRES_TARGET = DatabaseTarget(
     design_system_steering_line="- Convenciones tecnológicas obligatorias (Steering: FastAPI, React + Vite, PostgreSQL + Alembic, TypeScript).\n  La verificación de KOSMO se ejecuta contra PostgreSQL efímero; no uses SQLite para validar migraciones.",
     tasks_system_phase1_target="The target is PostgreSQL on Render.",
     technical_requirements_db_rules=(
-        "- La persistencia de producción y verificación es PostgreSQL. SQLite solo se usa en pruebas locales aisladas. El esquema se gestiona con migraciones Alembic; no uses `Base.metadata.create_all` como estrategia de producción.\n"
-        "- No ejecutes migraciones contra SQLite ni crees `app.db` como base de verificación.\n"
+        "- Production and verification persistence run on PostgreSQL. SQLite is only for isolated local unit tests. Schema is managed via Alembic; never use `Base.metadata.create_all` in production.\n"
+        "- Never run migrations against SQLite or create `app.db` as a verification database.\n"
     ),
     remediation_migration_hint=(
-        "5. Si el fallo es de migraciones PostgreSQL/Alembic:\n"
-        "   - Asegúrate de que todos los modelos sean importables desde `backend.*.models`.\n"
-        "   - No borres ni reescribas migraciones anteriores. Corrige los modelos; KOSMO volverá a autogenerar.\n"
-        "   - No uses `Base.metadata.create_all` para ocultar una migración ausente.\n\n"
+        "5. If the failure is in PostgreSQL/Alembic migrations:\n"
+        "   - Ensure all models are importable from `backend.*.models`.\n"
+        "   - Do not delete or rewrite prior migrations. Fix the models; KOSMO will re-run autogenerate.\n"
+        "   - Never use `Base.metadata.create_all` in production to hide a missing migration.\n\n"
     ),
 )
 
@@ -277,3 +277,18 @@ def resolve_db_engine(engine: str | None = None) -> DbEngine:
 def get_db_target(engine: str | None = None) -> DatabaseTarget:
     """Fábrica simple: devuelve el ``DatabaseTarget`` para ``sqlite`` o ``postgres``."""
     return DB_TARGETS[resolve_db_engine(engine)]
+
+
+def ui_language_policy(content_language: str | None = "es") -> str:
+    """Explicit UI/domain language policy for codegen LLM prompts (sandwich pattern)."""
+    lang = "en" if str(content_language or "").strip().lower() == "en" else "es"
+    lang_name = "English" if lang == "en" else "Spanish"
+    return (
+        f"PROJECT UI & DOMAIN LANGUAGE: {lang_name} ({lang}).\n"
+        f"- ALL user-facing text — page titles, navigation links, buttons, form labels, placeholders, "
+        f"table headers, badges, empty-state messages, validation messages, and HTTP error `detail` strings — "
+        f"MUST be written strictly in {lang_name}.\n"
+        f"- Keep internal code identifiers (file/folder names, classes, functions, TypeScript types, comments, "
+        f"and test names) in clean English, EXCEPT preserve existing upstream table/column/API/route names "
+        f"on incremental specs so cross-module contracts never break."
+    )

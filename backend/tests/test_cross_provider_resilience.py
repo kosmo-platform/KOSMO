@@ -382,10 +382,9 @@ def test_build_prompt_surfaces_e2e_observations_and_pass0_manifest_alignment(tmp
         specs=[{"id": "spec-2", "name": "Inventarios", "dependencies": []}],
     )
     prompt = build_prompt(task)
-    assert "OBSERVACIONES E2E PREVIAS DEL CONTRATO" in prompt
-    assert "EmailStr" in prompt
-    assert "E2E REAL (ALINEADO DESDE ESTA PASADA)" in prompt
-    assert "TODOS los módulos previos registrados en `App.tsx`" in prompt
+    assert "PRIOR E2E CONTRACT NOTES" in prompt
+    assert "REAL E2E (ALIGNED IN THIS PASS)" in prompt
+    assert "ALL previously registered modules in `App.tsx`" in prompt
 
 
 def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path):
@@ -557,8 +556,8 @@ def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
     assert cfg["environment"]["OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS"] == "600000"
 
     rules = verification_rules("full")
-    assert "uv run pytest <archivos_test_del_modulo> -q" in rules
-    assert "bunx vitest run src/views/<modulo_slug>/" in rules
+    assert "uv run pytest <module_test_files> -q" in rules
+    assert "bunx vitest run src/views/<module_slug>/" in rules
     assert "TRUNCATE TABLE ... RESTART IDENTITY CASCADE" in rules
 
     prompt = build_prompt(task)
@@ -566,7 +565,7 @@ def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
     assert "use_alter=True" in prompt
 
     rem = CodegenService._build_remediation_prompt(task, ["pytest backend falló"], attempt=1, max_attempts=2)
-    assert "únicamente los `tests/test_*.py` / `vitest` fallidos" in rem
+    assert "only failing/module tests" in rem
 
 
 def test_chunked_global_metadata_prompt_and_e2e_autofix_rules():

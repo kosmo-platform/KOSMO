@@ -15,51 +15,51 @@ from typing import Any
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from app.modules.codegen.contracts import ArchitectureContract
-from app.modules.codegen.db_profiles import get_db_target
+from app.modules.codegen.db_profiles import get_db_target, ui_language_policy
 from app.modules.codegen.tasks_contract import requirement_ids_from_text
 
 DOC_KEY = "technical_requirements"
 _E2E_RULES_BLOCK = (
-    "- Los flujos E2E deben tener datos completos, emails con dominio estándar (`@example.com` o `@empresa.com`, NUNCA `.test`/`.invalid`/`.local`), "
-    "contraseñas de al menos 8 caracteres, `action: \"select\"` (NUNCA `fill`) para `<select>`, rutas concretas sin placeholders literales (`:id`), "
-    "selectores CSS estables (`#id`, `[data-testid=...]`, `[name=...]`) o propiedades explícitas `{\"testId\": \"...\"}` / `{\"label\": \"...\"}` "
-    "y ser ESTRICTAMENTE COHERENTES EN SECUENCIA: todos los flujos comparten sesión secuencialmente "
-    "(si un flujo cambia de usuario respecto al anterior, cierra sesión con un paso `api` `POST /auth/logout` o botón salir antes de ir a `/login`), "
-    "todo código o entidad usada por un flujo posterior (p. ej. ubicaciones/artículos origen y destino) DEBE haberse creado antes en el mismo manifiesto, "
-    "y ningún flujo puede mutar o eliminar un registro que otro flujo posterior necesite intacto.\n"
-    "- ENTORNO E2E DESDE CERO (CRÍTICO EN MÚLTIPLES MÓDULOS): el E2E real SIEMPRE resetea la BD tras migraciones (`alembic upgrade head`). "
-    "Si la app ya implementa `/setup` inicial o autenticación de módulos previos, el primer flujo E2E debe completar `/setup` (vía UI o paso `api`) "
-    "y/o crear/iniciar sesión con ese usuario real ANTES de visitar `/login` o rutas protegidas; y después de cualquier `click` de envío en `/login` o `/setup`, "
-    "DEBE ir un paso `expect_visible` (del shell autenticado) o `expect_url` coincidente con la redirección real de ese rol ANTES del siguiente `goto`. "
-    "PROHIBIDO inventar credenciales mágicas o IDs estáticos (`/articulos/1`, `/ordenes/:id`) que no hayan sido creados antes en el manifiesto "
-    "(usa `\"capture\": {\"idVar\": \"id\"}` en pasos `api` y `${idVar}` en pasos posteriores).\n"
-    "- En `ui.flows`, usa EXCLUSIVAMENTE acciones soportadas: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, "
-    "`expect_url`, `expect_path`, `wait`, `api` (y todo flujo debe incluir al menos un `expect_visible` o `expect_text`).\n"
-    "- Un flujo de solo lectura debe declarar `\"read_only\": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API.\n"
+    "- E2E flows MUST use complete valid data, standard email domains (`@example.com` or `@company.com`, NEVER `.test`/`.invalid`/`.local`), "
+    "passwords of at least 8 characters, `action: \"select\"` (NEVER `fill`) for `<select>`, concrete paths without literal `:id` placeholders, "
+    "stable CSS selectors (`#id`, `[data-testid=...]`, `[name=...]`) or `{\"testId\": \"...\"}` / `{\"label\": \"...\"}` objects, "
+    "and STRICT SEQUENTIAL COHERENCE: all flows share browser session state sequentially "
+    "(if a flow switches user from the previous flow, log out via an `api` step `POST /auth/logout` or logout button before visiting `/login`), "
+    "every entity/code used by a later flow (e.g., source/target records) MUST be created earlier in the same manifest, "
+    "and no flow may mutate or delete a record needed intact by a later flow.\n"
+    "- FRESH E2E DATABASE (CRITICAL IN MULTI-MODULE APPS): real E2E ALWAYS resets the DB after `alembic upgrade head`. "
+    "If the app implements initial `/setup` or upstream auth, the first E2E flow MUST complete `/setup` (via UI or `api` step) "
+    "and/or create/log in with that real user BEFORE visiting `/login` or protected routes; after any submit `click` on `/login` or `/setup`, "
+    "MUST include an `expect_visible` (on the authenticated shell) or `expect_url` matching that role's real post-login redirect BEFORE the next `goto`. "
+    "NEVER invent magic credentials or static IDs (`/items/1`, `/orders/:id`) not created earlier in the manifest "
+    "(use `\"capture\": {\"idVar\": \"id\"}` on `api` steps and `${idVar}` in subsequent steps).\n"
+    "- In `ui.flows`, use ONLY supported actions: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, "
+    "`expect_url`, `expect_path`, `wait`, `api` (every flow MUST include at least one `expect_visible` or `expect_text`).\n"
+    "- Read-only flows MUST declare `\"read_only\": true`. All other flows MUST perform at least one real API mutation (POST/PATCH/PUT/DELETE).\n"
 )
 
-_SYSTEM_PROMPT_TEMPLATE = """Eres un arquitecto de software senior. Traduce requisitos de negocio y funcionalidades visibles a un CONTRATO TÉCNICO OCULTO, preciso y ejecutable para OpenCode.
+_SYSTEM_PROMPT_TEMPLATE = """You are a senior software architect. Translate business requirements and user-visible features into an exact, executable HIDDEN TECHNICAL CONTRACT for OpenCode.
 
-Devuelve ÚNICAMENTE un objeto JSON válido, sin markdown, sin explicaciones y sin bloques de código.
+Return ONLY a single valid JSON object — no markdown, no explanations, no code fences.
 
-Formato obligatorio:
+Required schema:
 {
-  "module": "slug del módulo",
+  "module": "module_slug",
   "requirements": [
     {
       "id": "REQ-01",
-      "business_goal": "objetivo de negocio en una frase",
-      "acceptance_criteria": ["criterio AC-1 literal o rama desglosada"],
-      "ui_obligations": ["Vista (/ruta): formulario/tabla/botón que consume POST /ruta"],
-      "api_contracts": ["método ruta -> comportamiento y códigos"],
-      "data_rules": ["tabla/campo, nulabilidad, unicidad, defaults"],
-      "security_rules": ["autenticación/autorización/validación requerida"],
-      "state_transitions": ["estado anterior -> evento -> estado nuevo"],
-      "error_cases": [{"case": "condición", "expected": "respuesta esperada"}],
-      "required_tests": ["test_req_01_ac1_positivo", "test_req_01_ac2_negativo", "test_ui_req_01_flujo"]
+      "business_goal": "one-sentence business goal",
+      "acceptance_criteria": ["AC-1 verbatim or split branch criterion"],
+      "ui_obligations": ["View (/route): form/table/button consuming POST /route"],
+      "api_contracts": ["METHOD /path -> behavior and HTTP status codes"],
+      "data_rules": ["table/column, nullability, uniqueness, defaults"],
+      "security_rules": ["required auth/role/validation rules"],
+      "state_transitions": ["previous_state -> event -> next_state"],
+      "error_cases": [{"case": "condition", "expected": "expected response"}],
+      "required_tests": ["test_req_01_ac1_positive", "test_req_01_ac2_negative", "test_ui_req_01_flow"]
     }
   ],
-  "cross_cutting": ["reglas globales de seguridad, auditoría o consistencia"],
+  "cross_cutting": ["global security, audit, or consistency rules"],
   "quality": {
     "has_ui": true,
     "has_api": true,
@@ -74,55 +74,60 @@ Formato obligatorio:
       "session": "signed_token_or_server_session",
       "forbid_client_authorization": true
     },
-    "e2e": {"required": true, "flows": ["flujo-principal"]}
+    "e2e": {"required": true, "flows": ["main-flow"]}
   },
   "ui": {
     "routes": ["/"],
-    "api_mocks": [{"method": "GET", "path": "/api/recurso", "status": 200, "body": {"items": [], "total": 0}}],
-    "flows": [{"id": "flujo-principal", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}, {"action": "expect_visible", "selector": "#root"}]}]
+    "api_mocks": [{"method": "GET", "path": "/api/resource", "status": 200, "body": {"items": [], "total": 0}}],
+    "flows": [{"id": "main-flow", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}, {"action": "expect_visible", "selector": "#root"}]}]
   }
 }
 
-Reglas:
-- Incluye TODOS los REQ-XX del documento de requisitos, sin inventar ni omitir IDs.
-- Incluye en `acceptance_criteria` TODOS los criterios de aceptación reales del requisito. Si un criterio menciona múltiples sujetos o condiciones ("si la cuenta de origen o de destino está inactiva", "si está suspendida o desactivada"), desdóblalo en criterios separados explícitos (uno por cada sujeto/estado).
-- Si dos requisitos o incisos describen una transición inmediata tras crear/registrar un recurso (p. ej. estado inicial y activación), define una máquina de estados única y coherente en el contrato, y mantén simétricas las invariantes de completitud y unicidad entre creación (`POST`) y edición parcial (`PATCH`/`PUT`).
-- Si `quality.has_ui` es true, declara en `ui_obligations` qué vista, tabla, formulario o botón de React debe implementar ese requisito y qué endpoints de `api_contracts` consume (incluidos endpoints de lote `/sync`, cambio de rol, selector/token `/auth/token`, perfil y consulta). Usa `["backend_only"]` únicamente si el requisito no tiene interacción de usuario.
-- Cada criterio de `acceptance_criteria` y cada error crítico de `error_cases` debe tener su test ejecutable correspondiente en `required_tests` con nombre `test_...` (ya NO basta con 2 tests genéricos si hay 4 o 6 criterios). Además, si el requisito tiene `ui_obligations` reales (no `backend_only`), incluye al menos un test frontend (`test_ui_req_XX_...`).
-- CONCISIÓN CRÍTICA (límite de salida por llamada): escribe frases telegráficas (máximo 12 palabras por ítem) en `acceptance_criteria`, `ui_obligations`, `api_contracts`, `data_rules`, `security_rules` y `state_transitions`. En `ui.flows`, define entre 2 y 4 flujos E2E representativos y compactos (sin repetir pasos de alta en todos los flujos) para que el JSON cierre completo sin truncarse.
-- Test positivo: ejecuta la operación principal contra el endpoint/servicio real con datos válidos y aserta resultado HTTP, cuerpo/estado persistido y efecto observable. No basta `assert response.status_code == 200`.
-- Test negativo / borde: cubre cada error o rama condicional (`401`, `403`, `404`, `409`, `422`, `423`, ambos extremos de una relación activos/inactivos, protección de cuentas privilegiadas ante cambios de rol o cualquier estado no operativo) asertando el código y la NO mutación persistente. No generes tests que esperen `404` cuando un usuario sin permisos consulta el ID de un tercero (debe responder `403` antes de consultar existencia).
-- No generes tests vacíos ni redundantes de framework (`405`, tipos triviales); cada test en `required_tests` debe cubrir un criterio o invariante concreta (aislamiento por rol, idempotencia, concurrencia, auditoría, lote sin abortar por fallo individual).
-- Cada test debe ser independiente y determinista; usa fixtures compartidos, `@example.com` o `@empresa.com` para emails de prueba (NUNCA `.test`, `.invalid`, `.local` ni `.localhost` porque `EmailStr` los rechaza con 422) y `tmp_path`/`tempfile` para archivos. No dependas del orden de ejecución.
-- Declara explícitamente casos límite: null, vacío, duplicado, no autorizado, no encontrado, transición inválida.
-- Cada test obligatorio debe contener assertions significativas; los tests vacíos, con solo `pass` o con solo un status son inválidos.
-{db_rules}- No diseñes migraciones manuales: KOSMO ejecuta `alembic revision --autogenerate` después del agente y valida con `alembic check`.
-- Usa el contrato de arquitectura recibido. No inventes rutas de compatibilidad.
-- No incluyas secretos, tokens, contraseñas reales ni datos personales.
-- El contrato debe ser compatible con los requisitos de negocio; si hay conflicto, prevalece el requisito de negocio.
-- `quality` debe ser coherente con las capacidades reales: no marques UI/E2E si el módulo no tiene interfaz; si hay UI, define flujos E2E completos que cubran setup/login/CRUD/errores relevantes. Incluye nombres de tests de componentes en `quality.frontend_component_tests` cuando aplique.
-- Los flujos E2E deben tener datos completos, emails con dominio estándar (`@example.com` o `@empresa.com`, NUNCA `.test`/`.invalid`/`.local`), selectores CSS estables (`#id`, `[data-testid=...]`, `[name=...]`) o propiedades `{"testId": "..."}` / `{"label": "..."}` y ser ESTRICTAMENTE COHERENTES EN SECUENCIA: todos los flujos comparten sesión secuencialmente (si un flujo cambia de usuario respecto al anterior, cierra sesión con un paso `api` `POST /auth/logout` o botón salir antes de ir a `/login`), todo código o entidad usada por un flujo posterior (p. ej. entidades de origen/destino) DEBE haberse creado antes en el mismo manifiesto, y ningún flujo puede mutar o eliminar un registro que otro flujo posterior necesite intacto. Incluye TODOS los campos obligatorios en formularios. No dependas de mocks de la API propia ni uses UUIDs estáticos en paths: navega desde listados o usa IDs creados por el propio flujo.
-- Cada página, listado, formulario, estado vacío y mensaje de éxito debe exponer un `data-testid` estable; si un flujo espera un listado (`*-list`), el contenedor debe existir también cuando la lista esté vacía. En `ui.flows`, usa EXCLUSIVAMENTE acciones soportadas: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, `expect_url`, `expect_path`, `wait`, `api` (y todo flujo debe incluir al menos un `expect_visible` o `expect_text`). Un flujo debe crear sus propios datos y no asumir registros semilla mágicos salvo los que él mismo cree por UI o `api`.
-- ENTORNO E2E DESDE CERO (CRÍTICO EN MÚLTIPLES MÓDULOS): el E2E real SIEMPRE resetea la BD tras migraciones (`alembic upgrade head`). Si la app ya implementa `/setup` inicial o autenticación de módulos previos, el primer flujo E2E debe completar `/setup` (vía UI o paso `api`) y/o crear/iniciar sesión con ese usuario real ANTES de visitar `/login` o rutas protegidas; y después de cualquier `click` de envío en `/login` o `/setup`, DEBE ir un paso `expect_visible` (del shell autenticado) o `expect_url` que respete la redirección real de ese rol ANTES del siguiente `goto` (para no cancelar la petición de sesión en vuelo ni asumir una ruta de inicio ajena al rol). PROHIBIDO inventar credenciales mágicas (`usuario@empresa.com`) o IDs estáticos (`/articulos/1`, `/items/2`) que no hayan sido creados antes en ese mismo manifiesto (puedes usar `"capture": {"idVar": "id"}` en pasos `api` y `${idVar}` en pasos posteriores).
-- Cada flujo E2E debe preparar el estado real que necesita: para relaciones entre pares crea ambos registros reales; para validaciones de unicidad o limpieza crea registros duplicados o incompletos; para flujos por rol usa credenciales/sesión de ese rol. Prohibido usar placeholders, listas vacías o estados "sin datos" para simular un éxito. Usa pasos `api` solo como precondición/seed; la operación bajo prueba debe ejecutarse por la UI.
-- Nunca conviertas en éxito un 409/403/422 esperado para que pase un flujo. Un duplicado debe mostrarse como error y cubrirse con un test negativo. Un flujo E2E debe verificar un efecto persistido o una respuesta real, no solo un mensaje de éxito.
-- Un flujo de solo lectura debe declarar `"read_only": true`. Los demás deben producir al menos una mutación real (POST/PATCH/PUT/DELETE) contra la API; un mensaje de éxito sin llamada mutadora es un falso positivo.
-- No inventes recursos ni endpoints (por ejemplo gestión de usuarios/roles) solo para preparar un E2E. Usa roles y datos que ya pertenezcan a la spec; si no existen, usa el administrador o elimina ese flujo. Si el módulo tiene únicamente roles sin contraseña ("Sin credenciales") y expones `/auth/dev-session` para E2E, protégelo SIEMPRE con `ALLOW_DEV_SESSION=1` / entorno no-productivo (`ENVIRONMENT != "production"`) y nunca siembres datos demo ficticios en producción; si existe login real con contraseña (`POST /auth/login`), PROHIBIDO usar `/auth/dev-session` como fallback automático en el frontend. La paridad API-Frontend exige que todo recurso nuevo tenga UI real.
-- Identidad y operaciones destructivas: usa exclusivamente las claves de identidad declaradas (email, teléfono, ISBN, etc.). Prohibido inventar claves aproximadas como el primer nombre. Toda consolidación, borrado o purga debe validar que los IDs pertenecen al grupo detectado y conservar vínculos/invariantes; incluye tests de falsos positivos y de IDs ajenos.
-- Autenticación adaptativa: si `quality.has_auth` es false, no agregues login, roles, sesiones ni contraseñas artificiales. Un CRUD de biblioteca, catálogo o tareas puede ser público o usar otro mecanismo indicado por la spec.
-- Servicios externos/IA: si la spec usa APIs de terceros o modelos de IA, las API keys viven solo en el backend (variables de entorno), nunca en el frontend, logs, fixtures reales ni respuestas HTTP. Añade timeout, manejo de errores y tests con dobles/fakes; no inventes integraciones que la spec no pida.
-- Cita los valores de `data-testid` que contengan espacios, `@` u otros caracteres especiales al usarlos en selectores; prefiere IDs estables sin emails. El login debe esperar a persistir el token antes de navegar.
-- Si `quality.has_auth` es true, la autorización debe vivir en el backend: contraseña hasheada, token firmado o sesión server-side, y validación de sesión/rol en cada request (autorizando `401`/`403` antes de consultar si un recurso de otro usuario existe con `404`). Prohibido confiar en `X-Actor-Rol`, `X-Actor-Id`, localStorage o un selector de rol de la UI para autorizar. Incluye tests de acceso sin credenciales (401), rol o alcance insuficiente (403) e intento de elevación mediante cabeceras/localStorage. Si `has_auth` es false, no agregues autenticación artificial.
-- Si el alcance solo cubre el setup inicial de una app single-admin sin usuarios secundarios ni login, emite el token/sesión al crear el administrador. PERO si el módulo gestiona múltiples cuentas, roles o requiere volver a ingresar tras la configuración inicial, está PROHIBIDO declarar `"Sin secretos ni contraseñas"` en el contrato: exige SIEMPRE contraseña obligatoria en setup, soporte de contraseña inicial o endpoint/UI de activación al crear/importar usuarios (para que TODOS los roles puedan autenticarse), `POST /auth/login`, `POST /auth/logout`, vista `/login` con redirección según rol y pruebas de login válido/inválido (`401`) y multi-rol sin depender de `/auth/dev-session`.
-- Si hay contraseñas, exige mínimo 8 caracteres en backend y frontend, y prueba que una contraseña débil devuelve 422. No guardes tokens en localStorage si la spec exige sesión segura; prefiere memoria/sessionStorage y cookie httpOnly cuando aplique.
-- Si usas EmailStr, garantiza que `email-validator` esté instalado en el `.venv` generado. No elimines validación de email ni agregues fallbacks caseros de JWT/hash.
-- No modifiques `pyproject.toml` ni `uv.lock` para sortear fallos de caché/red, no guardes wheels en `vendor/`, no uses `no-index` y no elimines `ruff`, `pytest` o `httpx` del grupo dev. El verificador usa el `.venv` ya creado; los hacks de dependencias ocultan el problema y degradan el proyecto.
-- IDIOMA DEL CONTRATO Y UI: conserva estrictamente el idioma del documento de requisitos recibido para `business_goal`, mensajes literales de error, etiquetas UI y criterios de aceptación (no traduzcas ni mezcles español/inglés si el requisito está en otro idioma).
+Rules:
+- Include EVERY REQ-XX from the requirements document without inventing or omitting IDs.
+- Include ALL real acceptance criteria in `acceptance_criteria`. If a criterion mentions multiple subjects or states ("if source or target account is inactive", "if suspended or deactivated"), split them into explicit separate criteria.
+- If two requirements describe an immediate transition after creation/registration (e.g. initial status and activation), define a single coherent state machine and keep completeness/uniqueness invariants symmetric between `POST` and `PATCH`/`PUT`.
+- If `quality.has_ui` is true, declare in `ui_obligations` which React view, table, form, or button implements each requirement and which `api_contracts` endpoints it calls (including batch `/sync`, role change, `/auth/token`, profile, and query endpoints). Use `["backend_only"]` ONLY when the requirement has no UI interaction.
+- Every `acceptance_criteria` item and critical `error_cases` branch MUST have a matching executable test in `required_tests` named `test_...`. If a requirement has real `ui_obligations` (not `backend_only`), include at least one frontend test (`test_ui_req_XX_...`).
+- CRITICAL CONCISENESS (output token limit): use telegraphic phrases (max 12 words per item) in `acceptance_criteria`, `ui_obligations`, `api_contracts`, `data_rules`, `security_rules`, and `state_transitions`. In `ui.flows`, define 2 to 4 compact representative E2E flows without repeating setup/create steps unnecessarily so the JSON never truncates.
+- Positive test: execute the main operation against the real endpoint/service with valid data and assert HTTP status, response body/persisted state, and observable side effects. Never settle for `assert response.status_code == 200`.
+- Negative/edge test: cover every error branch (`401`, `403`, `404`, `409`, `422`, `423`, both sides of active/inactive relations, protection of privileged accounts against role/status changes) asserting status code and NO persistent mutation. Do not expect `404` when an unauthorized user queries another user's ID (must return `403` before existence lookup).
+- Never generate empty or trivial framework tests (`405`, type checks); every test in `required_tests` must verify a concrete criterion or invariant (role isolation, idempotency, concurrency, audit trail, batch resilience).
+- Every test must be independent and deterministic; use shared fixtures, `@example.com` or `@company.com` for test emails (NEVER `.test`, `.invalid`, `.local`, or `.localhost` — `EmailStr` rejects them with 422), and `tmp_path`/`tempfile` for files.
+- Explicitly declare edge cases: null, empty, duplicate, unauthorized, not found, invalid transition.
+- Every required test must contain meaningful assertions; empty tests or status-only tests are invalid.
+{db_rules}- Do not design manual migrations: KOSMO runs `alembic revision --autogenerate` after the agent and validates with `alembic check`.
+- Use the provided architecture contract. Never invent compatibility routes outside it.
+- Never include real secrets, tokens, passwords, or personal data.
+- Business requirements take precedence if any conflict arises with the contract.
+- `quality` must match real capabilities: do not enable UI/E2E if the module has no UI; when UI exists, define complete E2E flows covering setup/login/CRUD/key errors and list frontend component test names in `quality.frontend_component_tests`.
+- E2E flows MUST use complete valid data, standard email domains (`@example.com` or `@company.com`), stable selectors (`#id`, `[data-testid=...]`, `[name=...]`) or `{"testId": "..."}` / `{"label": "..."}`, and strict sequential session/entity coherence (logout before switching users; create referenced entities first; do not mutate records needed later). Include ALL required form fields. Never rely on self-API mocks or static UUIDs in paths.
+- Every page, list, form, empty state, and success message MUST expose a stable `data-testid` (if a flow expects `*-list`, keep that container mounted even when empty). Use ONLY supported `ui.flows` actions: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, `expect_url`, `expect_path`, `wait`, `api` (at least one `expect_visible` or `expect_text` per flow).
+- FRESH E2E DATABASE: E2E resets the DB after `alembic upgrade head`. Complete `/setup` and/or login with a real created user BEFORE visiting protected routes, and wait for authenticated shell (`expect_visible` / `expect_url`) after `/login` or `/setup` submit BEFORE the next `goto`. Never invent magic credentials or uncreated IDs (use `"capture": {"idVar": "id"}` and `${idVar}`).
+- Prepare real prerequisite state for each E2E flow; use `api` steps only as preconditions/seeds, never to simulate the UI operation under test.
+- Never turn an expected `409`/`403`/`422` into a success; duplicates/errors must be tested negatively and verified in persisted state.
+- Read-only flows must set `"read_only": true`; others must trigger at least one real API mutation.
+- Do not invent management endpoints just for E2E setup. If a passwordless module exposes `/auth/dev-session` for E2E, gate it behind `ALLOW_DEV_SESSION=1` / `ENVIRONMENT != "production"` and never seed demo data in production; if real password login (`POST /auth/login`) exists, NEVER use `/auth/dev-session` as an automatic frontend fallback.
+- Identity & destructive operations: use only declared identity keys (email, phone, ISBN, etc.), never fuzzy names; validate group ownership before delete/purge and include false-positive / foreign-ID tests.
+- Adaptive auth: if `quality.has_auth` is false, do not add artificial login, roles, sessions, or passwords.
+- External services/AI: third-party API keys live only in backend env vars, never in frontend, logs, fixtures, or HTTP responses. Add timeouts, error handling, and fake/double tests.
+- Quote `data-testid` values containing spaces or `@` in selectors; prefer clean IDs without emails. Login must wait for session/token persistence before navigating.
+- When `quality.has_auth` is true, authorization MUST live in the backend: hashed passwords, signed tokens or server-side sessions, and per-request session/role validation (`401`/`403` before `404`). NEVER trust `X-Actor-Rol`, `X-Actor-Id`, `localStorage`, or UI role selectors for authorization. Include `401`, `403`, and header/localStorage privilege-escalation tests.
+- If scope is only single-admin initial setup without secondary users/login, issue session/token on admin creation. However, if the module manages multiple accounts/roles or requires re-login, NEVER declare passwordless auth: require password on setup, initial/activation password support for all roles, `POST /auth/login`, `POST /auth/logout`, `/login` with role-based redirect, and valid/invalid (`401`) + multi-role login tests without `/auth/dev-session`.
+- When passwords exist, enforce min 8 chars in backend and frontend and test weak password -> `422`. Avoid `localStorage` tokens when secure session is required; prefer memory/`sessionStorage` + `HttpOnly` cookie.
+- When using `EmailStr`, ensure `email-validator` is in the generated `.venv`; never remove email validation or add homegrown JWT/hash fallbacks.
+- Never modify `pyproject.toml` or `uv.lock` to bypass network/cache, vendor wheels, use `--no-index`, or drop `ruff`/`pytest`/`httpx` from dev dependencies.
+- LANGUAGE PRESERVATION: preserve strictly the configured project language for `business_goal`, literal error messages, UI labels, and acceptance criteria without mixing Spanish and English.
 """
 
 
-def get_technical_requirements_system_prompt(db_engine: str | None = None) -> str:
-    return _SYSTEM_PROMPT_TEMPLATE.replace("{db_rules}", get_db_target(db_engine).technical_requirements_db_rules)
+def get_technical_requirements_system_prompt(
+    db_engine: str | None = None,
+    content_language: str = "es",
+) -> str:
+    base = _SYSTEM_PROMPT_TEMPLATE.replace("{db_rules}", get_db_target(db_engine).technical_requirements_db_rules)
+    policy = ui_language_policy(content_language)
+    return f"{policy}\n\n{base}\n\n{policy}"
 
 
 SYSTEM_PROMPT = get_technical_requirements_system_prompt()
@@ -368,6 +373,7 @@ def build_messages(
     steering_text: str,
     contract: ArchitectureContract,
     incremental_context: str = "",
+    content_language: str = "es",
 ) -> list[BaseMessage]:
     shared = _shared_context_text(
         spec_name=spec_name,
@@ -380,10 +386,13 @@ def build_messages(
     )
     human = (
         f"{shared}"
-        f"=== REQUISITOS FUNCIONALES VISIBLES ===\n{requirements_text}\n\n"
-        "Genera el contrato técnico completo. No omitas ningún REQ-XX."
+        f"=== VISIBLE FUNCTIONAL REQUIREMENTS ===\n{requirements_text}\n\n"
+        "Generate the complete technical contract. Do not omit any REQ-XX."
     )
-    return [SystemMessage(content=get_technical_requirements_system_prompt()), HumanMessage(content=human)]
+    return [
+        SystemMessage(content=get_technical_requirements_system_prompt(content_language=content_language)),
+        HumanMessage(content=human),
+    ]
 
 
 def build_global_metadata_messages(
@@ -396,23 +405,27 @@ def build_global_metadata_messages(
     steering_text: str,
     contract: ArchitectureContract,
     incremental_context: str = "",
+    content_language: str = "es",
 ) -> list[BaseMessage]:
-    """Prompt compacto que genera solo metadatos globales (`quality`, `ui`, `cross_cutting`)."""
+    """Compact prompt that generates only global metadata (`quality`, `ui`, `cross_cutting`)."""
+    policy = ui_language_policy(content_language)
     system = (
-        "Eres un arquitecto de software senior. Devuelve ÚNICAMENTE un JSON válido (sin markdown ni ```), "
-        "solo con la estructura global del contrato técnico (SIN el arreglo 'requirements'):\n"
+        f"{policy}\n\n"
+        "You are a senior software architect. Return ONLY a valid JSON object (no markdown or ```), "
+        "with ONLY the global structure of the technical contract (WITHOUT the 'requirements' array):\n"
         "{\n"
-        '  "module": "slug del módulo",\n'
-        '  "cross_cutting": ["reglas globales de seguridad/auditoría/persistencia <=12 palabras"],\n'
+        '  "module": "module_slug",\n'
+        '  "cross_cutting": ["global security/audit/persistence rules <=12 words"],\n'
         '  "quality": {"has_ui": true, "has_api": true, "has_database": true, "has_auth": true, "has_audit": true, '
         '"strict_typescript": true, "frontend_component_tests": true, "backend_integration_tests": true, '
         '"security": {"authority": "backend", "session": "signed_token_or_server_session", "forbid_client_authorization": true}, '
-        '"e2e": {"required": true, "flows": ["flujo-1"]}},\n'
-        '  "ui": {"routes": ["/"], "api_mocks": [], "flows": [{"id": "flujo-1", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}]}]}\n'
+        '"e2e": {"required": true, "flows": ["flow-1"]}},\n'
+        '  "ui": {"routes": ["/"], "api_mocks": [], "flows": [{"id": "flow-1", "requirement_id": "REQ-01", "steps": [{"action": "goto", "path": "/"}]}]}\n'
         "}\n"
-        "Reglas: define entre 2 y 4 flujos E2E compactos cubriendo login/CRUD/errores principales sin datos falsos; "
-        "si la spec no tiene UI, usa has_ui=false y ui.routes=[].\n"
+        "Rules: define 2 to 4 compact E2E flows covering login/CRUD/main errors without fake data; "
+        "if the spec has no UI, set has_ui=false and ui.routes=[].\n"
         + _E2E_RULES_BLOCK
+        + f"\n{policy}"
     )
     shared = _shared_context_text(
         spec_name=spec_name,
@@ -425,8 +438,8 @@ def build_global_metadata_messages(
     )
     human = (
         f"{shared}"
-        f"=== REQUISITOS FUNCIONALES VISIBLES ===\n{requirements_text}\n\n"
-        "Devuelve SOLO el objeto JSON global (`module`, `cross_cutting`, `quality`, `ui`), SIN `requirements`."
+        f"=== VISIBLE FUNCTIONAL REQUIREMENTS ===\n{requirements_text}\n\n"
+        "Return ONLY the global JSON object (`module`, `cross_cutting`, `quality`, `ui`), WITHOUT `requirements`."
     )
     return [SystemMessage(content=system), HumanMessage(content=human)]
 
@@ -443,8 +456,9 @@ def build_batch_messages(
     contract: ArchitectureContract,
     incremental_context: str = "",
     has_ui: bool = True,
+    content_language: str = "es",
 ) -> list[BaseMessage]:
-    """Prompt acotado para generar el contrato técnico de un lote pequeño de requisitos."""
+    """Scoped prompt to generate the technical contract for a small batch of requirements."""
     target_ids = [req_id for req_id, _ in batch_sections]
     batch_text = "\n\n".join(sec for _, sec in batch_sections)
     if preamble:
@@ -459,18 +473,21 @@ def build_batch_messages(
         incremental_context=incremental_context,
     )
     ui_note = (
-        "Este módulo TIENE UI (`has_ui=true`): cada requisito con endpoints/interacción debe declarar `ui_obligations` reales (o `['backend_only']` si no tiene UI)."
+        "This module HAS UI (`has_ui=true`): every requirement with endpoints/interaction MUST declare real `ui_obligations` (or `['backend_only']` if none)."
         if has_ui
-        else "Este módulo NO tiene UI (`has_ui=false`): usa `ui_obligations: ['backend_only']`."
+        else "This module has NO UI (`has_ui=false`): use `ui_obligations: ['backend_only']`."
     )
     human = (
         f"{shared}"
-        f"=== REQUISITOS DEL LOTE ACTUAL ({', '.join(target_ids)}) ===\n{batch_text}\n\n"
+        f"=== CURRENT BATCH REQUIREMENTS ({', '.join(target_ids)}) ===\n{batch_text}\n\n"
         f"{ui_note}\n"
-        f"Genera ÚNICAMENTE este JSON (NO devuelvas 'ui' ni 'quality', solo 'module' y 'requirements' con exactamente {', '.join(target_ids)}):\n"
+        f"Return ONLY this JSON (do NOT return 'ui' or 'quality', only 'module' and 'requirements' with exactly {', '.join(target_ids)}):\n"
         '{"module": "' + contract.module_slug + '", "requirements": [...]}'
     )
-    return [SystemMessage(content=get_technical_requirements_system_prompt()), HumanMessage(content=human)]
+    return [
+        SystemMessage(content=get_technical_requirements_system_prompt(content_language=content_language)),
+        HumanMessage(content=human),
+    ]
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:

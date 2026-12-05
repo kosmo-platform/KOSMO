@@ -63,7 +63,7 @@ from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.codegen import static_gates
 from app.modules.codegen.contracts import ArchitectureContract, workspace_file_summary
-from app.modules.codegen.db_profiles import get_db_target
+from app.modules.codegen.db_profiles import get_db_target, ui_language_policy
 from app.modules.codegen.engine import (
     OpenCodeEngine,
     resolve_binary,
@@ -201,6 +201,7 @@ class CodegenService:
             if not project or project.deleted_at is not None or project.owner_id != u_uuid:
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
             project_name = project.name or "Proyecto"
+            content_language = project.content_language if project.content_language in ("es", "en") else "es"
             github_repo_name = project.github_repo_name
             github_branch = project.github_branch or "main"
 
@@ -321,6 +322,7 @@ class CodegenService:
                 "specs": specs,
                 "implemented_spec_ids": implemented_spec_ids,
                 "workspace": workspace_dir,
+                "content_language": content_language,
             }
             if defer_synthesis:
                 pending_synthesis = {
@@ -369,6 +371,7 @@ class CodegenService:
             documents=documents,
             specs=specs,
             timeout_minutes=settings.codegen_timeout_minutes,
+            content_language=content_language,
             implemented_spec_ids=implemented_spec_ids,
             started_at=datetime.now(UTC).isoformat(),
             publish_only=payload.publish_only,
@@ -635,6 +638,7 @@ class CodegenService:
         architecture_contract: str,
         incremental_context: str,
         validation_errors: list[str] | None = None,
+        content_language: str = "es",
     ) -> str | None:
         del architecture_contract
         contract = ArchitectureContract.for_spec(spec_name, spec_id)
@@ -647,6 +651,7 @@ class CodegenService:
             steering_text=steering_text,
             contract=contract,
             incremental_context=incremental_context,
+            content_language=content_language,
         )
         return cls._invoke_technical_messages(
             project_id=project_id,
@@ -679,6 +684,7 @@ class CodegenService:
         api_key: str,
         contract: ArchitectureContract,
         incremental_context: str,
+        content_language: str = "es",
     ) -> tuple[dict[str, Any], list[str]]:
         """Genera contrato técnico por lotes paralelos (metadatos globales + chunks de 4 REQ)."""
         global_doc: dict[str, Any] | None = None
@@ -692,6 +698,7 @@ class CodegenService:
             steering_text=steering_text,
             contract=contract,
             incremental_context=incremental_context,
+            content_language=content_language,
         )
         from app.modules.codegen.technical_requirements import sanitize_e2e_ui_flows
 
@@ -751,6 +758,7 @@ class CodegenService:
                 contract=contract,
                 incremental_context=incremental_context,
                 has_ui=has_ui,
+                content_language=content_language,
             )
             for _ in range(3):
                 raw_batch = cls._invoke_technical_messages(
@@ -873,6 +881,7 @@ class CodegenService:
         specs: list[dict[str, Any]] | None = None,
         implemented_spec_ids: set[str] | None = None,
         workspace: Path | None = None,
+        content_language: str = "es",
     ) -> None:
         spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
         requirements_text = str(spec_documents.get("requirements") or "").strip()
@@ -955,6 +964,7 @@ class CodegenService:
                 api_key=api_key,
                 contract=contract,
                 incremental_context=incremental_context,
+                content_language=content_language,
             )
             if not value or issues:
                 from app.modules.codegen.technical_requirements import is_fallback_contract
@@ -979,6 +989,7 @@ class CodegenService:
                         api_key=backup_key,
                         contract=contract,
                         incremental_context=incremental_context,
+                        content_language=content_language,
                     )
                     if b_value and (
                         not b_issues
@@ -1016,6 +1027,7 @@ class CodegenService:
                     architecture_contract=architecture_contract,
                     incremental_context=incremental_context,
                     validation_errors=issues or None,
+                    content_language=content_language,
                 ) or ""
                 value, issues = validate_technical_requirements(raw, requirements_text, contract)
                 if not issues:
@@ -1047,6 +1059,7 @@ class CodegenService:
                         architecture_contract=architecture_contract,
                         incremental_context=incremental_context,
                         validation_errors=issues or None,
+                        content_language=content_language,
                     ) or ""
                     b_value, b_issues = validate_technical_requirements(b_raw, requirements_text, contract)
                     if b_value and not b_issues:
@@ -1184,7 +1197,9 @@ class CodegenService:
         specs: list[dict[str, Any]] | None = None,
         implemented_spec_ids: set[str] | None = None,
         workspace: Path | None = None,
+        content_language: str = "es",
     ) -> None:
+        del content_language
         spec_documents = documents.get("specs", {}).get(spec_id, {})
         requirements_text = str(spec_documents.get("requirements") or "").strip()
         if not requirements_text:
@@ -3204,37 +3219,38 @@ class CodegenService:
     def _build_remediation_prompt(
         cls, task: CodegenTask, problems: list[str], attempt: int = 1, max_attempts: int = 3
     ) -> str:
-        """Genera un prompt instructivo y detallado para que OpenCode solucione los fallos detectados."""
+        """Generates a targeted remediation prompt for OpenCode to fix verification failures."""
         formatted_problems = "\n".join(f"• {p}" for p in problems)
         module_slug = ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug
+        lang_policy = ui_language_policy(getattr(task, "content_language", "es"))
         return (
-            f"ATENCIÓN CRÍTICA - AUTO-REPARACIÓN DE CÓDIGO (Intento {attempt}/{max_attempts}):\n"
-            "La suite de verificación automatizada determinó que el código actual contiene los siguientes fallos "
-            "que impiden su despliegue y funcionamiento:\n\n"
+            f"{lang_policy}\n\n"
+            f"CRITICAL - AUTOMATED CODE REMEDIATION (Attempt {attempt}/{max_attempts}):\n"
+            "The automated verification suite found the following blocking failures:\n\n"
             f"{formatted_problems}\n\n"
-            "INSTRUCCIONES DE CORRECCIÓN OBLIGATORIAS:\n"
-            "1. Si el fallo es de Playwright / E2E real / Pantalla en blanco / Runtime JS:\n"
-            "   - Revisa de inmediato src/frontend/src/App.tsx y los componentes principales.\n"
-            "   - Asegúrate de que los componentes de React no arrojen errores de 'undefined' (ej: datos de API aún cargando sin fallback).\n"
-            "   - El componente raíz DEBE montar elementos HTML visuales reales dentro de `#root` (no una pantalla vacía).\n"
-            "   - Si `e2e frontend (real)` falla porque la BD recién migrada está vacía (p. ej. `/login` redirige a `/setup`, o faltan registros/IDs previos), ESTÁS AUTORIZADO a actualizar `.kosmo/e2e/manifest.json` (manteniendo los `id` de flujos exigidos por `quality.json`) para completar `/setup` / autenticación (usando emails `@example.com` o `@empresa.com`, nunca `.test`/`.local`), cerrar sesión al cambiar de usuario (`POST /auth/logout`), esperar tras submit con `expect_url`/`expect_text` antes de `goto`, y crear todas las precondiciones reales vía UI o pasos `api` (`capture` + `${var}`) antes de probar las rutas del módulo. NUNCA debilites la seguridad ni los guards de `src/` para que pase un E2E.\n\n"
-            "2. Si el fallo es de Paridad API-Frontend:\n"
-            "   - El backend define rutas que el frontend no está consumiendo ni mostrando.\n"
-            f"   - Crea de inmediato las vistas, listados o tablas en `src/frontend/src/views/{module_slug}/` (NO uses pages/ ni components/ legacy).\n"
-            "   - Conecta las vistas mediante `apiRequest` de `@/api/client` y asegúrate de enlazarlas o renderizarlas en `App.tsx`.\n\n"
-            "3. Si el fallo es de Autenticación / Seguridad / Contraseñas:\n"
-            "   - Si creas contraseñas o credenciales, expón un endpoint de login real y valida la longitud mínima en el esquema Pydantic de creación/registro con `password: str = Field(..., min_length=8)`.\n"
-            "   - Prohibido autorizar usando cabeceras `X-Actor-*` o `localStorage`.\n\n"
-            "4. Si el fallo es de compilación (build frontend) o backend (import app / smoke / ruff / pytest):\n"
-            "   - Corrige los errores de TypeScript/JSX, imports o tests indicados en el error.\n"
-            "   - Asegura que `from backend.main import app` y `pytest` pasen limpiamente.\n\n"
+            "MANDATORY FIX INSTRUCTIONS:\n"
+            "1. If the failure is Playwright / real E2E / blank screen / JS runtime:\n"
+            "   - Inspect src/frontend/src/App.tsx and main view components immediately.\n"
+            "   - Ensure React components never crash on undefined/loading API data.\n"
+            "   - The root component MUST render visible HTML elements inside `#root`.\n"
+            "   - If `e2e frontend (real)` fails because the freshly migrated DB is empty (e.g. `/login` redirects to `/setup` or seed records/IDs are missing), you are AUTHORIZED to update `.kosmo/e2e/manifest.json` (keeping flow `id`s required by `quality.json`) to complete `/setup` / login (`@example.com` or `@company.com`, never `.test`/`.local`), log out before switching users (`POST /auth/logout`), wait after submit with `expect_url`/`expect_text` before `goto`, and seed real preconditions via UI or `api` steps (`capture` + `${var}`). NEVER weaken auth or guards in `src/` to pass an E2E flow.\n\n"
+            "2. If the failure is API-Frontend Parity:\n"
+            "   - The backend exposes routes not consumed or rendered by the frontend.\n"
+            f"   - Create the missing views/tables/forms in `src/frontend/src/views/{module_slug}/` (never legacy pages/ or components/).\n"
+            "   - Wire requests via `apiRequest` from `@/api/client` and register routes in `App.tsx`.\n\n"
+            "3. If the failure is Auth / Security / Passwords:\n"
+            "   - Expose a real login endpoint and enforce `password: str = Field(..., min_length=8)` in creation/registration Pydantic schemas.\n"
+            "   - Never authorize using `X-Actor-*` headers or `localStorage`.\n\n"
+            "4. If the failure is build/compile (frontend) or backend (`import app` / smoke / ruff / pytest):\n"
+            "   - Fix the TypeScript/JSX, import, or test errors shown above.\n"
+            "   - Ensure `from backend.main import app` and `pytest` pass cleanly.\n\n"
             f"{get_db_target().remediation_migration_hint}"
-            "6. Validación local rápida y acotada antes de responder:\n"
-            "   - `.venv` y `node_modules` ya están instalados en el contenedor persistente: NO re-ejecutes `uv sync` ni `bun install` salvo que hayas editado `pyproject.toml` o `package.json`, y para tests frontend usa `bun run test` (nunca `vitest` directo).\n"
-            "   - NO pierdas turnos leyendo `.kosmo/check.py` ni `.kosmo/e2e/runner.mjs`; edita directamente los archivos afectados y valida una sola vez con `python3 .kosmo/check.py --stage all` (y `ruff`, únicamente los `tests/test_*.py` / `vitest` fallidos o del módulo afectado, `tsc` y `bun run build` solo de las capas modificadas; KOSMO re-ejecutará la suite completa en Fase 4).\n"
-            "   - Usa SIEMPRE rutas relativas a partir de src/ (ej: src/backend/..., src/frontend/...). NUNCA uses rutas absolutas.\n"
-            "   - DEBES invocar herramientas write/edit para modificar o crear físicamente los archivos necesarios.\n"
-            "   - PROHIBIDO responder únicamente con texto explicativo: debes aplicar las correcciones directamente en el código."
+            "6. Fast scoped local check before replying:\n"
+            "   - `.venv` and `node_modules` are already installed in the container: do NOT re-run `uv sync` or `bun install` unless you edited `pyproject.toml` or `package.json`, and run frontend tests via `bun run test` (never raw `vitest`).\n"
+            "   - Do NOT waste turns reading `.kosmo/check.py` or `.kosmo/e2e/runner.mjs`; edit the affected files directly and validate once with `python3 .kosmo/check.py --stage all` (plus `ruff`, only failing/module tests, `tsc`, and `bun run build` for modified layers; KOSMO re-runs the full suite in Phase 4).\n"
+            "   - Always use relative paths starting with `src/` (never absolute paths).\n"
+            "   - You MUST invoke `write`/`edit` tools to fix files on disk; text-only replies are forbidden.\n\n"
+            f"{lang_policy}"
         )
 
     def _persist_traceability(

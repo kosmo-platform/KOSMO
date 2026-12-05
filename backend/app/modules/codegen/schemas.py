@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -67,6 +67,7 @@ class CodegenTask:
     specs: list[dict[str, Any]] = field(default_factory=list)
     implemented_spec_ids: set[str] = field(default_factory=set)
     timeout_minutes: int = 45
+    content_language: Literal["es", "en"] = "es"
     run_id: str = field(default_factory=lambda: f"run_{uuid.uuid4().hex[:12]}")
     process: Any = None
     cancel_requested: bool = False

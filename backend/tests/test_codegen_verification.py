@@ -206,10 +206,10 @@ class CodegenVerificationTests(unittest.TestCase):
             "Paridad API-Frontend violada: El backend define endpoints para 'materials', pero no hay vistas",
         ]
         prompt = CodegenService._build_remediation_prompt(task, problems, attempt=1, max_attempts=3)
-        self.assertIn("Intento 1/3", prompt)
+        self.assertIn("Attempt 1/3", prompt)
         self.assertIn("Pantalla en blanco detectada por Playwright", prompt)
         self.assertIn("Paridad API-Frontend violada", prompt)
-        self.assertIn("DEBES invocar herramientas write/edit", prompt)
+        self.assertIn("You MUST invoke `write`/`edit` tools", prompt)
 
     def test_quality_contract_gate_requires_frontend_component_test(self):
         import json

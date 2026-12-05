@@ -580,8 +580,8 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         self.assertNotIn("minimalist-ui", full_rules)
         self.assertNotIn("high-end-visual-design", full_rules)
         lint_rules = verification_rules("static-lint")
-        self.assertIn("Solo están permitidos linters", lint_rules)
-        self.assertIn("NO ejecutes `uv sync`", lint_rules)
+        self.assertIn("Only linters/static checks are allowed", lint_rules)
+        self.assertIn("Do NOT run `uv sync`", lint_rules)
         self.assertIn("ruff check .", lint_rules)
         self.assertNotIn(".kosmo/check.py --stage smoke", lint_rules)
 
