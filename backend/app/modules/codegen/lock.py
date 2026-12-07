@@ -50,18 +50,18 @@ class CodegenLock:
     def specs(self) -> list[dict[str, Any]]:
         if self._specs is None:
             try:
-                p_uuid = uuid.UUID(self.project_id)
+                project_uuid = uuid.UUID(self.project_id)
                 with get_sync_session() as session:
-                    stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+                    stmt = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
                     spec_rows = list(session.execute(stmt).scalars().all())
                     self._specs = [
                         {
-                            "id": str(s.id),
-                            "name": s.name,
-                            "position": s.position,
-                            "dependencies": [str(d.id) for d in (s.dependencies or [])],
+                            "id": str(spec_row.id),
+                            "name": spec_row.name,
+                            "position": spec_row.position,
+                            "dependencies": [str(dep.id) for dep in (spec_row.dependencies or [])],
                         }
-                        for s in spec_rows
+                        for spec_row in spec_rows
                     ]
             except (SQLAlchemyError, ValueError) as exc:
                 logger.warning("CodegenLock.specs: ORM fetch failed: %s", exc)
@@ -71,27 +71,27 @@ class CodegenLock:
     def implemented(self) -> set[str]:
         if self._implemented is None:
             try:
-                p_uuid = uuid.UUID(self.project_id)
+                project_uuid = uuid.UUID(self.project_id)
                 with get_sync_session() as session:
                     stmt = select(Document.spec_id).where(
-                        Document.project_id == p_uuid,
+                        Document.project_id == project_uuid,
                         Document.doc_key == "code",
                         Document.generated.is_(True),
                     )
                     rows = session.execute(stmt).scalars().all()
-                    self._implemented = {str(r) for r in rows if r}
+                    self._implemented = {str(spec_id_row) for spec_id_row in rows if spec_id_row}
             except (SQLAlchemyError, ValueError) as exc:
                 logger.warning("CodegenLock.implemented: ORM fetch failed: %s", exc)
                 self._implemented = set()
         return self._implemented
 
     def upstreams_of(self, spec_id: str) -> set[str]:
-        deps = next((s.get("dependencies") or [] for s in self.specs() if s.get("id") == spec_id), [])
-        return {d for d in deps if isinstance(d, str)}
+        deps = next((spec_entry.get("dependencies") or [] for spec_entry in self.specs() if spec_entry.get("id") == spec_id), [])
+        return {dep_id for dep_id in deps if isinstance(dep_id, str)}
 
     def first_pending_spec(self) -> dict[str, Any] | None:
         implemented = self.implemented()
-        return next((s for s in self.specs() if s.get("id") not in implemented), None)
+        return next((spec_entry for spec_entry in self.specs() if spec_entry.get("id") not in implemented), None)
 
     # ── Orden estricto spec-por-spec ──────────────────────────────────────
 
@@ -103,14 +103,14 @@ class CodegenLock:
             return
         implemented = self.implemented()
         specs = self.specs()
-        idx = next((i for i, s in enumerate(specs) if s.get("id") == spec_id), None)
-        if idx is None:
+        target_index = next((spec_idx for spec_idx, spec_entry in enumerate(specs) if spec_entry.get("id") == spec_id), None)
+        if target_index is None:
             return
-        for s in specs[:idx]:
-            if s.get("id") not in implemented:
+        for spec_entry in specs[:target_index]:
+            if spec_entry.get("id") not in implemented:
                 raise LockedError(
                     "spec_out_of_order",
-                    f"Termina primero todas las fases de la spec '{s.get('name', 'pendiente')}' "
+                    f"Termina primero todas las fases de la spec '{spec_entry.get('name', 'pendiente')}' "
                     "(las specs se trabajan en orden).",
                 )
 

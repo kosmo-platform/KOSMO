@@ -105,27 +105,27 @@ def _router_prefixes_from_main(backend: Path) -> dict[str, str]:
         text = main_py.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
-    alias_to_mod: dict[str, str] = {}
-    for mod, alias in re.findall(
+    alias_to_module: dict[str, str] = {}
+    for module_slug, alias in re.findall(
         r"from\s+backend\.([a-zA-Z0-9_]+)\.routes\s+import\s+router(?:\s+as\s+([a-zA-Z0-9_]+))?",
         text,
     ):
-        alias_to_mod[alias or "router"] = mod
+        alias_to_module[alias or "router"] = module_slug
     prefixes: dict[str, str] = {}
     for alias, prefix in re.findall(
         r"include_router\(\s*([a-zA-Z0-9_]+)\s*,\s*[^)]*prefix\s*=\s*[\"']([^\"']+)[\"']",
         text,
     ):
-        mod = alias_to_mod.get(alias)
-        if mod:
-            prefixes[mod] = prefix.rstrip("/")
+        module_slug = alias_to_module.get(alias)
+        if module_slug:
+            prefixes[module_slug] = prefix.rstrip("/")
     return prefixes
 
 
 def _priority_sort_key(mod_name: str, priority_slugs: list[str]) -> tuple[int, str]:
     if mod_name in priority_slugs:
         return (priority_slugs.index(mod_name), mod_name)
-    if any(k in mod_name for k in ("acceso", "auth", "usuario", "shared")):
+    if any(auth_keyword in mod_name for auth_keyword in ("acceso", "auth", "usuario", "shared")):
         return (len(priority_slugs), mod_name)
     return (len(priority_slugs) + 1, mod_name)
 
@@ -151,21 +151,21 @@ def _code_summary(workspace: Path | None, *, priority_slugs: list[str] | None = 
     if backend.exists():
         router_prefixes = _router_prefixes_from_main(backend)
         py_files = [
-            p
-            for p in backend.rglob("*.py")
-            if not p.is_symlink() and "tests" not in p.parts and "__pycache__" not in p.parts
+            source_path
+            for source_path in backend.rglob("*.py")
+            if not source_path.is_symlink() and "tests" not in source_path.parts and "__pycache__" not in source_path.parts
         ]
         py_files.sort(
-            key=lambda p: (
+            key=lambda source_path: (
                 _priority_sort_key(
-                    p.relative_to(backend).parts[0] if len(p.relative_to(backend).parts) > 1 else "",
+                    source_path.relative_to(backend).parts[0] if len(source_path.relative_to(backend).parts) > 1 else "",
                     priorities,
                 ),
-                p.as_posix(),
+                source_path.as_posix(),
             )
         )
-        per_mod_route_cap = 28
-        per_mod_counts: dict[str, int] = {}
+        routes_per_module_cap = 28
+        module_route_counts: dict[str, int] = {}
         for path in py_files:
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
@@ -176,53 +176,53 @@ def _code_summary(workspace: Path | None, *, priority_slugs: list[str] | None = 
             prefix = router_prefixes.get(mod_slug, "")
             for method, route in route_re.findall(text):
                 if mod_slug:
-                    if per_mod_counts.get(mod_slug, 0) >= per_mod_route_cap:
+                    if module_route_counts.get(mod_slug, 0) >= routes_per_module_cap:
                         continue
-                    per_mod_counts[mod_slug] = per_mod_counts.get(mod_slug, 0) + 1
+                    module_route_counts[mod_slug] = module_route_counts.get(mod_slug, 0) + 1
                 full_route = f"{prefix}{route}" if prefix and not route.startswith(prefix) else route
                 routes.append(f"{method.upper()} {full_route}")
             if path.name == "models.py":
                 cls_matches = list(re.finditer(r"class\s+(\w+)\s*\(\s*Base\s*\)\s*:", text))
-                for idx, match in enumerate(cls_matches):
+                for match_index, match in enumerate(cls_matches):
                     cls_name = match.group(1)
-                    end = cls_matches[idx + 1].start() if idx + 1 < len(cls_matches) else len(text)
-                    block = text[match.end() : end]
-                    tbl_m = re.search(r"__tablename__\s*=\s*[\"']([^\"']+)[\"']", block)
+                    block_end = cls_matches[match_index + 1].start() if match_index + 1 < len(cls_matches) else len(text)
+                    block = text[match.end() : block_end]
+                    tablename_match = re.search(r"__tablename__\s*=\s*[\"']([^\"']+)[\"']", block)
                     cols = re.findall(r"^\s+([a-zA-Z_]\w*)\s*:\s*Mapped\[", block, re.MULTILINE)[:12]
-                    tbl_label = f"[{tbl_m.group(1)}]" if tbl_m else ""
+                    tbl_label = f"[{tablename_match.group(1)}]" if tablename_match else ""
                     cols_label = f"({', '.join(cols)})" if cols else ""
                     models.append(f"{cls_name}{tbl_label}{cols_label}")
             if path.name in ("security.py", "dominio.py", "dependencies.py"):
                 mod_name = path.parent.name
-                for fn in re.findall(
+                for dep_func_name in re.findall(
                     r"^def\s+(get_[a-zA-Z0-9_]+|autorizar[a-zA-Z0-9_]*|requerir_[a-zA-Z0-9_]+)\s*\(",
                     text,
                     re.MULTILINE,
                 ):
-                    auth_deps.append(f"backend.{mod_name}.{path.stem}:{fn}")
-                for const, val in re.findall(
+                    auth_deps.append(f"backend.{mod_name}.{path.stem}:{dep_func_name}")
+                for role_name, role_value in re.findall(
                     r"^(ROL_[A-Z0-9_]+)\b[^=\n]*=\s*[\"']([^\"']+)[\"']",
                     text,
                     re.MULTILINE,
                 ):
-                    role_consts.append(f"{const}='{val}'")
+                    role_consts.append(f"{role_name}='{role_value}'")
 
     if frontend.exists():
         tsx_files = [
-            p
-            for p in frontend.rglob("*.tsx")
-            if not p.is_symlink() and "tests" not in p.parts and ".test." not in p.name
+            tsx_path
+            for tsx_path in frontend.rglob("*.tsx")
+            if not tsx_path.is_symlink() and "tests" not in tsx_path.parts and ".test." not in tsx_path.name
         ]
         tsx_files.sort(
-            key=lambda p: (
-                0 if p.name == "App.tsx" else 1,
+            key=lambda tsx_path: (
+                0 if tsx_path.name == "App.tsx" else 1,
                 _priority_sort_key(
-                    p.relative_to(frontend).parts[1]
-                    if len(p.relative_to(frontend).parts) > 2 and p.relative_to(frontend).parts[0] == "views"
+                    tsx_path.relative_to(frontend).parts[1]
+                    if len(tsx_path.relative_to(frontend).parts) > 2 and tsx_path.relative_to(frontend).parts[0] == "views"
                     else "",
                     priorities,
                 ),
-                p.as_posix(),
+                tsx_path.as_posix(),
             )
         )
         for path in tsx_files:
@@ -232,14 +232,14 @@ def _code_summary(workspace: Path | None, *, priority_slugs: list[str] | None = 
                 continue
             for match in re.finditer(r"path=[\"']([^\"']+)[\"']", text):
                 ui_routes.append(match.group(1))
-            if any(k in path.name for k in ("componentes", "AuthContext", "guardas", "Dashboard", "Layout", "Shell")):
-                rel = path.relative_to(frontend).as_posix()
+            if any(shared_marker in path.name for shared_marker in ("componentes", "AuthContext", "guardas", "Dashboard", "Layout", "Shell")):
+                rel_path = path.relative_to(frontend).as_posix()
                 exported = re.findall(
                     r"export\s+(?:default\s+)?(?:function|const)\s+([A-Za-z_]\w*)",
                     text,
                 )[:8]
                 if exported:
-                    ui_shared.append(f"{rel}: {', '.join(exported)}")
+                    ui_shared.append(f"{rel_path}: {', '.join(exported)}")
 
     if not routes and not models and not ui_routes and not auth_deps and not ui_shared:
         return ""
@@ -282,20 +282,20 @@ def build_project_context_from_docs(
     ]
 
     # Priorizar dependencias directas de la spec actual, luego el módulo base y specs más recientes.
-    current_spec = next((s for s in spec_list if str(s.get("id")) == current_id), {})
-    raw_deps = {str(d).strip().lower() for d in (current_spec.get("dependencies") or []) if d}
+    current_spec = next((spec_entry for spec_entry in spec_list if str(spec_entry.get("id")) == current_id), {})
+    raw_deps = {str(dep_entry).strip().lower() for dep_entry in (current_spec.get("dependencies") or []) if dep_entry}
 
     def _is_direct_dep(spec: dict[str, Any]) -> bool:
-        sid = str(spec.get("id") or "").strip().lower()
-        sname = str(spec.get("name") or "").strip().lower()
-        return sid in raw_deps or sname in raw_deps
+        spec_identifier = str(spec.get("id") or "").strip().lower()
+        spec_name = str(spec.get("name") or "").strip().lower()
+        return spec_identifier in raw_deps or spec_name in raw_deps
 
-    direct_deps = [s for s in previous if _is_direct_dep(s)]
-    other_prev = [s for s in previous if not _is_direct_dep(s)]
+    direct_deps = [spec_entry for spec_entry in previous if _is_direct_dep(spec_entry)]
+    other_prev = [spec_entry for spec_entry in previous if not _is_direct_dep(spec_entry)]
     ordered_previous = [*direct_deps, *reversed(other_prev)]
     priority_slugs = [
-        ArchitectureContract.for_spec(str(s.get("name") or ""), str(s.get("id") or "")).module_slug
-        for s in ordered_previous
+        ArchitectureContract.for_spec(str(spec_entry.get("name") or ""), str(spec_entry.get("id") or "")).module_slug
+        for spec_entry in ordered_previous
     ]
 
     sections: list[str] = []

@@ -29,8 +29,8 @@ class LocalStrategy(CodegenStrategy):
         queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue()
         done = asyncio.Event()
 
-        def emit(ev: CodegenEvent) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, ev)
+        def emit(codegen_event: CodegenEvent) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, codegen_event)
 
         def runner() -> None:
             try:
@@ -51,10 +51,10 @@ class LocalStrategy(CodegenStrategy):
         try:
             async with asyncio.timeout(task.timeout_minutes * 60):
                 while True:
-                    ev = await queue.get()
-                    if ev is None:
+                    codegen_event = await queue.get()
+                    if codegen_event is None:
                         break
-                    yield ev
+                    yield codegen_event
         except TimeoutError:
             engine.terminate(task.process)
             yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
@@ -71,8 +71,8 @@ class LocalStrategy(CodegenStrategy):
     async def _drain(queue: asyncio.Queue[CodegenEvent | None], future: Any) -> None:
         try:
             while True:
-                ev = await queue.get()
-                if ev is None:
+                codegen_event = await queue.get()
+                if codegen_event is None:
                     break
         finally:
             with contextlib.suppress(Exception):

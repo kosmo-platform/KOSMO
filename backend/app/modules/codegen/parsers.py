@@ -34,7 +34,7 @@ def _redact_args(value: Any) -> Any:
     if isinstance(value, str):
         return redact_secrets(value)[:MAX_TEXT]
     if isinstance(value, dict):
-        return {k: _redact_args(v) for k, v in value.items()}
+        return {arg_key: _redact_args(arg_value) for arg_key, arg_value in value.items()}
     if isinstance(value, list):
         return [_redact_args(item) for item in value]
     return value
@@ -65,8 +65,8 @@ def _as_float(value: Any) -> float:
         return 0.0
 
 
-def _extract_step_usage(obj: dict, part: dict, props: dict) -> dict | None:
-    sources = (part, props, obj)
+def _extract_step_usage(parsed_event: dict, part: dict, props: dict) -> dict | None:
+    sources = (part, props, parsed_event)
     tokens = next(
         (
             source["tokens"]
@@ -118,22 +118,22 @@ class OpenCodeEventParser:
 
     def parse_line(self, line: str) -> Iterator[CodegenEvent]:
         try:
-            obj = json.loads(line)
+            parsed_event = json.loads(line)
         except Exception:
             return
-        if not isinstance(obj, dict):
+        if not isinstance(parsed_event, dict):
             return
 
-        etype = obj.get("type") or ""
-        part = obj.get("part") or {}
+        etype = parsed_event.get("type") or ""
+        part = parsed_event.get("part") or {}
         if not isinstance(part, dict):
             part = {}
-        props = obj.get("properties") or {}
+        props = parsed_event.get("properties") or {}
         if not isinstance(props, dict):
             props = {}
 
         session_id = None
-        for source in (obj, props, part):
+        for source in (parsed_event, props, part):
             for key in ("sessionID", "session_id", "sessionId"):
                 candidate = source.get(key) if isinstance(source, dict) else None
                 if isinstance(candidate, str) and candidate.strip():
@@ -159,7 +159,7 @@ class OpenCodeEventParser:
             "step_finish",
             "step-finish",
         ):
-            usage = _extract_step_usage(obj, part, props)
+            usage = _extract_step_usage(parsed_event, part, props)
             if usage:
                 yield event("usage", **usage)
             return
@@ -184,8 +184,8 @@ class OpenCodeEventParser:
         if etype == "message.updated":
             info = props.get("info") or {}
             if isinstance(info, dict):
-                for p in info.get("parts") or []:
-                    yield from self._part_events(p)
+                for part_item in info.get("parts") or []:
+                    yield from self._part_events(part_item)
             return
 
         if etype == "session.diff":
@@ -193,22 +193,22 @@ class OpenCodeEventParser:
             return
 
         if etype in ("error", "session.error"):
-            err = obj.get("error") if etype == "error" else props.get("error")
-            if err is None:
-                err = props.get("error") or obj.get("error") or {}
+            error_detail = parsed_event.get("error") if etype == "error" else props.get("error")
+            if error_detail is None:
+                error_detail = props.get("error") or parsed_event.get("error") or {}
             status_code = None
-            if isinstance(err, dict):
-                err_data = err.get("data") if isinstance(err.get("data"), dict) else {}
-                status_code = err_data.get("statusCode") or err.get("statusCode")
+            if isinstance(error_detail, dict):
+                err_data = error_detail.get("data") if isinstance(error_detail.get("data"), dict) else {}
+                status_code = err_data.get("statusCode") or error_detail.get("statusCode")
                 message = (
-                    err.get("message")
+                    error_detail.get("message")
                     or err_data.get("message")
-                    or err.get("data")
-                    or err.get("name")
-                    or str(err)[:500]
+                    or error_detail.get("data")
+                    or error_detail.get("name")
+                    or str(error_detail)[:500]
                 )
             else:
-                message = str(err)[:500]
+                message = str(error_detail)[:500]
             extra_payload: dict[str, Any] = {"transient": True}
             if status_code is not None:
                 extra_payload["status_code"] = status_code

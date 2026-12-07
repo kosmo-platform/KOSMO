@@ -120,18 +120,18 @@ def _drain_stderr(pipe: Any, sink: list[str]) -> None:
 
 def normalize_opencode_model(provider: str, model: str) -> str:
     """Traduce identificadores internos de KOSMO al formato esperado por OpenCode CLI."""
-    p = (provider or "").strip().lower()
-    m = (model or "").strip()
-    if not p or not m:
+    normalized_provider = (provider or "").strip().lower()
+    normalized_model = (model or "").strip()
+    if not normalized_provider or not normalized_model:
         return ""
-    if p == "deepseek":
-        if m in ("deepseek-chat", "deepseek-v4-flash", "deepseek-flash"):
+    if normalized_provider == "deepseek":
+        if normalized_model in ("deepseek-chat", "deepseek-v4-flash", "deepseek-flash"):
             return "deepseek/deepseek-flash"
-        if m in ("deepseek-reasoner", "deepseek-v4-pro"):
+        if normalized_model in ("deepseek-reasoner", "deepseek-v4-pro"):
             return "deepseek/deepseek-v4-pro"
-    if "/" in m:
-        return m
-    return f"{p}/{m}"
+    if "/" in normalized_model:
+        return normalized_model
+    return f"{normalized_provider}/{normalized_model}"
 
 
 _HTTP_402_RE = re.compile(
@@ -180,14 +180,14 @@ def remediation_variant_args(model_flag: str, prompt_override: str | None) -> li
 
 def _extract_error_status_code(exc: BaseException) -> Any:
     for attr in ("status_code", "code"):
-        val = getattr(exc, attr, None)
-        if isinstance(val, int):
-            return val
-    resp = getattr(exc, "response", None)
-    if resp is not None:
-        sc = getattr(resp, "status_code", None)
-        if isinstance(sc, int):
-            return sc
+        attr_value = getattr(exc, attr, None)
+        if isinstance(attr_value, int):
+            return attr_value
+    error_response = getattr(exc, "response", None)
+    if error_response is not None:
+        response_status_code = getattr(error_response, "status_code", None)
+        if isinstance(response_status_code, int):
+            return response_status_code
     return None
 
 
@@ -436,7 +436,7 @@ class OpenCodeEngine:
 
         if task.cancel_requested:
             return
-        proc = subprocess.Popen(
+        opencode_process = subprocess.Popen(
             cmd,
             cwd=str(task.workspace_dir),
             stdin=subprocess.DEVNULL,
@@ -444,48 +444,48 @@ class OpenCodeEngine:
             stderr=subprocess.PIPE,
             env=env,
         )
-        task.process = proc
+        task.process = opencode_process
         if task.cancel_requested:
-            kill_process_tree(proc)
+            kill_process_tree(opencode_process)
             task.process = None
             return
 
         # PID en disco: permite matar el proceso huérfano si el backend se reinicia.
         pid_file = task.workspace_dir / ".run.pid"
         try:
-            pid_file.write_text(str(proc.pid), encoding="utf-8")
+            pid_file.write_text(str(opencode_process.pid), encoding="utf-8")
         except OSError:
             pid_file = None
 
         stderr_tail: list[str] = []
-        stderr_thread = threading.Thread(target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True)
+        stderr_thread = threading.Thread(target=_drain_stderr, args=(opencode_process.stderr, stderr_tail), daemon=True)
         stderr_thread.start()
         run_started_ms = int(time.time() * 1000)
 
         try:
-            if proc.stdout is None:
+            if opencode_process.stdout is None:
                 return
-            for raw in proc.stdout:
-                line = raw.decode("utf-8", "replace").strip()
+            for raw_line in opencode_process.stdout:
+                line = raw_line.decode("utf-8", "replace").strip()
                 if not line:
                     continue
                 emitted = False
                 saw_error = False
-                for ev in self.parser.parse_line(line):
-                    if ev.kind == "error":
+                for codegen_event in self.parser.parse_line(line):
+                    if codegen_event.kind == "error":
                         saw_error = True
-                    emit(ev)
+                    emit(codegen_event)
                     emitted = True
                 if not emitted or saw_error:
                     stderr_tail.append(line)
                     if len(stderr_tail) > 25:
                         stderr_tail.pop(0)
-            proc.wait()
+            opencode_process.wait()
             stderr_thread.join(timeout=1.0)
-            if proc.returncode != 0 and not task.cancel_requested:
+            if opencode_process.returncode != 0 and not task.cancel_requested:
                 err_code, err_msg = self._inspect_opencode_diagnostic(
                     task.workspace_dir,
-                    proc.returncode,
+                    opencode_process.returncode,
                     stderr_tail,
                     session_id=task.session_id,
                     since_ms=run_started_ms,
@@ -500,10 +500,10 @@ class OpenCodeEngine:
 
     def collect(self, workspace: Path) -> CodegenArtifacts:
         files: list[str] = []
-        src = workspace / "src"
-        if not src.exists():
+        source_dir = workspace / "src"
+        if not source_dir.exists():
             return CodegenArtifacts(files=files)
-        for path in sorted(src.rglob("*")):
+        for path in sorted(source_dir.rglob("*")):
             if path.is_symlink() or not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
                 continue
             try:

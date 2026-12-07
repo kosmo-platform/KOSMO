@@ -37,24 +37,24 @@ COLORS = {
 
 
 def _read_docs(project_id: str, spec_id: str | None) -> tuple[dict, list[dict], str | None, set[str]]:
-    p_uuid = uuid.UUID(project_id)
+    project_uuid = uuid.UUID(project_id)
     with get_sync_session() as session:
         specs_db = session.execute(
-            select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+            select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
         ).scalars().all()
         specs = [
             {
-                "id": str(s.id),
-                "name": s.name,
-                "position": s.position,
-                "dependencies": [str(d.id) for d in s.dependencies] if s.dependencies else [],
+                "id": str(spec_row.id),
+                "name": spec_row.name,
+                "position": spec_row.position,
+                "dependencies": [str(dep.id) for dep in spec_row.dependencies] if spec_row.dependencies else [],
             }
-            for s in specs_db
+            for spec_row in specs_db
         ]
-        spec_name = next((s["name"] for s in specs if s["id"] == spec_id), None) if spec_id else None
+        spec_name = next((spec_entry["name"] for spec_entry in specs if spec_entry["id"] == spec_id), None) if spec_id else None
 
         docs_db = session.execute(
-            select(Document).where(Document.project_id == p_uuid)
+            select(Document).where(Document.project_id == project_uuid)
         ).scalars().all()
         docs: dict = {"project": {}, "specs": {}}
         implemented: set[str] = set()
@@ -75,22 +75,22 @@ def _read_docs(project_id: str, spec_id: str | None) -> tuple[dict, list[dict], 
 
 
 def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
-    u_uuid = uuid.UUID(user_id)
+    user_uuid = uuid.UUID(user_id)
     with get_sync_session() as session:
         api_key_record = session.execute(
-            select(ApiKey).where(ApiKey.user_id == u_uuid)
+            select(ApiKey).where(ApiKey.user_id == user_uuid)
         ).scalar_one_or_none()
         keys = decrypt_keys(api_key_record.encrypted_keys if api_key_record else "", user_id=user_id)
 
         configs_db = session.execute(
-            select(AgentConfig).where(AgentConfig.user_id == u_uuid)
+            select(AgentConfig).where(AgentConfig.user_id == user_uuid)
         ).scalars().all()
         configs = [
-            {"slot_key": c.slot_key, "provider": c.provider, "model": c.model}
-            for c in configs_db
+            {"slot_key": config_row.slot_key, "provider": config_row.provider, "model": config_row.model}
+            for config_row in configs_db
         ]
-        slot = next((c for c in configs if c.get("slot_key") == "code"), {}) or {}
-        provider = slot.get("provider") or next((p for p in LLM_PROVIDERS if keys.get(p)), "")
+        slot = next((config_entry for config_entry in configs if config_entry.get("slot_key") == "code"), {}) or {}
+        provider = slot.get("provider") or next((provider_name for provider_name in LLM_PROVIDERS if keys.get(provider_name)), "")
         available = models_for(provider)
         model = slot.get("model") or default_model_for(provider)
         if available and model not in available:
@@ -105,26 +105,26 @@ async def _run(task: CodegenTask, user_id: str) -> None:
     service = CodegenService()
     service.start_generation(task)
     print(f"[run] {task.run_id}", flush=True)
-    async for ev in service.subscribe_generation_events(user_id, task.run_id, after=0):
-        color = COLORS.get(ev.kind, COLORS["reset"])
+    async for codegen_event in service.subscribe_generation_events(user_id, task.run_id, after=0):
+        color = COLORS.get(codegen_event.kind, COLORS["reset"])
         suffix = ""
-        if ev.kind == "tool_call":
-            suffix = f" >_ {ev.payload.get('tool')} {str(ev.payload.get('output'))[:120]}"
-        elif ev.kind == "file_written":
-            suffix = f" ✓ {ev.payload.get('path')}"
-        elif ev.kind == "status":
-            suffix = f" • {ev.payload.get('phase')} {ev.payload.get('detail') or ''}"
-        elif ev.kind == "text":
-            suffix = f" {ev.payload.get('text', '')[:200]}"
-        elif ev.kind == "done":
+        if codegen_event.kind == "tool_call":
+            suffix = f" >_ {codegen_event.payload.get('tool')} {str(codegen_event.payload.get('output'))[:120]}"
+        elif codegen_event.kind == "file_written":
+            suffix = f" ✓ {codegen_event.payload.get('path')}"
+        elif codegen_event.kind == "status":
+            suffix = f" • {codegen_event.payload.get('phase')} {codegen_event.payload.get('detail') or ''}"
+        elif codegen_event.kind == "text":
+            suffix = f" {codegen_event.payload.get('text', '')[:200]}"
+        elif codegen_event.kind == "done":
             suffix = (
-                f" archivos={ev.payload.get('files_count')}"
-                f" commit={ev.payload.get('commit_sha')}"
-                f" duración_min={ev.payload.get('duration_minutes')}"
+                f" archivos={codegen_event.payload.get('files_count')}"
+                f" commit={codegen_event.payload.get('commit_sha')}"
+                f" duración_min={codegen_event.payload.get('duration_minutes')}"
             )
-        elif ev.kind == "error":
-            suffix = f" ({ev.payload.get('code')}) {ev.payload.get('message')}"
-        print(f"{color}[{ev.kind}]{COLORS['reset']}{suffix}", flush=True)
+        elif codegen_event.kind == "error":
+            suffix = f" ({codegen_event.payload.get('code')}) {codegen_event.payload.get('message')}"
+        print(f"{color}[{codegen_event.kind}]{COLORS['reset']}{suffix}", flush=True)
 
 
 def main() -> None:

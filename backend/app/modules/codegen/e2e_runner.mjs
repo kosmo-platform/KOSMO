@@ -46,8 +46,8 @@ async function readSessionToken(page) {
       };
       const stores = [window.sessionStorage, window.localStorage];
       for (const store of stores) {
-        for (let i = 0; i < store.length; i += 1) {
-          const key = store.key(i) || '';
+        for (let storageIndex = 0; storageIndex < store.length; storageIndex += 1) {
+          const key = store.key(storageIndex) || '';
           const value = store.getItem(key) || '';
           if (value.length < 10) continue;
           if (/(token|auth|access|jwt)/i.test(key) || value.split('.').length === 3) {
@@ -74,19 +74,19 @@ function resolveTemplate(value) {
   if (Array.isArray(value)) return value.map((item) => resolveTemplate(item));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = resolveTemplate(v);
+    for (const [entryKey, entryValue] of Object.entries(value)) out[entryKey] = resolveTemplate(entryValue);
     return out;
   }
   return value;
 }
 
-function readJsonPath(obj, dotPath) {
-  let cur = obj;
+function readJsonPath(sourceObject, dotPath) {
+  let currentNode = sourceObject;
   for (const part of String(dotPath || '').split('.').filter(Boolean)) {
-    if (cur == null) return undefined;
-    cur = cur[part];
+    if (currentNode == null) return undefined;
+    currentNode = currentNode[part];
   }
-  return cur;
+  return currentNode;
 }
 
 async function runApiStep(page, rawStep) {
@@ -281,14 +281,14 @@ async function fetchWithRetry(route, request, target) {
 
 async function main() {
   let chromium;
-  for (const mod of [
+  for (const modulePath of [
     '/usr/lib/node_modules/playwright-core',
     'playwright-core',
     '/usr/lib/node_modules/playwright',
     'playwright',
   ]) {
     try {
-      ({ chromium } = require(mod));
+      ({ chromium } = require(modulePath));
       if (chromium) break;
     } catch {
       // probar siguiente ruta/paquete
@@ -307,8 +307,8 @@ async function main() {
   const ui = manifest.ui || manifest;
   const server = Bun.serve({
     port: 0,
-    fetch(req) {
-      const url = new URL(req.url);
+    fetch(incomingRequest) {
+      const url = new URL(incomingRequest.url);
       let file = path.join(dist, decodeURIComponent(url.pathname));
       const fs = require('node:fs');
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
@@ -349,19 +349,19 @@ async function main() {
     await page.route('**/api/**', async (route) => {
       pendingApiCount += 1;
       try {
-        const req = route.request();
-        const source = new URL(req.url());
+        const interceptedRequest = route.request();
+        const source = new URL(interceptedRequest.url());
         const target = `${realApi}${source.pathname}${source.search}`;
-        const response = await fetchWithRetry(route, req, target);
-        if (isMutation(req.method()) && response.ok()) {
+        const response = await fetchWithRetry(route, interceptedRequest, target);
+        if (isMutation(interceptedRequest.method()) && response.ok()) {
           mutations.push({
-            method: req.method().toUpperCase(),
+            method: interceptedRequest.method().toUpperCase(),
             path: source.pathname,
             status: response.status(),
           });
-        } else if (isMutation(req.method()) && response.status() >= 400 && response.status() < 500) {
+        } else if (isMutation(interceptedRequest.method()) && response.status() >= 400 && response.status() < 500) {
           clientRejections.push({
-            method: req.method().toUpperCase(),
+            method: interceptedRequest.method().toUpperCase(),
             path: source.pathname,
             status: response.status(),
           });
@@ -374,10 +374,10 @@ async function main() {
     });
   } else {
     await page.route('**/api/**', async (route) => {
-      const req = route.request();
-      const pathname = new URL(req.url()).pathname;
+      const interceptedRequest = route.request();
+      const pathname = new URL(interceptedRequest.url()).pathname;
       const mock = (ui.api_mocks || []).find(
-        (item) => (item.method || 'GET').toUpperCase() === req.method() && (item.path === pathname || item.path === '*'),
+        (item) => (item.method || 'GET').toUpperCase() === interceptedRequest.method() && (item.path === pathname || item.path === '*'),
       );
       if (mock) {
         return route.fulfill({
@@ -386,7 +386,7 @@ async function main() {
           body: JSON.stringify(mock.body ?? {}),
         });
       }
-      if (req.method() === 'GET') {
+      if (interceptedRequest.method() === 'GET') {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',

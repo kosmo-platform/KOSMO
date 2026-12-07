@@ -166,8 +166,8 @@ class ContainerStrategy(CodegenStrategy):
 
         parser = getattr(engine, "parser", None) or OpenCodeEventParser()
 
-        def emit(ev: CodegenEvent) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, ev)
+        def emit(codegen_event: CodegenEvent) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, codegen_event)
 
         def runner() -> None:
             output_tail: list[str] = []
@@ -176,10 +176,10 @@ class ContainerStrategy(CodegenStrategy):
             def handle_output_line(clean: str) -> None:
                 emitted = False
                 saw_error = False
-                for ev in parser.parse_line(clean):
-                    if ev.kind == "error":
+                for codegen_event in parser.parse_line(clean):
+                    if codegen_event.kind == "error":
                         saw_error = True
-                    emit(ev)
+                    emit(codegen_event)
                     emitted = True
                 if not emitted or saw_error:
                     output_tail.append(clean)
@@ -257,10 +257,10 @@ class ContainerStrategy(CodegenStrategy):
         try:
             async with asyncio.timeout(task.timeout_minutes * 60):
                 while True:
-                    ev = await queue.get()
-                    if ev is None:
+                    codegen_event = await queue.get()
+                    if codegen_event is None:
                         break
-                    yield ev
+                    yield codegen_event
         except TimeoutError:
             timed_out = True
             yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
@@ -280,8 +280,8 @@ class ContainerStrategy(CodegenStrategy):
     async def _drain(queue: asyncio.Queue[CodegenEvent | None], future: Any) -> None:
         try:
             while True:
-                ev = await queue.get()
-                if ev is None:
+                codegen_event = await queue.get()
+                if codegen_event is None:
                     break
         finally:
             with contextlib.suppress(Exception):

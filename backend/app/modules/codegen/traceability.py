@@ -120,12 +120,12 @@ def build_traceability(
                             f"{task.task_id}: no existe el archivo declarado {path}"
                         )
 
-    for req_id, req in report.requirements.items():
-        if not req.tasks:
+    for req_id, req_trace in report.requirements.items():
+        if not req_trace.tasks:
             report.issues.append(f"{req_id}: sin tarea asociada")
-        if not req.tests or not check_artifacts:
+        if not req_trace.tests or not check_artifacts:
             continue
-        for test_name in req.tests:
+        for test_name in req_trace.tests:
             exists, assertive = _find_test(test_name, texts)
             report.tests[test_name] = {
                 "requirements": [req_id],
@@ -153,14 +153,14 @@ def parse_executed_tests(workspace: Path) -> tuple[set[str], set[str], bool, boo
     if junit_path.is_file():
         try:
             root = ET.fromstring(read_generated_text(junit_path))
-            for tc in root.iter("testcase"):
+            for testcase_node in root.iter("testcase"):
                 has_pytest = True
-                raw_name = str(tc.attrib.get("name") or "").split("[", 1)[0].strip()
+                raw_name = str(testcase_node.attrib.get("name") or "").split("[", 1)[0].strip()
                 if not raw_name:
                     continue
-                if tc.find("failure") is not None or tc.find("error") is not None:
+                if testcase_node.find("failure") is not None or testcase_node.find("error") is not None:
                     failed.add(raw_name)
-                elif tc.find("skipped") is None:
+                elif testcase_node.find("skipped") is None:
                     passed.add(raw_name)
         except (ET.ParseError, OSError, ValueError):
             pass
@@ -172,12 +172,12 @@ def parse_executed_tests(workspace: Path) -> tuple[set[str], set[str], bool, boo
             for suite in data.get("testResults", []) if isinstance(data, dict) else []:
                 if not isinstance(suite, dict):
                     continue
-                for res in suite.get("assertionResults", []) or []:
-                    if not isinstance(res, dict):
+                for assertion_result in suite.get("assertionResults", []) or []:
+                    if not isinstance(assertion_result, dict):
                         continue
                     has_vitest = True
-                    status = str(res.get("status") or "").lower()
-                    blob = f"{res.get('title') or ''} {res.get('fullName') or ''}"
+                    status = str(assertion_result.get("status") or "").lower()
+                    blob = f"{assertion_result.get('title') or ''} {assertion_result.get('fullName') or ''}"
                     for name in TEST_NAME_RE.findall(blob):
                         if status == "passed":
                             passed.add(name)

@@ -123,20 +123,20 @@ class ArchitectureContract:
 
     def render_existing_context(self, specs: list[dict], implemented_spec_ids: set[str]) -> str:
         implemented = [
-            f"- {s.get('name')} (`{self.for_spec(str(s.get('name') or 'modulo')).module_slug}`)"
-            for s in specs
-            if str(s.get("id")) in implemented_spec_ids
+            f"- {spec_entry.get('name')} (`{self.for_spec(str(spec_entry.get('name') or 'modulo')).module_slug}`)"
+            for spec_entry in specs
+            if str(spec_entry.get("id")) in implemented_spec_ids
         ]
-        deps = [
-            f"- {s.get('name')} -> {s.get('dependencies') or 'ninguna'}"
-            for s in specs
+        dependencies = [
+            f"- {spec_entry.get('name')} -> {spec_entry.get('dependencies') or 'ninguna'}"
+            for spec_entry in specs
         ]
         return (
             "=== CONTEXTO INCREMENTAL ===\n"
             "Specs implementadas (no modificar salvo tarea explícita):\n"
             f"{chr(10).join(implemented) or '- ninguna'}\n"
             "DAG de dependencias:\n"
-            f"{chr(10).join(deps) or '- ninguna'}\n"
+            f"{chr(10).join(dependencies) or '- ninguna'}\n"
         )
 
 
@@ -150,18 +150,18 @@ def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limi
         if not base.exists():
             continue
         candidates = [
-            p
-            for p in base.rglob("*")
-            if not p.is_symlink()
-            and p.is_file()
-            and not any(part in {".venv", "node_modules", "__pycache__", "dist", ".git"} for part in p.parts)
+            candidate_path
+            for candidate_path in base.rglob("*")
+            if not candidate_path.is_symlink()
+            and candidate_path.is_file()
+            and not any(part in {".venv", "node_modules", "__pycache__", "dist", ".git"} for part in candidate_path.parts)
         ]
         # Priorizar archivos clave del backend y rutas principales antes de tests o módulos secundarios.
         candidates.sort(
-            key=lambda p: (
-                1 if (".test." in p.name or ".spec." in p.name) else 0,
-                0 if p.name in {"main.py", "models.py", "routes.py", "security.py", "App.tsx", "client.ts"} else 1,
-                p.as_posix(),
+            key=lambda candidate_path: (
+                1 if (".test." in candidate_path.name or ".spec." in candidate_path.name) else 0,
+                0 if candidate_path.name in {"main.py", "models.py", "routes.py", "security.py", "App.tsx", "client.ts"} else 1,
+                candidate_path.as_posix(),
             )
         )
         for path in candidates:
@@ -170,4 +170,4 @@ def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limi
             files.append(path.relative_to(workspace).as_posix())
     if not files:
         return ""
-    return "=== ARCHIVOS EXISTENTES ===\n" + "\n".join(f"- `{f}`" for f in files[:limit])
+    return "=== ARCHIVOS EXISTENTES ===\n" + "\n".join(f"- `{file_path}`" for file_path in files[:limit])

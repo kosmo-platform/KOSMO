@@ -79,8 +79,8 @@ async def generate_code_stream(
         # El cliente conoce el run_id desde el primer frame: clave para la reconexión.
         yield to_sse(event("run", run_id=task.run_id))
         try:
-            async for ev in service.subscribe_generation_events(current_user.id, task.run_id, after=0):
-                yield to_sse(ev)
+            async for codegen_event in service.subscribe_generation_events(current_user.id, task.run_id, after=0):
+                yield to_sse(codegen_event)
         except CodegenError as exc:
             yield to_sse(error_event(exc.code, exc.message))
         except Exception:  # red de seguridad del stream
@@ -104,8 +104,8 @@ async def attach_codegen_stream(
 
     async def generator():
         try:
-            async for ev in service.subscribe_generation_events(current_user.id, run_id, after=after):
-                yield to_sse(ev)
+            async for codegen_event in service.subscribe_generation_events(current_user.id, run_id, after=after):
+                yield to_sse(codegen_event)
         except CodegenError as exc:
             yield to_sse(error_event(exc.code, exc.message))
         except Exception:  # red de seguridad del stream

@@ -22,13 +22,13 @@ def event(kind: str, **payload: Any) -> CodegenEvent:
     return CodegenEvent(kind=kind, payload=payload)
 
 
-def to_sse(ev: CodegenEvent) -> str:
-    if ev.kind == "ping":
+def to_sse(codegen_event: CodegenEvent) -> str:
+    if codegen_event.kind == "ping":
         return ": keepalive\n\n"
-    data = dict(ev.payload)
-    if ev.seq is not None:
-        data["seq"] = ev.seq
-    return f"event: {ev.kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    data = dict(codegen_event.payload)
+    if codegen_event.seq is not None:
+        data["seq"] = codegen_event.seq
+    return f"event: {codegen_event.kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 def error_event(code: str, message: str, **extra: Any) -> CodegenEvent:
