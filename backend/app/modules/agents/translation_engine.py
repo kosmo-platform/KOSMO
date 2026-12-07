@@ -28,9 +28,9 @@ The input may be a contiguous fragment of a longer document. Translate only this
 Do not complete unfinished sentences or add missing markup at its boundaries.
 """
 
-PARSER = MarkdownIt("commonmark", {"html": False}).enable("table")
-MARKER = re.compile(r"KOSMOPROTECT\d+X")
-LITERALS = re.compile(
+MARKDOWN_PARSER = MarkdownIt("commonmark", {"html": False}).enable("table")
+PLACEHOLDER_MARKER_RE = re.compile(r"KOSMOPROTECT\d+X")
+PROTECTED_LITERALS_RE = re.compile(
     r"(?m)^(?P<fence>`{3,}|~{3,})[^\n]*\n[\s\S]*?^(?P=fence)[ \t]*(?=\n|$)"
     r"|(?i:<pre\b[^>]*>[\s\S]*?</pre>|<code\b[^>]*>[\s\S]*?</code>)"
     r"|`+[^`\n]+`+|\]\([^\n)]*\)"
@@ -38,7 +38,7 @@ LITERALS = re.compile(
     r"|\{\{[^}\n]+\}\}|\$\{[^}\n]+\}|\b(?:REQ|TASK|CLAR|SPEC)-\d+\b|<[^>\n]+>"
     r"|&(?:\#\d+|\#x[\da-fA-F]+|[a-zA-Z]+);"
 )
-MARKDOWN_SYNTAX = re.compile(
+PROTECTED_MARKDOWN_SYNTAX_RE = re.compile(
     r"(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|(?:>[ \t]*)+|(?:[-+*]|\d+[.)])[ \t]+)"
     r"|[*_~|()\[\]]+"
 )
@@ -47,42 +47,56 @@ MARKER_RECOVERY_DEPTH = 2
 logger = logging.getLogger(__name__)
 
 
-def protect(source: str, names: tuple[str, ...] = ()) -> tuple[str, dict[str, str]]:
+def protect_non_translatable_tokens(
+    source: str, names: tuple[str, ...] = ()
+) -> tuple[str, dict[str, str]]:
     if "KOSMOPROTECT" in source:
         raise ValueError("translation_reserved_marker")
     literals = {}
 
-    def save(value: str) -> str:
+    def register_protected_literal(value: str) -> str:
         marker = f"KOSMOPROTECT{len(literals):05d}X"
         literals[marker] = value
         return marker
 
-    def replace(match):
+    def replace_protected_match(match):
         value = match.group()
-        return f"]({save(value[2:-1])})" if value.startswith("](") else save(value)
+        return (
+            f"]({register_protected_literal(value[2:-1])})"
+            if value.startswith("](")
+            else register_protected_literal(value)
+        )
 
     # Markdown indented code is not fenced, but must remain byte-for-byte intact.
     offsets = [0]
     for line in source.splitlines(keepends=True):
         offsets.append(offsets[-1] + len(line))
     protected = source
-    for token in reversed(PARSER.parse(source)):
+    for token in reversed(MARKDOWN_PARSER.parse(source)):
         if token.type == "code_block" and token.map:
             start, end = (offsets[index] for index in token.map)
-            protected = protected[:start] + save(protected[start:end]) + protected[end:]
-    protected = LITERALS.sub(replace, protected)
+            protected = (
+                protected[:start]
+                + register_protected_literal(protected[start:end])
+                + protected[end:]
+            )
+    protected = PROTECTED_LITERALS_RE.sub(replace_protected_match, protected)
     # Protect markup before splitting so even a very long list, table or formatted
     # paragraph can cross request boundaries without losing its original structure.
-    protected = MARKDOWN_SYNTAX.sub(lambda match: save(match.group()), protected)
+    protected = PROTECTED_MARKDOWN_SYNTAX_RE.sub(
+        lambda match: register_protected_literal(match.group()), protected
+    )
 
     def protect_prose(pattern):
         # A protected HTML tag or heading prefix may sit directly beside a name
         # or number. Its synthetic final "X" must not become a word boundary.
         return "".join(
             part
-            if MARKER.fullmatch(part)
-            else re.sub(pattern, lambda match: save(match.group()), part)
-            for part in re.split(f"({MARKER.pattern})", protected)
+            if PLACEHOLDER_MARKER_RE.fullmatch(part)
+            else re.sub(
+                pattern, lambda match: register_protected_literal(match.group()), part
+            )
+            for part in re.split(f"({PLACEHOLDER_MARKER_RE.pattern})", protected)
         )
 
     for name in sorted(set(names), key=len, reverse=True):
@@ -90,10 +104,12 @@ def protect(source: str, names: tuple[str, ...] = ()) -> tuple[str, dict[str, st
             protected = protect_prose(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
     protected = protect_prose(r"(?<!\w)\d+(?:[.,]\d+)*(?!\w)")
     # Later passes can insert markers before earlier ones. Preserve textual order.
-    return protected, {key: literals[key] for key in MARKER.findall(protected)}
+    return protected, {
+        key: literals[key] for key in PLACEHOLDER_MARKER_RE.findall(protected)
+    }
 
 
-def split_fragments(text: str, limit: int = CHUNK_SIZE) -> list[str]:
+def split_markdown_into_fragments(text: str, limit: int = CHUNK_SIZE) -> list[str]:
     """Lossless contiguous slices, including whitespace and complete placeholders."""
     fragments = []
     position = 0
@@ -104,7 +120,9 @@ def split_fragments(text: str, limit: int = CHUNK_SIZE) -> list[str]:
         boundaries = list(re.compile(r"\s+").finditer(text, position + limit // 2, end))
         if boundaries:
             end = boundaries[-1].end()
-        for marker in MARKER.finditer(text, max(position, end - 64), min(len(text), end + 64)):
+        for marker in PLACEHOLDER_MARKER_RE.finditer(
+            text, max(position, end - 64), min(len(text), end + 64)
+        ):
             if marker.start() < end < marker.end():
                 end = marker.start() if marker.start() > position else marker.end()
                 break
@@ -115,14 +133,14 @@ def split_fragments(text: str, limit: int = CHUNK_SIZE) -> list[str]:
     return fragments
 
 
-def restore(candidate: str, literals: dict[str, str]) -> str:
-    if MARKER.findall(candidate) != list(literals):
+def restore_protected_tokens(candidate: str, literals: dict[str, str]) -> str:
+    if PLACEHOLDER_MARKER_RE.findall(candidate) != list(literals):
         raise ValueError("translation_literals_changed")
-    return MARKER.sub(lambda match: literals[match.group()], candidate)
+    return PLACEHOLDER_MARKER_RE.sub(lambda match: literals[match.group()], candidate)
 
 
-def structure(markdown: str) -> list:
-    def walk(tokens):
+def extract_markdown_structure_signature(markdown: str) -> list:
+    def collect_ast_signatures(tokens):
         result = []
         for token in tokens:
             if token.type == "softbreak":
@@ -152,14 +170,17 @@ def structure(markdown: str) -> list:
             if token.type != "text" or not result or result[-1] != signature:
                 result.append(signature)
             if token.children:
-                result.extend(walk(token.children))
+                result.extend(collect_ast_signatures(token.children))
         return result
 
-    return walk(PARSER.parse(markdown))
+    return collect_ast_signatures(MARKDOWN_PARSER.parse(markdown))
 
 
-def validate(source: str, candidate: str) -> None:
-    if not candidate.strip() or structure(source) != structure(candidate):
+def validate_translated_markdown_integrity(source: str, candidate: str) -> None:
+    if not candidate.strip() or (
+        extract_markdown_structure_signature(source)
+        != extract_markdown_structure_signature(candidate)
+    ):
         raise ValueError("translation_structure_changed")
     if Counter(re.findall(r"(?<!\w)\d+(?:[.,]\d+)*(?!\w)", source)) != Counter(
         re.findall(r"(?<!\w)\d+(?:[.,]\d+)*(?!\w)", candidate)
@@ -192,7 +213,7 @@ async def translate_markdown(
     attempts = 0
 
     def prepare(state):
-        text, literals = protect(state["source"], names)
+        text, literals = protect_non_translatable_tokens(state["source"], names)
         return {"protected": text, "literals": literals}
 
     async def translate(state):
@@ -202,7 +223,7 @@ async def translate_markdown(
             leading = re.match(r"\s*", chunk).group()
             trailing = re.search(r"\s*$", chunk).group()
             core = chunk.strip()
-            if not re.search(r"\w", MARKER.sub("", core)):
+            if not re.search(r"\w", PLACEHOLDER_MARKER_RE.sub("", core)):
                 return chunk
             attempts += 1
             last_response = {
@@ -271,7 +292,7 @@ async def translate_markdown(
                 # save the incomplete output returned by the provider.
                 if len(core) <= 64:
                     raise ValueError("translation_output_truncated")
-                parts = split_fragments(core, max(32, len(core) // 2))
+                parts = split_markdown_into_fragments(core, max(32, len(core) // 2))
                 if len(parts) < 2:
                     raise ValueError("translation_output_truncated")
                 result = "".join(
@@ -281,8 +302,8 @@ async def translate_markdown(
                 result = extract_response_text(response).strip()
                 if not result:
                     raise ValueError("translation_empty_response")
-            expected = MARKER.findall(core)
-            actual = MARKER.findall(result)
+            expected = PLACEHOLDER_MARKER_RE.findall(core)
+            actual = PLACEHOLDER_MARKER_RE.findall(result)
             if actual != expected:
                 # Diagnose counts only: documents and provider responses may contain
                 # private information. Never log their text or protected values.
@@ -301,7 +322,7 @@ async def translate_markdown(
                 # Discard the damaged response and retry the ORIGINAL input. Bound
                 # recovery so an uncooperative model cannot loop or spend indefinitely.
                 if recovery_depth < MARKER_RECOVERY_DEPTH and len(core) > 64:
-                    parts = split_fragments(core, max(32, len(core) // 2))
+                    parts = split_markdown_into_fragments(core, max(32, len(core) // 2))
                     if len(parts) > 1:
                         result = "".join(
                             [await translate_fragment(part, recovery_depth + 1) for part in parts]
@@ -313,14 +334,15 @@ async def translate_markdown(
             return leading + result + trailing
 
         translated = [
-            await translate_fragment(chunk) for chunk in split_fragments(state["protected"])
+            await translate_fragment(chunk)
+            for chunk in split_markdown_into_fragments(state["protected"])
         ]
         return {"candidate": "".join(translated)}
 
     def verify(state):
-        result = restore(state["candidate"], state["literals"])
+        result = restore_protected_tokens(state["candidate"], state["literals"])
         try:
-            validate(state["source"], result)
+            validate_translated_markdown_integrity(state["source"], result)
         except ValueError:
             # Token TYPES and counts help distinguish real block changes from
             # parser differences without exposing prose, URLs or code literals.
@@ -330,9 +352,17 @@ async def translate_markdown(
                     {
                         **(diagnostics or {}),
                         "source_nodes": dict(
-                            Counter(node[0] for node in structure(state["source"]))
+                            Counter(
+                                node[0]
+                                for node in extract_markdown_structure_signature(state["source"])
+                            )
                         ),
-                        "result_nodes": dict(Counter(node[0] for node in structure(result))),
+                        "result_nodes": dict(
+                            Counter(
+                                node[0]
+                                for node in extract_markdown_structure_signature(result)
+                            )
+                        ),
                     }
                 ),
             )

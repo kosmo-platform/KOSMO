@@ -66,15 +66,15 @@ def translation_error_code(error: Exception) -> str:
 
 
 def diagnostic_context(reference: str, document_id: str, phase: str, provider: str, model: str):
-    def safe(value):
+    def _sanitize_diagnostic_identifier(value: str) -> str:
         return value if re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,128}", value) else "unknown"
 
     return {
-        "reference": safe(reference),
-        "document_id": safe(document_id),
-        "doc_key": safe(phase),
-        "provider": safe(provider),
-        "model": safe(model),
+        "reference": _sanitize_diagnostic_identifier(reference),
+        "document_id": _sanitize_diagnostic_identifier(document_id),
+        "doc_key": _sanitize_diagnostic_identifier(phase),
+        "provider": _sanitize_diagnostic_identifier(provider),
+        "model": _sanitize_diagnostic_identifier(model),
     }
 
 

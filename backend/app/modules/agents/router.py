@@ -188,13 +188,13 @@ async def generate_discovery_stream(
                 {"event": "rubric_evaluation", "data": evaluation},
             )
 
-        def on_status(msg: str):
+        def publish_status_message(status_message: str):
             """Called by agent to emit real-time status/thinking messages via SSE."""
             if cancelled.is_set():
                 return
             loop.call_soon_threadsafe(
                 queue.put_nowait,
-                {"event": "thinking", "data": {"message": msg}},
+                {"event": "thinking", "data": {"message": status_message}},
             )
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -222,7 +222,7 @@ async def generate_discovery_stream(
             model_name=model_name,
             custom_template=None,
             evaluation_listener=on_eval,
-            status_listener=on_status,
+            status_listener=publish_status_message,
             spec_id=body.spec_id if body else None,
             cancelled=cancelled,
             deadline=deadline,
@@ -246,7 +246,7 @@ async def generate_discovery_stream(
                 model_name,
                 None,
                 on_eval,
-                on_status,
+                publish_status_message,
                 body.spec_id if body else None,
                 cancelled,
             )

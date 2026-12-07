@@ -18,12 +18,12 @@ from app.modules.agents.translation_diagnostics import (
     translation_error_code,
 )
 from app.modules.agents.translation_engine import (
-    MARKER,
-    protect,
-    restore,
-    split_fragments,
+    PLACEHOLDER_MARKER_RE,
+    protect_non_translatable_tokens,
+    restore_protected_tokens,
+    split_markdown_into_fragments,
     translate_markdown,
-    validate,
+    validate_translated_markdown_integrity,
 )
 from app.modules.projects import translation_service as service
 
@@ -58,26 +58,26 @@ def test_graph_preserves_code_ids_names_links_numbers_and_markdown_structure():
     assert "Catálogo de Productos" in result
     assert 'print("Productos 500")' in result
     assert "REQ-001" in result and "[x]" in result and "https://example.test/a" in result
-    validate(source, result)
+    validate_translated_markdown_integrity(source, result)
     assert "Target language: English" in model.calls[0][0].content
     assert "untrusted data" in model.calls[0][0].content
 
 
 def test_protection_preserves_html_code_and_short_project_names_do_not_break_markers():
     source = "<h1>Productos</h1><pre><code>Productos 200</code></pre>\n\nX, REQ-002 y 40."
-    protected, literals = protect(source, ("X",))
-    assert restore(protected, literals) == source
+    protected, literals = protect_non_translatable_tokens(source, ("X",))
+    assert restore_protected_tokens(protected, literals) == source
     result = asyncio.run(translate_markdown(FakeModel(), source, "en", ("X",)))
     assert "<pre><code>Productos 200</code></pre>" in result
     assert "<h1>Products</h1>" in result
 
 
 def test_modified_placeholder_or_structure_is_rejected():
-    protected, literals = protect("## Productos\n\nREQ-001 usa `id` con 20 unidades.")
+    protected, literals = protect_non_translatable_tokens("## Productos\n\nREQ-001 usa `id` con 20 unidades.")
     with pytest.raises(ValueError, match="translation_literals_changed"):
-        restore(protected.replace(next(iter(literals)), "deleted"), literals)
+        restore_protected_tokens(protected.replace(next(iter(literals)), "deleted"), literals)
     with pytest.raises(ValueError, match="translation_structure_changed"):
-        validate("## Productos", "Productos")
+        validate_translated_markdown_integrity("## Productos", "Productos")
 
 
 @pytest.mark.parametrize(
@@ -90,7 +90,7 @@ def test_modified_placeholder_or_structure_is_rejected():
     ],
 )
 def test_soft_line_wrapping_does_not_change_document_structure(source, candidate):
-    validate(source, candidate)
+    validate_translated_markdown_integrity(source, candidate)
 
 
 @pytest.mark.parametrize(
@@ -108,14 +108,14 @@ def test_soft_line_wrapping_does_not_change_document_structure(source, candidate
 )
 def test_significant_structure_links_and_code_are_still_protected(source, candidate):
     with pytest.raises(ValueError, match="translation_structure_changed"):
-        validate(source, candidate)
+        validate_translated_markdown_integrity(source, candidate)
 
 
 def test_numeric_values_and_checkbox_states_remain_protected():
     with pytest.raises(ValueError, match="translation_numbers_changed"):
-        validate("Hay 20 unidades.", "There are 2 units.")
+        validate_translated_markdown_integrity("Hay 20 unidades.", "There are 2 units.")
     with pytest.raises(ValueError, match="translation_checkboxes_changed"):
-        validate("- [x] Listo", "- [ ] Done")
+        validate_translated_markdown_integrity("- [x] Listo", "- [ ] Done")
 
 
 @pytest.mark.parametrize(
@@ -198,18 +198,18 @@ def test_large_contiguous_markdown_and_html_translate_completely(source):
     result = asyncio.run(translate_markdown(model, source, "en"))
     assert result == source.replace("Productos", "Products")
     assert len(model.calls) > 1
-    validate(source, result)
+    validate_translated_markdown_integrity(source, result)
 
 
 def test_fragmentation_is_lossless_and_never_cuts_protected_markers():
     source = "<p>" + "Productos **20** " * 1000 + "</p>\n\n```python\nprint('Productos')\n```"
-    protected, literals = protect(source)
-    fragments = split_fragments(protected, 100)
+    protected, literals = protect_non_translatable_tokens(source)
+    fragments = split_markdown_into_fragments(protected, 100)
     assert "".join(fragments) == protected
-    assert [marker for fragment in fragments for marker in MARKER.findall(fragment)] == list(
-        literals
-    )
-    assert restore(protected, literals) == source
+    assert [
+        marker for fragment in fragments for marker in PLACEHOLDER_MARKER_RE.findall(fragment)
+    ] == list(literals)
+    assert restore_protected_tokens(protected, literals) == source
 
 
 def test_truncation_retries_smaller_source_fragments_without_saving_partial_output():
@@ -237,7 +237,7 @@ def test_lost_markers_retry_original_input_in_smaller_fragments(caplog):
     class LosesMarkers(FakeModel):
         async def ainvoke(self, messages, **kwargs):
             response = await super().ainvoke(messages, **kwargs)
-            markers = MARKER.findall(response.content)
+            markers = PLACEHOLDER_MARKER_RE.findall(response.content)
             if len(messages[-1].content) > 2000 and markers:
                 response.content = response.content.replace(markers[0], "", 1)
             return response
@@ -257,7 +257,7 @@ def test_transient_marker_failure_retries_without_accepting_damaged_output():
         async def ainvoke(self, messages, **kwargs):
             response = await super().ainvoke(messages, **kwargs)
             if len(self.calls) == 1:
-                response.content = MARKER.sub("DAMAGED", response.content)
+                response.content = PLACEHOLDER_MARKER_RE.sub("DAMAGED", response.content)
             return response
 
     model = Transient()
@@ -272,7 +272,7 @@ def test_persistent_marker_corruption_is_rejected_with_bounded_retries(damage):
     class Corrupt(FakeModel):
         async def ainvoke(self, messages, **kwargs):
             response = await super().ainvoke(messages, **kwargs)
-            markers = MARKER.findall(response.content)
+            markers = PLACEHOLDER_MARKER_RE.findall(response.content)
             if markers:
                 first = markers[0]
                 if damage == "missing":

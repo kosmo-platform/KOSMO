@@ -224,20 +224,22 @@ def analyze_downstream_impact(
     upstream_brief_context: str | None = None,
 ) -> DownstreamImpact:
     """Analyze impact of a source document change on a downstream artifact across any phase."""
-    orig_content = downstream_artifact.get("content", "")
-    art_name = downstream_artifact.get("name", "Artefacto")
-    art_doc_key = downstream_artifact.get("doc_key", "")
-    art_spec_id = downstream_artifact.get("spec_id")
-    art_spec_name = downstream_artifact.get("spec_name")
+    original_downstream_content = downstream_artifact.get("content", "")
+    artifact_name = downstream_artifact.get("name", "Artefacto")
+    downstream_doc_key = downstream_artifact.get("doc_key", "")
+    downstream_spec_id = downstream_artifact.get("spec_id")
+    downstream_spec_name = downstream_artifact.get("spec_name")
 
-    system_prompt = _load_propagation_system(source_doc_key=source_doc_key, art_doc_key=art_doc_key)
-    dk = source_doc_key.lower()
+    system_prompt = _load_propagation_system(
+        source_doc_key=source_doc_key, art_doc_key=downstream_doc_key
+    )
+    normalized_source_doc_key = source_doc_key.lower()
 
-    if dk in ("brief", "discovery"):
+    if normalized_source_doc_key in ("brief", "discovery"):
         roadmap_prompt_section = (
             f"\n\nROADMAP MAESTRO ACTUALIZADO (Dicta la lista de módulos exactos que DEBEN coincidir 1 a 1 en las Specs):\n"
             f"```markdown\n{roadmap_context}\n```\n"
-            if (roadmap_context and art_doc_key == "specs")
+            if (roadmap_context and downstream_doc_key == "specs")
             else ""
         )
         user_prompt = (
@@ -249,13 +251,13 @@ def analyze_downstream_impact(
             f"{proposed_change_summary}"
             f"{roadmap_prompt_section}\n\n"
             f"DOCUMENTO DOWNSTREAM A ANALIZAR:\n"
-            f"- Nombre: {art_name}\n"
-            f"- Tipo (doc_key): {art_doc_key}\n"
-            f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+            f"- Nombre: {artifact_name}\n"
+            f"- Tipo (doc_key): {downstream_doc_key}\n"
+            f"- Contenido Actual:\n```markdown\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
-    elif dk == "roadmap":
+    elif normalized_source_doc_key == "roadmap":
         brief_section = (
             f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de solo lectura):\n"
             f"```markdown\n{upstream_brief_context}\n```\n\n"
@@ -271,13 +273,13 @@ def analyze_downstream_impact(
             f"RESUMEN DEL CAMBIO PROPUESTO EN ROADMAP MAESTRO:\n"
             f"{proposed_change_summary}\n\n"
             f"DOCUMENTO DOWNSTREAM A ANALIZAR:\n"
-            f"- Nombre: {art_name}\n"
-            f"- Tipo (doc_key): {art_doc_key}\n"
-            f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+            f"- Nombre: {artifact_name}\n"
+            f"- Tipo (doc_key): {downstream_doc_key}\n"
+            f"- Contenido Actual:\n```markdown\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
-    elif dk == "specs":
+    elif normalized_source_doc_key == "specs":
         user_prompt = (
             f"ESPECIFICACIONES DE MÓDULOS ANTERIORES:\n"
             f"```markdown\n{source_original_content}\n```\n\n"
@@ -286,13 +288,13 @@ def analyze_downstream_impact(
             f"RESUMEN DEL CAMBIO EN ESPECIFICACIONES:\n"
             f"{proposed_change_summary}\n\n"
             f"OVERVIEW ACTUAL DEL MÓDULO A EVALUAR:\n"
-            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
-            f"- ID del Módulo: {art_spec_id}\n"
-            f"- Contenido Actual de overview.md:\n```markdown\n{orig_content}\n```\n\n"
+            f"- Nombre del Módulo: {downstream_spec_name or artifact_name}\n"
+            f"- ID del Módulo: {downstream_spec_id}\n"
+            f"- Contenido Actual de overview.md:\n```markdown\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
-    elif dk == "overview":
+    elif normalized_source_doc_key == "overview":
         user_prompt = (
             f"OVERVIEW ANTERIOR DEL MÓDULO:\n"
             f"```markdown\n{source_original_content}\n```\n\n"
@@ -301,12 +303,12 @@ def analyze_downstream_impact(
             f"RESUMEN DEL CAMBIO EN EL OVERVIEW:\n"
             f"{proposed_change_summary}\n\n"
             f"REQUISITOS ACTUALES DEL MÓDULO (requirements.md):\n"
-            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
-            f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+            f"- Nombre del Módulo: {downstream_spec_name or artifact_name}\n"
+            f"- Contenido Actual:\n```markdown\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
-    elif dk == "requirements" and art_doc_key == "design":
+    elif normalized_source_doc_key == "requirements" and downstream_doc_key == "design":
         user_prompt = (
             f"REQUISITOS ANTERIORES DEL MÓDULO:\n"
             f"```markdown\n{source_original_content}\n```\n\n"
@@ -315,12 +317,12 @@ def analyze_downstream_impact(
             f"RESUMEN DEL CAMBIO EN REQUISITOS:\n"
             f"{proposed_change_summary}\n\n"
             f"DISEÑO TÉCNICO ACTUAL DEL MÓDULO (design JSON):\n"
-            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
-            f"- Contenido Actual:\n```json\n{orig_content}\n```\n\n"
+            f"- Nombre del Módulo: {downstream_spec_name or artifact_name}\n"
+            f"- Contenido Actual:\n```json\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content' (JSON serializado válido)."
         )
-    elif dk == "requirements":
+    elif normalized_source_doc_key == "requirements":
         user_prompt = (
             f"REQUISITOS ANTERIORES DEL MÓDULO (UPSTREAM):\n"
             f"```markdown\n{source_original_content}\n```\n\n"
@@ -329,8 +331,8 @@ def analyze_downstream_impact(
             f"RESUMEN DEL CAMBIO EN REQUISITOS UPSTREAM:\n"
             f"{proposed_change_summary}\n\n"
             f"REQUISITOS ACTUALES DEL MÓDULO DEPENDIENTE (requirements.md):\n"
-            f"- Nombre del Módulo: {art_spec_name or art_name}\n"
-            f"- Contenido Actual:\n```markdown\n{orig_content}\n```\n\n"
+            f"- Nombre del Módulo: {downstream_spec_name or artifact_name}\n"
+            f"- Contenido Actual:\n```markdown\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
@@ -339,7 +341,7 @@ def analyze_downstream_impact(
             f"DOCUMENTO FUENTE ANTERIOR:\n```markdown\n{source_original_content}\n```\n\n"
             f"DOCUMENTO FUENTE PROPUESTO:\n```markdown\n{source_proposed_content}\n```\n\n"
             f"RESUMEN DEL CAMBIO:\n{proposed_change_summary}\n\n"
-            f"DOCUMENTO DOWNSTREAM:\n```markdown\n{orig_content}\n```\n\n"
+            f"DOCUMENTO DOWNSTREAM:\n```markdown\n{original_downstream_content}\n```\n\n"
             "Responde ESTRICTAMENTE en formato JSON plano válido respetando las claves "
             "'impact_level', 'reasoning', 'proposed_summary', 'changes' y 'proposed_content'."
         )
@@ -351,18 +353,18 @@ def analyze_downstream_impact(
         # chat model carries the same language snapshot through the whole cascade.
         tracker = _usage_tracker(source_doc_key)
         callbacks = [tracker] if tracker is not None else []
-        if art_doc_key in DOCUMENT_PHASES:
-            res = model.invoke(
+        if downstream_doc_key in DOCUMENT_PHASES:
+            model_response = model.invoke(
                 [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)],
                 config={"callbacks": callbacks},
             )
         else:
             # Legacy Design/Tasks and code retain their existing behavior.
             original_model = model.raw_model if isinstance(model, DocumentLanguageModel) else model
-            res = original_model.invoke(
+            model_response = original_model.invoke(
                 [HumanMessage(content=full_prompt)], config={"callbacks": callbacks}
             )
-        content_text = extract_response_text(res)
+        content_text = extract_response_text(model_response)
 
         parsed = parse_llm_json(content_text)
         if parsed and isinstance(parsed, dict) and "impact_level" in parsed:
@@ -376,47 +378,52 @@ def analyze_downstream_impact(
             changes = _consolidate_changes(raw_changes)
 
             raw_proposed = parsed.get("proposed_content", "")
-            if art_doc_key == "design" and impact_level != "sin_cambio":
-                normalized_design = _normalize_proposed_design_json(raw_proposed, orig_content)
+            if downstream_doc_key == "design" and impact_level != "sin_cambio":
+                normalized_design = _normalize_proposed_design_json(
+                    raw_proposed, original_downstream_content
+                )
                 if normalized_design is None:
-                    logger.warning("[analyze_downstream_impact] Invalid proposed design JSON for %s; falling back to sin_cambio", art_name)
+                    logger.warning(
+                        "[analyze_downstream_impact] Invalid proposed design JSON for %s; falling back to sin_cambio",
+                        artifact_name,
+                    )
                     impact_level = "sin_cambio"
-                    p_content = orig_content
+                    proposed_downstream_content = original_downstream_content
                     changes = []
                     proposed_summary = "Sin cambios necesarios."
                 else:
-                    p_content = normalized_design
+                    proposed_downstream_content = normalized_design
             else:
-                p_content = str(raw_proposed or "")
-                if impact_level == "sin_cambio" or not p_content.strip():
-                    p_content = orig_content
+                proposed_downstream_content = str(raw_proposed or "")
+                if impact_level == "sin_cambio" or not proposed_downstream_content.strip():
+                    proposed_downstream_content = original_downstream_content
                     changes = []
 
             return DownstreamImpact(
-                doc_key=art_doc_key,
-                spec_id=art_spec_id,
-                spec_name=art_spec_name,
-                name=art_name,
+                doc_key=downstream_doc_key,
+                spec_id=downstream_spec_id,
+                spec_name=downstream_spec_name,
+                name=artifact_name,
                 impact_level=impact_level,  # type: ignore
                 reasoning=reasoning,
                 proposed_summary=proposed_summary,
                 changes=changes,
-                original_content=orig_content,
-                proposed_content=p_content,
+                original_content=original_downstream_content,
+                proposed_content=proposed_downstream_content,
             )
     except Exception as e:
-        logger.error("[analyze_downstream_impact] Error evaluating %s: %s", art_name, e)
+        logger.error("[analyze_downstream_impact] Error evaluating %s: %s", artifact_name, e)
 
     # Fallback if evaluation fails
     return DownstreamImpact(
-        doc_key=art_doc_key,
-        spec_id=art_spec_id,
-        spec_name=art_spec_name,
-        name=art_name,
+        doc_key=downstream_doc_key,
+        spec_id=downstream_spec_id,
+        spec_name=downstream_spec_name,
+        name=artifact_name,
         impact_level="sin_cambio",
         reasoning="Sin modificación detectada (evaluación por defecto).",
         proposed_summary="Sin cambios necesarios.",
         changes=[],
-        original_content=orig_content,
-        proposed_content=orig_content,
+        original_content=original_downstream_content,
+        proposed_content=original_downstream_content,
     )

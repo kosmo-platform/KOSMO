@@ -63,63 +63,79 @@ async def stream_design_output(model, messages, callbacks, cancelled, deadline, 
         await asyncio.gather(task, return_exceptions=True)
 
 
-def validate_design_artifacts(files: str, content: str) -> dict:
-    if not files.strip().startswith("src/") or not re.search(r"[├└]|\n\s+\S", files):
+def validate_design_artifacts(directory_tree_text: str, class_diagram_json: str) -> dict:
+    if not directory_tree_text.strip().startswith("src/") or not re.search(r"[├└]|\n\s+\S", directory_tree_text):
         raise ValueError("El modelo no devolvió un árbol de directorios válido. Se conserva el diseño anterior.")
     try:
-        model = json.loads(content)
+        diagram_payload = json.loads(class_diagram_json)
     except (TypeError, ValueError):
         try:
             import json_repair
-            model = json_repair.loads(content)
+            diagram_payload = json_repair.loads(class_diagram_json)
         except Exception as exc:
             raise ValueError("El modelo devolvió un diagrama JSON incompleto o inválido. Se conserva el diseño anterior.") from exc
-    if not isinstance(model, dict):
+    if not isinstance(diagram_payload, dict):
         raise ValueError("El diagrama debe ser un objeto JSON.")
-    classes = model.get("classes")
+    classes = diagram_payload.get("classes")
     if not isinstance(classes, list) or not classes:
         raise ValueError("El diagrama no contiene clases válidas. Se conserva el diseño anterior.")
-    names = []
-    for cls in classes:
-        if not isinstance(cls, dict) or not isinstance(cls.get("name"), str) or not cls["name"].strip():
+    class_names = []
+    for class_definition in classes:
+        if (
+            not isinstance(class_definition, dict)
+            or not isinstance(class_definition.get("name"), str)
+            or not class_definition["name"].strip()
+        ):
             raise ValueError("Hay una clase sin nombre válido.")
-        names.append(cls["name"])
-        for field in ("attributes", "methods"):
-            values = cls.get(field, [])
-            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
-                raise ValueError(f"Los {field} de las clases deben ser listas de texto.")
-    if len(set(names)) != len(names):
+        class_names.append(class_definition["name"])
+        for field_name in ("attributes", "methods"):
+            field_values = class_definition.get(field_name, [])
+            if not isinstance(field_values, list) or not all(isinstance(entry, str) for entry in field_values):
+                raise ValueError(f"Los {field_name} de las clases deben ser listas de texto.")
+    if len(set(class_names)) != len(class_names):
         raise ValueError("El diagrama contiene nombres de clase duplicados.")
-    relationships = model.get("relationships", [])
+    relationships = diagram_payload.get("relationships", [])
     if not isinstance(relationships, list):
         raise ValueError("Las relaciones deben ser una lista.")
-    for rel in relationships:
-        if not isinstance(rel, dict) or rel.get("source") not in names or rel.get("target") not in names:
+    for relationship in relationships:
+        if (
+            not isinstance(relationship, dict)
+            or relationship.get("source") not in class_names
+            or relationship.get("target") not in class_names
+        ):
             raise ValueError("Una relación apunta a una clase inexistente.")
-        if rel.get("type") not in {
+        if relationship.get("type") not in {
             "ClassUnidirectional", "ClassBidirectional", "ClassInheritance",
             "ClassComposition", "ClassAggregation", "ClassDependency", "ClassRealization",
         }:
             raise ValueError("El diagrama contiene un tipo de relación no admitido.")
-    return model
+    return diagram_payload
 
 
-def save_design_artifacts(project_id: str, spec_id: str | None, files: str, content: str) -> None:
+def save_design_artifacts(
+    project_id: str,
+    spec_id: str | None,
+    directory_tree_text: str,
+    class_diagram_json: str,
+) -> None:
     """Commit both artifacts together and propagate database failures to the caller."""
     project_uuid = uuid.UUID(project_id)
     spec_uuid = uuid.UUID(spec_id) if spec_id else None
     with get_sync_session() as session:
         # Serialize concurrent saves, including the first creation of both documents.
         session.execute(select(Project.id).where(Project.id == project_uuid).with_for_update()).scalar_one()
-        for key, value in (("design_files", files), ("design", content)):
+        for document_key, document_content in (
+            ("design_files", directory_tree_text),
+            ("design", class_diagram_json),
+        ):
             statement = select(Document).where(
                 Document.project_id == project_uuid,
                 Document.spec_id == spec_uuid,
-                Document.doc_key == key,
+                Document.doc_key == document_key,
             )
-            doc = session.execute(statement).scalar_one_or_none()
-            if doc is None:
-                doc = Document(project_id=project_uuid, spec_id=spec_uuid, doc_key=key)
-                session.add(doc)
-            doc.content = value
-            doc.generated = True
+            document_row = session.execute(statement).scalar_one_or_none()
+            if document_row is None:
+                document_row = Document(project_id=project_uuid, spec_id=spec_uuid, doc_key=document_key)
+                session.add(document_row)
+            document_row.content = document_content
+            document_row.generated = True

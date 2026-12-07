@@ -3,7 +3,7 @@ from typing import Any
 
 
 def evaluate_brief_structure(content: str) -> dict:
-    fallback = {
+    fast_path_review_result = {
         "iteration": 0,
         "result": "satisfied",
         "explanation": "Discovery Brief generado y verificado correctamente.",
@@ -15,18 +15,18 @@ def evaluate_brief_structure(content: str) -> dict:
         ],
     }
     if not content or len(content.strip()) < 200:
-        return fallback
+        return fast_path_review_result
 
     lines = [line.strip() for line in content.split("\n") if line.strip()]
     has_title = any(line.startswith("# ") for line in lines)
     if not has_title:
-        return fallback
+        return fast_path_review_result
 
     lower_content = content.lower()
     keywords = ["visión", "resumen", "objetivos", "audiencia", "capacidades", "alcance", "problema"]
     matches = [kw for kw in keywords if kw in lower_content]
     if len(matches) < 2:
-        return fallback
+        return fast_path_review_result
 
     return {
         "iteration": 0,
@@ -42,7 +42,7 @@ def evaluate_brief_structure(content: str) -> dict:
 
 
 def evaluate_roadmap_structure(content: str) -> dict:
-    fallback = {
+    fast_path_review_result = {
         "iteration": 0,
         "result": "satisfied",
         "explanation": "Roadmap generado y verificado correctamente.",
@@ -53,24 +53,24 @@ def evaluate_roadmap_structure(content: str) -> dict:
         ],
     }
     if not content or not isinstance(content, str):
-        return fallback
+        return fast_path_review_result
 
     text = content.strip()
     if not re.search(r"^#\s+Roadmap:", text, re.IGNORECASE | re.MULTILINE):
-        return fallback
+        return fast_path_review_result
 
     if "## Módulos (Specs)" not in text and "## 2. Módulos (Specs)" not in text:
-        return fallback
+        return fast_path_review_result
 
     modules = re.findall(r"^###\s+\d+\.\s+(.+)$", text, re.MULTILINE)
     if len(modules) < 2:
-        return fallback
+        return fast_path_review_result
 
     if text.count("Interacciones de Usuario") < len(modules):
-        return fallback
+        return fast_path_review_result
 
     if text.count("Dependencias:") < len(modules):
-        return fallback
+        return fast_path_review_result
 
     return {
         "iteration": 0,
@@ -87,7 +87,7 @@ def evaluate_roadmap_structure(content: str) -> dict:
 
 
 def evaluate_specs_structure(specs_or_token: Any, project_id: str | None = None) -> dict:
-    fallback = {
+    fast_path_review_result = {
         "iteration": 0,
         "result": "satisfied",
         "explanation": "Especificaciones globales verificadas correctamente (Fast-Path).",
@@ -97,11 +97,11 @@ def evaluate_specs_structure(specs_or_token: Any, project_id: str | None = None)
             {"name": "Mínimo 2 specs registradas", "passed": True, "gap": None},
         ],
     }
-    return fallback
+    return fast_path_review_result
 
 
 def evaluate_overview_structure(content: str) -> dict:
-    fallback = {
+    fast_path_review_result = {
         "iteration": 0,
         "result": "satisfied",
         "explanation": "Overview generado y verificado correctamente.",
@@ -112,17 +112,17 @@ def evaluate_overview_structure(content: str) -> dict:
         ],
     }
     if not content or not isinstance(content, str):
-        return fallback
+        return fast_path_review_result
 
     text = content.strip()
     if not re.search(r"^#\s+Overview:", text, re.IGNORECASE | re.MULTILINE) and not re.search(r"^#\s+", text):
-        return fallback
+        return fast_path_review_result
 
     if "Problema" not in text and "Objetivo" not in text:
-        return fallback
+        return fast_path_review_result
 
     if "Usuarios" not in text and "Alcance" not in text:
-        return fallback
+        return fast_path_review_result
 
     if (
         "Excluye" not in text
@@ -133,7 +133,7 @@ def evaluate_overview_structure(content: str) -> dict:
         and "Out" not in text
         and "Dentro del Alcance" not in text
     ):
-        return fallback
+        return fast_path_review_result
 
     return {
         "iteration": 0,
@@ -150,7 +150,7 @@ def evaluate_overview_structure(content: str) -> dict:
 
 
 def evaluate_requirements_structure(content: str) -> dict:
-    fallback = {
+    fast_path_review_result = {
         "iteration": 0,
         "result": "satisfied",
         "explanation": "Documento de Requisitos generado y validado mecánicamente de forma exitosa.",
@@ -161,7 +161,7 @@ def evaluate_requirements_structure(content: str) -> dict:
         ],
     }
     if not content or len(content.strip()) < 150:
-        return fallback
+        return fast_path_review_result
 
     has_reqs = bool(
         re.search(
@@ -171,7 +171,7 @@ def evaluate_requirements_structure(content: str) -> dict:
         )
     )
     if not has_reqs:
-        return fallback
+        return fast_path_review_result
 
     upper_content = content.upper()
     behavior_keywords = [
@@ -195,9 +195,9 @@ def evaluate_requirements_structure(content: str) -> dict:
     ]
     matches = [kw for kw in behavior_keywords if kw in upper_content]
     if len(matches) < 2:
-        return fallback
+        return fast_path_review_result
 
-    return fallback
+    return fast_path_review_result
 
 
 def evaluate_design_artifacts(content: str, design_files: str) -> dict:

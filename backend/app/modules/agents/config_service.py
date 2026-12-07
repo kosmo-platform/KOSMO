@@ -266,21 +266,21 @@ class AgentConfigService:
                             local_overrides = list(by_slot.values())
 
         if project_id:
-            prefix = f"project_{project_id}."
+            project_override_prefix = f"project_{project_id}."
             for row in local_overrides:
-                base_sk = row.slot_key.replace(prefix, "")
-                if base_sk in merged and row.provider and row.provider in LLM_PROVIDERS:
-                    merged[base_sk]["provider"] = row.provider
+                base_slot_key = row.slot_key.replace(project_override_prefix, "")
+                if base_slot_key in merged and row.provider and row.provider in LLM_PROVIDERS:
+                    merged[base_slot_key]["provider"] = row.provider
                     default_slot_model = (
                         opencode_default_model_for(row.provider) or default_model_for(row.provider)
-                        if base_sk == "code"
+                        if base_slot_key == "code"
                         else default_model_for(row.provider)
                     )
-                    merged[base_sk]["model"] = (
-                        row.model if base_sk == "translator" else row.model or default_slot_model
+                    merged[base_slot_key]["model"] = (
+                        row.model if base_slot_key == "translator" else row.model or default_slot_model
                     )
-                    if base_sk == "translator":
-                        merged[base_sk]["source"] = "project"
+                    if base_slot_key == "translator":
+                        merged[base_slot_key]["source"] = "project"
 
         return merged
 

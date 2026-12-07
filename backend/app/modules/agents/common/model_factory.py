@@ -19,7 +19,7 @@ LANGCHAIN_PROVIDER_MAP = {
 }
 
 
-def _normalize_grader_json(data: dict) -> dict:
+def _normalize_reviewer_json(data: dict) -> dict:
     if not isinstance(data, dict):
         return data
 
@@ -128,7 +128,7 @@ try:
                                         or "criteria" in parsed
                                         or "result" in parsed
                                     ):
-                                        normalized = _normalize_grader_json(parsed)
+                                        normalized = _normalize_reviewer_json(parsed)
                                         msg.content = json.dumps(normalized)
                                 except Exception:
                                     pass
@@ -328,25 +328,25 @@ class _AdaptiveChatModel:
                 )
             return changed
 
-    def _call_with_param_healing(self, fn, call_kwargs: dict):
-        mutable_kw = dict(call_kwargs)
+    def _call_with_param_healing(self, model_invocation, call_kwargs: dict):
+        mutable_kwargs = dict(call_kwargs)
         for _ in range(3):
             try:
-                return fn(mutable_kw)
+                return model_invocation(mutable_kwargs)
             except Exception as exc:
-                if not self._heal_rejected_param(exc, mutable_kw):
+                if not self._heal_rejected_param(exc, mutable_kwargs):
                     raise
-        return fn(mutable_kw)
+        return model_invocation(mutable_kwargs)
 
-    async def _acall_with_param_healing(self, fn, call_kwargs: dict):
-        mutable_kw = dict(call_kwargs)
+    async def _acall_with_param_healing(self, model_invocation, call_kwargs: dict):
+        mutable_kwargs = dict(call_kwargs)
         for _ in range(3):
             try:
-                return await fn(mutable_kw)
+                return await model_invocation(mutable_kwargs)
             except Exception as exc:
-                if not self._heal_rejected_param(exc, mutable_kw):
+                if not self._heal_rejected_param(exc, mutable_kwargs):
                     raise
-        return await fn(mutable_kw)
+        return await model_invocation(mutable_kwargs)
 
     def invoke(self, *args, **kwargs):
         return self._call_with_param_healing(

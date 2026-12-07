@@ -43,36 +43,36 @@ def _save_document(
 ) -> None:
     """Atomic save/update of a document using SQLAlchemy sync session."""
     try:
-        p_uuid = uuid.UUID(str(project_id))
-        s_uuid = uuid.UUID(str(spec_id)) if spec_id else None
+        project_uuid = uuid.UUID(str(project_id))
+        spec_uuid = uuid.UUID(str(spec_id)) if spec_id else None
     except (ValueError, TypeError):
         return
 
     try:
         with get_sync_session() as session:
-            stmt = select(Document).where(
-                Document.project_id == p_uuid,
+            document_query = select(Document).where(
+                Document.project_id == project_uuid,
                 Document.doc_key == doc_key,
             )
-            if s_uuid:
-                stmt = stmt.where(Document.spec_id == s_uuid)
+            if spec_uuid:
+                document_query = document_query.where(Document.spec_id == spec_uuid)
             else:
-                stmt = stmt.where(Document.spec_id.is_(None))
+                document_query = document_query.where(Document.spec_id.is_(None))
 
-            doc = session.execute(stmt).scalar_one_or_none()
-            if doc:
-                doc.content = content
-                doc.generated = True
-                doc.updated_at = datetime.now(UTC)
+            document_row = session.execute(document_query).scalar_one_or_none()
+            if document_row:
+                document_row.content = content
+                document_row.generated = True
+                document_row.updated_at = datetime.now(UTC)
             else:
-                doc = Document(
-                    project_id=p_uuid,
-                    spec_id=s_uuid,
+                document_row = Document(
+                    project_id=project_uuid,
+                    spec_id=spec_uuid,
                     doc_key=doc_key,
                     content=content,
                     generated=True,
                 )
-                session.add(doc)
+                session.add(document_row)
     except Exception as exc:
         logger.warning("Could not save document via ORM: %s", exc)
 
@@ -84,23 +84,23 @@ def _read_document(
 ) -> str | None:
     """Reads document content using SQLAlchemy sync session."""
     try:
-        p_uuid = uuid.UUID(str(project_id))
-        s_uuid = uuid.UUID(str(spec_id)) if spec_id else None
+        project_uuid = uuid.UUID(str(project_id))
+        spec_uuid = uuid.UUID(str(spec_id)) if spec_id else None
     except (ValueError, TypeError):
         return None
 
     try:
         with get_sync_session() as session:
-            stmt = select(Document.content).where(
-                Document.project_id == p_uuid,
+            document_query = select(Document.content).where(
+                Document.project_id == project_uuid,
                 Document.doc_key == doc_key,
             )
-            if s_uuid:
-                stmt = stmt.where(Document.spec_id == s_uuid)
+            if spec_uuid:
+                document_query = document_query.where(Document.spec_id == spec_uuid)
             else:
-                stmt = stmt.where(Document.spec_id.is_(None))
+                document_query = document_query.where(Document.spec_id.is_(None))
 
-            return session.execute(stmt).scalar_one_or_none()
+            return session.execute(document_query).scalar_one_or_none()
     except Exception as exc:
         logger.debug("Could not read document via ORM: %s", exc)
         return None
@@ -634,43 +634,45 @@ def read_upstream_architecture() -> str:
 def fetch_accumulated_project_context(project_id: str, current_spec_id: str | None = None) -> str:
     """Fetch accumulated context of all completed specs in the project (having a design_doc or design)."""
     try:
-        p_uuid = uuid.UUID(str(project_id))
-        cur_s_uuid = uuid.UUID(str(current_spec_id)) if current_spec_id else None
+        project_uuid = uuid.UUID(str(project_id))
+        current_spec_uuid = uuid.UUID(str(current_spec_id)) if current_spec_id else None
 
         with get_sync_session() as session:
-            stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
-            specs = session.scalars(stmt).all()
+            specs_query = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
+            specs = session.scalars(specs_query).all()
             if not specs:
                 return ""
 
             docs = session.scalars(
                 select(Document).where(
-                    Document.project_id == p_uuid,
+                    Document.project_id == project_uuid,
                     Document.doc_key.in_(["overview", "requirements", "design_doc", "design"]),
                 )
             ).all()
 
-            doc_map: dict[uuid.UUID, dict[str, str]] = {}
-            for d in docs:
-                if d.spec_id:
-                    doc_map.setdefault(d.spec_id, {})[d.doc_key] = d.content or ""
+            documents_by_spec_id: dict[uuid.UUID, dict[str, str]] = {}
+            for document_entry in docs:
+                if document_entry.spec_id:
+                    documents_by_spec_id.setdefault(document_entry.spec_id, {})[
+                        document_entry.doc_key
+                    ] = document_entry.content or ""
 
             completed_specs_blocks = []
             for spec in specs:
-                if cur_s_uuid and spec.id == cur_s_uuid:
+                if current_spec_uuid and spec.id == current_spec_uuid:
                     continue
 
-                s_docs = doc_map.get(spec.id, {})
-                design_doc = s_docs.get("design_doc", "").strip()
-                design_uml = s_docs.get("design", "").strip()
+                spec_documents = documents_by_spec_id.get(spec.id, {})
+                design_doc = spec_documents.get("design_doc", "").strip()
+                design_uml = spec_documents.get("design", "").strip()
 
                 if not design_doc and not design_uml:
                     continue
 
                 spec_name = spec.name or "Unnamed Spec"
                 spec_desc = spec.description or ""
-                overview = s_docs.get("overview", "")
-                reqs = s_docs.get("requirements", "")
+                overview = spec_documents.get("overview", "")
+                reqs = spec_documents.get("requirements", "")
 
                 block = f"### SPEC: {spec_name} (ID: {spec.id})\n"
                 if spec_desc:
