@@ -37,13 +37,16 @@ def get_keys(
 @router.put("", response_model=ApiKeysResponse)
 @rate_limit("15/minute")
 def save_key(
-    payload: SaveKeyRequest,
+    request_body: SaveKeyRequest,
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ApiKeysResponse:
     api_keys_service = ApiKeysService()
     masked_keys = api_keys_service.save_key(
-        current_user.access_token, current_user.id, payload.provider, payload.key
+        current_user.access_token,
+        current_user.id,
+        request_body.provider,
+        request_body.key,
     )
     return ApiKeysResponse(keys=masked_keys)
 
@@ -63,13 +66,17 @@ def delete_key(
 @router.post("/test", response_model=TestKeyResponse)
 @rate_limit("10/minute")
 def test_unsaved_key(
-    payload: TestKeyRequest,
+    request_body: TestKeyRequest,
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> TestKeyResponse:
     api_keys_service = ApiKeysService()
-    is_valid, validation_error = api_keys_service.test_key(payload.provider, payload.key)
-    return TestKeyResponse(ok=is_valid, provider=payload.provider, error=validation_error)
+    is_valid, validation_error = api_keys_service.test_key(
+        request_body.provider, request_body.key
+    )
+    return TestKeyResponse(
+        ok=is_valid, provider=request_body.provider, error=validation_error
+    )
 
 
 @router.post("/{provider}/test", response_model=TestKeyResponse)
@@ -90,12 +97,12 @@ def test_saved_key(
 @rate_limit("10/minute")
 def reveal_key(
     provider: str,
-    payload: RevealRequest,
+    request_body: RevealRequest,
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> RevealResponse:
     """Reveals the requested API key strictly for the authenticated owner."""
-    if not payload.confirm:
+    if not request_body.confirm:
         from app.core.errors import http_error
 
         raise http_error("Debes confirmar la acción (confirm: true)", status_code=400)

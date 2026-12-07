@@ -11,11 +11,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-STATUS_CREATED = "created"              # repo vinculado, aún sin desplegar
-STATUS_AWAITING = "awaiting_blueprint"  # el usuario abrió el 1-Click; falta confirmar
-STATUS_LIVE = "live"                    # URL confirmada; Render re-despliega en cada push
+STATUS_CREATED = "created"                     # repo vinculado, aún sin desplegar
+STATUS_AWAITING_BLUEPRINT = "awaiting_blueprint"  # el usuario abrió el 1-Click; falta confirmar
+STATUS_LIVE = "live"                           # URL confirmada; Render re-despliega en cada push
 
-VALID_STATUSES = (STATUS_CREATED, STATUS_AWAITING, STATUS_LIVE)
+VALID_STATUSES = (STATUS_CREATED, STATUS_AWAITING_BLUEPRINT, STATUS_LIVE)
 
 
 class DeploymentStatus(BaseModel):

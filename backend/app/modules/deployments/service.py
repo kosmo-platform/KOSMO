@@ -8,7 +8,7 @@ Flujo (estilo BESSER / 1-Click de Render):
      key y sin tarjeta para instancias Free).
   3. El usuario confirma/pega la URL de la app → KOSMO la guarda en la tabla deployments.
   4. Pushes siguientes: Render re-despliega automáticamente (autoDeployTrigger: commit).
-     KOSMO no necesita poll: las URLs son deterministas ({service_slug}-api/-web.onrender.com).
+     KOSMO no necesita poll: las URLs son deterministas ({render_subdomain_prefix}-api/-web.onrender.com).
 """
 from __future__ import annotations
 
@@ -32,20 +32,24 @@ from app.modules.projects.models import Project
 logger = logging.getLogger("deployments")
 
 
-def build_render_service_slug(service_name: str, id_suffix: str | None = None) -> str:
-    """Normaliza el nombre del servicio a un identificador URL seguro de Render ([a-z0-9-])."""
-    normalized_slug = re.sub(r"[^a-z0-9]+", "-", service_name.strip().lower()).strip("-")
-    normalized_slug = re.sub(r"-{2,}", "-", normalized_slug)
-    if id_suffix:
-        clean_suffix = re.sub(r"[^a-z0-9]+", "", str(id_suffix).strip().lower())[:6]
-        if clean_suffix and not normalized_slug.endswith(clean_suffix):
-            normalized_slug = (
-                f"{normalized_slug[:25]}-{clean_suffix}".strip("-")
-                if normalized_slug
-                else clean_suffix
+def build_render_subdomain_prefix(
+    service_name: str, project_id_suffix: str | None = None
+) -> str:
+    """Construye el prefijo DNS seguro de Render ([a-z0-9-]) para las URLs del servicio."""
+    subdomain_prefix = re.sub(r"[^a-z0-9]+", "-", service_name.strip().lower()).strip("-")
+    subdomain_prefix = re.sub(r"-{2,}", "-", subdomain_prefix)
+    if project_id_suffix:
+        alphanumeric_suffix = re.sub(
+            r"[^a-z0-9]+", "", str(project_id_suffix).strip().lower()
+        )[:6]
+        if alphanumeric_suffix and not subdomain_prefix.endswith(alphanumeric_suffix):
+            subdomain_prefix = (
+                f"{subdomain_prefix[:25]}-{alphanumeric_suffix}".strip("-")
+                if subdomain_prefix
+                else alphanumeric_suffix
             )
-    normalized_slug = normalized_slug[:40].strip("-")
-    return normalized_slug or "app"
+    subdomain_prefix = subdomain_prefix[:40].strip("-")
+    return subdomain_prefix or "app"
 
 
 def build_render_one_click_deploy_url(github_repo: str) -> str:
@@ -53,11 +57,11 @@ def build_render_one_click_deploy_url(github_repo: str) -> str:
     return f"https://render.com/deploy?repo=https://github.com/{github_repo}"
 
 
-def build_expected_render_urls(service_slug: str) -> dict[str, str]:
+def build_expected_render_urls(render_subdomain_prefix: str) -> dict[str, str]:
     """URLs deterministas de los servicios definidos en el render.yaml generado."""
     return {
-        "api": f"https://{service_slug}-api.onrender.com",
-        "web": f"https://{service_slug}-web.onrender.com",
+        "api": f"https://{render_subdomain_prefix}-api.onrender.com",
+        "web": f"https://{render_subdomain_prefix}-web.onrender.com",
     }
 
 
@@ -72,7 +76,9 @@ class DeploymentService:
     # ── Lectura/escritura del estado persistido ───────────────────────────
 
     @staticmethod
-    def _load_project_deployment_state(project_id: str, user_id: str = "") -> dict[str, Any]:
+    def _load_project_and_deployment_record(
+        project_id: str, user_id: str = ""
+    ) -> dict[str, Any]:
         try:
             project_uuid = uuid.UUID(project_id)
             user_uuid = uuid.UUID(user_id) if user_id else None
@@ -141,16 +147,16 @@ class DeploymentService:
             session.flush()
 
     @staticmethod
-    def _parse_deployment_status(raw_deployment: Any) -> DeploymentStatus | None:
-        if not raw_deployment:
+    def _parse_deployment_status(persisted_deployment_data: Any) -> DeploymentStatus | None:
+        if not persisted_deployment_data:
             return None
         try:
-            return DeploymentStatus.model_validate(raw_deployment)
+            return DeploymentStatus.model_validate(persisted_deployment_data)
         except Exception:
             return None
 
     @staticmethod
-    def _resolve_render_service_slug(
+    def _resolve_render_subdomain_prefix(
         current_status: DeploymentStatus | None,
         github_repo: str,
         project_id: str,
@@ -158,7 +164,9 @@ class DeploymentService:
         if current_status and current_status.slug:
             return current_status.slug
         repository_short_name = github_repo.split("/")[-1] if github_repo else ""
-        return build_render_service_slug(repository_short_name, id_suffix=project_id)
+        return build_render_subdomain_prefix(
+            repository_short_name, project_id_suffix=project_id
+        )
 
     # ── Estado + links para el front ──────────────────────────────────────
 
@@ -167,19 +175,25 @@ class DeploymentService:
         user_id: str,
         project_id: str,
     ) -> tuple[DeploymentStatus | None, str | None, dict[str, str], str]:
-        project_state = self._load_project_deployment_state(project_id, user_id=user_id)
+        project_state = self._load_project_and_deployment_record(project_id, user_id=user_id)
         github_repo = (project_state.get("github_repo_name") or "").strip()
         one_click_deploy_url = build_render_one_click_deploy_url(github_repo) if github_repo else None
         current_status = self._parse_deployment_status(project_state.get("deployment"))
-        service_slug = self._resolve_render_service_slug(current_status, github_repo, project_id)
-        expected_urls = build_expected_render_urls(service_slug) if service_slug else {}
-        return current_status, one_click_deploy_url, expected_urls, service_slug
+        render_subdomain_prefix = self._resolve_render_subdomain_prefix(
+            current_status, github_repo, project_id
+        )
+        expected_urls = (
+            build_expected_render_urls(render_subdomain_prefix)
+            if render_subdomain_prefix
+            else {}
+        )
+        return current_status, one_click_deploy_url, expected_urls, render_subdomain_prefix
 
     def get_state(
         self, user_id: str, project_id: str
     ) -> tuple[DeploymentStatus | None, str | None, dict[str, str]]:
-        current_status, one_click_deploy_url, expected_urls, _service_slug = self._build_state_from_project(
-            user_id, project_id
+        current_status, one_click_deploy_url, expected_urls, _render_subdomain_prefix = (
+            self._build_state_from_project(user_id, project_id)
         )
         return current_status, one_click_deploy_url, expected_urls
 
@@ -187,24 +201,24 @@ class DeploymentService:
         self,
         user_id: str,
         project_id: str,
-        payload: DeploymentUpdateRequest,
+        update_request: DeploymentUpdateRequest,
     ) -> tuple[DeploymentStatus, str | None, dict[str, str]]:
-        current_status, one_click_deploy_url, expected_urls, service_slug = self._build_state_from_project(
-            user_id, project_id
+        current_status, one_click_deploy_url, expected_urls, render_subdomain_prefix = (
+            self._build_state_from_project(user_id, project_id)
         )
 
         merged_urls: dict[str, str] = dict(current_status.urls) if current_status and current_status.urls else {}
-        for url_key, url_value in (payload.urls or {}).items():
+        for url_key, url_value in (update_request.urls or {}).items():
             if url_value:
                 merged_urls[url_key] = url_value.strip()
 
-        next_status = payload.status or (current_status.status if current_status else STATUS_LIVE)
+        next_status = update_request.status or (current_status.status if current_status else STATUS_LIVE)
 
         updated_status = DeploymentStatus(
             provider="render_blueprint",
             status=next_status,
             urls=merged_urls,
-            slug=service_slug,
+            slug=render_subdomain_prefix,
         )
         self._save_deployment_status(project_id, updated_status)
         return updated_status, one_click_deploy_url, expected_urls

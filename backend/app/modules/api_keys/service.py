@@ -5,6 +5,7 @@ import os
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 from sqlalchemy import select
@@ -24,7 +25,7 @@ from app.modules.agents.config_service import DEFAULT_CONFIGS
 from app.modules.agents.models import AgentConfig
 from app.modules.api_keys.models import ApiKey
 
-PROVIDER_VALIDATION_ENDPOINTS: dict[str, dict] = {
+PROVIDER_VALIDATION_ENDPOINTS: dict[str, dict[str, Any]] = {
     "openai": {
         "url": "https://api.openai.com/v1/models",
         "headers": lambda api_key: {"Authorization": f"Bearer {api_key}"},
@@ -59,8 +60,8 @@ _EXPIRED_MODEL_SYNC_LOCK = threading.Lock()
 _ACTIVE_MODEL_SYNC_PROVIDERS: set[str] = set()
 
 
-def _refresh_provider_models_async(provider: str, api_key: str) -> None:
-    """Refresca en segundo plano modelos deprecados/nuevos cuando supera el TTL."""
+def _schedule_background_provider_models_sync(provider: str, api_key: str) -> None:
+    """Programa en segundo plano la resincronización de modelos cuando supera el intervalo de caché."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
     with _EXPIRED_MODEL_SYNC_LOCK:
@@ -91,28 +92,33 @@ def _validate_provider_api_key(
     sync_catalog: bool = True,
 ) -> tuple[bool, str | None]:
     normalized_provider = (provider or "").strip().lower()
-    adapter = get_model_adapter(normalized_provider)
+    model_adapter = get_model_adapter(normalized_provider)
 
-    if adapter:
-        adapter_request = adapter.build_request(api_key)
-        url = adapter_request.url
-        headers = adapter_request.headers
-        params = adapter_request.params
+    if model_adapter:
+        validation_request = model_adapter.build_request(api_key)
+        request_url = validation_request.url
+        request_headers = validation_request.headers
+        request_params = validation_request.params
     else:
         provider_config = PROVIDER_VALIDATION_ENDPOINTS.get(normalized_provider)
         if provider_config is None:
             return False, f"Proveedor desconocido: {provider}"
-        headers = provider_config.get("headers", lambda _api_key: {})(api_key)
-        params = provider_config.get("params", lambda _api_key: {})(api_key)
-        url = provider_config["url"]
+        request_headers = provider_config.get("headers", lambda _api_key: {})(api_key)
+        request_params = provider_config.get("params", lambda _api_key: {})(api_key)
+        request_url = provider_config["url"]
 
     try:
-        response = httpx.get(url, headers=headers, params=params, timeout=15.0)
+        response = httpx.get(
+            request_url,
+            headers=request_headers,
+            params=request_params,
+            timeout=15.0,
+        )
         if response.status_code == 200:
-            if adapter and sync_catalog:
+            if model_adapter and sync_catalog:
                 try:
-                    payload = response.json()
-                    discovered_models = adapter.parse_models(payload)
+                    response_json = response.json()
+                    discovered_models = model_adapter.parse_models(response_json)
                     if discovered_models:
                         # Nunca desactivar modelos globalmente en un entorno multi-tenant desde una única API key.
                         ProviderCatalogService.sync_provider_models(
@@ -197,8 +203,10 @@ class ApiKeysService:
             from app.core.catalog.models import ProviderModel
             from app.core.config import settings
 
-            cache_ttl_seconds = max(300, int(settings.pricing_cache_ttl_seconds))
-            sync_expiration_cutoff = datetime.now(UTC) - timedelta(seconds=cache_ttl_seconds)
+            catalog_refresh_interval_seconds = max(300, int(settings.pricing_cache_ttl_seconds))
+            catalog_expiration_cutoff = datetime.now(UTC) - timedelta(
+                seconds=catalog_refresh_interval_seconds
+            )
             for provider_name, provider_api_key in decrypted_keys.items():
                 if provider_name in LLM_PROVIDERS and provider_api_key and provider_api_key.strip():
                     active_model_count = (
@@ -227,8 +235,10 @@ class ApiKeysService:
                                 if latest_synced_at.tzinfo is not None
                                 else latest_synced_at.replace(tzinfo=UTC)
                             )
-                            if last_synced_utc < sync_expiration_cutoff:
-                                _refresh_provider_models_async(provider_name, provider_api_key)
+                            if last_synced_utc < catalog_expiration_cutoff:
+                                _schedule_background_provider_models_sync(
+                                    provider_name, provider_api_key
+                                )
             return decrypted_keys
 
     def save_key(self, access_token: str, user_id: str, provider: str, api_key: str) -> dict[str, str]:
@@ -258,7 +268,7 @@ class ApiKeysService:
                 default_model_id = default_model_for(provider)
                 if default_model_id:
                     user_configs_query = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
-                    existing_configs = {
+                    existing_agent_configs = {
                         config_entry.slot_key: config_entry
                         for config_entry in session.execute(user_configs_query).scalars().all()
                     }
@@ -269,8 +279,8 @@ class ApiKeysService:
                             if slot_key == "code"
                             else default_model_id
                         )
-                        if slot_key in existing_configs:
-                            agent_config = existing_configs[slot_key]
+                        if slot_key in existing_agent_configs:
+                            agent_config = existing_agent_configs[slot_key]
                             if agent_config.provider and agent_config.model:
                                 continue
                             agent_config.provider = provider
@@ -312,33 +322,39 @@ class ApiKeysService:
             )
             self._save_or_update_api_key_row(session, api_key_row, user_uuid, encrypted_keys_payload)
 
-            # Hook: Handle deleted key dependencies
-            active_providers = [
+            # Actualiza los slots de agente que dependían de la credencial eliminada.
+            remaining_active_llm_providers = [
                 provider_name
                 for provider_name, secret_value in decrypted_keys.items()
                 if secret_value and provider_name in LLM_PROVIDERS
             ]
-            fallback_provider = active_providers[0] if active_providers else None
-            fallback_model = default_model_for(fallback_provider) if fallback_provider else ""
+            replacement_provider = (
+                remaining_active_llm_providers[0] if remaining_active_llm_providers else None
+            )
+            replacement_model_id = (
+                default_model_for(replacement_provider) if replacement_provider else ""
+            )
 
-            affected_configs_query = select(AgentConfig).where(
+            configs_using_deleted_provider_query = select(AgentConfig).where(
                 AgentConfig.user_id == user_uuid,
                 AgentConfig.provider == provider,
             )
-            affected_configs = list(session.execute(affected_configs_query).scalars().all())
+            configs_using_deleted_provider = list(
+                session.execute(configs_using_deleted_provider_query).scalars().all()
+            )
 
-            if fallback_provider:
-                for agent_config in affected_configs:
+            if replacement_provider:
+                for agent_config in configs_using_deleted_provider:
                     slot_name = agent_config.slot_key.rsplit(".", 1)[-1]
-                    agent_config.provider = fallback_provider
+                    agent_config.provider = replacement_provider
                     agent_config.model = (
-                        opencode_default_model_for(fallback_provider) or fallback_model
+                        opencode_default_model_for(replacement_provider) or replacement_model_id
                         if slot_name == "code"
-                        else fallback_model
+                        else replacement_model_id
                     )
                     agent_config.updated_at = datetime.now(UTC)
             else:
-                for agent_config in affected_configs:
+                for agent_config in configs_using_deleted_provider:
                     agent_config.provider = ""
                     agent_config.model = ""
                     agent_config.updated_at = datetime.now(UTC)
@@ -370,7 +386,7 @@ class ApiKeysService:
         return saved_api_key
 
     @staticmethod
-    def warm_provider_catalog_from_saved_keys() -> int:
+    def sync_provider_catalog_from_saved_keys() -> int:
         """Sincroniza `provider_models` al arrancar usando claves ya guardadas en cuentas existentes."""
         if os.environ.get("PYTEST_CURRENT_TEST"):
             return 0
@@ -379,10 +395,12 @@ class ApiKeysService:
         from app.core.catalog.models import ProviderModel
         from app.core.config import settings
 
-        cache_ttl_seconds = max(300, int(settings.pricing_cache_ttl_seconds))
-        sync_expiration_cutoff = datetime.now(UTC) - timedelta(seconds=cache_ttl_seconds)
+        catalog_refresh_interval_seconds = max(300, int(settings.pricing_cache_ttl_seconds))
+        catalog_expiration_cutoff = datetime.now(UTC) - timedelta(
+            seconds=catalog_refresh_interval_seconds
+        )
         providers_needing_sync: set[str] = set()
-        account_rows: list[tuple[str, str]] = []
+        encrypted_user_key_rows: list[tuple[str, str]] = []
         with get_sync_session() as session:
             for provider_name in LLM_PROVIDERS:
                 latest_synced_at = (
@@ -401,15 +419,17 @@ class ApiKeysService:
                         if latest_synced_at.tzinfo is not None
                         else latest_synced_at.replace(tzinfo=UTC)
                     )
-                    if last_synced_utc < sync_expiration_cutoff:
+                    if last_synced_utc < catalog_expiration_cutoff:
                         providers_needing_sync.add(provider_name)
             if providers_needing_sync:
                 for api_key_row in session.scalars(select(ApiKey)).all():
                     if api_key_row.encrypted_keys:
-                        account_rows.append((str(api_key_row.user_id), api_key_row.encrypted_keys))
+                        encrypted_user_key_rows.append(
+                            (str(api_key_row.user_id), api_key_row.encrypted_keys)
+                        )
 
         synced_providers_count = 0
-        for account_user_id, encrypted_keys_payload in account_rows:
+        for account_user_id, encrypted_keys_payload in encrypted_user_key_rows:
             if not providers_needing_sync:
                 break
             with contextlib.suppress(Exception):

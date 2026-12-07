@@ -33,7 +33,7 @@ flowchart TB
 
 ## Disparadores de Actualización (Cero Latencia en Runtime)
 
-1. **Warm-up al arrancar (`main.create_app`)**: `warm_cache_async(on_ready=ApiKeysService.warm_provider_catalog_from_saved_keys)` calienta L1/L2 en un hilo daemon no bloqueante y sincroniza `provider_models` con las claves ya guardadas de cuentas existentes.
+1. **Sincronización inicial al arrancar (`main.create_app`)**: `warm_cache_async(on_ready=ApiKeysService.sync_provider_catalog_from_saved_keys)` carga L1/L2 en un hilo daemon no bloqueante y sincroniza `provider_models` con las claves ya guardadas de cuentas existentes.
 2. **Al sincronizar modelos (`ProviderCatalogService.sync_provider_models`) y en arranque en frío (`get_catalog`)**: cuando llega un `model_id` nuevo sin tarifa, L1 dinámica aún está vacía o vence el TTL (`PRICING_CACHE_TTL_SECONDS`, `43200s` default), sincroniza tarifas con `ETag` (`304 Not Modified`).
 3. **Refresh-on-miss controlado (`allow_miss_refresh=True`)**: habilitado en llamadas LangChain/monitoreo con enfriamiento de `300s`; **deshabilitado** en `telemetry_and_persistence.accumulate_usage` de Codegen (`allow_miss_refresh=False`) para nunca frenar pasos de OpenCode, donde `calculate_token_cost(..., round_result=False)` conserva precisión sub-microdólar al sumar paso a paso.
 

@@ -105,7 +105,7 @@ def create_app() -> FastAPI:
         from app.modules.api_keys.service import ApiKeysService
 
         PricingCatalogService.warm_cache_async(
-            on_ready=ApiKeysService.warm_provider_catalog_from_saved_keys
+            on_ready=ApiKeysService.sync_provider_catalog_from_saved_keys
         )
 
     return app

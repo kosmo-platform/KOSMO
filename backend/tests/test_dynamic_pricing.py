@@ -427,7 +427,7 @@ def test_unsaved_test_key_does_not_mutate_catalog_and_model_factory_thinking(mon
     assert captured["extra_body"]["thinking"]["type"] == "enabled"
 
 
-def test_warm_provider_catalog_syncs_existing_accounts_keys(monkeypatch):
+def test_sync_provider_catalog_from_saved_keys_updates_models(monkeypatch):
     import uuid
 
     from cryptography.fernet import Fernet
@@ -466,7 +466,7 @@ def test_warm_provider_catalog_syncs_existing_accounts_keys(monkeypatch):
     monkeypatch.setattr("app.modules.api_keys.service.get_sync_session", db_session)
     monkeypatch.setattr("app.modules.api_keys.service._validate_provider_api_key", fake_test)
     try:
-        synced = ApiKeysService.warm_provider_catalog_from_saved_keys()
+        synced = ApiKeysService.sync_provider_catalog_from_saved_keys()
         assert synced == 1
         assert synced_calls == [("openai", "sk-existing", True)]
     finally:

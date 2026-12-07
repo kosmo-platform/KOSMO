@@ -56,14 +56,14 @@ def get_project_deployment(
 def update_project_deployment(
     project_id: str,
     request: Request,
-    payload: DeploymentUpdateRequest = Body(...),
+    update_request: DeploymentUpdateRequest = Body(...),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DeploymentUpdateResponse:
     """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""
     try:
         deployment_service = DeploymentService()
         deployment_status, one_click_deploy_url, expected_urls = deployment_service.update_status(
-            current_user.id, project_id, payload
+            current_user.id, project_id, update_request
         )
     except DeploymentError as error:
         logger.warning(
