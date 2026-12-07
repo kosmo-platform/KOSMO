@@ -294,7 +294,7 @@ def invoke_audit_batch(
                 label, block = items[0]
                 lines = block.splitlines(keepends=True)
                 if len(lines) > 20:
-                    left_sub_batch_chars = len(lines) // 2
+                    lines_midpoint = len(lines) // 2
                     return invoke_audit_batch(
                         task=task,
                         chat_model=chat_model,
@@ -303,7 +303,7 @@ def invoke_audit_batch(
                         requirements_text=requirements_text,
                         symbol_index=symbol_index,
                         scope_name=scope_name,
-                        items=[(f"{label} [a]", "".join(lines[:left_sub_batch_chars]))],
+                        items=[(f"{label} [a]", "".join(lines[:lines_midpoint]))],
                         depth=depth + 1,
                     ) + invoke_audit_batch(
                         task=task,
@@ -313,7 +313,7 @@ def invoke_audit_batch(
                         requirements_text=requirements_text,
                         symbol_index=symbol_index,
                         scope_name=scope_name,
-                        items=[(f"{label} [b]", "".join(lines[left_sub_batch_chars:]))],
+                        items=[(f"{label} [b]", "".join(lines[lines_midpoint:]))],
                         depth=depth + 1,
                     )
         raise
