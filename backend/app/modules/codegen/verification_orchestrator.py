@@ -176,7 +176,7 @@ def has_eslint_setup(frontend_dir: Path) -> bool:
     return False
 
 
-def frontend_deps_hash(frontend_dir: Path) -> str:
+def frontend_dependencies_hash(frontend_dir: Path) -> str:
     """Calcula hash SHA-256 de manifiestos de dependencias frontend."""
     hasher = hashlib.sha256()
     for fname in ("package.json", "bun.lock", "bun.lockb"):
@@ -187,12 +187,12 @@ def frontend_deps_hash(frontend_dir: Path) -> str:
     return hasher.hexdigest()
 
 
-def frontend_deps_current(workspace: Path, frontend_dir: Path) -> bool:
+def frontend_dependencies_current(workspace: Path, frontend_dir: Path) -> bool:
     """Verifica si `node_modules` frontend coincide con `.kosmo/.fe-deps.sha256`."""
     if not (frontend_dir / "node_modules" / ".bin" / "tsc").exists():
         return False
     stamp = workspace / ".kosmo" / ".fe-deps.sha256"
-    current_hash = frontend_deps_hash(frontend_dir)
+    current_hash = frontend_dependencies_hash(frontend_dir)
     if not stamp.exists():
         if (frontend_dir / "node_modules" / ".bin" / "vite").exists() and (
             (frontend_dir / "bun.lock").exists() or (frontend_dir / "bun.lockb").exists()
@@ -242,8 +242,8 @@ def verification_checks(
         )
     checks.append(("ruff backend", "src/backend", ruff_cmd))
     frontend_dir = workspace / "src" / "frontend"
-    has_fe_deps = (frontend_dir / "node_modules").exists() or (workspace / ".kosmo" / ".bun-cache").exists()
-    run_frontend = not allow_missing_frontend_deps or has_fe_deps
+    has_frontend_deps = (frontend_dir / "node_modules").exists() or (workspace / ".kosmo" / ".bun-cache").exists()
+    run_frontend = not allow_missing_frontend_deps or has_frontend_deps
     if level != "full":
         if run_frontend and (frontend_dir / "package.json").exists():
             checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
@@ -281,7 +281,7 @@ def verification_checks(
         )
     has_build = False
     if run_frontend and (frontend_dir / "package.json").exists():
-        if not frontend_deps_current(workspace, frontend_dir):
+        if not frontend_dependencies_current(workspace, frontend_dir):
             checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
         checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
         if has_eslint_setup(frontend_dir):
@@ -416,14 +416,14 @@ def is_environment_problem(message: str) -> bool:
     return any(marker in text for marker in markers)
 
 
-def collect_precheck_problems(
+def collect_static_and_contract_issues(
     task: CodegenTask,
     emit_event: Callable[[CodegenTask, CodegenEvent], CodegenEvent | None] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
-    """Separa fallos estructurales de advertencias heurísticas en prechecks."""
+    """Separa fallos estructurales de hallazgos de calidad/contrato no bloqueantes al publicar."""
     workspace_dir = task.workspace_dir
     structural: list[str] = list(deploy_contract_fatal(workspace_dir))
-    advisory: list[str] = []
+    non_blocking: list[str] = []
     warnings: list[str] = list(deploy_contract_warnings(workspace_dir))
 
     if task.spec_id:
@@ -433,7 +433,7 @@ def collect_precheck_problems(
         if tasks_text and tasks_valid:
             contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
             task_issues = verify_task_files(workspace_dir, tasks_text, contract)
-            advisory.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
+            non_blocking.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
 
         technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
         if technical_raw:
@@ -446,7 +446,7 @@ def collect_precheck_problems(
                     if not has_tasks and issue.endswith("sin tarea asociada"):
                         warnings.append(f"Trazabilidad: {issue}")
                     else:
-                        advisory.append(f"Trazabilidad: {issue}")
+                        non_blocking.append(f"Trazabilidad: {issue}")
             except (TypeError, ValueError, json.JSONDecodeError):
                 structural.append("El contrato técnico oculto no es un JSON válido.")
 
@@ -454,22 +454,22 @@ def collect_precheck_problems(
     for issue in quality_issues:
         if emit_event is not None:
             emit_event(task, event("text", text=f"▲ Calidad: {issue}"))
-    advisory.extend(quality_issues)
+    non_blocking.extend(quality_issues)
 
     security_issues = security_contract_issues(workspace_dir, task.spec_id)
     for issue in security_issues:
         if emit_event is not None:
             emit_event(task, event("text", text=f"▲ Seguridad: {issue}"))
-    advisory.extend(security_issues)
+    non_blocking.extend(security_issues)
 
     auth_issues = auth_contract_issues(workspace_dir, task.spec_id)
     for issue in auth_issues:
         if emit_event is not None:
             emit_event(task, event("text", text=f"▲ Autenticación: {issue}"))
-    advisory.extend(auth_issues)
+    non_blocking.extend(auth_issues)
 
-    advisory.extend(check_spec_implementation(task))
-    return structural, advisory, warnings
+    non_blocking.extend(check_spec_implementation(task))
+    return structural, non_blocking, warnings
 
 
 async def execute_checks_in_sandbox(
@@ -531,7 +531,7 @@ async def execute_checks_in_sandbox(
                 stamp = workspace_dir / ".kosmo" / ".fe-deps.sha256"
                 stamp.parent.mkdir(parents=True, exist_ok=True)
                 stamp.write_text(
-                    frontend_deps_hash(workspace_dir / "src" / "frontend"),
+                    frontend_dependencies_hash(workspace_dir / "src" / "frontend"),
                     encoding="utf-8",
                 )
         if check_passed and name in {"migrations postgres", "migrations sqlite"}:
@@ -569,19 +569,19 @@ async def run_verification_and_collect_issues(
     task: CodegenTask,
     *,
     include_e2e: bool = True,
-    run_prechecks: bool = True,
+    run_static_checks: bool = True,
     only_e2e: bool = False,
     skip_backend: bool = False,
     fail_fast: bool = True,
-    ignore_advisory: bool = False,
-    advisory_out: list[str] | None = None,
-    postgres: DatabaseSandbox | None = None,
-    audit_fn: Callable[[], list[str]] | None = None,
+    treat_non_blocking_as_warnings: bool = False,
+    non_blocking_out: list[str] | None = None,
+    db_sandbox: DatabaseSandbox | None = None,
+    requirements_audit_runner: Callable[[], list[str]] | None = None,
     audit_out: dict[str, Any] | None = None,
     emit_event: Callable[[CodegenTask, CodegenEvent], CodegenEvent | None] | None = None,
     active_verifiers: dict[str, SandboxVerifier] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Ejecuta prechecks y toda la toolchain en 1 DatabaseSandbox + 1 SandboxVerifier."""
+    """Ejecuta verificaciones estáticas y toda la toolchain en 1 DatabaseSandbox + 1 SandboxVerifier."""
     workspace_dir = task.workspace_dir
     _remove_symlinks(workspace_dir)
     (workspace_dir / ".kosmo").mkdir(parents=True, exist_ok=True)
@@ -592,14 +592,14 @@ async def run_verification_and_collect_issues(
     fatal_problems: list[str] = []
     warnings: list[str] = []
 
-    if run_prechecks:
-        structural, advisory, pre_warnings = collect_precheck_problems(task, emit_event=emit_event)
+    if run_static_checks:
+        structural, non_blocking, static_warnings = collect_static_and_contract_issues(task, emit_event=emit_event)
         fatal_problems.extend(structural)
-        if advisory_out is not None:
-            advisory_out.extend(advisory)
-        if not ignore_advisory:
-            fatal_problems.extend(advisory)
-        warnings.extend(pre_warnings)
+        if non_blocking_out is not None:
+            non_blocking_out.extend(non_blocking)
+        if not treat_non_blocking_as_warnings:
+            fatal_problems.extend(non_blocking)
+        warnings.extend(static_warnings)
 
         if structural and fail_fast:
             return fatal_problems, warnings
@@ -633,26 +633,26 @@ async def run_verification_and_collect_issues(
     elif skip_backend:
         stage1_checks = [check for check in stage1_checks if check[1] != "src/backend"]
 
-    owns_postgres = False
-    postgres_failed = False
+    owns_db_sandbox = False
+    db_sandbox_failed = False
     verifier = None
     audit_task: asyncio.Task[list[str]] | None = None
     try:
         if (workspace_dir / "src" / "backend" / "alembic.ini").exists():
-            if postgres is not None:
-                await asyncio.to_thread(postgres.reset_verify_database)
+            if db_sandbox is not None:
+                await asyncio.to_thread(db_sandbox.reset_verify_database)
             else:
-                postgres = create_db_sandbox(task)
-                owns_postgres = True
+                db_sandbox = create_db_sandbox(task)
+                owns_db_sandbox = True
                 try:
-                    await asyncio.to_thread(postgres.start)
+                    await asyncio.to_thread(db_sandbox.start)
                 except Exception as exc:
-                    db_label = "PostgreSQL" if isinstance(postgres, PostgresSandbox) else "SQLite"
+                    db_label = "PostgreSQL" if isinstance(db_sandbox, PostgresSandbox) else "SQLite"
                     fatal_problems.append(f"{db_label} de verificación no disponible: {exc}")
-                    await asyncio.to_thread(postgres.close)
-                    postgres = None
-                    postgres_failed = True
-        if postgres_failed:
+                    await asyncio.to_thread(db_sandbox.close)
+                    db_sandbox = None
+                    db_sandbox_failed = True
+        if db_sandbox_failed:
             stage1_checks = [
                 check
                 for check in stage1_checks
@@ -660,25 +660,25 @@ async def run_verification_and_collect_issues(
             ]
             if not stage1_checks:
                 return fatal_problems, warnings
-        if postgres is not None and postgres.dev_database_url and not only_e2e and not skip_backend:
-            await asyncio.to_thread(postgres.reset_dev_database)
+        if db_sandbox is not None and db_sandbox.dev_database_url and not only_e2e and not skip_backend:
+            await asyncio.to_thread(db_sandbox.reset_dev_database)
         verifier_env = None
-        if postgres is not None:
+        if db_sandbox is not None:
             ran_migrations_in_pass = (
                 not only_e2e
                 and not skip_backend
                 and (workspace_dir / "src" / "backend" / "alembic.ini").exists()
             )
             verifier_env = {
-                "DATABASE_URL": postgres.database_url,
+                "DATABASE_URL": db_sandbox.database_url,
                 "KOSMO_E2E_RESET_DB": "0" if ran_migrations_in_pass else "1",
             }
-            if postgres.dev_database_url:
-                verifier_env["TEST_DATABASE_URL"] = postgres.dev_database_url
+            if db_sandbox.dev_database_url:
+                verifier_env["TEST_DATABASE_URL"] = db_sandbox.dev_database_url
         verifier = SandboxVerifier(
             task,
             stage1_checks,
-            network_name=postgres.network_name if postgres else None,
+            network_name=db_sandbox.network_name if db_sandbox else None,
             extra_environment=verifier_env,
         )
         try:
@@ -728,8 +728,8 @@ async def run_verification_and_collect_issues(
                 _remove_symlinks(workspace_dir)
                 return fatal_problems, warnings
 
-            if audit_fn is not None and not prefix_failed:
-                audit_task = asyncio.create_task(asyncio.to_thread(audit_fn))
+            if requirements_audit_runner is not None and not prefix_failed:
+                audit_task = asyncio.create_task(asyncio.to_thread(requirements_audit_runner))
 
             backend_fatal_issues: list[str] = []
             backend_warnings: list[str] = []
@@ -837,8 +837,8 @@ async def run_verification_and_collect_issues(
             active_verifiers.pop(task.run_id, None)
         if verifier is not None:
             await asyncio.to_thread(verifier.close)
-        if owns_postgres and postgres is not None:
-            await asyncio.to_thread(postgres.close)
+        if owns_db_sandbox and db_sandbox is not None:
+            await asyncio.to_thread(db_sandbox.close)
 
     return fatal_problems, warnings
 
@@ -852,7 +852,7 @@ async def verify_artifact_contract(
     """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push."""
     fatal_problems, warnings = await run_verification_and_collect_issues(
         task,
-        ignore_advisory=True,
+        treat_non_blocking_as_warnings=True,
         emit_event=emit_event,
         active_verifiers=active_verifiers,
     )

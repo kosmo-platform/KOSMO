@@ -219,20 +219,20 @@ def save_code_generation_document(
             else:
                 existing_code_doc_query = existing_code_doc_query.where(Document.spec_id.is_(None))
 
-            doc = session.execute(existing_code_doc_query).scalar_one_or_none()
-            if doc:
-                doc.content = serialized_code_payload
-                doc.generated = generated
-                doc.updated_at = datetime.now(UTC)
+            code_document = session.execute(existing_code_doc_query).scalar_one_or_none()
+            if code_document:
+                code_document.content = serialized_code_payload
+                code_document.generated = generated
+                code_document.updated_at = datetime.now(UTC)
             else:
-                doc = Document(
+                code_document = Document(
                     project_id=project_uuid,
                     spec_id=spec_uuid,
                     doc_key="code",
                     content=serialized_code_payload,
                     generated=generated,
                 )
-                session.add(doc)
+                session.add(code_document)
         logger.info("Artefacto doc_key=code persistido exitosamente via ORM para run %s", task.run_id)
     except Exception as exc:
         logger.error("Error al persistir doc_key=code via ORM para run %s: %s", task.run_id, exc)
@@ -297,9 +297,9 @@ def cleanup_orphaned_generation_processes() -> None:
                 for child in reversed(children):
                     child.kill()
                 running_process.kill()
-                logger.warning("Reaper: matado huérfano %s (pid=%s)", pid_file.parent, pid)
+                logger.warning("Limpieza inicio: terminado proceso huérfano %s (pid=%s)", pid_file.parent, pid)
             except Exception:
-                logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
+                logger.warning("Limpieza inicio: no se pudo terminar pid=%s", pid, exc_info=True)
             pid_file.unlink(missing_ok=True)
 
         # Smoke servers huérfanos (python/uvicorn con el workspace en CommandLine o CWD).
@@ -307,11 +307,11 @@ def cleanup_orphaned_generation_processes() -> None:
         for running_process in psutil.process_iter(attrs=["pid", "name", "cmdline", "cwd"]):
             try:
                 name = (running_process.info.get("name") or "").lower()
-                cmd = " ".join(running_process.info.get("cmdline") or [])
+                command_line = " ".join(running_process.info.get("cmdline") or [])
                 cwd_str = str(running_process.info.get("cwd") or "").lower()
             except Exception:
                 continue
-            if root_lower not in cmd.lower() and root_lower not in cwd_str:
+            if root_lower not in command_line.lower() and root_lower not in cwd_str:
                 continue
             if not (name.startswith("python") or name.startswith("uvicorn")):
                 continue
@@ -320,9 +320,9 @@ def cleanup_orphaned_generation_processes() -> None:
                 for child in reversed(children):
                     child.kill()
                 running_process.kill()
-                logger.warning("Reaper: matado smoke server huérfano (pid=%s)", running_process.info.get("pid"))
+                logger.warning("Limpieza inicio: terminado smoke server huérfano (pid=%s)", running_process.info.get("pid"))
             except Exception:
-                logger.warning("Reaper: no se pudo matar smoke pid=%s", running_process.info.get("pid"), exc_info=True)
+                logger.warning("Limpieza inicio: no se pudo terminar smoke pid=%s", running_process.info.get("pid"), exc_info=True)
 
     # Reconciliar filas doc_key="code" atascadas en status="running" tras un reinicio.
     try:
@@ -343,20 +343,20 @@ def cleanup_orphaned_generation_processes() -> None:
                     running_document.content = json.dumps(code_doc_payload, ensure_ascii=False)
                     running_document.updated_at = datetime.now(UTC)
     except Exception:
-        logger.debug("Reaper: no se pudieron reconciliar filas 'running' en BD", exc_info=True)
+        logger.debug("Limpieza inicio: no se pudieron reconciliar filas 'running' en BD", exc_info=True)
 
     try:
         client = RuntimeEnvironment.get_docker_client()
         for container in client.containers.list(all=True, filters={"label": "kosmo_managed=true"}):
             with contextlib.suppress(Exception):
                 container.remove(force=True)
-                logger.warning("Reaper: eliminado contenedor huérfano %s", container.id[:12])
+                logger.warning("Limpieza inicio: eliminado contenedor huérfano %s", container.id[:12])
         for managed_network in client.networks.list(filters={"label": "kosmo_managed=true"}):
             with contextlib.suppress(Exception):
                 managed_network.remove()
-                logger.warning("Reaper: eliminada red huérfana %s", getattr(managed_network, "name", managed_network.id[:12]))
+                logger.warning("Limpieza inicio: eliminada red huérfana %s", getattr(managed_network, "name", managed_network.id[:12]))
     except Exception:
-        logger.debug("Reaper: Docker no disponible para reconciliar contenedores", exc_info=True)
+        logger.debug("Limpieza inicio: Docker no disponible para reconciliar contenedores", exc_info=True)
 
 
 def find_persisted_spec_id_for_generation(user_id: str, project_id: str, run_id: str) -> str | None:

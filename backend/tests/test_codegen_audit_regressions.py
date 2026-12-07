@@ -464,7 +464,7 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
 
     monkeypatch.setattr("app.modules.codegen.verification_orchestrator.SandboxVerifier", _FakeVerifier)
     fatal, _warns = asyncio.run(
-        verification_orchestrator.run_verification_and_collect_issues(task, run_prechecks=False)
+        verification_orchestrator.run_verification_and_collect_issues(task, run_static_checks=False)
     )
     assert any("PostgreSQL de verificación no disponible" in f for f in fatal)
     assert "ruff backend" in ran_checks
@@ -1010,7 +1010,7 @@ def test_verification_checks_skips_playwright_smoke_with_real_e2e_and_caches_fe_
 
     # Con sello actualizado, omite prepare frontend; si cambia package.json lo vuelve a incluir
     (tmp_path / ".kosmo" / ".fe-deps.sha256").write_text(
-        verification_orchestrator.frontend_deps_hash(fe),
+        verification_orchestrator.frontend_dependencies_hash(fe),
         encoding="utf-8",
     )
     names_cached = [name for name, _, _ in verification_orchestrator.verification_checks(tmp_path, "full", include_e2e=True)]
@@ -1408,7 +1408,7 @@ def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
     (fe_pkg / "node_modules" / ".bin").mkdir(parents=True)
     (fe_pkg / "node_modules" / ".bin" / "tsc").write_text("", encoding="utf-8")
     stamp = tmp_path / ".kosmo" / ".fe-deps.sha256"
-    stamp.write_text(verification_orchestrator.frontend_deps_hash(fe_pkg), encoding="utf-8")
+    stamp.write_text(verification_orchestrator.frontend_dependencies_hash(fe_pkg), encoding="utf-8")
     (tmp_path / "src" / "backend" / "pyproject.toml").write_text('[project]\nname="b"\n', encoding="utf-8")
     (tmp_path / "src" / "backend" / ".venv" / "bin").mkdir(parents=True)
     (tmp_path / "src" / "backend" / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
@@ -1436,9 +1436,9 @@ def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
     fatal, _warns = asyncio.run(
         verification_orchestrator.run_verification_and_collect_issues(
             task,
-            run_prechecks=False,
+            run_static_checks=False,
             include_e2e=False,
-            audit_fn=lambda: ["Auditoría requisitos (REQ-06): brecha real"],
+            requirements_audit_runner=lambda: ["Auditoría requisitos (REQ-06): brecha real"],
             audit_out=audit_out,
         )
     )

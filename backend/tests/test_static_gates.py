@@ -203,7 +203,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         mock_container.stop.assert_called_once()
         mock_container.remove.assert_called_once_with(force=True)
 
-    def test_final_pass_ignores_advisory_heuristics_when_runtime_passes(self) -> None:
+    def test_final_pass_treats_non_blocking_checks_as_warnings_when_runtime_passes(self) -> None:
         task = _make_task(self.workspace)
         (self.workspace / "src" / "backend" / "backend").mkdir(parents=True)
         (self.workspace / "src" / "backend" / "backend" / "__init__.py").write_text("", encoding="utf-8")
@@ -217,8 +217,8 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         (self.workspace / "src" / "frontend" / "src" / "api" / "client.ts").write_text(
             "export const API = import.meta.env.VITE_API_URL ?? '/api';\n", encoding="utf-8"
         )
-        # Missing custom route/UI parity -> triggers advisory_problems, NOT structural_problems
-        advisory_out: list[str] = []
+        # Missing custom route/UI parity -> triggers non_blocking_problems, NOT structural_problems
+        non_blocking_out: list[str] = []
         mock_container = MagicMock()
         mock_container.exec_run.return_value = MagicMock(exit_code=0, output=b"ok")
         mock_client = MagicMock()
@@ -232,12 +232,12 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 verification_orchestrator.run_verification_and_collect_issues(
                     task,
                     include_e2e=False,
-                    ignore_advisory=True,
-                    advisory_out=advisory_out,
+                    treat_non_blocking_as_warnings=True,
+                    non_blocking_out=non_blocking_out,
                 )
             )
         self.assertEqual(fatal, [])
-        self.assertTrue(len(advisory_out) >= 1)
+        self.assertTrue(len(non_blocking_out) >= 1)
 
     def test_postgres_sandbox_creates_dev_and_verify_databases_and_resets_verify(self) -> None:
         task = _make_task(self.workspace, spec_id=None)
@@ -506,7 +506,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_prune_draft_migrations_keeps_baseline_only(self) -> None:
+    def test_remove_draft_migrations_keeps_baseline_only(self) -> None:
         versions = self.workspace / "src" / "backend" / "migrations" / "versions"
         versions.mkdir(parents=True)
         keep = versions / "0001_spec1.py"
@@ -515,7 +515,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         draft.write_text("draft", encoding="utf-8")
         from app.modules.codegen import workspace_git
 
-        workspace_git.prune_draft_migrations(self.workspace, {"0001_spec1.py"})
+        workspace_git.remove_draft_migrations(self.workspace, {"0001_spec1.py"})
         self.assertTrue(keep.exists())
         self.assertFalse(draft.exists())
 

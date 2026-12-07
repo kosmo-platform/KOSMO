@@ -96,7 +96,7 @@ def baseline_migration_files(workspace: Path) -> set[str]:
     return {migration_file.name for migration_file in versions.glob("*.py")}
 
 
-def prune_draft_migrations(workspace: Path, baseline: set[str]) -> None:
+def remove_draft_migrations(workspace: Path, baseline: set[str]) -> None:
     """Elimina migraciones borrador generadas fuera de la línea base."""
     versions = workspace / "src" / "backend" / "migrations" / "versions"
     if not versions.exists():
@@ -195,12 +195,12 @@ def create_git_checkpoint(workspace: Path, spec_id: str | None) -> str | None:
             timeout=15,
             check=False,
         )
-        wip_sha = commit_res.stdout.strip()
-        if commit_res.returncode != 0 or not wip_sha:
+        checkpoint_sha = commit_res.stdout.strip()
+        if commit_res.returncode != 0 or not checkpoint_sha:
             return None
         ref_suffix = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(spec_id or "default"))
         subprocess.run(
-            ["git", "update-ref", f"refs/kosmo/wip-{ref_suffix}", wip_sha],
+            ["git", "update-ref", f"refs/kosmo/wip-{ref_suffix}", checkpoint_sha],
             cwd=str(workspace),
             env=env,
             capture_output=True,
@@ -208,19 +208,19 @@ def create_git_checkpoint(workspace: Path, spec_id: str | None) -> str | None:
             timeout=10,
             check=False,
         )
-        return wip_sha
+        return checkpoint_sha
     except Exception:
         return None
 
 
-def restore_git_checkpoint(workspace: Path, wip_sha: str) -> bool:
+def restore_git_checkpoint(workspace: Path, checkpoint_sha: str) -> bool:
     """Restaura los archivos de `src/` desde un checkpoint WIP sin mover HEAD."""
-    if not wip_sha or not (workspace / ".git").exists():
+    if not checkpoint_sha or not (workspace / ".git").exists():
         return False
     env = git_safe_env()
     try:
         git_result = subprocess.run(
-            ["git", "checkout", wip_sha, "--", "src"],
+            ["git", "checkout", checkpoint_sha, "--", "src"],
             cwd=str(workspace),
             env=env,
             capture_output=True,

@@ -762,7 +762,7 @@ def test_model_factory_omits_temperature_and_self_heals_on_400(monkeypatch):
         get_chat_model.cache_clear()
 
 
-def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_path, monkeypatch):
+def test_static_check_treats_missing_tasks_traceability_as_warning_not_non_blocking(tmp_path, monkeypatch):
     import json
 
     from app.modules.codegen.technical_requirements import DOC_KEY as TECHNICAL_REQUIREMENTS_DOC_KEY
@@ -794,7 +794,7 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
     monkeypatch.setattr(verification_orchestrator, "deploy_contract_fatal", lambda _ws: [])
     monkeypatch.setattr(verification_orchestrator, "deploy_contract_warnings", lambda _ws: [])
 
-    # Sin plan de tareas backend: 'sin tarea asociada' es warning informativo, no advisory bloqueante
+    # Sin plan de tareas backend: 'sin tarea asociada' es warning informativo, no hallazgo bloqueante
     task_no_tasks = _make_codegen_task("anthropic", "claude-haiku-5-5")
     task_no_tasks.workspace_dir = ws
     task_no_tasks.spec_id = "spec-1"
@@ -808,12 +808,12 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
             }
         }
     }
-    structural, advisory, warnings = verification_orchestrator.collect_precheck_problems(task_no_tasks)
+    structural, non_blocking_issues, warnings = verification_orchestrator.collect_static_and_contract_issues(task_no_tasks)
     assert structural == []
-    assert not any("sin tarea asociada" in a for a in advisory)
+    assert not any("sin tarea asociada" in a for a in non_blocking_issues)
     assert any("REQ-01: sin tarea asociada" in w for w in warnings)
 
-    # Con plan de tareas existente que omitió REQ-01: sí se reporta en advisory
+    # Con plan de tareas existente que omitió REQ-01: sí se reporta como hallazgo no bloqueante al publicar
     task_with_tasks = _make_codegen_task("anthropic", "claude-haiku-5-5")
     task_with_tasks.workspace_dir = ws
     task_with_tasks.spec_id = "spec-1"
@@ -827,8 +827,8 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
             }
         }
     }
-    _, advisory_with_tasks, _ = verification_orchestrator.collect_precheck_problems(task_with_tasks)
-    assert any("REQ-01: sin tarea asociada" in a for a in advisory_with_tasks)
+    _, non_blocking_with_tasks, _ = verification_orchestrator.collect_static_and_contract_issues(task_with_tasks)
+    assert any("REQ-01: sin tarea asociada" in a for a in non_blocking_with_tasks)
 
 
 def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch):

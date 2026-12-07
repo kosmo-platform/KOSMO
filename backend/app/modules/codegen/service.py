@@ -550,10 +550,10 @@ class CodegenService:
                         self._emit_and_record_event(task, error_event(err_code, err_msg))
                         terminal_error = {"code": err_code, "message": err_msg}
                         last_transient = None
-                        proc = task.process
-                        if proc is not None and hasattr(proc, "kill"):
+                        running_process = task.process
+                        if running_process is not None and hasattr(running_process, "kill"):
                             with contextlib.suppress(Exception):
-                                await asyncio.to_thread(proc.kill)
+                                await asyncio.to_thread(running_process.kill)
                         break
                     last_transient = codegen_event
                     progress_after_transient = False
@@ -601,7 +601,7 @@ class CodegenService:
         return terminal_error
 
     @classmethod
-    def _set_git_proc(cls, run_id: str, git_process: Any) -> None:
+    def _register_git_subprocess(cls, run_id: str, git_process: Any) -> None:
         if git_process is None:
             cls._active_git_subprocesses.pop(run_id, None)
         else:
@@ -626,7 +626,7 @@ class CodegenService:
             self._schedule_task_expiration(task)
             return
         handle = None
-        shared_postgres: DatabaseSandbox | None = None
+        shared_db_sandbox: DatabaseSandbox | None = None
         push_ok = False
         commit_info: dict[str, Any] = {}
         artifacts = CodegenArtifacts()
@@ -669,17 +669,19 @@ class CodegenService:
 
                 self._emit_and_record_event(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
-                prior_git_head, shared_postgres = await self._prepare_workspace_and_sandbox(
+                prior_git_head, shared_db_sandbox = await self._prepare_workspace_and_sandbox(
                     task, strategy, handle, planning_repo_synced=planning_repo_synced
                 )
 
-                pass0_started_ms = int(time.time() * 1000)
+                initial_generation_started_ms = int(time.time() * 1000)
                 terminal_error = await self._consume_execution_stream(handle, engine, task, strategy)
                 if task.cancel_requested:
                     outcome = _abort_cancelled()
                     return
                 if not task.session_id:
-                    task.session_id = resolve_workspace_session_id(task.workspace_dir, since_ms=pass0_started_ms)
+                    task.session_id = resolve_workspace_session_id(
+                        task.workspace_dir, since_ms=initial_generation_started_ms
+                    )
                 if terminal_error:
                     outcome = terminal_error["code"] or "error"
                     telemetry_and_persistence.persist_generation_state_safely(
@@ -699,7 +701,7 @@ class CodegenService:
                     handle=handle,
                     engine=engine,
                     strategy=strategy,
-                    shared_postgres=shared_postgres,
+                    shared_db_sandbox=shared_db_sandbox,
                     baseline_migrations=baseline_migrations,
                     prior_git_head=prior_git_head,
                 )
@@ -782,7 +784,7 @@ class CodegenService:
                 task,
                 strategy=strategy,
                 handle=handle,
-                shared_postgres=shared_postgres,
+                shared_db_sandbox=shared_db_sandbox,
                 prior_git_head=prior_git_head,
                 push_ok=push_ok,
                 outcome=outcome,
@@ -850,7 +852,7 @@ class CodegenService:
                     task.branch,
                     str(task.workspace_dir),
                     pull_if_present=True,
-                    process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
+                    process_cb=lambda git_process: self._register_git_subprocess(task.run_id, git_process),
                 )
             except HTTPException as exc:
                 raise CodegenError(
@@ -863,30 +865,30 @@ class CodegenService:
             workspace_git.clean_first_spec_workspace(task.workspace_dir)
 
         prior_git_head = workspace_git.git_head_sha(task.workspace_dir)
-        shared_postgres: DatabaseSandbox | None = None
+        shared_db_sandbox: DatabaseSandbox | None = None
 
         if task.level == "full" and (isinstance(strategy, ContainerStrategy) or get_db_target().engine_id == "sqlite"):
             db_target = get_db_target()
             try:
-                shared_postgres = await asyncio.to_thread(create_db_sandbox(task).start)
-                self._active_db_sandboxes[task.run_id] = shared_postgres
+                shared_db_sandbox = await asyncio.to_thread(create_db_sandbox(task).start)
+                self._active_db_sandboxes[task.run_id] = shared_db_sandbox
                 if isinstance(strategy, ContainerStrategy):
-                    handle.network_name = shared_postgres.network_name
-                    if shared_postgres.dev_database_url:
-                        handle.extra_env["TEST_DATABASE_URL"] = shared_postgres.dev_database_url
+                    handle.network_name = shared_db_sandbox.network_name
+                    if shared_db_sandbox.dev_database_url:
+                        handle.extra_env["TEST_DATABASE_URL"] = shared_db_sandbox.dev_database_url
                         if db_target.engine_id == "postgres":
-                            handle.extra_env["KOSMO_POSTGRES_DEV_URL"] = shared_postgres.dev_database_url
-            except Exception as exc:
+                            handle.extra_env["KOSMO_POSTGRES_DEV_URL"] = shared_db_sandbox.dev_database_url
+            except Exception as error:
                 logger.warning(
                     "No se pudo pre-iniciar %s para OpenCode: %s",
-                    type(shared_postgres).__name__ if shared_postgres else "db_sandbox",
-                    exc,
+                    type(shared_db_sandbox).__name__ if shared_db_sandbox else "db_sandbox",
+                    error,
                 )
-                if shared_postgres is not None:
-                    shared_postgres.close()
-                shared_postgres = None
+                if shared_db_sandbox is not None:
+                    shared_db_sandbox.close()
+                shared_db_sandbox = None
 
-        return prior_git_head, shared_postgres
+        return prior_git_head, shared_db_sandbox
 
     async def _run_remediation_loop(
         self,
@@ -895,20 +897,20 @@ class CodegenService:
         handle: Any,
         engine: OpenCodeEngine,
         strategy: CodegenStrategy,
-        shared_postgres: DatabaseSandbox | None,
+        shared_db_sandbox: DatabaseSandbox | None,
         baseline_migrations: set[str],
         prior_git_head: str | None,
     ) -> tuple[list[str], tuple[str, str] | None]:
         """Ciclo de auto-reparación determinista hasta agotar `max_remediation_attempts`."""
         max_remediation_attempts = settings.codegen_max_remediation_attempts
         fatal_problems: list[str] = []
-        advisory_problems: list[str] = []
+        non_blocking_problems: list[str] = []
         warnings: list[str] = []
         environment_retried = False
         requirements_audit_completed = False
         next_only_e2e = False
         next_skip_backend = False
-        wip_checkpoint_sha: str | None = None
+        checkpoint_commit_sha: str | None = None
         attempt = 0
 
         while attempt <= max_remediation_attempts:
@@ -926,16 +928,16 @@ class CodegenService:
                     task,
                     status_event("verifying", "Revalidando frontend y E2E (backend sin cambios y ya verificado)..."),
                 )
-            advisory_problems = []
+            non_blocking_problems = []
             audit_out: dict[str, Any] = {"reviewed": False, "gaps": []}
-            eval_kwargs: dict[str, Any] = {
+            verification_kwargs: dict[str, Any] = {
                 "include_e2e": True,
-                "run_prechecks": not next_only_e2e,
+                "run_static_checks": not next_only_e2e,
                 "only_e2e": next_only_e2e,
-                "ignore_advisory": is_final_pass,
-                "advisory_out": advisory_problems,
-                "postgres": shared_postgres,
-                "audit_fn": (
+                "treat_non_blocking_as_warnings": is_final_pass,
+                "non_blocking_out": non_blocking_problems,
+                "db_sandbox": shared_db_sandbox,
+                "requirements_audit_runner": (
                     (
                         lambda: requirements_audit.audit_requirements_coverage(
                             task,
@@ -948,10 +950,10 @@ class CodegenService:
                 "audit_out": audit_out,
             }
             if next_skip_backend:
-                eval_kwargs["skip_backend"] = True
+                verification_kwargs["skip_backend"] = True
             fatal_problems, warnings = await verification_orchestrator.run_verification_and_collect_issues(
                 task,
-                **eval_kwargs,
+                **verification_kwargs,
                 emit_event=self._emit_and_record_event,
                 active_verifiers=self._active_verifiers,
             )
@@ -965,21 +967,21 @@ class CodegenService:
                     if not is_final_pass:
                         fatal_problems.extend(audit_gaps)
                     else:
-                        advisory_problems.extend(audit_gaps)
+                        non_blocking_problems.extend(audit_gaps)
 
             if not fatal_problems:
-                for advisory_issue in advisory_problems:
+                for non_blocking_issue in non_blocking_problems:
                     self._emit_and_record_event(
                         task,
-                        event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
+                        event("text", text=f"▲ Advertencia de calidad (no bloqueante): {non_blocking_issue}"),
                     )
                 break
 
             if is_final_pass:
-                for advisory_issue in advisory_problems:
+                for non_blocking_issue in non_blocking_problems:
                     self._emit_and_record_event(
                         task,
-                        event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
+                        event("text", text=f"▲ Advertencia de calidad (no bloqueante): {non_blocking_issue}"),
                     )
                 for blocking_issue in fatal_problems:
                     self._emit_and_record_event(
@@ -1024,7 +1026,7 @@ class CodegenService:
 
             only_e2e_failed = (
                 bool(fatal_problems)
-                and not advisory_problems
+                and not non_blocking_problems
                 and all(blocking_issue.startswith("e2e frontend") for blocking_issue in fatal_problems)
             )
             backend_problem_prefixes = (
@@ -1058,8 +1060,8 @@ class CodegenService:
                 else ""
             )
 
-            if shared_postgres is not None:
-                await asyncio.to_thread(shared_postgres.reset_dev_database)
+            if shared_db_sandbox is not None:
+                await asyncio.to_thread(shared_db_sandbox.reset_dev_database)
 
             remediation_prompt = verification_orchestrator.build_remediation_prompt(
                 task, fatal_problems, attempt + 1, max_remediation_attempts
@@ -1070,7 +1072,7 @@ class CodegenService:
             if total_input_tokens > 10_000_000:
                 task.session_id = None
             if attempt == 0 and prior_git_head:
-                wip_checkpoint_sha = await asyncio.to_thread(
+                checkpoint_commit_sha = await asyncio.to_thread(
                     workspace_git.create_git_checkpoint, task.workspace_dir, task.spec_id
                 )
             had_session = bool(task.session_id)
@@ -1105,11 +1107,11 @@ class CodegenService:
                 err_code = remediation_error.get("code") or "error"
                 if (
                     err_code in ("insufficient_balance", "timeout")
-                    and wip_checkpoint_sha
+                    and checkpoint_commit_sha
                     and not static_gates.deploy_contract_fatal(task.workspace_dir, include_frontend=True)
                 ):
-                    await asyncio.to_thread(workspace_git.restore_git_checkpoint, task.workspace_dir, wip_checkpoint_sha)
-                    advisory_problems.append(
+                    await asyncio.to_thread(workspace_git.restore_git_checkpoint, task.workspace_dir, checkpoint_commit_sha)
+                    non_blocking_problems.append(
                         f"Remediación interrumpida ({err_code}): {remediation_error.get('message') or ''}"
                     )
                     self._emit_and_record_event(
@@ -1158,10 +1160,10 @@ class CodegenService:
                 and pre_remediation_backend_fingerprint == post_remediation_backend_fingerprint
             )
             if not next_only_e2e and not next_skip_backend:
-                workspace_git.prune_draft_migrations(task.workspace_dir, baseline_migrations)
+                workspace_git.remove_draft_migrations(task.workspace_dir, baseline_migrations)
             attempt += 1
 
-        delivery_warnings = list(dict.fromkeys([*warnings, *advisory_problems, *fatal_problems]))
+        delivery_warnings = list(dict.fromkeys([*warnings, *non_blocking_problems, *fatal_problems]))
         return delivery_warnings, None
 
     async def _push_verified_workspace(
@@ -1179,7 +1181,7 @@ class CodegenService:
                 task.branch,
                 str(task.workspace_dir),
                 message,
-                process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
+                process_cb=lambda git_process: self._register_git_subprocess(task.run_id, git_process),
             )
         except HTTPException as exc:
             safe_detail = redact_secrets(str(exc.detail), task.api_keys.values())
@@ -1200,7 +1202,7 @@ class CodegenService:
         *,
         strategy: CodegenStrategy,
         handle: Any,
-        shared_postgres: DatabaseSandbox | None,
+        shared_db_sandbox: DatabaseSandbox | None,
         prior_git_head: str | None,
         push_ok: bool,
         outcome: str,
@@ -1224,10 +1226,10 @@ class CodegenService:
                     with contextlib.suppress(Exception):
                         if handle.workspace_dir.exists():
                             shutil.rmtree(handle.workspace_dir, ignore_errors=True)
-            if shared_postgres is not None:
+            if shared_db_sandbox is not None:
                 self._active_db_sandboxes.pop(task.run_id, None)
                 with contextlib.suppress(Exception):
-                    shared_postgres.close()
+                    shared_db_sandbox.close()
             if (
                 handle is not None
                 and retain
@@ -1302,7 +1304,7 @@ class CodegenService:
                     GitHubService().commit_and_push_workspace,
                     task.access_token, task.user_id, task.repo_name, task.branch,
                     str(task.workspace_dir), workspace_git.commit_message(task),
-                    process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
+                    process_cb=lambda git_process: self._register_git_subprocess(task.run_id, git_process),
                 )
                 duration = round((time.monotonic() - started) / 60, 2)
                 telemetry_and_persistence.save_code_generation_document(
@@ -1348,15 +1350,15 @@ class CodegenService:
             running_loop = None
 
         def _abort_runtime() -> None:
-            proc = task.process
-            if proc is not None:
-                if hasattr(proc, "kill") and callable(proc.kill):
+            running_process = task.process
+            if running_process is not None:
+                if hasattr(running_process, "kill") and callable(running_process.kill):
                     with contextlib.suppress(Exception):
-                        proc.kill()
+                        running_process.kill()
                 else:
                     from app.modules.codegen.engine import kill_process_tree
 
-                    kill_process_tree(proc)
+                    kill_process_tree(running_process)
             verifier = self._active_verifiers.pop(run_id, None)
             if verifier is not None:
                 with contextlib.suppress(Exception):
@@ -1365,11 +1367,11 @@ class CodegenService:
             if db_sandbox is not None:
                 with contextlib.suppress(Exception):
                     db_sandbox.close()
-            git_proc = self._active_git_subprocesses.pop(run_id, None)
-            if git_proc is not None:
+            git_subprocess = self._active_git_subprocesses.pop(run_id, None)
+            if git_subprocess is not None:
                 from app.modules.codegen.engine import kill_process_tree
 
-                kill_process_tree(git_proc)
+                kill_process_tree(git_subprocess)
 
         if running_loop is not None:
             threading.Thread(

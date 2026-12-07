@@ -514,16 +514,16 @@ def candidate_planning_models(
     candidates: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
 
-    def _add(prov: str, mod: str) -> None:
-        provider_name = (prov or "").strip().lower()
-        model_name = (mod or "").strip()
+    def _add_candidate(provider_candidate: str, model_candidate: str) -> None:
+        provider_name = (provider_candidate or "").strip().lower()
+        model_name = (model_candidate or "").strip()
         key = api_keys.get(provider_name, "")
         if not provider_name or not model_name or not key or (provider_name, model_name) in seen:
             return
         seen.add((provider_name, model_name))
         candidates.append((provider_name, model_name, key))
 
-    _add(primary_provider, primary_model)
+    _add_candidate(primary_provider, primary_model)
 
     with contextlib.suppress(Exception):
         configs = AgentConfigService().get_or_default("", user_id, project_id)
@@ -535,16 +535,16 @@ def candidate_planning_models(
         ):
             slot_cfg = configs.get(slot_key) if isinstance(configs, dict) else None
             if isinstance(slot_cfg, dict):
-                _add(str(slot_cfg.get("provider") or ""), str(slot_cfg.get("model") or ""))
+                _add_candidate(str(slot_cfg.get("provider") or ""), str(slot_cfg.get("model") or ""))
 
     with contextlib.suppress(Exception):
-        primary_p = (primary_provider or "").strip().lower()
-        for p in api_keys:
-            if (p or "").strip().lower() == primary_p:
+        normalized_primary_provider = (primary_provider or "").strip().lower()
+        for configured_provider in api_keys:
+            if (configured_provider or "").strip().lower() == normalized_primary_provider:
                 continue
-            fallback_model = default_model_for(p)
+            fallback_model = default_model_for(configured_provider)
             if fallback_model:
-                _add(p, fallback_model)
+                _add_candidate(configured_provider, fallback_model)
 
     return candidates
 
@@ -817,12 +817,12 @@ def ensure_technical_requirements(
                     repaired_raw, requirements_text, contract
                 )
                 if repaired_contract_data and not repaired_issues:
-                    r_e2e_issues = sanitize_e2e_ui_flows(
+                    repaired_e2e_issues = sanitize_e2e_ui_flows(
                         repaired_contract_data,
                         incremental_context=incremental_context,
                         autofix_emails=True,
                     )
-                    if not r_e2e_issues:
+                    if not repaired_e2e_issues:
                         technical_contract_data = repaired_contract_data
                         e2e_issues = []
             else:
@@ -852,18 +852,18 @@ def ensure_technical_requirements(
                 )
                 repaired_global = extract_technical_json(repaired_global_raw)
                 if isinstance(repaired_global, dict) and isinstance(repaired_global.get("ui"), dict):
-                    r_e2e_issues = sanitize_e2e_ui_flows(
+                    repaired_e2e_issues = sanitize_e2e_ui_flows(
                         repaired_global,
                         incremental_context=incremental_context,
                         autofix_emails=True,
                     )
-                    if len(r_e2e_issues) < len(e2e_issues):
+                    if len(repaired_e2e_issues) < len(e2e_issues):
                         technical_contract_data["ui"] = repaired_global["ui"]
                         if isinstance(repaired_global.get("quality"), dict):
                             e2e_metadata = repaired_global["quality"].get("e2e")
                             if isinstance(e2e_metadata, dict) and isinstance(technical_contract_data.get("quality"), dict):
                                 technical_contract_data["quality"]["e2e"] = e2e_metadata
-                        e2e_issues = r_e2e_issues
+                        e2e_issues = repaired_e2e_issues
         if e2e_issues:
             logger.warning(
                 "[CodegenService] Observaciones E2E en contrato técnico para spec %s: %s",
