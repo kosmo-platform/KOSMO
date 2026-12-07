@@ -139,10 +139,6 @@ _read_generated_text = static_gates.read_generated_text
 
 
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
-SPEC_DOC_KEYS = (
-    "overview", "requirements", "design", "design_files", "tasks",
-    "technical_requirements", "design_doc", "design_research", "design_review",
-)
 
 EVENT_LOG_MAX = 500
 MIN_GENERATED_TASKS_LENGTH = 30

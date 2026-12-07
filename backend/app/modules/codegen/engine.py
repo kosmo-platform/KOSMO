@@ -158,7 +158,6 @@ _BALANCE_ERROR_PHRASES = (
     "credit balance is too low",
     "billing hard limit",
 )
-_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 # Tope soportado por OpenCode (`MAX_TIMEOUT_MS = 600000`, 10 min) y alineado con SandboxVerifier.
 OPENCODE_BASH_TIMEOUT_MS = "600000"
 

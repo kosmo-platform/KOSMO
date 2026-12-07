@@ -7,7 +7,7 @@ de generación. Los adaptadores de formato por motor viven en `parsers.py`
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -41,7 +41,3 @@ def status_event(phase: str, detail: str = "") -> CodegenEvent:
 
 def done_event(status: str, **payload: Any) -> CodegenEvent:
     return event("done", status=status, **payload)
-
-
-def dump(ev: CodegenEvent) -> str:
-    return json.dumps(asdict(ev), ensure_ascii=False)

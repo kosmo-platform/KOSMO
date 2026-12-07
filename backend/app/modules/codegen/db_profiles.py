@@ -19,13 +19,8 @@ class DatabaseTarget:
     engine_id: DbEngine
     label: str
     migration_check_name: str
-    default_database_url: str
     include_psycopg: bool
-    requires_nulls_not_distinct_gate: bool
-    forbid_postgres_dialects_gate: bool
     dockerfile_cmd: str
-    database_url_missing_warning: str
-    conftest_missing_env_warning: str
     deploy_rule_persistence: str
     deploy_rules_closing: str
     agents_db_rules: str
@@ -108,18 +103,10 @@ _SQLITE_TARGET = DatabaseTarget(
     engine_id="sqlite",
     label="SQLite",
     migration_check_name="migrations sqlite",
-    default_database_url="sqlite:///./app.db",
     include_psycopg=False,
-    requires_nulls_not_distinct_gate=False,
-    forbid_postgres_dialects_gate=True,
     dockerfile_cmd=(
         'CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head '
         '&& uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]\n'
-    ),
-    database_url_missing_warning="La BD no lee DATABASE_URL del entorno",
-    conftest_missing_env_warning=(
-        "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`DATABASE_URL`; "
-        "lee la URL del entorno y usa un archivo SQLite temporal (tempfile/tmp_path) como fallback."
     ),
     deploy_rule_persistence=(
         "1. backend/database.py: read DATABASE_URL from env (default embedded SQLite `sqlite:///./app.db` with "
@@ -188,18 +175,10 @@ _POSTGRES_TARGET = DatabaseTarget(
     engine_id="postgres",
     label="PostgreSQL",
     migration_check_name="migrations postgres",
-    default_database_url="sqlite:///./app.db",
     include_psycopg=True,
-    requires_nulls_not_distinct_gate=True,
-    forbid_postgres_dialects_gate=False,
     dockerfile_cmd=(
         'CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head '
         '&& uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]\n'
-    ),
-    database_url_missing_warning="La BD no lee DATABASE_URL del entorno (Render usa PostgreSQL)",
-    conftest_missing_env_warning=(
-        "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`KOSMO_POSTGRES_DEV_URL`; "
-        "lee la URL del entorno y usa SQLite solo como fallback."
     ),
     deploy_rule_persistence=(
         "1. backend/database.py: read DATABASE_URL from env. Render production uses PostgreSQL; "

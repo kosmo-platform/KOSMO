@@ -70,23 +70,6 @@ class ArchitectureContract:
             "src/frontend/vite.config.ts",
         )
 
-    def direct_task_paths(self) -> tuple[str, ...]:
-        """Archivos que una tarea puede declarar como destino principal."""
-        return (
-            f"{self.backend_dir}/models.py",
-            f"{self.backend_dir}/schemas.py",
-            f"{self.backend_dir}/services.py",
-            f"{self.backend_dir}/routes.py",
-            f"{self.backend_dir}/__init__.py",
-            "src/backend/backend/main.py",
-            "src/backend/backend/database.py",
-            "src/backend/migrations/versions/",
-            f"{self.frontend_dir}/",
-            "src/frontend/src/api/",
-            "src/frontend/src/App.tsx",
-            f"{self.tests_dir}/",
-        )
-
     def is_allowed_path(self, path: str) -> bool:
         normalized = path.replace("\\", "/").strip()
         if not normalized.startswith("src/"):

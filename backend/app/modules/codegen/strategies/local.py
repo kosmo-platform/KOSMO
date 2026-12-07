@@ -64,7 +64,7 @@ class LocalStrategy(CodegenStrategy):
             # y matar el proceso: nada queda huérfano.
             if not done.is_set():
                 drain_task = loop.create_task(self._drain(queue, future))
-                drain_task.add_done_callback(lambda t: None)
+                drain_task.add_done_callback(lambda _t: None)
             engine.terminate(task.process)
 
     @staticmethod

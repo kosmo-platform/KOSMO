@@ -1492,18 +1492,6 @@ def _dead_api_export_issues(workspace: Path) -> list[str]:
     return []
 
 
-def _current_module_slug(workspace: Path) -> str | None:
-    meta_file = workspace / ".kosmo" / "spec_meta.json"
-    if not meta_file.is_file():
-        return None
-    try:
-        data = json.loads(read_generated_text(meta_file))
-    except (OSError, ValueError, TypeError):
-        return None
-    slug = data.get("module_slug") if isinstance(data, dict) else None
-    return str(slug).strip() if slug else None
-
-
 def _orphan_route_issues(workspace: Path) -> list[str]:
     frontend_src = workspace / "src" / "frontend" / "src"
     app_tsx = frontend_src / "App.tsx"

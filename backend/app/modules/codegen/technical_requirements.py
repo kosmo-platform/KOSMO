@@ -130,9 +130,6 @@ def get_technical_requirements_system_prompt(
     return f"{policy}\n\n{base}\n\n{policy}"
 
 
-SYSTEM_PROMPT = get_technical_requirements_system_prompt()
-
-
 def content_hash(value: str | None) -> str:
     """Hash estable del contenido que invalida el contrato y las tareas."""
     normalized = (value or "").replace("\r\n", "\n").strip()

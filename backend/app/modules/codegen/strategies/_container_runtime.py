@@ -114,29 +114,6 @@ class RuntimeEnvironment:
             ) from exc
 
 
-def _detect_docker_volume(container_dir: Path) -> str | None:
-    """Detecta el volumen de Docker que respalda el directorio montado en el backend."""
-    env_vol = os.environ.get("CODEGEN_DOCKER_VOLUME")
-    if env_vol:
-        return env_vol
-
-    try:
-        mountinfo = Path("/proc/self/mountinfo")
-        if mountinfo.exists():
-            for line in mountinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
-                parts = line.split()
-                if len(parts) >= 5 and str(container_dir).rstrip("/") in parts[4]:
-                    m = re.search(r"/volumes/([^/]+)/_data", line)
-                    if m:
-                        return m.group(1)
-    except Exception:
-        pass
-
-    if os.environ.get("KOSMO_IN_CONTAINER"):
-        return "kosmo_generated_projects"
-    return None
-
-
 def ensure_runner_image(client: Any, image_name: str) -> None:
     """Garantiza que la imagen runner esté disponible en el daemon Docker activo."""
     try:
