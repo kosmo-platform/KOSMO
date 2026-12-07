@@ -18,9 +18,8 @@ from app.core.pricing import ModelPricingRate, PricingCatalogService
 from app.core.pricing.schemas import PricingFetchResult
 from app.core.pricing.sources.models_dev import ModelsDevPricingSource
 from app.modules.agents.token_tracking_service import calculate_token_cost
-from app.modules.codegen import telemetry_and_persistence
+from app.modules.codegen import synthesis, telemetry_and_persistence
 from app.modules.codegen.schemas import CodegenTask
-from app.modules.codegen.service import CodegenService
 
 
 @pytest.fixture(autouse=True)
@@ -612,7 +611,7 @@ def test_opencode_dynamic_intersection_preserves_langchain_catalog_and_guards_co
                     system_prompt="",
                 )
             )
-        resolved_provider, resolved_model = CodegenService._resolve_slot("", uid, "proj-1", {"openai": "sk-test"})
+        resolved_provider, resolved_model = synthesis.resolve_slot("", uid, "proj-1", {"openai": "sk-test"})
         assert resolved_provider == "openai"
         assert resolved_model == "gpt-5.4"
 
@@ -833,8 +832,6 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
 
 
 def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch):
-    from app.modules.codegen.service import CodegenService
-
     saved_docs: list[tuple[str, str, str, str | None]] = []
     calls: list[tuple[str, str]] = []
 
@@ -863,8 +860,8 @@ def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch)
             return ""
         return valid_tasks
 
-    monkeypatch.setattr(CodegenService, "_generate_tasks_plan", staticmethod(fake_plan))
-    monkeypatch.setattr("app.modules.codegen.service.validate_task_plan", lambda *a, **kw: [])
+    monkeypatch.setattr(synthesis, "generate_tasks_plan", fake_plan)
+    monkeypatch.setattr("app.modules.codegen.synthesis.validate_task_plan", lambda *a, **kw: [])
 
     docs = {
         "project": {"steering": ""},
@@ -875,7 +872,7 @@ def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch)
             }
         },
     }
-    CodegenService._ensure_headless_tasks(
+    synthesis.ensure_headless_tasks(
         project_id="proj-1",
         user_id="user-1",
         spec_id="spec-1",

@@ -2,9 +2,9 @@
 
 from unittest.mock import patch
 
+from app.modules.codegen import synthesis
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
-from app.modules.codegen.service import CodegenService
 from app.modules.codegen.technical_requirements import (
     content_hash,
     fallback,
@@ -92,7 +92,6 @@ def test_technical_contract_fallback_is_usable_and_never_blocks():
 
 
 def test_codegen_never_stops_when_technical_contract_generation_fails():
-    service = CodegenService()
     documents = {
         "project": {},
         "specs": {
@@ -104,13 +103,13 @@ def test_codegen_never_stops_when_technical_contract_generation_fails():
     }
     with (
         patch.object(
-            CodegenService,
-            "_generate_technical_contract",
+            synthesis,
+            "generate_technical_contract",
             return_value="no es json",
         ),
         patch("app.modules.agents.tools._save_document") as save_document,
     ):
-        service._ensure_technical_requirements(
+        synthesis.ensure_technical_requirements(
             project_id="project-1",
             user_id="user-1",
             spec_id="spec-1",

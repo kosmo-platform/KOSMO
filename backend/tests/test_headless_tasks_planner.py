@@ -1,8 +1,8 @@
 from unittest.mock import MagicMock, patch
 
 from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
+from app.modules.codegen import synthesis
 from app.modules.codegen.schemas import CodegenTask
-from app.modules.codegen.service import CodegenService
 from app.modules.codegen.templates import build_prompt
 
 
@@ -38,7 +38,6 @@ def test_build_tasks_prompt_messages_headless():
 
 
 def test_ensure_headless_tasks_generates_when_missing():
-    service = CodegenService()
     project_id = "proj-456"
     spec_id = "spec-789"
     documents = {
@@ -72,7 +71,7 @@ def test_ensure_headless_tasks_generates_when_missing():
         mock_chat_instance.invoke.return_value = mock_llm_response
         mock_get_model.return_value = mock_chat_instance
 
-        service._ensure_headless_tasks(
+        synthesis.ensure_headless_tasks(
             project_id=project_id,
             user_id="user-456",
             spec_id=spec_id,
@@ -96,7 +95,6 @@ def test_ensure_headless_tasks_generates_when_missing():
 
 
 def test_ensure_headless_tasks_noop_if_already_exists():
-    service = CodegenService()
     spec_id = "spec-existing"
     existing_tasks = (
         "# Plan de Tareas\n"
@@ -120,7 +118,7 @@ def test_ensure_headless_tasks_noop_if_already_exists():
     }
 
     with patch("app.modules.agents.common.model_factory.get_chat_model") as mock_get_model:
-        service._ensure_headless_tasks(
+        synthesis.ensure_headless_tasks(
             project_id="proj-1",
             user_id="user-1",
             spec_id=spec_id,
@@ -178,7 +176,6 @@ def test_build_prompt_includes_tasks_rule_when_tasks_present(tmp_path):
 
 
 def test_invalid_existing_tasks_are_regenerated_with_canonical_contract():
-    service = CodegenService()
     spec_id = "spec-invalid"
     documents = {
         "project": {},
@@ -212,7 +209,7 @@ def test_invalid_existing_tasks_are_regenerated_with_canonical_contract():
         chat = MagicMock()
         chat.invoke.return_value = response
         get_model.return_value = chat
-        service._ensure_headless_tasks(
+        synthesis.ensure_headless_tasks(
             project_id="proj-invalid",
             user_id="user-invalid",
             spec_id=spec_id,

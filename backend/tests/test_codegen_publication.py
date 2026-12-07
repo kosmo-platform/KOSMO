@@ -44,7 +44,7 @@ class PublicationContractTests(unittest.TestCase):
         with (
             patch("app.modules.codegen.service.get_sync_session") as context,
             patch("app.modules.codegen.service.ApiKeysService") as keys,
-            patch.object(CodegenService, "_resolve_slot") as slot,
+            patch("app.modules.codegen.synthesis.resolve_slot") as slot,
         ):
             context.return_value.__enter__.return_value = session
             keys.return_value.get_keys.return_value = {"github": "test-token"}
