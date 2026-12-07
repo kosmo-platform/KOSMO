@@ -547,6 +547,301 @@ def candidate_planning_models(
     return candidates
 
 
+def _try_reuse_existing_technical_contract(
+    *,
+    project_id: str,
+    spec_id: str,
+    spec_documents: dict[str, Any],
+    requirements_text: str,
+    contract: ArchitectureContract,
+) -> bool:
+    """Valida y reutiliza un contrato técnico previo si sigue vigente y no es de recuperación."""
+    existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+    if not existing_technical_contract_json:
+        return False
+
+    from app.modules.codegen.technical_requirements import is_recovery_contract
+
+    existing_contract_data, contract_validation_errors = validate_technical_requirements(
+        existing_technical_contract_json, requirements_text, contract
+    )
+    if (
+        not contract_validation_errors
+        and existing_contract_data is not None
+        and not is_recovery_contract(existing_contract_data)
+    ):
+        contract_with_generation_state = with_generation_state(
+            existing_contract_data,
+            requirements_text=requirements_text,
+            tasks_text=str(spec_documents.get("tasks") or "") or None,
+        )
+        serialized_contract_state_json = json.dumps(
+            contract_with_generation_state, ensure_ascii=False, indent=2
+        )
+        if serialized_contract_state_json != existing_technical_contract_json:
+            from app.modules.agents.tools import _save_document
+
+            _save_document(
+                project_id,
+                TECHNICAL_REQUIREMENTS_DOC_KEY,
+                serialized_contract_state_json,
+                spec_id,
+            )
+            spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = serialized_contract_state_json
+        spec_documents["technical_requirements_valid"] = True
+        return True
+
+    logger.warning(
+        "[CodegenService] Contrato técnico existente inválido para spec %s: %s",
+        spec_id,
+        "; ".join(contract_validation_errors),
+    )
+    return False
+
+
+def _generate_chunked_with_backups(
+    *,
+    shared_args: dict[str, Any],
+    spec_id: str,
+    provider: str,
+    model: str,
+    api_key: str,
+    candidates: list[tuple[str, str, str]],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Genera contrato técnico por lotes con reintento en cadena sobre modelos de respaldo."""
+    from app.modules.codegen.technical_requirements import is_recovery_contract
+
+    technical_contract_data, contract_validation_errors = generate_chunked_technical_contract(
+        **shared_args,
+        provider=provider,
+        model=model,
+        api_key=api_key,
+    )
+    if technical_contract_data and not contract_validation_errors:
+        return technical_contract_data, contract_validation_errors
+
+    for backup_provider, backup_model, backup_key in candidates[1:]:
+        if (
+            technical_contract_data
+            and not contract_validation_errors
+            and not is_recovery_contract(technical_contract_data)
+        ):
+            break
+        backup_contract_data, backup_issues = generate_chunked_technical_contract(
+            **shared_args,
+            provider=backup_provider,
+            model=backup_model,
+            api_key=backup_key,
+        )
+        if backup_contract_data and (
+            not backup_issues
+            or (
+                not is_recovery_contract(backup_contract_data)
+                and (not technical_contract_data or is_recovery_contract(technical_contract_data))
+            )
+        ):
+            technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
+            logger.info(
+                "[CodegenService] Contrato técnico por lotes recuperado con respaldo %s/%s para spec %s.",
+                backup_provider,
+                backup_model,
+                spec_id,
+            )
+
+    if contract_validation_errors:
+        logger.warning(
+            "[CodegenService] Contrato técnico por lotes con observaciones para spec %s: %s",
+            spec_id,
+            "; ".join(contract_validation_errors[:6]),
+        )
+    return technical_contract_data, contract_validation_errors
+
+
+def _generate_monolithic_with_backups(
+    *,
+    shared_args: dict[str, Any],
+    spec_id: str,
+    requirements_text: str,
+    contract: ArchitectureContract,
+    provider: str,
+    model: str,
+    api_key: str,
+    candidates: list[tuple[str, str, str]],
+) -> tuple[dict[str, Any], list[str]]:
+    """Genera contrato técnico monolítico (<=4 requisitos) con reintentos, respaldos y recuperación."""
+    contract_validation_errors: list[str] = []
+    technical_contract_data: dict[str, Any] | None = None
+
+    for _attempt in range(3):
+        raw_contract_response = (
+            generate_technical_contract(
+                **shared_args,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                validation_errors=contract_validation_errors or None,
+            )
+            or ""
+        )
+        technical_contract_data, contract_validation_errors = validate_technical_requirements(
+            raw_contract_response, requirements_text, contract
+        )
+        if not contract_validation_errors:
+            break
+        stripped_raw = raw_contract_response.strip()
+        if stripped_raw.startswith("{") and not stripped_raw.endswith("}"):
+            contract_validation_errors = [
+                "TU JSON ANTERIOR SE TRUNCÓ POR LÍMITE DE TOKENS DE SALIDA (8192/límite del modelo). "
+                "Debes resumir de forma telegráfica (máx 10 palabras por ítem, máx 3 flujos E2E, "
+                "sin texto narrativo) para que TODO el JSON quepa completo y cierre con '}'.",
+                *contract_validation_errors,
+            ]
+
+    if not technical_contract_data or contract_validation_errors:
+        for backup_provider, backup_model, backup_key in candidates[1:]:
+            backup_raw_text = (
+                generate_technical_contract(
+                    **shared_args,
+                    provider=backup_provider,
+                    model=backup_model,
+                    api_key=backup_key,
+                    validation_errors=contract_validation_errors or None,
+                )
+                or ""
+            )
+            backup_contract_data, backup_issues = validate_technical_requirements(
+                backup_raw_text, requirements_text, contract
+            )
+            if backup_contract_data and not backup_issues:
+                technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
+                logger.info(
+                    "[CodegenService] Contrato técnico recuperado con respaldo %s/%s para spec %s.",
+                    backup_provider,
+                    backup_model,
+                    spec_id,
+                )
+                break
+
+    if not technical_contract_data or contract_validation_errors:
+        technical_contract_data = build_recovery_contract(requirements_text, contract)
+        logger.warning(
+            "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
+            spec_id,
+            "; ".join(contract_validation_errors[:6]) or "respuesta vacía",
+        )
+    return technical_contract_data, contract_validation_errors
+
+
+def _repair_e2e_flows_if_needed(
+    *,
+    technical_contract_data: dict[str, Any],
+    monolithic_args: dict[str, Any],
+    project_id: str,
+    user_id: str,
+    spec_id: str,
+    spec_name: str | None,
+    requirements_text: str,
+    overview_text: str,
+    design_files: str,
+    design_classes: str,
+    steering_text: str,
+    provider: str,
+    model: str,
+    api_key: str,
+    contract: ArchitectureContract,
+    incremental_context: str,
+    is_chunked: bool,
+) -> dict[str, Any]:
+    """Sanea correos reservados y reintenta una única reparación E2E si detecta defectos."""
+    from app.modules.codegen.technical_requirements import (
+        is_recovery_contract,
+        sanitize_e2e_ui_flows,
+    )
+
+    if not technical_contract_data or is_recovery_contract(technical_contract_data):
+        return technical_contract_data
+
+    e2e_issues = sanitize_e2e_ui_flows(
+        technical_contract_data,
+        incremental_context=incremental_context,
+        autofix_emails=True,
+    )
+    if not e2e_issues:
+        return technical_contract_data
+
+    if not is_chunked:
+        repaired_raw = (
+            generate_technical_contract(
+                **monolithic_args,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                validation_errors=e2e_issues,
+            )
+            or ""
+        )
+        repaired_contract_data, repaired_issues = validate_technical_requirements(
+            repaired_raw, requirements_text, contract
+        )
+        if repaired_contract_data and not repaired_issues:
+            repaired_e2e_issues = sanitize_e2e_ui_flows(
+                repaired_contract_data,
+                incremental_context=incremental_context,
+                autofix_emails=True,
+            )
+            if not repaired_e2e_issues:
+                return repaired_contract_data
+    else:
+        repair_global_msgs = build_technical_global_messages(
+            spec_name=spec_name,
+            requirements_text=requirements_text,
+            overview_text=overview_text,
+            design_files=design_files,
+            design_classes=design_classes,
+            steering_text=steering_text,
+            contract=contract,
+            incremental_context=incremental_context,
+        )
+        repaired_global_raw = (
+            invoke_technical_messages(
+                project_id=project_id,
+                user_id=user_id,
+                spec_id=spec_id,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                messages=repair_global_msgs,
+                validation_errors=e2e_issues,
+                max_continuations=1,
+            )
+            or ""
+        )
+        repaired_global = extract_technical_json(repaired_global_raw)
+        if isinstance(repaired_global, dict) and isinstance(repaired_global.get("ui"), dict):
+            repaired_e2e_issues = sanitize_e2e_ui_flows(
+                repaired_global,
+                incremental_context=incremental_context,
+                autofix_emails=True,
+            )
+            if len(repaired_e2e_issues) < len(e2e_issues):
+                technical_contract_data["ui"] = repaired_global["ui"]
+                if isinstance(repaired_global.get("quality"), dict):
+                    e2e_metadata = repaired_global["quality"].get("e2e")
+                    if isinstance(e2e_metadata, dict) and isinstance(
+                        technical_contract_data.get("quality"), dict
+                    ):
+                        technical_contract_data["quality"]["e2e"] = e2e_metadata
+                e2e_issues = repaired_e2e_issues
+
+    if e2e_issues:
+        logger.warning(
+            "[CodegenService] Observaciones E2E en contrato técnico para spec %s: %s",
+            spec_id,
+            "; ".join(e2e_issues[:4]),
+        )
+    return technical_contract_data
+
+
 def ensure_technical_requirements(
     *,
     project_id: str,
@@ -571,32 +866,14 @@ def ensure_technical_requirements(
     if not requirements_text:
         return
     contract = ArchitectureContract.for_spec(spec_name, spec_id)
-    existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-    if existing_technical_contract_json:
-        from app.modules.codegen.technical_requirements import is_recovery_contract
-
-        existing_contract_data, contract_validation_errors = validate_technical_requirements(
-            existing_technical_contract_json, requirements_text, contract
-        )
-        if not contract_validation_errors and existing_contract_data is not None and not is_recovery_contract(existing_contract_data):
-            contract_with_generation_state = with_generation_state(
-                existing_contract_data,
-                requirements_text=requirements_text,
-                tasks_text=str(spec_documents.get("tasks") or "") or None,
-            )
-            serialized_contract_state_json = json.dumps(contract_with_generation_state, ensure_ascii=False, indent=2)
-            if serialized_contract_state_json != existing_technical_contract_json:
-                from app.modules.agents.tools import _save_document
-
-                _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, serialized_contract_state_json, spec_id)
-                spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = serialized_contract_state_json
-            spec_documents["technical_requirements_valid"] = True
-            return
-        logger.warning(
-            "[CodegenService] Contrato técnico existente inválido para spec %s: %s",
-            spec_id,
-            "; ".join(contract_validation_errors),
-        )
+    if _try_reuse_existing_technical_contract(
+        project_id=project_id,
+        spec_id=spec_id,
+        spec_documents=spec_documents,
+        requirements_text=requirements_text,
+        contract=contract,
+    ):
+        return
 
     api_key = api_keys.get(provider, "")
     if not api_key:
@@ -620,9 +897,6 @@ def ensure_technical_requirements(
         workspace,
     )
     architecture_contract = contract.render_for_prompt()
-    contract_validation_errors = []
-    technical_contract_data: dict[str, Any] | None = None
-    raw_contract_response = ""
     preamble, req_sections = split_requirement_sections(requirements_text)
     candidates = candidate_planning_models(
         user_id=user_id,
@@ -632,242 +906,79 @@ def ensure_technical_requirements(
         api_keys=api_keys,
     )
 
-    if len(req_sections) > 4:
-        technical_contract_data, contract_validation_errors = generate_chunked_technical_contract(
-            project_id=project_id,
-            user_id=user_id,
+    shared_chunk_args: dict[str, Any] = {
+        "project_id": project_id,
+        "user_id": user_id,
+        "spec_id": spec_id,
+        "spec_name": spec_name,
+        "preamble": preamble,
+        "sections": req_sections,
+        "requirements_text": requirements_text,
+        "overview_text": overview_text,
+        "design_files": design_files,
+        "design_classes": design_classes,
+        "steering_text": steering_text,
+        "contract": contract,
+        "incremental_context": incremental_context,
+        "content_language": content_language,
+    }
+    monolithic_args: dict[str, Any] = {
+        "project_id": project_id,
+        "user_id": user_id,
+        "spec_id": spec_id,
+        "spec_name": spec_name,
+        "requirements_text": requirements_text,
+        "overview_text": overview_text,
+        "design_files": design_files,
+        "design_classes": design_classes,
+        "steering_text": steering_text,
+        "architecture_contract": architecture_contract,
+        "incremental_context": incremental_context,
+        "content_language": content_language,
+    }
+
+    is_chunked = len(req_sections) > 4
+    if is_chunked:
+        technical_contract_data, contract_validation_errors = _generate_chunked_with_backups(
+            shared_args=shared_chunk_args,
             spec_id=spec_id,
-            spec_name=spec_name,
-            preamble=preamble,
-            sections=req_sections,
-            requirements_text=requirements_text,
-            overview_text=overview_text,
-            design_files=design_files,
-            design_classes=design_classes,
-            steering_text=steering_text,
             provider=provider,
             model=model,
             api_key=api_key,
-            contract=contract,
-            incremental_context=incremental_context,
-            content_language=content_language,
+            candidates=candidates,
         )
-        if not technical_contract_data or contract_validation_errors:
-            from app.modules.codegen.technical_requirements import is_recovery_contract
-
-            for backup_provider, backup_model, backup_key in candidates[1:]:
-                if technical_contract_data and not contract_validation_errors and not is_recovery_contract(technical_contract_data):
-                    break
-                backup_contract_data, backup_issues = generate_chunked_technical_contract(
-                    project_id=project_id,
-                    user_id=user_id,
-                    spec_id=spec_id,
-                    spec_name=spec_name,
-                    preamble=preamble,
-                    sections=req_sections,
-                    requirements_text=requirements_text,
-                    overview_text=overview_text,
-                    design_files=design_files,
-                    design_classes=design_classes,
-                    steering_text=steering_text,
-                    provider=backup_provider,
-                    model=backup_model,
-                    api_key=backup_key,
-                    contract=contract,
-                    incremental_context=incremental_context,
-                    content_language=content_language,
-                )
-                if backup_contract_data and (
-                    not backup_issues
-                    or (
-                        not is_recovery_contract(backup_contract_data)
-                        and (not technical_contract_data or is_recovery_contract(technical_contract_data))
-                    )
-                ):
-                    technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
-                    logger.info(
-                        "[CodegenService] Contrato técnico por lotes recuperado con respaldo %s/%s para spec %s.",
-                        backup_provider,
-                        backup_model,
-                        spec_id,
-                    )
-        if contract_validation_errors:
-            logger.warning(
-                "[CodegenService] Contrato técnico por lotes con observaciones para spec %s: %s",
-                spec_id,
-                "; ".join(contract_validation_errors[:6]),
-            )
     else:
-        for _attempt in range(3):
-            raw_contract_response = (
-                generate_technical_contract(
-                    project_id=project_id,
-                    user_id=user_id,
-                    spec_id=spec_id,
-                    spec_name=spec_name,
-                    requirements_text=requirements_text,
-                    overview_text=overview_text,
-                    design_files=design_files,
-                    design_classes=design_classes,
-                    steering_text=steering_text,
-                    provider=provider,
-                    model=model,
-                    api_key=api_key,
-                    architecture_contract=architecture_contract,
-                    incremental_context=incremental_context,
-                    validation_errors=contract_validation_errors or None,
-                    content_language=content_language,
-                )
-                or ""
-            )
-            technical_contract_data, contract_validation_errors = validate_technical_requirements(
-                raw_contract_response, requirements_text, contract
-            )
-            if not contract_validation_errors:
-                break
-            stripped_raw = raw_contract_response.strip()
-            if stripped_raw.startswith("{") and not stripped_raw.endswith("}"):
-                contract_validation_errors = [
-                    "TU JSON ANTERIOR SE TRUNCÓ POR LÍMITE DE TOKENS DE SALIDA (8192/límite del modelo). "
-                    "Debes resumir de forma telegráfica (máx 10 palabras por ítem, máx 3 flujos E2E, "
-                    "sin texto narrativo) para que TODO el JSON quepa completo y cierre con '}'.",
-                    *contract_validation_errors,
-                ]
-
-        if not technical_contract_data or contract_validation_errors:
-            for backup_provider, backup_model, backup_key in candidates[1:]:
-                backup_raw_text = (
-                    generate_technical_contract(
-                        project_id=project_id,
-                        user_id=user_id,
-                        spec_id=spec_id,
-                        spec_name=spec_name,
-                        requirements_text=requirements_text,
-                        overview_text=overview_text,
-                        design_files=design_files,
-                        design_classes=design_classes,
-                        steering_text=steering_text,
-                        provider=backup_provider,
-                        model=backup_model,
-                        api_key=backup_key,
-                        architecture_contract=architecture_contract,
-                        incremental_context=incremental_context,
-                        validation_errors=contract_validation_errors or None,
-                        content_language=content_language,
-                    )
-                    or ""
-                )
-                backup_contract_data, backup_issues = validate_technical_requirements(
-                    backup_raw_text, requirements_text, contract
-                )
-                if backup_contract_data and not backup_issues:
-                    technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
-                    logger.info(
-                        "[CodegenService] Contrato técnico recuperado con respaldo %s/%s para spec %s.",
-                        backup_provider,
-                        backup_model,
-                        spec_id,
-                    )
-                    break
-
-        if not technical_contract_data or contract_validation_errors:
-            technical_contract_data = build_recovery_contract(requirements_text, contract)
-            logger.warning(
-                "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
-                spec_id,
-                "; ".join(contract_validation_errors[:6]) or "respuesta vacía",
-            )
-
-    from app.modules.codegen.technical_requirements import (
-        is_recovery_contract,
-        sanitize_e2e_ui_flows,
-    )
-
-    if technical_contract_data and not is_recovery_contract(technical_contract_data):
-        e2e_issues = sanitize_e2e_ui_flows(
-            technical_contract_data,
-            incremental_context=incremental_context,
-            autofix_emails=True,
+        technical_contract_data, contract_validation_errors = _generate_monolithic_with_backups(
+            shared_args=monolithic_args,
+            spec_id=spec_id,
+            requirements_text=requirements_text,
+            contract=contract,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            candidates=candidates,
         )
-        if e2e_issues:
-            if len(req_sections) <= 4:
-                repaired_raw = (
-                    generate_technical_contract(
-                        project_id=project_id,
-                        user_id=user_id,
-                        spec_id=spec_id,
-                        spec_name=spec_name,
-                        requirements_text=requirements_text,
-                        overview_text=overview_text,
-                        design_files=design_files,
-                        design_classes=design_classes,
-                        steering_text=steering_text,
-                        provider=provider,
-                        model=model,
-                        api_key=api_key,
-                        architecture_contract=architecture_contract,
-                        incremental_context=incremental_context,
-                        validation_errors=e2e_issues,
-                    )
-                    or ""
-                )
-                repaired_contract_data, repaired_issues = validate_technical_requirements(
-                    repaired_raw, requirements_text, contract
-                )
-                if repaired_contract_data and not repaired_issues:
-                    repaired_e2e_issues = sanitize_e2e_ui_flows(
-                        repaired_contract_data,
-                        incremental_context=incremental_context,
-                        autofix_emails=True,
-                    )
-                    if not repaired_e2e_issues:
-                        technical_contract_data = repaired_contract_data
-                        e2e_issues = []
-            else:
-                repair_global_msgs = build_technical_global_messages(
-                    spec_name=spec_name,
-                    requirements_text=requirements_text,
-                    overview_text=overview_text,
-                    design_files=design_files,
-                    design_classes=design_classes,
-                    steering_text=steering_text,
-                    contract=contract,
-                    incremental_context=incremental_context,
-                )
-                repaired_global_raw = (
-                    invoke_technical_messages(
-                        project_id=project_id,
-                        user_id=user_id,
-                        spec_id=spec_id,
-                        provider=provider,
-                        model=model,
-                        api_key=api_key,
-                        messages=repair_global_msgs,
-                        validation_errors=e2e_issues,
-                        max_continuations=1,
-                    )
-                    or ""
-                )
-                repaired_global = extract_technical_json(repaired_global_raw)
-                if isinstance(repaired_global, dict) and isinstance(repaired_global.get("ui"), dict):
-                    repaired_e2e_issues = sanitize_e2e_ui_flows(
-                        repaired_global,
-                        incremental_context=incremental_context,
-                        autofix_emails=True,
-                    )
-                    if len(repaired_e2e_issues) < len(e2e_issues):
-                        technical_contract_data["ui"] = repaired_global["ui"]
-                        if isinstance(repaired_global.get("quality"), dict):
-                            e2e_metadata = repaired_global["quality"].get("e2e")
-                            if isinstance(e2e_metadata, dict) and isinstance(technical_contract_data.get("quality"), dict):
-                                technical_contract_data["quality"]["e2e"] = e2e_metadata
-                        e2e_issues = repaired_e2e_issues
-        if e2e_issues:
-            logger.warning(
-                "[CodegenService] Observaciones E2E en contrato técnico para spec %s: %s",
-                spec_id,
-                "; ".join(e2e_issues[:4]),
-            )
+
+    assert technical_contract_data is not None
+    technical_contract_data = _repair_e2e_flows_if_needed(
+        technical_contract_data=technical_contract_data,
+        monolithic_args=monolithic_args,
+        project_id=project_id,
+        user_id=user_id,
+        spec_id=spec_id,
+        spec_name=spec_name,
+        requirements_text=requirements_text,
+        overview_text=overview_text,
+        design_files=design_files,
+        design_classes=design_classes,
+        steering_text=steering_text,
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        contract=contract,
+        incremental_context=incremental_context,
+        is_chunked=is_chunked,
+    )
 
     spec_inputs_text = (
         f"{str(requirements_text or '').strip()}\n---\n"

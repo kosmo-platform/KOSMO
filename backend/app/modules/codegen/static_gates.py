@@ -1085,14 +1085,14 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
     return issues
 
 
-def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> list[str]:
-    """Detecta fallos genéricos por módulo de concurrencia, unicidad con NULLs e invariantes."""
+def _collect_model_index_and_flag_issues(
+    root: Path,
+    *,
+    resolved_engine: str,
+    protected_flags: tuple[str, ...],
+) -> tuple[list[str], dict[Path, set[str]]]:
     issues: list[str] = []
-    workspace = _workspace_from_backend_root(root)
-    resolved_engine = db_engine or _resolve_db_engine(workspace)
-    protected_flags = ("is_primary_admin", "is_system", "is_protected", "is_immutable", "is_locked")
     flags_by_mod: dict[Path, set[str]] = {}
-
     for model_file in sorted(root.rglob("models.py")):
         if "tests" in model_file.parts:
             continue
@@ -1163,7 +1163,16 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
                     f"{model_file.relative_to(root)}:{node.lineno}: índice único con columnas nullable ({cols_list}) sin "
                     "`postgresql_nulls_not_distinct=True` permite duplicados NULL en PostgreSQL."
                 )
+    return issues, flags_by_mod
 
+
+def _service_layer_integrity_issues(
+    root: Path,
+    *,
+    flags_by_mod: dict[Path, set[str]],
+    protected_flags: tuple[str, ...],
+) -> list[str]:
+    issues: list[str] = []
     for svc_file in sorted(root.rglob("services.py")):
         if "tests" in svc_file.parts:
             continue
@@ -1225,7 +1234,11 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
                     f"{svc_file.relative_to(root)}:{node.lineno} (`{node.name}`): modifica rol/estado en lote sin proteger "
                     f"registros marcados con `{flags_str}`."
                 )
+    return issues
 
+
+def _get_route_commit_issues(root: Path) -> list[str]:
+    issues: list[str] = []
     # 3) Detectar GET handlers que llaman servicios get_or_create con `db.add` + `db.commit` sin `IntegrityError`
     for route_file in sorted(root.rglob("routes.py")):
         if "tests" in route_file.parts:
@@ -1251,30 +1264,35 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
                         cname = getattr(call.func, "attr", "") or getattr(call.func, "id", "")
                         if cname:
                             get_called_funcs.add(cname)
-        if get_called_funcs:
-            for svc_file in sorted(route_file.parent.glob("*.py")):
-                if svc_file.name in {"models.py", "schemas.py", "routes.py"}:
-                    continue
-                s_text = read_generated_text(svc_file)
-                if not s_text:
-                    continue
-                try:
-                    s_tree = ast.parse(s_text)
-                except SyntaxError:
-                    continue
-                for s_node in ast.walk(s_tree):
-                    if (
-                        isinstance(s_node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                        and s_node.name in get_called_funcs
-                    ):
-                        s_src = ast.unparse(s_node)
-                        if ".add(" in s_src and ".commit(" in s_src and "IntegrityError" not in s_src:
-                            issues.append(
-                                f"{svc_file.relative_to(root)}:{s_node.lineno} (`{s_node.name}`): llamado desde un GET y ejecuta "
-                                "`add()` + `commit()` sin capturar `IntegrityError` ante peticiones concurrentes."
-                            )
+        if not get_called_funcs:
+            continue
+        for svc_file in sorted(route_file.parent.glob("*.py")):
+            if svc_file.name in {"models.py", "schemas.py", "routes.py"}:
+                continue
+            s_text = read_generated_text(svc_file)
+            if not s_text:
+                continue
+            try:
+                s_tree = ast.parse(s_text)
+            except SyntaxError:
+                continue
+            for s_node in ast.walk(s_tree):
+                if (
+                    isinstance(s_node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and s_node.name in get_called_funcs
+                ):
+                    s_src = ast.unparse(s_node)
+                    if ".add(" in s_src and ".commit(" in s_src and "IntegrityError" not in s_src:
+                        issues.append(
+                            f"{svc_file.relative_to(root)}:{s_node.lineno} (`{s_node.name}`): llamado desde un GET y ejecuta "
+                            "`add()` + `commit()` sin capturar `IntegrityError` ante peticiones concurrentes."
+                        )
+    return issues
 
-    # 4) Cookies cross-site: si `set_cookie` usa `samesite`, `delete_cookie` debe incluir `samesite`/`secure`
+
+def _python_module_safety_issues(root: Path) -> list[str]:
+    issues: list[str] = []
+    # 4) Cookies cross-site, Column SET NULL + nullable=False y get_current_user_optional sin try/except
     for py_file in sorted(root.rglob("*.py")):
         if "tests" in py_file.parts or py_file.name.startswith("test_"):
             continue
@@ -1327,6 +1345,25 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
                                 "decodifica el token sin `try/except`; captura tokens inválidos/expirados y devuelve `None`."
                             )
                         break
+    return issues
+
+
+def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> list[str]:
+    """Detecta fallos genéricos por módulo de concurrencia, unicidad con NULLs e invariantes."""
+    workspace = _workspace_from_backend_root(root)
+    resolved_engine = db_engine or _resolve_db_engine(workspace)
+    protected_flags = ("is_primary_admin", "is_system", "is_protected", "is_immutable", "is_locked")
+
+    issues, flags_by_mod = _collect_model_index_and_flag_issues(
+        root, resolved_engine=resolved_engine, protected_flags=protected_flags
+    )
+    issues.extend(
+        _service_layer_integrity_issues(
+            root, flags_by_mod=flags_by_mod, protected_flags=protected_flags
+        )
+    )
+    issues.extend(_get_route_commit_issues(root))
+    issues.extend(_python_module_safety_issues(root))
     return issues
 
 
@@ -1684,6 +1721,197 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
     return issues
 
 
+def _frontend_quality_contract_issues(
+    workspace: Path, quality: dict[str, Any], *, scope: str
+) -> list[str]:
+    issues: list[str] = []
+    if quality.get("strict_typescript"):
+        tsconfig = workspace / "src" / "frontend" / "tsconfig.json"
+        if tsconfig.exists():
+            try:
+                options = json.loads(read_generated_text(tsconfig)).get("compilerOptions", {})
+            except (OSError, ValueError, TypeError, AttributeError):
+                options = {}
+            if options.get("strict") is not True:
+                issues.append(
+                    "src/frontend/tsconfig.json: el contrato exige TypeScript estricto (`\"strict\": true`)."
+                )
+    if quality.get("frontend_component_tests"):
+        frontend = workspace / "src" / "frontend" / "src"
+        test_files = [
+            path
+            for path in frontend.rglob("*")
+            if path.is_file()
+            and path.suffix in {".ts", ".tsx"}
+            and (".test." in path.name or ".spec." in path.name)
+            and "node_modules" not in path.parts
+        ] if frontend.exists() else []
+        has_component_test = False
+        for path in test_files:
+            text = read_generated_text(path)
+            if "render(" in text or "render (" in text:
+                has_component_test = True
+                break
+        if not has_component_test:
+            issues.append(
+                "src/frontend/src/: el contrato exige tests de componentes frontend con `render()`."
+            )
+    if quality.get("has_ui"):
+        issues.extend(_node_env_issues(workspace))
+        issues.extend(_dead_api_export_issues(workspace))
+        issues.extend(_orphan_route_issues(workspace))
+        issues.extend(_frontend_hygiene_issues(workspace, quality))
+        if scope == "frontend":
+            e2e_cfg = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+            manifest_file = workspace / ".kosmo" / "e2e" / "manifest.json"
+            if e2e_cfg.get("required") and manifest_file.exists():
+                try:
+                    m_val = json.loads(read_generated_text(manifest_file))
+                except (OSError, ValueError, TypeError):
+                    m_val = None
+                if isinstance(m_val, dict):
+                    issues.extend(_manifest_testid_issues(workspace, m_val))
+    return issues
+
+
+def _backend_quality_contract_issues(workspace: Path) -> list[str]:
+    issues: list[str] = []
+    backend_pkg = workspace / "src" / "backend" / "backend"
+    if backend_pkg.exists():
+        issues.extend(_pydantic_column_length_issues(backend_pkg))
+        issues.extend(_backend_integrity_issues(backend_pkg))
+    issues.extend(_sqlite_compatibility_issues(workspace, scope="backend"))
+    backend_tests = workspace / "src" / "backend" / "tests"
+    if not backend_tests.exists():
+        return issues
+
+    conftest_py = backend_tests / "conftest.py"
+    if (workspace / "src" / "backend" / "alembic.ini").exists() and conftest_py.exists():
+        conf_text = read_generated_text(conftest_py)
+        if (
+            "sqlite" in conf_text.lower()
+            and not any(
+                env_name in conf_text
+                for env_name in ("TEST_DATABASE_URL", "KOSMO_POSTGRES_DEV_URL", "DATABASE_URL")
+            )
+        ) or (
+            re.search(r'os\.environ\[["\']DATABASE_URL["\']\]\s*=', conf_text)
+            and "TEST_DATABASE_URL" not in conf_text
+        ):
+            db_engine = _resolve_db_engine(workspace)
+            issues.append(
+                "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`KOSMO_POSTGRES_DEV_URL`; "
+                "lee la URL del entorno y usa SQLite solo como fallback."
+                if db_engine == "postgres"
+                else "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`DATABASE_URL`; "
+                "lee la URL del entorno y usa un archivo SQLite temporal como fallback."
+            )
+    uses_uuid_col = False
+    if backend_pkg.exists():
+        uses_uuid_col = any(
+            "as_uuid=True" in read_generated_text(model_file)
+            for model_file in backend_pkg.rglob("models.py")
+            if "tests" not in model_file.parts
+        )
+    for test_file in backend_tests.rglob("*.py"):
+        text = read_generated_text(test_file)
+        if "/tmp/" in text or "\\tmp\\" in text:
+            issues.append(
+                f"{test_file.relative_to(workspace)} usa una ruta /tmp fija; usa `tmp_path` o `tempfile` para compatibilidad Windows/Mac/Linux."
+            )
+            break
+        if uses_uuid_col and re.search(
+            r"\bdb\.get\(\s*[A-Z]\w*\s*,\s*(?!uuid\.UUID\b)[a-zA-Z_]\w*(?:\.json\(\))?\[['\"]id['\"]\]\s*\)",
+            text,
+        ):
+            issues.append(
+                f"{test_file.relative_to(workspace)} pasa un `str` de JSON directo a `db.get(..., ...['id'])` "
+                "sobre columnas `Uuid(as_uuid=True)` (fallará en SQLite fallback); envuélvelo en `uuid.UUID(...)`."
+            )
+            break
+    return issues
+
+
+def _e2e_manifest_contract_issues(workspace: Path, quality: dict[str, Any]) -> list[str]:
+    e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
+    if not e2e.get("required"):
+        return []
+    issues: list[str] = []
+    runner = workspace / ".kosmo" / "e2e" / "runner.mjs"
+    real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
+    manifest = workspace / ".kosmo" / "e2e" / "manifest.json"
+    if not runner.exists() or not real_runner.exists():
+        issues.append("El contrato exige E2E real, pero falta el runner o el orquestador run-real.sh.")
+    if not manifest.exists():
+        issues.append("El contrato exige E2E real, pero falta el manifiesto de flujos UI.")
+        return issues
+
+    try:
+        manifest_value = json.loads(read_generated_text(manifest))
+    except (OSError, ValueError, TypeError):
+        manifest_value = {}
+    static_ids: set[str] = set()
+    for flow in manifest_value.get("flows", []) if isinstance(manifest_value, dict) else []:
+        if not isinstance(flow, dict):
+            continue
+        for step in flow.get("steps", []) or []:
+            if not isinstance(step, dict):
+                continue
+            path = str(step.get("path") or step.get("url") or "")
+            static_ids.update(
+                value
+                for value in re.findall(
+                    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
+                    path,
+                )
+                if value != "00000000-0000-0000-0000-000000000000"
+            )
+    if static_ids:
+        issues.append(
+            "Los flujos E2E usan UUIDs estáticos. Deben navegar desde listados o IDs creados por el flujo; no reutilices IDs de mocks."
+        )
+    flows = manifest_value.get("flows", []) if isinstance(manifest_value, dict) else []
+    declared_flows = {str(flow) for flow in (e2e.get("flows") or [])}
+    actual_flows = {
+        str(flow.get("id")) for flow in flows if isinstance(flow, dict) and flow.get("id")
+    }
+    if declared_flows and not declared_flows.issubset(actual_flows):
+        issues.append(
+            "El contrato de calidad declara flujos E2E que no existen en manifest.json: "
+            + ", ".join(sorted(declared_flows - actual_flows))
+        )
+    allowed_actions = {
+        "goto", "fill", "click", "select", "check", "uncheck",
+        "expect_text", "expect_visible", "expect_url", "expect_path", "wait", "api",
+    }
+    for flow in flows:
+        if not isinstance(flow, dict):
+            issues.append("Cada flujo E2E debe ser un objeto JSON.")
+            continue
+        flow_id = str(flow.get("id") or "(sin id)")
+        steps = flow.get("steps") or []
+        if not steps:
+            issues.append(f"El flujo E2E {flow_id} no tiene pasos.")
+        if not any(
+            isinstance(step, dict)
+            and step.get("action") in {"expect_visible", "expect_text"}
+            for step in steps
+        ):
+            issues.append(
+                f"El flujo E2E {flow_id} no tiene una verificación visible; agrega expect_visible/expect_text."
+            )
+        unknown = sorted({
+            str(step.get("action"))
+            for step in steps
+            if isinstance(step, dict) and step.get("action") not in allowed_actions
+        })
+        if unknown:
+            issues.append(f"El flujo E2E {flow_id} usa acciones no soportadas: {', '.join(unknown)}.")
+    if isinstance(manifest_value, dict):
+        issues.extend(_manifest_testid_issues(workspace, manifest_value))
+    return issues
+
+
 def quality_contract_issues(
     workspace: Path,
     spec_id: str | None,
@@ -1705,181 +1933,11 @@ def quality_contract_issues(
     issues: list[str] = []
 
     if scope in ("all", "frontend"):
-        if quality.get("strict_typescript"):
-            tsconfig = workspace / "src" / "frontend" / "tsconfig.json"
-            if tsconfig.exists():
-                try:
-                    options = json.loads(read_generated_text(tsconfig)).get("compilerOptions", {})
-                except (OSError, ValueError, TypeError, AttributeError):
-                    options = {}
-                if options.get("strict") is not True:
-                    issues.append(
-                        "src/frontend/tsconfig.json: el contrato exige TypeScript estricto (`\"strict\": true`)."
-                    )
-        if quality.get("frontend_component_tests"):
-            frontend = workspace / "src" / "frontend" / "src"
-            test_files = [
-                path for path in frontend.rglob("*")
-                if path.is_file()
-                and path.suffix in {".ts", ".tsx"}
-                and (".test." in path.name or ".spec." in path.name)
-                and "node_modules" not in path.parts
-            ] if frontend.exists() else []
-            has_component_test = False
-            for path in test_files:
-                text = read_generated_text(path)
-                if "render(" in text or "render (" in text:
-                    has_component_test = True
-                    break
-            if not has_component_test:
-                issues.append(
-                    "src/frontend/src/: el contrato exige tests de componentes frontend con `render()`."
-                )
-        if quality.get("has_ui"):
-            issues.extend(_node_env_issues(workspace))
-            issues.extend(_dead_api_export_issues(workspace))
-            issues.extend(_orphan_route_issues(workspace))
-            issues.extend(_frontend_hygiene_issues(workspace, quality))
-            if scope == "frontend":
-                e2e_cfg = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
-                manifest_file = workspace / ".kosmo" / "e2e" / "manifest.json"
-                if e2e_cfg.get("required") and manifest_file.exists():
-                    try:
-                        m_val = json.loads(read_generated_text(manifest_file))
-                    except (OSError, ValueError, TypeError):
-                        m_val = None
-                    if isinstance(m_val, dict):
-                        issues.extend(_manifest_testid_issues(workspace, m_val))
-
+        issues.extend(_frontend_quality_contract_issues(workspace, quality, scope=scope))
     if scope in ("all", "backend"):
-        backend_pkg = workspace / "src" / "backend" / "backend"
-        if backend_pkg.exists():
-            issues.extend(_pydantic_column_length_issues(backend_pkg))
-            issues.extend(_backend_integrity_issues(backend_pkg))
-        issues.extend(_sqlite_compatibility_issues(workspace, scope="backend"))
-        backend_tests = workspace / "src" / "backend" / "tests"
-        if backend_tests.exists():
-            conftest_py = backend_tests / "conftest.py"
-            if (workspace / "src" / "backend" / "alembic.ini").exists() and conftest_py.exists():
-                conf_text = read_generated_text(conftest_py)
-                if (
-                    "sqlite" in conf_text.lower()
-                    and not any(
-                        env_name in conf_text
-                        for env_name in ("TEST_DATABASE_URL", "KOSMO_POSTGRES_DEV_URL", "DATABASE_URL")
-                    )
-                ) or (
-                    re.search(r'os\.environ\[["\']DATABASE_URL["\']\]\s*=', conf_text)
-                    and "TEST_DATABASE_URL" not in conf_text
-                ):
-                    db_engine = _resolve_db_engine(workspace)
-                    issues.append(
-                        "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`KOSMO_POSTGRES_DEV_URL`; "
-                        "lee la URL del entorno y usa SQLite solo como fallback."
-                        if db_engine == "postgres"
-                        else "src/backend/tests/conftest.py hardcodea `sqlite` e ignora `TEST_DATABASE_URL`/`DATABASE_URL`; "
-                        "lee la URL del entorno y usa un archivo SQLite temporal como fallback."
-                    )
-            backend_pkg = workspace / "src" / "backend" / "backend"
-            uses_uuid_col = False
-            if backend_pkg.exists():
-                uses_uuid_col = any(
-                    "as_uuid=True" in read_generated_text(model_file)
-                    for model_file in backend_pkg.rglob("models.py")
-                    if "tests" not in model_file.parts
-                )
-            for test_file in backend_tests.rglob("*.py"):
-                text = read_generated_text(test_file)
-                if "/tmp/" in text or "\\tmp\\" in text:
-                    issues.append(
-                        f"{test_file.relative_to(workspace)} usa una ruta /tmp fija; usa `tmp_path` o `tempfile` para compatibilidad Windows/Mac/Linux."
-                    )
-                    break
-                if uses_uuid_col and re.search(
-                    r"\bdb\.get\(\s*[A-Z]\w*\s*,\s*(?!uuid\.UUID\b)[a-zA-Z_]\w*(?:\.json\(\))?\[['\"]id['\"]\]\s*\)",
-                    text,
-                ):
-                    issues.append(
-                        f"{test_file.relative_to(workspace)} pasa un `str` de JSON directo a `db.get(..., ...['id'])` "
-                        "sobre columnas `Uuid(as_uuid=True)` (fallará en SQLite fallback); envuélvelo en `uuid.UUID(...)`."
-                    )
-                    break
-
+        issues.extend(_backend_quality_contract_issues(workspace))
     if scope == "all":
-        e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
-        if e2e.get("required"):
-            runner = workspace / ".kosmo" / "e2e" / "runner.mjs"
-            real_runner = workspace / ".kosmo" / "e2e" / "run-real.sh"
-            manifest = workspace / ".kosmo" / "e2e" / "manifest.json"
-            if not runner.exists() or not real_runner.exists():
-                issues.append(
-                    "El contrato exige E2E real, pero falta el runner o el orquestador run-real.sh."
-                )
-            if not manifest.exists():
-                issues.append("El contrato exige E2E real, pero falta el manifiesto de flujos UI.")
-            else:
-                try:
-                    manifest_value = json.loads(read_generated_text(manifest))
-                except (OSError, ValueError, TypeError):
-                    manifest_value = {}
-                static_ids: set[str] = set()
-                for flow in manifest_value.get("flows", []) if isinstance(manifest_value, dict) else []:
-                    if not isinstance(flow, dict):
-                        continue
-                    for step in flow.get("steps", []) or []:
-                        if not isinstance(step, dict):
-                            continue
-                        path = str(step.get("path") or step.get("url") or "")
-                        static_ids.update(
-                            value for value in re.findall(
-                                r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
-                                path,
-                            )
-                            if value != "00000000-0000-0000-0000-000000000000"
-                        )
-                if static_ids:
-                    issues.append(
-                        "Los flujos E2E usan UUIDs estáticos. Deben navegar desde listados o IDs creados por el flujo; no reutilices IDs de mocks."
-                    )
-                flows = manifest_value.get("flows", []) if isinstance(manifest_value, dict) else []
-                declared_flows = {str(flow) for flow in (e2e.get("flows") or [])}
-                actual_flows = {
-                    str(flow.get("id")) for flow in flows if isinstance(flow, dict) and flow.get("id")
-                }
-                if declared_flows and not declared_flows.issubset(actual_flows):
-                    issues.append(
-                        "El contrato de calidad declara flujos E2E que no existen en manifest.json: "
-                        + ", ".join(sorted(declared_flows - actual_flows))
-                    )
-                allowed_actions = {
-                    "goto", "fill", "click", "select", "check", "uncheck",
-                    "expect_text", "expect_visible", "expect_url", "expect_path", "wait", "api",
-                }
-                for flow in flows:
-                    if not isinstance(flow, dict):
-                        issues.append("Cada flujo E2E debe ser un objeto JSON.")
-                        continue
-                    flow_id = str(flow.get("id") or "(sin id)")
-                    steps = flow.get("steps") or []
-                    if not steps:
-                        issues.append(f"El flujo E2E {flow_id} no tiene pasos.")
-                    if not any(
-                        isinstance(step, dict)
-                        and step.get("action") in {"expect_visible", "expect_text"}
-                        for step in steps
-                    ):
-                        issues.append(
-                            f"El flujo E2E {flow_id} no tiene una verificación visible; agrega expect_visible/expect_text."
-                        )
-                    unknown = sorted({
-                        str(step.get("action"))
-                        for step in steps
-                        if isinstance(step, dict) and step.get("action") not in allowed_actions
-                    })
-                    if unknown:
-                        issues.append(f"El flujo E2E {flow_id} usa acciones no soportadas: {', '.join(unknown)}.")
-                if isinstance(manifest_value, dict):
-                    issues.extend(_manifest_testid_issues(workspace, manifest_value))
+        issues.extend(_e2e_manifest_contract_issues(workspace, quality))
     return issues
 
 
