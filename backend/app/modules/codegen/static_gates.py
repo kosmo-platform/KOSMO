@@ -151,10 +151,10 @@ def _sqlite_compatibility_issues(workspace: Path, *, scope: str = "all") -> list
 
 
 def _backend_py_files(workspace: Path) -> list[Path]:
-    pkg = workspace / "src" / "backend" / "backend"
-    if not pkg.exists():
+    backend_pkg = workspace / "src" / "backend" / "backend"
+    if not backend_pkg.exists():
         return []
-    return [p for p in pkg.rglob("*.py") if "tests" not in p.parts]
+    return [py_file for py_file in backend_pkg.rglob("*.py") if "tests" not in py_file.parts]
 
 
 def deploy_contract_fatal(workspace: Path, *, include_frontend: bool = True) -> list[str]:
@@ -191,8 +191,8 @@ def deploy_contract_fatal(workspace: Path, *, include_frontend: bool = True) -> 
     api_dir = frontend / "src" / "api"
     if api_dir.exists():
         found = any(
-            "import.meta.env.VITE_API_URL" in read_generated_text(f)
-            for f in api_dir.glob("*.ts*")
+            "import.meta.env.VITE_API_URL" in read_generated_text(api_file)
+            for api_file in api_dir.glob("*.ts*")
         )
         if not found:
             violations.append(
@@ -231,7 +231,7 @@ def deploy_contract_warnings(workspace: Path) -> list[str]:
     warnings: list[str] = []
     py_files = _backend_py_files(workspace)
     if py_files:
-        all_text = "\n".join(read_generated_text(p).lower() for p in py_files)
+        all_text = "\n".join(read_generated_text(py_file).lower() for py_file in py_files)
         if "cors_origins" not in all_text:
             warnings.append(
                 "CORS no proviene de variable de entorno (usa settings/os.environ: BACKEND_CORS_ORIGINS)"
@@ -243,10 +243,10 @@ def deploy_contract_warnings(workspace: Path) -> list[str]:
                 if db_engine == "postgres"
                 else "La BD no lee DATABASE_URL del entorno"
             )
-        # Advisory: schemas *Out definidos sin response_model= en routes.py del mismo módulo
+        # No bloqueante al publicar: schemas *Out definidos sin response_model= en routes.py del mismo módulo
         backend_pkg = workspace / "src" / "backend" / "backend"
         if backend_pkg.is_dir():
-            for mod_dir in sorted(p for p in backend_pkg.iterdir() if p.is_dir() and p.name != "__pycache__"):
+            for mod_dir in sorted(subdir for subdir in backend_pkg.iterdir() if subdir.is_dir() and subdir.name != "__pycache__"):
                 schemas_py = mod_dir / "schemas.py"
                 routes_py = mod_dir / "routes.py"
                 if not (schemas_py.is_file() and routes_py.is_file()):
@@ -337,8 +337,8 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
     main_py = backend_pkg / "main.py"
     if main_py.exists():
         main_content = read_generated_text(main_py)
-        for im in include_prefix_re.finditer(main_content):
-            pref = im.group("prefix").strip()
+        for include_match in include_prefix_re.finditer(main_content):
+            pref = include_match.group("prefix").strip()
             if pref:
                 main_prefixes.append(pref)
 
@@ -346,30 +346,32 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
     primary_entities: set[str] = set()
     sub_routes: set[str] = set()
     for scan_root in scan_roots:
-        for p in scan_root.rglob("*.py"):
-            if "tests" in p.parts:
+        for backend_file in scan_root.rglob("*.py"):
+            if "tests" in backend_file.parts:
                 continue
-            content = read_generated_text(p)
+            content = read_generated_text(backend_file)
             pref_match = router_prefix_re.search(content)
             local_prefix = pref_match.group(1).strip() if pref_match else ""
             if not local_prefix and scoped_dir is not None and len(main_prefixes) == 1:
                 local_prefix = main_prefixes[0]
-            for m in route_regex.finditer(content):
-                raw_path = m.group("path")
+            for route_match in route_regex.finditer(content):
+                raw_path = route_match.group("path")
                 full_path = f"{local_prefix.rstrip('/')}/{raw_path.lstrip('/')}" if local_prefix else raw_path
-                segments = [seg.strip().lower() for seg in full_path.split("/") if seg.strip()]
-                for seg in segments:
-                    if seg.startswith("{"):
+                segments = [path_segment.strip().lower() for path_segment in full_path.split("/") if path_segment.strip()]
+                for path_segment in segments:
+                    if path_segment.startswith("{"):
                         continue
-                    if seg not in infra_segments and len(seg) > 2:
-                        primary_entities.add(seg)
+                    if path_segment not in infra_segments and len(path_segment) > 2:
+                        primary_entities.add(path_segment)
                         break
-                raw_segments = [seg.strip().lower() for seg in raw_path.split("/") if seg.strip()]
+                raw_segments = [path_segment.strip().lower() for path_segment in raw_path.split("/") if path_segment.strip()]
                 static_raw = [
-                    seg for seg in raw_segments if not seg.startswith("{") and seg not in {"api", "v1", "v2", "v3", "health"}
+                    path_segment
+                    for path_segment in raw_segments
+                    if not path_segment.startswith("{") and path_segment not in {"api", "v1", "v2", "v3", "health"}
                 ]
                 if len(static_raw) >= 2 or (
-                    len(raw_segments) >= 2 and any(s.startswith("{") for s in raw_segments[:-1]) and not raw_segments[-1].startswith("{")
+                    len(raw_segments) >= 2 and any(raw_segment.startswith("{") for raw_segment in raw_segments[:-1]) and not raw_segments[-1].startswith("{")
                 ):
                     last_seg = static_raw[-1] if static_raw else ""
                     if last_seg and len(last_seg) > 2:
@@ -379,13 +381,13 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
         return []
 
     consumer_texts: list[str] = []
-    for f in frontend_src.rglob("*.ts*"):
-        if "tests" in f.parts or "node_modules" in f.parts:
+    for frontend_file in frontend_src.rglob("*.ts*"):
+        if "tests" in frontend_file.parts or "node_modules" in frontend_file.parts:
             continue
-        rel_parts = f.relative_to(frontend_src).parts
+        rel_parts = frontend_file.relative_to(frontend_src).parts
         if rel_parts and rel_parts[0] == "api":
             continue
-        consumer_texts.append(read_generated_text(f).lower())
+        consumer_texts.append(read_generated_text(frontend_file).lower())
     all_frontend = "\n".join(consumer_texts)
 
     # También considera cubiertas las sub-rutas invocadas desde `src/api/*.ts` cuando algún
@@ -400,8 +402,8 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
             if api_file.name == "client.ts" or _is_test_or_vendor(api_file):
                 continue
             api_text = read_generated_text(api_file)
-            exported_syms = [fn or const for fn, const in export_sym_re.findall(api_text) if fn or const]
-            if any(re.search(rf"\b{re.escape(sym.lower())}\b", all_frontend) for sym in exported_syms):
+            exported_syms = [fn_name or const_name for fn_name, const_name in export_sym_re.findall(api_text) if fn_name or const_name]
+            if any(re.search(rf"\b{re.escape(symbol.lower())}\b", all_frontend) for symbol in exported_syms):
                 api_extra_texts.append(api_text.lower())
     all_wired_frontend = "\n".join([all_frontend, *api_extra_texts])
 
@@ -420,21 +422,21 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
     if tech_path.is_file():
         with contextlib.suppress(OSError, ValueError, TypeError):
             tech_data = json.loads(read_generated_text(tech_path))
-            for req in tech_data.get("requirements", []) or []:
-                if not isinstance(req, dict):
+            for requirement in tech_data.get("requirements", []) or []:
+                if not isinstance(requirement, dict):
                     continue
-                ui_obs = req.get("ui_obligations") or []
-                if isinstance(ui_obs, list) and any("backend_only" in str(x).lower() for x in ui_obs):
-                    for ep in req.get("api_contracts") or []:
-                        for seg in re.findall(r"/([a-z0-9_-]{3,})", str(ep).lower()):
-                            backend_only_routes.add(f"/{seg}")
+                ui_obs = requirement.get("ui_obligations") or []
+                if isinstance(ui_obs, list) and any("backend_only" in str(obligation).lower() for obligation in ui_obs):
+                    for endpoint_entry in requirement.get("api_contracts") or []:
+                        for endpoint_segment in re.findall(r"/([a-z0-9_-]{3,})", str(endpoint_entry).lower()):
+                            backend_only_routes.add(f"/{endpoint_segment}")
 
     missing_sub_routes = [
-        sr
-        for sr in sorted(sub_routes)
-        if sr not in backend_only_routes
-        and sr not in all_wired_frontend
-        and sr.lstrip("/") not in backend_only_routes
+        sub_route
+        for sub_route in sorted(sub_routes)
+        if sub_route not in backend_only_routes
+        and sub_route not in all_wired_frontend
+        and sub_route.lstrip("/") not in backend_only_routes
     ]
 
     violations: list[str] = []
@@ -448,7 +450,7 @@ def check_api_frontend_parity(workspace: Path, spec_id: str | None) -> list[str]
             violations.append(
                 f"Paridad API-Frontend incompleta: Faltan componentes o llamadas en frontend para las rutas de: {', '.join(missing_entities)}"
             )
-    if missing_sub_routes and any("<" in txt for txt in consumer_texts):
+    if missing_sub_routes and any("<" in consumer_text for consumer_text in consumer_texts):
         violations.append(
             "Paridad Endpoint-UI incompleta: el backend expone sub-rutas/acciones sin pantalla o botón conectado en React: "
             + ", ".join(missing_sub_routes[:8])
@@ -481,9 +483,9 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
         try:
             mdata = json.loads(read_generated_text(proj_manifest))
             prior_ids = {
-                str(s.get("id"))
-                for s in (mdata.get("specs") or [])
-                if isinstance(s, dict) and s.get("implemented") and str(s.get("id")) != str(spec_id)
+                str(spec_entry.get("id"))
+                for spec_entry in (mdata.get("specs") or [])
+                if isinstance(spec_entry, dict) and spec_entry.get("implemented") and str(spec_entry.get("id")) != str(spec_id)
             }
             has_prior_specs = bool(prior_ids)
         except (OSError, ValueError, TypeError):
@@ -493,14 +495,14 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
     scoped_backend = (backend_pkg / meta_slug) if (has_prior_specs and meta_slug) else backend_pkg
     custom_py_files = (
         [
-            p for p in scoped_backend.rglob("*.py")
-            if p.name != "__init__.py" and "tests" not in p.parts
+            py_file for py_file in scoped_backend.rglob("*.py")
+            if py_file.name != "__init__.py" and "tests" not in py_file.parts
         ]
         if scoped_backend.exists()
         else []
     )
     if not has_prior_specs:
-        custom_py_files = [p for p in custom_py_files if p.name not in base_py_files]
+        custom_py_files = [py_file for py_file in custom_py_files if py_file.name not in base_py_files]
 
     main_py = backend_pkg / "main.py"
     has_router_included = False
@@ -524,9 +526,9 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
         if has_prior_specs and meta_slug:
             scoped_fe = frontend_src / "views" / meta_slug
             slug_mentioned = any(
-                meta_slug in read_generated_text(f).lower()
-                for f in frontend_src.rglob("*.ts*")
-                if f.is_file() and "tests" not in f.parts and "node_modules" not in f.parts
+                meta_slug in read_generated_text(frontend_file).lower()
+                for frontend_file in frontend_src.rglob("*.ts*")
+                if frontend_file.is_file() and "tests" not in frontend_file.parts and "node_modules" not in frontend_file.parts
             )
             if not (scoped_fe.exists() and any(scoped_fe.rglob("*.ts*"))) and not slug_mentioned:
                 violations.append(
@@ -535,8 +537,8 @@ def check_spec_implementation(workspace: Path, spec_id: str | None, spec_name: s
                 )
         else:
             all_ts = [
-                p for p in frontend_src.rglob("*.ts*")
-                if p.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in p.parts
+                ts_file for ts_file in frontend_src.rglob("*.ts*")
+                if ts_file.name not in ("main.tsx", "client.ts", "index.css", "vite-env.d.ts") and "tests" not in ts_file.parts
             ]
             app_tsx = frontend_src / "App.tsx"
             if len(all_ts) <= 1 and app_tsx.exists():
@@ -822,19 +824,19 @@ def _sibling_route_auth_issues(root: Path) -> list[str]:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             route_paths: list[str] = []
-            for dec in node.decorator_list:
+            for decorator in node.decorator_list:
                 if (
-                    isinstance(dec, ast.Call)
-                    and isinstance(dec.func, ast.Attribute)
-                    and dec.func.attr in {"get", "post", "put", "patch", "delete"}
-                    and dec.args
-                    and isinstance(dec.args[0], ast.Constant)
-                    and isinstance(dec.args[0].value, str)
+                    isinstance(decorator, ast.Call)
+                    and isinstance(decorator.func, ast.Attribute)
+                    and decorator.func.attr in {"get", "post", "put", "patch", "delete"}
+                    and decorator.args
+                    and isinstance(decorator.args[0], ast.Constant)
+                    and isinstance(decorator.args[0].value, str)
                 ):
-                    route_paths.append(dec.args[0].value)
+                    route_paths.append(decorator.args[0].value)
             if not route_paths:
                 continue
-            if all(rp == "/" or rp.startswith(exempt_prefix) for rp in route_paths):
+            if all(route_path == "/" or route_path.startswith(exempt_prefix) for route_path in route_paths):
                 continue
             fn_src = ast.unparse(node.args)
             if not auth_dep_re.search(fn_src):
@@ -935,23 +937,23 @@ def auth_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
 
 def _regex_max_length(pattern_str: str) -> int | None:
     """Estima la longitud máxima aceptada por un regex simple `^...$` con `{m,M}`."""
-    m = re.search(r"\{\s*\d+\s*,\s*(\d+)\s*\}", pattern_str)
-    if not m:
+    quantifier_match = re.search(r"\{\s*\d+\s*,\s*(\d+)\s*\}", pattern_str)
+    if not quantifier_match:
         return None
-    main_max = int(m.group(1))
-    before = pattern_str[: m.start()]
+    main_max = int(quantifier_match.group(1))
+    before = pattern_str[: quantifier_match.start()]
     # Quita delimitadores de clase/anclas iniciales y cuenta cuantificadores/prefijos previos (ej. `^\+?` -> +1)
     stripped = before.lstrip("^")
     # Remueve la clase `[...]` inmediatamente asociada al `{m,M}` principal
     stripped = re.sub(r"(?:\[[^\]]*\]|\\.|[^\[])$", "", stripped)
     extra = 0
-    for token_m in re.finditer(r"(?:\[[^\]]*\]|\\.|[^\\{}])(?:\{\s*\d+\s*(?:,\s*(\d+)\s*)?\}|([?+*]))?", stripped):
-        tok = token_m.group(0)
-        if not tok:
+    for token_match in re.finditer(r"(?:\[[^\]]*\]|\\.|[^\\{}])(?:\{\s*\d+\s*(?:,\s*(\d+)\s*)?\}|([?+*]))?", stripped):
+        token_text = token_match.group(0)
+        if not token_text:
             continue
-        if token_m.group(1):
-            extra += int(token_m.group(1))
-        elif token_m.group(2) in ("*", "+"):
+        if token_match.group(1):
+            extra += int(token_match.group(1))
+        elif token_match.group(2) in ("*", "+"):
             return None
         else:
             extra += 1
@@ -1003,31 +1005,31 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
                 and isinstance(stmt.value, ast.Constant)
                 and isinstance(stmt.value.value, str)
             ):
-                est = _regex_max_length(stmt.value.value)
-                if est is not None:
-                    regex_max[stmt.targets[0].id] = est
+                estimated_len = _regex_max_length(stmt.value.value)
+                if estimated_len is not None:
+                    regex_max[stmt.targets[0].id] = estimated_len
 
         validator_regex: dict[str, set[str]] = {}
-        for cls_node in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+        for cls_node in (ast_node for ast_node in ast.walk(tree) if isinstance(ast_node, ast.ClassDef)):
             for stmt in cls_node.body:
                 if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
                 target_fields: list[str] = []
-                for dec in stmt.decorator_list:
-                    if isinstance(dec, ast.Call):
-                        fn = getattr(dec.func, "id", "") or getattr(dec.func, "attr", "")
-                        if fn in {"field_validator", "validator"}:
+                for decorator in stmt.decorator_list:
+                    if isinstance(decorator, ast.Call):
+                        decorator_name = getattr(decorator.func, "id", "") or getattr(decorator.func, "attr", "")
+                        if decorator_name in {"field_validator", "validator"}:
                             target_fields.extend(
                                 arg.value
-                                for arg in dec.args
+                                for arg in decorator.args
                                 if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
                             )
                 if not target_fields:
                     continue
                 fn_src = ast.unparse(stmt)
                 used_pats = {pat for pat in regex_max if re.search(rf"\b{re.escape(pat)}\b", fn_src)}
-                for fld in target_fields:
-                    validator_regex.setdefault(fld, set()).update(used_pats)
+                for target_field in target_fields:
+                    validator_regex.setdefault(target_field, set()).update(used_pats)
 
         for field_name, col_len in col_lengths.items():
             # 1) Validators Pydantic que referencian cualquier patrón regex `{m,M}` con M > String(N)
@@ -1039,11 +1041,11 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
                         f"caracteres pero en models.py es `String({col_len})` (causará DataError 500 en PostgreSQL)."
                     )
             # 2) Patrón con token semántico compartido con la columna (ej. SKU_PATTERN <-> product_sku, PHONE_RE <-> phone)
-            field_tokens = {tok for tok in field_name.lower().split("_") if len(tok) >= 3}
+            field_tokens = {token for token in field_name.lower().split("_") if len(token) >= 3}
             for pat_name, pat_max in regex_max.items():
                 if pat_name in validator_regex.get(field_name, set()):
                     continue
-                pat_tokens = {tok for tok in pat_name.lower().split("_") if len(tok) >= 3 and tok not in {"pattern", "regex"}}
+                pat_tokens = {token for token in pat_name.lower().split("_") if len(token) >= 3 and token not in {"pattern", "regex"}}
                 if (field_tokens & pat_tokens) and pat_max > col_len:
                     issues.append(
                         f"{schema_file.relative_to(root)}: `{pat_name}` permite hasta {pat_max} caracteres "
@@ -1057,28 +1059,28 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
                     and node.target.id == field_name
                     and isinstance(node.value, ast.Call)
                 ):
-                    for kw in node.value.keywords:
+                    for keyword_arg in node.value.keywords:
                         if (
-                            kw.arg == "max_length"
-                            and isinstance(kw.value, ast.Constant)
-                            and isinstance(kw.value.value, int)
-                            and kw.value.value > col_len
+                            keyword_arg.arg == "max_length"
+                            and isinstance(keyword_arg.value, ast.Constant)
+                            and isinstance(keyword_arg.value.value, int)
+                            and keyword_arg.value.value > col_len
                         ):
                             issues.append(
                                 f"{schema_file.relative_to(root)}:{node.lineno}: `{field_name}` declara "
-                                f"`max_length={kw.value.value}` mayor que `String({col_len})` en models.py."
+                                f"`max_length={keyword_arg.value.value}` mayor que `String({col_len})` en models.py."
                             )
-                        if kw.arg == "pattern":
-                            pat_val = kw.value.value if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) else None
-                            est = (
+                        if keyword_arg.arg == "pattern":
+                            pat_val = keyword_arg.value.value if isinstance(keyword_arg.value, ast.Constant) and isinstance(keyword_arg.value.value, str) else None
+                            estimated_len = (
                                 _regex_max_length(pat_val)
                                 if pat_val is not None
-                                else (regex_max.get(kw.value.id) if isinstance(kw.value, ast.Name) else None)
+                                else (regex_max.get(keyword_arg.value.id) if isinstance(keyword_arg.value, ast.Name) else None)
                             )
-                            if est is not None and est > col_len:
+                            if estimated_len is not None and estimated_len > col_len:
                                 issues.append(
                                     f"{schema_file.relative_to(root)}:{node.lineno}: el patrón de `{field_name}` permite hasta "
-                                    f"{est} caracteres (> `String({col_len})` en models.py)."
+                                    f"{estimated_len} caracteres (> `String({col_len})` en models.py)."
                                 )
     return issues
 
@@ -1125,28 +1127,28 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
                 target_name = node.target.id
                 call_node = node.value
             if target_name and call_node is not None:
-                fn = getattr(call_node.func, "id", "") or getattr(call_node.func, "attr", "")
-                if fn in {"Column", "mapped_column"} and any(
-                    kw.arg == "nullable" and isinstance(kw.value, ast.Constant) and kw.value.value is True
-                    for kw in call_node.keywords
+                call_name = getattr(call_node.func, "id", "") or getattr(call_node.func, "attr", "")
+                if call_name in {"Column", "mapped_column"} and any(
+                    keyword_arg.arg == "nullable" and isinstance(keyword_arg.value, ast.Constant) and keyword_arg.value.value is True
+                    for keyword_arg in call_node.keywords
                 ):
                     nullable_cols.add(target_name)
 
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            fn = getattr(node.func, "id", "") or getattr(node.func, "attr", "")
-            if fn != "Index":
+            call_name = getattr(node.func, "id", "") or getattr(node.func, "attr", "")
+            if call_name != "Index":
                 continue
             is_unique = any(
-                kw.arg == "unique" and isinstance(kw.value, ast.Constant) and kw.value.value is True
-                for kw in node.keywords
+                keyword_arg.arg == "unique" and isinstance(keyword_arg.value, ast.Constant) and keyword_arg.value.value is True
+                for keyword_arg in node.keywords
             )
             has_nulls_nd = any(
-                kw.arg == "postgresql_nulls_not_distinct"
-                and isinstance(kw.value, ast.Constant)
-                and kw.value.value is True
-                for kw in node.keywords
+                keyword_arg.arg == "postgresql_nulls_not_distinct"
+                and isinstance(keyword_arg.value, ast.Constant)
+                and keyword_arg.value.value is True
+                for keyword_arg in node.keywords
             )
             if not is_unique or has_nulls_nd or resolved_engine != "postgres":
                 continue
@@ -1189,7 +1191,7 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             fn_src = ast.unparse(node)
-            if_tests = [ast.unparse(n.test) for n in ast.walk(node) if isinstance(n, ast.If)]
+            if_tests = [ast.unparse(if_node.test) for if_node in ast.walk(node) if isinstance(if_node, ast.If)]
 
             # 1) Cualquier función de transición/desactivación que carga un registro existente y pone `*.is_active = False`
             # debe validar previamente que ese registro siga activo (ya sea por `if ... is_active` o filtro SQL `.is_active`)
@@ -1240,8 +1242,8 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             is_get = any(
-                isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "get"
-                for d in node.decorator_list
+                isinstance(decorator, ast.Call) and getattr(decorator.func, "attr", "") == "get"
+                for decorator in node.decorator_list
             )
             if is_get:
                 for call in ast.walk(node):
@@ -1280,8 +1282,8 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
         if not p_text:
             continue
         if "delete_cookie" in p_text and "samesite" in p_text:
-            for dc_m in re.finditer(r"\.delete_cookie\(([^)]*)\)", p_text, re.DOTALL):
-                if "samesite" not in dc_m.group(1) or "secure" not in dc_m.group(1):
+            for delete_cookie_match in re.finditer(r"\.delete_cookie\(([^)]*)\)", p_text, re.DOTALL):
+                if "samesite" not in delete_cookie_match.group(1) or "secure" not in delete_cookie_match.group(1):
                     issues.append(
                         f"{py_file.relative_to(root)}: `delete_cookie(...)` no replica `samesite`/`secure` usados en `set_cookie`, "
                         "por lo que el logout puede fallar en cookies cross-origin HTTPS."
@@ -1316,12 +1318,12 @@ def _backend_integrity_issues(root: Path, *, db_engine: str | None = None) -> li
         if "def get_current_user_optional" in p_text:
             with contextlib.suppress(SyntaxError):
                 tree = ast.parse(p_text)
-                for fn in ast.walk(tree):
-                    if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == "get_current_user_optional":
-                        fn_src = ast.unparse(fn)
-                        if "decode" in fn_src and not any(isinstance(sub, ast.Try) for sub in ast.walk(fn)):
+                for func_node in ast.walk(tree):
+                    if isinstance(func_node, (ast.FunctionDef, ast.AsyncFunctionDef)) and func_node.name == "get_current_user_optional":
+                        fn_src = ast.unparse(func_node)
+                        if "decode" in fn_src and not any(isinstance(subnode, ast.Try) for subnode in ast.walk(func_node)):
                             issues.append(
-                                f"{py_file.relative_to(root)}:{fn.lineno} (`get_current_user_optional`): "
+                                f"{py_file.relative_to(root)}:{func_node.lineno} (`get_current_user_optional`): "
                                 "decodifica el token sin `try/except`; captura tokens inválidos/expirados y devuelve `None`."
                             )
                         break
@@ -1344,8 +1346,8 @@ def _frontend_hygiene_issues(workspace: Path, quality: dict[str, Any]) -> list[s
             )
             break
     prod_files = [
-        p for p in sorted(frontend_src.rglob("*.ts*"))
-        if p.is_file() and not _is_test_or_vendor(p)
+        frontend_file for frontend_file in sorted(frontend_src.rglob("*.ts*"))
+        if frontend_file.is_file() and not _is_test_or_vendor(frontend_file)
     ]
     for path in prod_files:
         text = _strip_ts_comments(read_generated_text(path))
@@ -1384,8 +1386,8 @@ def _frontend_hygiene_issues(workspace: Path, quality: dict[str, Any]) -> list[s
             re.search(r"\bset(?:Auth|Session)?Token\b", text)
             and re.search(r"catch\s*(?:\([^)]*\))?\s*\{[^}]*\bsetUser\s*\(\s*null\s*\)[^}]*\}", text, re.DOTALL)
         ):
-            for c_m in re.finditer(r"catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}", text, re.DOTALL):
-                body = c_m.group(1)
+            for catch_match in re.finditer(r"catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}", text, re.DOTALL):
+                body = catch_match.group(1)
                 if "setUser(null)" in body and not re.search(r"set(?:Auth|Session)?Token\s*\(\s*null\s*\)|removeItem\(", body):
                     issues.append(
                         f"{path.relative_to(workspace)}: limpia `user` en `catch` pero olvida limpiar el token almacenado "
@@ -1396,9 +1398,9 @@ def _frontend_hygiene_issues(workspace: Path, quality: dict[str, Any]) -> list[s
     e2e = quality.get("e2e") if isinstance(quality.get("e2e"), dict) else {}
     if quality.get("frontend_component_tests") and (quality.get("has_auth") or e2e.get("required")):
         test_texts = [
-            read_generated_text(p)
-            for p in sorted(frontend_src.rglob("*.test.ts*"))
-            if p.is_file() and "node_modules" not in p.parts
+            read_generated_text(test_file)
+            for test_file in sorted(frontend_src.rglob("*.test.ts*"))
+            if test_file.is_file() and "node_modules" not in test_file.parts
         ]
         combined_tests = "\n".join(test_texts)
         if test_texts and not re.search(
@@ -1502,7 +1504,7 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
         r'<Route\b[^>]*\bpath\s*=\s*["\'](/[^"\']+)["\'][^>]*\belement\s*=\s*\{(?![^}]*<Navigate)',
         app_text,
     )
-    business_routes = [r for r in dict.fromkeys(route_matches) if r not in {"/", "*"}]
+    business_routes = [route_path for route_path in dict.fromkeys(route_matches) if route_path not in {"/", "*"}]
     if len(business_routes) < 2:
         return []
     non_app_texts = [
@@ -1511,7 +1513,7 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
         if path.is_file() and not _is_test_or_vendor(path) and path != app_tsx
     ]
     combined = "\n".join(non_app_texts)
-    if not any(tok in combined for tok in ("<Link", "<NavLink", "navigate(")):
+    if not any(nav_token in combined for nav_token in ("<Link", "<NavLink", "navigate(")):
         return []
     orphans: list[str] = []
     for route in business_routes:
@@ -1529,7 +1531,7 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
     # de entrada desde fuera de su propia carpeta (AppShell/Navbar/Sidebar/DashboardPage o config nav.ts).
     views_dir = frontend_src / "views"
     if views_dir.is_dir():
-        module_dirs = sorted(d for d in views_dir.iterdir() if d.is_dir())
+        module_dirs = sorted(entry_dir for entry_dir in views_dir.iterdir() if entry_dir.is_dir())
         if len(module_dirs) >= 2:
             auth_prefixes = ("/setup", "/login", "/restablecer", "/register", "/forgot-password")
             all_routes = re.findall(
@@ -1537,9 +1539,9 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
                 app_text,
             )
             all_src_files = [
-                p
-                for p in frontend_src.rglob("*.ts*")
-                if p.is_file() and not _is_test_or_vendor(p) and p != app_tsx
+                source_file
+                for source_file in frontend_src.rglob("*.ts*")
+                if source_file.is_file() and not _is_test_or_vendor(source_file) and source_file != app_tsx
             ]
             # Recopilar rutas de entrada por módulo para poder identificar hubs globales de navegación
             # (incluyendo el caso habitual donde Spec 1 aloja DashboardPage/AppShell dentro de su carpeta).
@@ -1577,32 +1579,32 @@ def _orphan_route_issues(workspace: Path) -> list[str]:
                     for path, elem in all_routes
                     if "/:" not in path
                     and path not in {"/", "*"}
-                    and not any(path.startswith(a) for a in auth_prefixes)
+                    and not any(path.startswith(auth_prefix) for auth_prefix in auth_prefixes)
                     and any(re.search(rf"\b{re.escape(comp)}\b", elem) for comp in imported_from_module)
                 ]
                 if entry_routes:
                     module_entry_routes[slug] = (mod_dir, entry_routes)
 
-            src_text_cache = {p: read_generated_text(p) for p in all_src_files}
+            src_text_cache = {source_file: read_generated_text(source_file) for source_file in all_src_files}
             for slug, (mod_dir, entry_routes) in module_entry_routes.items():
                 other_module_routes = [
-                    r
+                    route_path
                     for other_slug, (_other_dir, other_routes) in module_entry_routes.items()
                     if other_slug != slug
-                    for r in other_routes
+                    for route_path in other_routes
                 ]
                 nav_texts: list[str] = []
-                for p, text in src_text_cache.items():
-                    if mod_dir not in p.parents:
+                for source_file, text in src_text_cache.items():
+                    if mod_dir not in source_file.parents:
                         nav_texts.append(text)
-                    elif other_module_routes and any(r in text for r in other_module_routes):
+                    elif other_module_routes and any(route_path in text for route_path in other_module_routes):
                         # Archivo dentro del propio módulo que actúa como shell/dashboard multi-módulo
                         nav_texts.append(text)
                 nav_combined = "\n".join(nav_texts)
                 has_global_nav = any(
-                    tok in nav_combined for tok in ("<Link", "<NavLink", "navigate(", "to:", "path:")
+                    nav_token in nav_combined for nav_token in ("<Link", "<NavLink", "navigate(", "to:", "path:")
                 )
-                if has_global_nav and not any(r in nav_combined for r in entry_routes):
+                if has_global_nav and not any(route_path in nav_combined for route_path in entry_routes):
                     issues.append(
                         f"El módulo `{slug}` no tiene enlace de entrada desde la navegación global ni el Dashboard "
                         f"(AppShell/Navbar/Sidebar/DashboardPage); enlaza al menos: {', '.join(entry_routes[:3])}"
@@ -1633,9 +1635,9 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
     if not frontend_src.is_dir():
         return []
     source_texts = [
-        read_generated_text(p)
-        for p in frontend_src.rglob("*.ts*")
-        if p.is_file() and not _is_test_or_vendor(p)
+        read_generated_text(source_file)
+        for source_file in frontend_src.rglob("*.ts*")
+        if source_file.is_file() and not _is_test_or_vendor(source_file)
     ]
     if (frontend_root / "index.html").is_file():
         source_texts.append(read_generated_text(frontend_root / "index.html"))
@@ -1658,8 +1660,8 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
                     continue
                 parts = testid.split("-")
                 matched_dynamic = any(
-                    f"{'-'.join(parts[:idx])}-${{" in combined
-                    for idx in range(2, len(parts) + 1)
+                    f"{'-'.join(parts[:prefix_len])}-${{" in combined
+                    for prefix_len in range(2, len(parts) + 1)
                 )
                 if not matched_dynamic:
                     missing.append(testid)
@@ -1782,9 +1784,9 @@ def quality_contract_issues(
             uses_uuid_col = False
             if backend_pkg.exists():
                 uses_uuid_col = any(
-                    "as_uuid=True" in read_generated_text(mf)
-                    for mf in backend_pkg.rglob("models.py")
-                    if "tests" not in mf.parts
+                    "as_uuid=True" in read_generated_text(model_file)
+                    for model_file in backend_pkg.rglob("models.py")
+                    if "tests" not in model_file.parts
                 )
             for test_file in backend_tests.rglob("*.py"):
                 text = read_generated_text(test_file)
@@ -1889,11 +1891,11 @@ def legacy_path_issues(workspace: Path, *, scope: str = "all") -> list[str]:
         targets.extend(LEGACY_BACKEND_PATHS)
     if scope in ("all", "frontend"):
         targets.extend(LEGACY_FRONTEND_PATHS)
-    for rel in targets:
-        candidate = workspace / rel
+    for legacy_rel_path in targets:
+        candidate = workspace / legacy_rel_path
         if candidate.is_file() or (candidate.is_dir() and any(candidate.rglob("*"))):
             issues.append(
-                f"Ruta de compatibilidad prohibida '{rel}': mueve la implementación a la ruta canónica del módulo."
+                f"Ruta de compatibilidad prohibida '{legacy_rel_path}': mueve la implementación a la ruta canónica del módulo."
             )
     return issues
 
@@ -1930,21 +1932,21 @@ def _frontend_test_body(name: str, text: str) -> str | None:
     quote: str | None = None
     escaped = False
     for index in range(opening, len(text)):
-        ch = text[index]
+        current_char = text[index]
         if escaped:
             escaped = False
             continue
         if quote:
-            if ch == "\\" and quote != "`":
+            if current_char == "\\" and quote != "`":
                 escaped = True
-            elif ch == quote:
+            elif current_char == quote:
                 quote = None
             continue
-        if ch in ("'", '"', "`"):
-            quote = ch
-        elif ch == "{":
+        if current_char in ("'", '"', "`"):
+            quote = current_char
+        elif current_char == "{":
             depth += 1
-        elif ch == "}":
+        elif current_char == "}":
             depth -= 1
             if depth == 0:
                 return text[opening : index + 1]
@@ -2016,17 +2018,17 @@ def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list
     covered_reqs: set[str] = set()
     if tasks_text:
         matches = list(TASK_HEADING_RE.finditer(tasks_text))
-        for idx, match in enumerate(matches):
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(tasks_text)
+        for match_idx, match in enumerate(matches):
+            block_end = matches[match_idx + 1].start() if match_idx + 1 < len(matches) else len(tasks_text)
             task_id = match.group(1).strip()
-            block = tasks_text[match.end():end]
-            fields = {k.strip(): v.strip() for k, v in TASK_FIELD_RE.findall(block)}
+            block = tasks_text[match.end():block_end]
+            fields = {field_key.strip(): field_val.strip() for field_key, field_val in TASK_FIELD_RE.findall(block)}
             raw_reqs = " ".join([fields.get("Requisito Satisfecho", ""), fields.get("Requisitos", ""), block])
-            req_ids = {f"REQ-{int(n):02d}" for n in TASK_REQ_RE.findall(raw_reqs)}
+            req_ids = {f"REQ-{int(req_num):02d}" for req_num in TASK_REQ_RE.findall(raw_reqs)}
             covered_reqs.update(req_ids)
             archivo = fields.get("Archivo", "") or fields.get("Archivos", "")
-            paths = sorted({p.rstrip(".,;:)") for p in TASK_PATH_RE.findall(archivo)}) or sorted(
-                {p.rstrip(".,;:)") for p in TASK_PATH_RE.findall(block)}
+            paths = sorted({declared_path.rstrip(".,;:)") for declared_path in TASK_PATH_RE.findall(archivo)}) or sorted(
+                {declared_path.rstrip(".,;:)") for declared_path in TASK_PATH_RE.findall(block)}
             )
             for rel_path in paths:
                 candidate = workspace / rel_path.rstrip("/")
@@ -2197,8 +2199,8 @@ def playwright_smoke_script() -> str:
 
 
 def _smoke_python(backend_dir: Path) -> str:
-    for rel in (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe"):
-        candidate = backend_dir / rel
+    for python_rel_path in (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe"):
+        candidate = backend_dir / python_rel_path
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return sys.executable or "python3"
@@ -2211,10 +2213,10 @@ def run_smoke(workspace: Path) -> dict[str, list[str]]:
 
     backend_dir = workspace / "src" / "backend"
     if (backend_dir / "backend" / "main.py").exists():
-        py = _smoke_python(backend_dir)
+        python_executable = _smoke_python(backend_dir)
         try:
-            proc = subprocess.run(
-                [py, "-c", backend_smoke_script()],
+            smoke_process = subprocess.run(
+                [python_executable, "-c", backend_smoke_script()],
                 cwd=backend_dir,
                 env=os.environ.copy(),
                 capture_output=True,
@@ -2222,9 +2224,9 @@ def run_smoke(workspace: Path) -> dict[str, list[str]]:
                 timeout=30,
                 check=False,
             )
-            if proc.returncode != 0:
-                tail = (proc.stderr or proc.stdout or "").strip()[-800:]
-                errors.append(f"smoke backend falló: {tail or f'exit={proc.returncode}'}")
+            if smoke_process.returncode != 0:
+                tail = (smoke_process.stderr or smoke_process.stdout or "").strip()[-800:]
+                errors.append(f"smoke backend falló: {tail or f'exit={smoke_process.returncode}'}")
         except subprocess.TimeoutExpired:
             errors.append("smoke backend: timeout tras 30s")
         except OSError as exc:
@@ -2241,22 +2243,22 @@ def run_smoke(workspace: Path) -> dict[str, list[str]]:
             if not bun_bin:
                 warnings.append("Bun no disponible en PATH; smoke frontend (playwright) omitido.")
             else:
-                env = os.environ.copy()
-                if "PLAYWRIGHT_BROWSERS_PATH" not in env and Path("/opt/playwright").exists():
-                    env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/playwright"
+                smoke_env = os.environ.copy()
+                if "PLAYWRIGHT_BROWSERS_PATH" not in smoke_env and Path("/opt/playwright").exists():
+                    smoke_env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/playwright"
                 try:
-                    proc = subprocess.run(
+                    smoke_process = subprocess.run(
                         [bun_bin, "-e", playwright_smoke_script()],
                         cwd=frontend_dir,
-                        env=env,
+                        env=smoke_env,
                         capture_output=True,
                         text=True,
                         timeout=30,
                         check=False,
                     )
-                    output = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
-                    if proc.returncode != 0:
-                        errors.append(f"smoke frontend (playwright) falló: {output[-800:] or f'exit={proc.returncode}'}")
+                    output = f"{smoke_process.stdout or ''}\n{smoke_process.stderr or ''}".strip()
+                    if smoke_process.returncode != 0:
+                        errors.append(f"smoke frontend (playwright) falló: {output[-800:] or f'exit={smoke_process.returncode}'}")
                     elif "[INFO] Playwright omitido:" in output:
                         warnings.append(output.splitlines()[-1])
                 except subprocess.TimeoutExpired:
