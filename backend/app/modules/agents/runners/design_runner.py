@@ -47,7 +47,7 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
             steering_text = st_val
 
         accumulated_context = service.fetch_accumulated_project_context(
-            None, context.project_id, current_spec_id=context.spec_id
+            context.project_id, current_spec_id=context.spec_id
         )
     except Exception as e:
         logger.error("[run_design_agent] Pre-fetch context error: %s", e)

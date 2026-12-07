@@ -13,7 +13,6 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import tool
@@ -24,12 +23,6 @@ from sqlalchemy import delete, select
 from app.db.session import get_sync_session
 from app.modules.codegen.db_profiles import get_db_target
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
-
-try:
-    import jsonschema
-except ImportError:
-    jsonschema = None
-
 
 # ── Context & DB Helpers ──────────────────────────────────────────────────────
 
@@ -84,17 +77,6 @@ def _save_document(
         logger.warning("Could not save document via ORM: %s", exc)
 
 
-def _save_document_clean(
-    client_or_none: Any,
-    project_id: str,
-    doc_key: str,
-    content: str,
-    spec_id: str | None = None,
-) -> None:
-    """Backwards compatibility alias for _save_document using SQLAlchemy sync session."""
-    _save_document(project_id, doc_key, content, spec_id)
-
-
 def _read_document(
     project_id: str,
     doc_key: str,
@@ -124,22 +106,7 @@ def _read_document(
         return None
 
 
-# ── Schema & Constants ────────────────────────────────────────────────────────
-
-_DESIGN_SCHEMA = None
-
-
-def _get_design_schema():
-    global _DESIGN_SCHEMA
-    if _DESIGN_SCHEMA is None:
-        schema_path = (
-            Path(__file__).resolve().parent.parent.parent.parent
-            / "framework-design-kit"
-            / "schemas"
-            / "design.schema.json"
-        )
-        _DESIGN_SCHEMA = json.loads(schema_path.read_text(encoding="utf-8"))
-    return _DESIGN_SCHEMA
+# ── Constants & Context Helpers ──────────────────────────────────────────────
 
 
 def get_default_steering(db_engine: str | None = None) -> str:
@@ -664,7 +631,7 @@ def read_upstream_architecture() -> str:
         return result
 
 
-def fetch_accumulated_project_context(client_unused: Any, project_id: str, current_spec_id: str | None = None) -> str:
+def fetch_accumulated_project_context(project_id: str, current_spec_id: str | None = None) -> str:
     """Fetch accumulated context of all completed specs in the project (having a design_doc or design)."""
     try:
         p_uuid = uuid.UUID(str(project_id))
@@ -738,7 +705,7 @@ def read_project_architecture() -> str:
     if not project_id:
         return "Error: No project_id in context."
 
-    accumulated = fetch_accumulated_project_context(None, project_id, current_spec_id=spec_id)
+    accumulated = fetch_accumulated_project_context(project_id, current_spec_id=spec_id)
     if not accumulated:
         return "No previously completed spec designs found in this project. You are designing the initial spec architecture."
     return accumulated

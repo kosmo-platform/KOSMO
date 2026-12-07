@@ -83,9 +83,7 @@ def validate_minimum_length(content: str | None, minimum_characters: int = 50, e
         raise RuntimeError(error_message)
 
 
-_clean_markdown_fences = strip_markdown_code_fences
 sanitize_brief_content = sanitize_brief_text
-sanitize_roadmap_content = sanitize_roadmap_text
 _extract_design_artifacts = extract_design_payloads
 
 

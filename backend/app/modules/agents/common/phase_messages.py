@@ -7,10 +7,6 @@ class DiscoveryPhaseMessages:
     LLM_INVOCATION_ERROR = "[run_discovery_agent] LLM invocation error: %s"
 
     @staticmethod
-    def drafting(project_name: str) -> str:
-        return f"Paso 2: Redactando Discovery Brief para '{project_name}'..."
-
-    @staticmethod
     def empty_response_error(provider: str, model_name: str) -> str:
         return f"El proveedor {provider} ({model_name}) no devolvió contenido para el Discovery Brief."
 
@@ -20,7 +16,6 @@ class RoadmapPhaseMessages:
     ROLE = "Creador"
     LOADING_BRIEF = "Paso 1: Cargando Discovery Brief de producto..."
     MISSING_BRIEF_ERROR = "No se puede generar el Roadmap: falta el Discovery Brief de producto. Genera la fase de Discovery primero."
-    DRAFTING_ROADMAP = "Paso 2: Sintetizando arquitectura de módulos y Roadmap..."
     SAVING_ROADMAP = "Paso 3: Persistiendo Roadmap en la base de datos..."
     COMPLETED = "Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Roadmap estructurado listo."
     LLM_INVOCATION_ERROR = "[run_roadmap_agent] LLM invocation error: %s"
@@ -52,10 +47,6 @@ class OverviewPhaseMessages:
     LLM_INVOCATION_ERROR = "[run_overview_agent] LLM invocation error: %s"
 
     @staticmethod
-    def drafting(spec_name: str) -> str:
-        return f"Paso 2: Generando Overview técnico y contexto de arquitectura para '{spec_name}'..."
-
-    @staticmethod
     def empty_response_error(provider: str, model_name: str) -> str:
         return f"El proveedor {provider} ({model_name}) no devolvió contenido para el Overview."
 
@@ -70,10 +61,6 @@ class RequirementsPhaseMessages:
     LLM_INVOCATION_ERROR = "[run_requirements_agent] LLM invocation error: %s"
 
     @staticmethod
-    def drafting(spec_name: str) -> str:
-        return f"Paso 2: Redactando Requisitos y funcionalidades para '{spec_name}'..."
-
-    @staticmethod
     def empty_response_error(provider: str, model_name: str) -> str:
         return f"El proveedor {provider} ({model_name}) no devolvió contenido para los Requisitos."
 
@@ -82,29 +69,17 @@ class DesignPhaseMessages:
     STAGE = "Design"
     ROLE = "Creador"
     PREFETCH_CONTEXT = "Paso 1: Pre-cargando contexto de arquitectura, Steering y spec..."
-    MISSING_REQUIREMENTS_ERROR = "No se puede generar el diseño técnico: faltan los Requisitos del módulo. Genera la fase de Requisitos primero."
-    SAVING_ARTIFACTS = "Paso 3: Persistiendo artefactos de diseño (Árbol de Directorios y Diagrama de Clases)..."
     COMPLETED = "Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Diseño de módulo listo."
-    INVALID_ARTIFACTS_ERROR = "El modelo no generó artefactos de diseño válidos (árbol de archivos o clases)."
     LLM_INVOCATION_ERROR = "[run_design_agent] LLM invocation error: %s"
-
-    @staticmethod
-    def drafting(spec_name: str) -> str:
-        return f"Paso 2: Diseñando Árbol de Directorios y Diagrama de Clases para '{spec_name}'..."
 
 
 class TasksPhaseMessages:
     STAGE = "Tasks"
     ROLE = "Creador"
     PREFETCH_CONTEXT = "Paso 1: Pre-cargando contexto de arquitectura, diseño técnico y requisitos..."
-    MISSING_DESIGN_ERROR = "No se puede generar tareas: falta el diseño técnico (diagrama de clases o árbol de directorios). Genera la fase de Diseño primero."
     SAVING_TASKS = "Paso 3: Persistiendo tareas de implementación en la base de datos..."
     COMPLETED = "Paso 4: Validación Fast-Path aprobada exitosamente (0ms). Tareas de implementación listas."
     LLM_INVOCATION_ERROR = "[run_tasks_agent] LLM invocation error: %s"
-
-    @staticmethod
-    def drafting(spec_name: str) -> str:
-        return f"Paso 2: Descomponiendo tareas atómicas de implementación para '{spec_name}'..."
 
     @staticmethod
     def empty_response_error(provider: str, model_name: str) -> str:

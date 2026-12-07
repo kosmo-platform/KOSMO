@@ -200,7 +200,7 @@ sequenceDiagram
   con el rigor formal de la ingeniería de software guiada por especificaciones (SDD), `prepare_generation_task()` / `_run_pending_planning_if_needed()` ejecuta
   `technical_planning.ensure_headless_tasks()`. Si `specs/{spec_id}/tasks.md` no existe en la BD, se sintetiza de forma automatizada
   utilizando el mismo proveedor, modelo (`temperature=0.0`) y credenciales configurados para codegen.
-  El modelo (`TASKS_CREATOR_SYSTEM`) actúa como *Principal Software Architect*, traduciendo los requisitos EARS
+  El modelo (`get_tasks_creator_system()`) actúa como *Principal Software Architect*, traduciendo los requisitos EARS
   a 4 fases prescriptivas (Modelos, Endpoints/Routers, UI React y Tests) con mapeo estricto `[Satisface REQ-XX]`.
   En tiempo de codegen, `build_prompt()` inyecta `tasks.md` como Regla 0 (`PLAN DE TAREAS PRESCRIPTIVO Y SECUENCIAL`),
   y `tasks.json` como contrato estructurado, colapsando los grados de libertad de OpenCode y garantizando

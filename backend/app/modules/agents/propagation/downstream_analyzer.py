@@ -222,9 +222,6 @@ def analyze_downstream_impact(
     roadmap_context: str | None = None,
     source_doc_key: str = "discovery",
     upstream_brief_context: str | None = None,
-    upstream_overview_context: str | None = None,
-    upstream_requirements_context: str | None = None,
-    upstream_specs_context: str | None = None,
 ) -> DownstreamImpact:
     """Analyze impact of a source document change on a downstream artifact across any phase."""
     orig_content = downstream_artifact.get("content", "")

@@ -29,7 +29,6 @@ app/modules/agents/
 ├── translation_diagnostics.py   # Métricas y trazas de traducción
 ├── tools.py                     # Herramientas LangChain síncronas (chat y utilidades)
 ├── models.py                    # Entidades SQLAlchemy (AgentConfig, ChatMessage, TokenUsageLog)
-├── repository.py                # Repositorios CRUD de config, chat y telemetría
 ├── token_tracking_service.py    # Cálculo y registro de consumo/costos de tokens
 ├── config_service.py            # Jerarquía y resolución de configuraciones por proyecto/usuario
 ├── prompts/                     # Plantillas de usuario y rúbricas por fase (8 archivos + __init__)
@@ -69,8 +68,8 @@ app/modules/agents/
   - `SPECS_CREATOR_SYSTEM`: Extracción limpia de especificaciones modulares en formato JSON plano con descripciones ejecutivas concisas (2–3 líneas, 30–50 palabras).
   - `OVERVIEW_CREATOR_SYSTEM`: Límites explícitos de alcance y contratos con el resto del sistema.
   - `REQUIREMENTS_CREATOR_SYSTEM`: Requisitos orientados a *Citizen Developer* con historia de usuario integrada (sin `Objetivo`), subsección `#### Funcionalidades` (`#### Features` en inglés) y redacción limpia en el idioma configurado del proyecto.
-  - `DESIGN_CREATOR_SYSTEM`: Árbol de directorios canónico con raíz `src/` indicando `[Existente]` / `[Nuevo]` y diagrama de clases de software con tipado estricto de Python 3.12+.
-  - `TASKS_CREATOR_SYSTEM`: Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación; complementado por `prompts/tasks_prompts.py` (tests por cada `acceptance_criteria` y rama crítica, test Vitest cuando hay `ui_obligations` y tope de 16–20 tareas). El planificador recibe el contrato canónico de arquitectura y no puede inventar rutas de compatibilidad.
+  - `get_design_creator_system()` (plantilla `_DESIGN_CREATOR_TEMPLATE`): Árbol de directorios canónico con raíz `src/` indicando `[Existente]` / `[Nuevo]` y diagrama de clases de software con tipado estricto de Python 3.12+.
+  - `get_tasks_creator_system()` (plantilla `_TASKS_CREATOR_TEMPLATE`): Tareas atómicas con identificadores `TASK-XXX`, archivos de destino, clases/métodos a implementar y criterios de verificación; complementado por `prompts/tasks_prompts.py` (tests por cada `acceptance_criteria` y rama crítica, test Vitest cuando hay `ui_obligations` y tope de 16–20 tareas). El planificador recibe el contrato canónico de arquitectura y no puede inventar rutas de compatibilidad.
 - **Eliminación Total de Directivas de Herramientas**: No contiene instrucciones que induzcan al LLM a emitir llamadas sintácticas o bloques de herramientas (`<｜DSML｜>`, `read_...()`, `save_...()`).
 
 ### 4. `prompts/` (Paquete de Plantillas y Rúbricas)
@@ -81,15 +80,11 @@ Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`disco
 - Se ejecutan con sesiones síncronas (`get_sync_session()`) operando sobre `Document`, `Spec` y `SpecDependency`.
 - Se usan por el asistente interactivo de chat por subfase; no son el mecanismo de persistencia de las fases generativas.
 
-### 6. `models.py` y `repository.py` (Persistencia de Agentes)
+### 6. `models.py` (Persistencia de Agentes)
 - **`models.py`**:
   - `AgentConfig`: Sobrescritura de proveedor y modelo por usuario/proyecto (la edición de prompts desde UI/API fue retirada; `PUT /configs/{slot_key}` limpia/ignora `system_prompt`).
   - `ChatMessage`: Historial de conversación interactiva por fase y spec.
   - `TokenUsageLog`: Registro granular de tokens de entrada/salida y costes.
-- **`repository.py`**:
-  - `AgentConfigRepository`: CRUD de configuraciones.
-  - `ChatRepository`: Gestión del historial conversacional.
-  - `TelemetryRepository`: Métricas analíticas de consumo y costes agregados.
 
 ### 7. `token_tracking_service.py` y `app/core/pricing/`
 - Registra consumo y estima costos dinámicamente con `PricingCatalogService` (`models.dev` con caché L1 RAM / L2 PostgreSQL y fallback estático en `app/core/model_metadata.py`) para OpenAI, Anthropic, DeepSeek y Google; soporta descuentos de caché (`cache_read` / `cache_write`), `reasoning_tokens`, múltiples tramos de contexto (`context_tiers`) y `precalculated_costs` por paso (usado por Codegen).

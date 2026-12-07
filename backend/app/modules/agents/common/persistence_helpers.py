@@ -250,13 +250,4 @@ _read_spec_info_from_db = read_spec_info
 _read_specs_from_db = read_specs_list
 _read_upstream_requirements_from_db = read_upstream_requirements
 _sync_specs_to_db = sync_specs_to_db
-_bg_save_document = save_phase_document
-
-
-def _bg_save_brief(access_token: str, project_id: str, content: str) -> None:
-    save_phase_document(access_token, project_id, "brief", content)
-
-
-def _bg_save_roadmap(access_token: str, project_id: str, content: str) -> None:
-    save_phase_document(access_token, project_id, "roadmap", content)
 

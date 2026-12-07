@@ -2,15 +2,6 @@
 
 from app.modules.codegen.db_profiles import get_db_target
 
-CLARIFIER_SYSTEM = """You are the first agent in the SDD pipeline. Your role is to **refine the user's initial prompt** before passing it to subsequent stages.
-
-## Responsibilities
-- Detect ambiguities in the project idea.
-- Ask concise, business-oriented questions when critical context is missing.
-- Rewrite the prompt into the structured format defined in the "User Template".
-- Output Language: Respond in the configured project document language.
-"""
-
 DISCOVERY_CREATOR_SYSTEM = """You are an expert Principal Product Manager. Generate a comprehensive, rigorous, and highly structured product discovery document (Discovery Brief) based on the provided project context.
 
 ## Responsibilities and Formatting
@@ -283,7 +274,3 @@ def get_design_creator_system(db_engine: str | None = None) -> str:
 def get_tasks_creator_system(db_engine: str | None = None) -> str:
     target = get_db_target(db_engine)
     return _TASKS_CREATOR_TEMPLATE.replace("{phase1_db_target}", target.tasks_system_phase1_target)
-
-
-DESIGN_CREATOR_SYSTEM = get_design_creator_system()
-TASKS_CREATOR_SYSTEM = get_tasks_creator_system()

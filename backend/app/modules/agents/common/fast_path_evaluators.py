@@ -247,13 +247,3 @@ def serialize_evaluation(evaluation: dict) -> dict:
             for c in evaluation.get("criteria", [])
         ],
     }
-
-
-_eval_brief_mechanically = evaluate_brief_structure
-_eval_roadmap_mechanically = evaluate_roadmap_structure
-_eval_specs_mechanically = evaluate_specs_structure
-_eval_overview_mechanically = evaluate_overview_structure
-_eval_requirements_mechanically = evaluate_requirements_structure
-_eval_design_mechanically = evaluate_design_artifacts
-_eval_tasks_mechanically = evaluate_tasks_structure
-_serialize_evaluation = serialize_evaluation
