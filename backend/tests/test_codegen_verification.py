@@ -8,11 +8,13 @@ import tomllib
 import unittest
 import venv
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from app.modules.codegen import static_gates
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenService
 from app.modules.codegen.templates import write_base_scaffold
+from app.modules.codegen.verification import SandboxVerifier
 
 
 class CodegenVerificationTests(unittest.TestCase):
@@ -58,33 +60,64 @@ class CodegenVerificationTests(unittest.TestCase):
         self.assertEqual(checks[0][2], [sys.executable, "-m", "ruff", "check", "."])
         self.assertEqual(checks[1][2][0], "project-venv-python")
 
-    def test_missing_workspace_ruff_falls_back_and_keeps_real_lint_failures(self):
-        missing = subprocess.CompletedProcess([], 1, "", "No module named ruff")
-        for result in (
-            subprocess.CompletedProcess([], 0, "All checks passed!", ""),
-            subprocess.CompletedProcess([], 1, "F821 Undefined name `unknown`", ""),
-        ):
-            with (
-                self.subTest(exit=result.returncode),
-                patch("app.modules.codegen.service.shutil.which", return_value="managed-ruff"),
-                patch("app.modules.codegen.service.subprocess.run", side_effect=[missing, result]) as run,
-            ):
-                ok, message = CodegenService._run_check(self.workspace, "src/backend", [sys.executable, "-m", "ruff"], "ruff backend")
-                self.assertEqual(ok, result.returncode == 0)
-                self.assertEqual(run.call_args.args[0], ["managed-ruff", "check", "."])
+    def _build_task(self) -> CodegenTask:
+        return CodegenTask(
+            user_id="user",
+            access_token="",
+            project_id="proj",
+            project_name="Test",
+            spec_id="spec-123",
+            spec_name="Materiales",
+            level="full",
+            retention="keep",
+            sync_github=False,
+            stack="fastapi-react",
+            prompt="",
+            provider="anthropic",
+            model="claude-sonnet-4-5",
+            api_keys={},
+            repo_name=None,
+            branch="main",
+            workspace_dir=self.workspace,
+        )
+
+    def test_sandbox_ruff_uses_managed_binary_and_keeps_real_lint_failures(self):
+        task = self._build_task()
+        verifier = SandboxVerifier(task, [])
+        mock_container = MagicMock()
+        mock_container.exec_run.side_effect = [
+            MagicMock(exit_code=0, output=b"All checks passed!"),
+            MagicMock(exit_code=1, output=b"F821 Undefined name `unknown`"),
+        ]
+        verifier._container = mock_container
+        for expected_ok in (True, False):
+            with self.subTest(expected_ok=expected_ok):
+                ok, message = verifier.run_check(
+                    "ruff backend",
+                    "src/backend",
+                    [sys.executable, "-m", "ruff", "check", "."],
+                )
+                self.assertEqual(ok, expected_ok)
+                executed = mock_container.exec_run.call_args.args[0][2]
+                self.assertIn("exec ruff check .", executed)
                 if not ok:
                     self.assertIn("F821", message)
                     self.assertNotIn("omitido", message)
 
-    def test_missing_managed_ruff_is_not_a_successful_check(self):
-        with (
-            patch("app.modules.codegen.service.shutil.which", return_value=None),
-            patch("app.modules.codegen.service.subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "No module named ruff")) as run,
+    def test_missing_sandbox_or_tool_is_not_a_successful_check(self):
+        task = self._build_task()
+        verifier = SandboxVerifier(task, [])
+        with patch(
+            "app.modules.codegen.verification.RuntimeEnvironment.get_docker_client",
+            side_effect=RuntimeError("docker unavailable"),
         ):
-            ok, message = CodegenService._run_check(self.workspace, "src/backend", CodegenService._ruff_command(), "ruff backend")
+            ok, message = verifier.run_check(
+                "ruff backend",
+                "src/backend",
+                CodegenService._ruff_command(),
+            )
         self.assertFalse(ok)
-        self.assertIn("actualiza", message)
-        self.assertEqual(run.call_count, 1)
+        self.assertIn("sandbox_unavailable", message)
 
     def test_scaffold_declares_dev_tools_and_preserves_existing_projects(self):
         task = CodegenTask(user_id="user", access_token="", project_id="project", project_name="Demo", spec_id=None, spec_name=None, level="full", retention="keep", sync_github=False, stack="fastapi-react", prompt="", provider="anthropic", model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main", workspace_dir=self.workspace)
@@ -109,12 +142,14 @@ class CodegenVerificationTests(unittest.TestCase):
         self.assertIn("No module named ruff", missing.stderr)
         source = self.backend / "example.py"
         source.write_text("answer = 42\n", encoding="utf-8")
-        name, directory, command = CodegenService._verification_checks(self.workspace, "full")[0]
-        self.assertEqual(CodegenService._run_check(self.workspace, directory, command, name), (True, ""))
+        _name, directory, command = CodegenService._verification_checks(self.workspace, "full")[0]
+        self.assertEqual(SandboxVerifier(self._build_task(), [])._translate_command(command), ["ruff", "check", "."])
+        ok_proc = subprocess.run(command, cwd=str(self.workspace / directory), capture_output=True, text=True, env=environment)
+        self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
         source.write_text("answer = unknown_name\n", encoding="utf-8")
-        ok, message = CodegenService._run_check(self.workspace, directory, command, name)
-        self.assertFalse(ok)
-        self.assertIn("F821", message)
+        fail_proc = subprocess.run(command, cwd=str(self.workspace / directory), capture_output=True, text=True, env=environment)
+        self.assertNotEqual(fail_proc.returncode, 0)
+        self.assertIn("F821", fail_proc.stdout + fail_proc.stderr)
 
     def test_check_api_frontend_parity_detects_orphan_endpoints(self):
         backend_pkg = self.workspace / "src/backend/backend"
@@ -130,14 +165,7 @@ class CodegenVerificationTests(unittest.TestCase):
         (frontend_src / "api/client.ts").parent.mkdir(parents=True, exist_ok=True)
         (frontend_src / "api/client.ts").write_text("export const api = {};", encoding="utf-8")
 
-        task = CodegenTask(
-            user_id="user", access_token="", project_id="proj", project_name="Test",
-            spec_id="spec-123", spec_name="Materiales", level="full", retention="keep",
-            sync_github=False, stack="fastapi-react", prompt="", provider="anthropic",
-            model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main",
-            workspace_dir=self.workspace,
-        )
-        violations = CodegenService._check_api_frontend_parity(task)
+        violations = static_gates.check_api_frontend_parity(self.workspace, "spec-123")
         self.assertTrue(any("materials" in v for v in violations))
 
     def test_check_api_frontend_parity_passes_when_implemented(self):
@@ -157,14 +185,7 @@ class CodegenVerificationTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        task = CodegenTask(
-            user_id="user", access_token="", project_id="proj", project_name="Test",
-            spec_id="spec-123", spec_name="Materiales", level="full", retention="keep",
-            sync_github=False, stack="fastapi-react", prompt="", provider="anthropic",
-            model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main",
-            workspace_dir=self.workspace,
-        )
-        violations = CodegenService._check_api_frontend_parity(task)
+        violations = static_gates.check_api_frontend_parity(self.workspace, "spec-123")
         self.assertEqual(violations, [])
 
     def test_verification_checks_lints_again_after_migration_generation(self):

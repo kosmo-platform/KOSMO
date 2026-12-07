@@ -145,7 +145,6 @@ SPEC_DOC_KEYS = (
 )
 
 EVENT_LOG_MAX = 500
-MIN_EXISTING_TASKS_LENGTH = 50
 MIN_GENERATED_TASKS_LENGTH = 30
 SUBSCRIBER_QUEUE_MAX = 100
 FINISH_GRACE_SECONDS = 600  # gracia post-fin: el run sigue consultable 10 min
@@ -423,12 +422,6 @@ class CodegenService:
         if not model:
             model = default_choice or CodegenService._COLD_START_DEFAULT_MODELS.get(provider, "")
         return provider, model
-
-    @classmethod
-    def _has_tasks_specification(cls, documents: dict[str, Any], spec_id: str) -> bool:
-        spec_documents = documents.get("specs", {}).get(spec_id, {})
-        existing_tasks = spec_documents.get("tasks", "")
-        return bool(existing_tasks and len(str(existing_tasks).strip()) >= MIN_EXISTING_TASKS_LENGTH)
 
     @classmethod
     def _invoke_with_continuation(
@@ -2810,8 +2803,6 @@ class CodegenService:
 
     # ── Verificación determinista post-agente ─────────────────────────────
 
-    VERIFY_CHECK_TIMEOUT_SECONDS = 600  # 10 min por check: nunca se cuelga el pipeline
-
     @staticmethod
     def _ruff_command() -> list[str]:
         # Ruff is KOSMO's verifier, independent of the generated app's venv.
@@ -2837,84 +2828,6 @@ class CodegenService:
             return [str(backend / rel)]
         return [sys.executable or "python"]
 
-    @staticmethod
-    def _run_check(workspace: Path, cwd_rel: str, cmd: list[str], check_name: str) -> tuple[bool, str]:
-        target_dir = workspace / cwd_rel
-        if not target_dir.exists():
-            return True, f"{check_name}: omitido (directorio {cwd_rel} no existe)"
-
-        binary = cmd[0]
-        # Si el ejecutable no está disponible en este entorno host (ej. bunx/bun en el contenedor del backend),
-        # intentar fallback a npx/npm o tolerar la ausencia (fue validado por el runner en el contenedor).
-        if not shutil.which(binary) and not Path(binary).exists():
-            if binary == "bunx" and shutil.which("npx"):
-                cmd = ["npx", *cmd[1:]]
-            elif binary == "bun" and shutil.which("npm"):
-                cmd = ["npm", *cmd[1:]]
-            else:
-                if check_name == "ruff backend":
-                    return False, "ruff backend: herramienta no disponible en KOSMO; actualiza la instalación."
-                logger.warning(
-                    "Verificación determinista '%s' omitida: '%s' no está instalado en el entorno host/backend",
-                    check_name,
-                    binary,
-                )
-                return True, f"{check_name}: omitido ('{binary}' no disponible en host, validado por runner)"
-
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-        # Aislar de variables de entorno del host que contaminan subprocesos Python de diferente versión
-        env.pop("PYTHONHOME", None)
-        env.pop("PYTHONPATH", None)
-        env.pop("VIRTUAL_ENV", None)
-        # Aislar de base de datos host para que las pruebas corran en SQLite local
-        env.pop("DATABASE_URL", None)
-        env.pop("DATABASE_URL_SYNC", None)
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=str(target_dir),
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS,
-                errors="replace",
-            )
-        except subprocess.TimeoutExpired:
-            mins = CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS // 60
-            return False, f"{check_name}: TIMEOUT (> {mins} min)"
-        except FileNotFoundError as exc:
-            if check_name == "ruff backend":
-                return False, "ruff backend: herramienta no disponible en KOSMO; actualiza la instalación."
-            logger.warning("Verificación '%s' no ejecutable en host: %s", check_name, exc)
-            return True, f"{check_name}: omitido (herramienta no disponible en host: {exc})"
-        except Exception as exc:  # binario con error de ejecución
-            return False, f"{check_name}: {type(exc).__name__}: {exc}"
-        if proc.returncode != 0:
-            tail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-800:]
-            if check_name == "ruff backend" and "No module named ruff" in tail:
-                # Si el python del venv local no contiene ruff, intentar con ruff directo o sys.executable
-                fallback_cmd = CodegenService._ruff_command()
-                if fallback_cmd == cmd:
-                    return False, "ruff backend: herramienta no disponible en KOSMO; actualiza la instalación."
-                try:
-                    f_proc = subprocess.run(
-                        fallback_cmd,
-                        cwd=str(target_dir),
-                        capture_output=True,
-                        text=True,
-                        env=env,
-                        timeout=CodegenService.VERIFY_CHECK_TIMEOUT_SECONDS,
-                        errors="replace",
-                    )
-                    if f_proc.returncode == 0:
-                        return True, ""
-                    fallback_tail = ((f_proc.stdout or "") + "\n" + (f_proc.stderr or ""))[-800:]
-                    return False, f"{check_name} falló (exit={f_proc.returncode}):\n{fallback_tail}"
-                except Exception as exc:
-                    return False, f"{check_name}: {type(exc).__name__}: no se pudo ejecutar la verificación."
-            return False, f"{check_name} falló (exit={proc.returncode}):\n{tail}"
-        return True, ""
-
     @classmethod
     def _deploy_contract_fatal(cls, workspace: Path) -> list[str]:
         """Violaciones ESTRUCTURALES (la app no desplegaría): bloquean el push."""
@@ -2929,11 +2842,6 @@ class CodegenService:
     def _check_spec_implementation(cls, task: CodegenTask) -> list[str]:
         """Detecta si el agente salió prematuramente sin implementar los archivos del módulo."""
         return static_gates.check_spec_implementation(task.workspace_dir, task.spec_id, task.spec_name)
-
-    @classmethod
-    def _check_api_frontend_parity(cls, task: CodegenTask) -> list[str]:
-        """Verifica que los recursos de negocio expuestos en backend tengan cobertura en frontend."""
-        return static_gates.check_api_frontend_parity(task.workspace_dir, task.spec_id)
 
     @classmethod
     def _playwright_smoke_script(cls) -> str:
@@ -3335,20 +3243,10 @@ class CodegenService:
                         with contextlib.suppress(OSError):
                             db_file.unlink(missing_ok=True)
 
-    @staticmethod
-    def _security_scan_text(path: Path, text: str) -> str:
-        """Extrae solo código ejecutable; ignora comentarios, docstrings y tests."""
-        return static_gates.security_scan_text(path, text)
-
     @classmethod
     def _security_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
         """Impide publicar autenticación basada en cabeceras o localStorage del cliente."""
         return static_gates.security_contract_issues(workspace, spec_id)
-
-    @staticmethod
-    def _password_minimum_issue(root: Path) -> str | None:
-        """Detecta campos ``password`` sin un mínimo razonable en Pydantic."""
-        return static_gates.password_minimum_issue(root)
 
     @classmethod
     def _auth_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
