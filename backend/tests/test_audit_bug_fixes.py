@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage
 from sqlalchemy import JSON, create_engine
@@ -80,6 +81,7 @@ def audit_db(monkeypatch):
     ):
         monkeypatch.setattr(f"{mod}.get_sync_session", fake_session, raising=False)
     monkeypatch.setattr("app.db.session.get_sync_session", fake_session)
+    monkeypatch.setattr("app.core.crypto.settings.encryption_key", Fernet.generate_key().decode())
     return fake_session
 
 

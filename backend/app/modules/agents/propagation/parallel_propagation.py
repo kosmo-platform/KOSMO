@@ -190,7 +190,7 @@ async def _propagate_cascade_impl(
                 b_val = session.execute(b_stmt).scalar_one_or_none()
                 if b_val:
                     brief_content = b_val
-        except (SQLAlchemyError, ValueError) as exc:
+        except (SQLAlchemyError, ValueError, RuntimeError) as exc:
             logger.warning("[propagate_cascade] ORM fetch of brief failed: %s", exc)
 
         # Wave 1: Specs Globales
