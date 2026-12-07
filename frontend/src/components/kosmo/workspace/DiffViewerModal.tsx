@@ -41,6 +41,109 @@ import dagre from "dagre";
 
 const HIDDEN_INTERNAL_DOC_KEYS = new Set(["design", "tasks"]);
 
+export interface ScrollablePaneLike {
+  scrollTop: number;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
+}
+
+export interface DualPaneScrollSyncOptions {
+  leaderLockMs?: number;
+  echoWindowMs?: number;
+  echoTolerancePx?: number;
+  now?: () => number;
+}
+
+export interface DualPaneScrollSyncController {
+  onScrollLeft: (left: ScrollablePaneLike | null, right: ScrollablePaneLike | null) => boolean;
+  onScrollRight: (left: ScrollablePaneLike | null, right: ScrollablePaneLike | null) => boolean;
+  reset: () => void;
+}
+
+/**
+ * Coordinates proportional scrolling between two panes while suppressing
+ * delayed programmatic scroll echoes, integer/DPR rounding drift, and macOS
+ * trackpad momentum feedback loops.
+ */
+export function createDualPaneScrollSync(
+  options: DualPaneScrollSyncOptions = {},
+): DualPaneScrollSyncController {
+  const leaderLockMs = options.leaderLockMs ?? 120;
+  const echoWindowMs = options.echoWindowMs ?? 350;
+  const echoTolerancePx = options.echoTolerancePx ?? 2;
+  const now =
+    options.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+
+  let activeLeader: "left" | "right" | null = null;
+  let lastLeaderAt = -Infinity;
+  const expectedEcho: Record<"left" | "right", { top: number; expiresAt: number } | null> = {
+    left: null,
+    right: null,
+  };
+
+  const syncFrom = (
+    source: "left" | "right",
+    sourcePane: ScrollablePaneLike | null,
+    targetPane: ScrollablePaneLike | null,
+  ): boolean => {
+    if (!sourcePane || !targetPane) return false;
+
+    const currentTime = now();
+
+    if (
+      activeLeader !== null &&
+      activeLeader !== source &&
+      currentTime - lastLeaderAt < leaderLockMs
+    ) {
+      return false;
+    }
+
+    const echo = expectedEcho[source];
+    if (echo !== null) {
+      if (
+        currentTime <= echo.expiresAt &&
+        Math.abs(sourcePane.scrollTop - echo.top) <= echoTolerancePx
+      ) {
+        return false;
+      }
+      expectedEcho[source] = null;
+    }
+
+    const maxSource = sourcePane.scrollHeight - sourcePane.clientHeight;
+    const maxTarget = targetPane.scrollHeight - targetPane.clientHeight;
+    if (maxSource <= 0 || maxTarget <= 0) return false;
+
+    const ratio = Math.min(1, Math.max(0, sourcePane.scrollTop / maxSource));
+    const nextTargetTop = ratio * maxTarget;
+
+    activeLeader = source;
+    lastLeaderAt = currentTime;
+    expectedEcho[source] = null;
+
+    if (Math.abs(targetPane.scrollTop - nextTargetTop) > 0.5) {
+      const targetSide = source === "left" ? "right" : "left";
+      targetPane.scrollTop = nextTargetTop;
+      expectedEcho[targetSide] = {
+        top: targetPane.scrollTop,
+        expiresAt: currentTime + echoWindowMs,
+      };
+    }
+
+    return true;
+  };
+
+  return {
+    onScrollLeft: (left, right) => syncFrom("left", left, right),
+    onScrollRight: (left, right) => syncFrom("right", right, left),
+    reset: () => {
+      activeLeader = null;
+      lastLeaderAt = -Infinity;
+      expectedEcho.left = null;
+      expectedEcho.right = null;
+    },
+  };
+}
+
 type MarkdownSectionBlock = {
   heading: string;
   normalized: string;
@@ -1474,7 +1577,11 @@ export function DiffViewerModal({
   const [viewMode, setViewMode] = useState<"split" | "proposed">("split");
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
-  const isSyncingRef = useRef<boolean>(false);
+  const scrollSync = useMemo(() => createDualPaneScrollSync(), []);
+
+  useEffect(() => {
+    scrollSync.reset();
+  }, [scrollSync, isOpen, viewMode]);
 
   // Draggable sizing state
   const [sidebarWidth, setSidebarWidth] = useState<number>(330);
@@ -1819,43 +1926,11 @@ export function DiffViewerModal({
 
   // Smart Proportional Scroll Synchronization Handlers
   const handleScrollLeft = () => {
-    if (isSyncingRef.current) return;
-    const left = leftPaneRef.current;
-    const right = rightPaneRef.current;
-    if (!left || !right) return;
-
-    const maxLeft = left.scrollHeight - left.clientHeight;
-    const maxRight = right.scrollHeight - right.clientHeight;
-
-    if (maxLeft <= 0 || maxRight <= 0) return;
-
-    isSyncingRef.current = true;
-    const ratio = left.scrollTop / maxLeft;
-    right.scrollTop = ratio * maxRight;
-
-    requestAnimationFrame(() => {
-      isSyncingRef.current = false;
-    });
+    scrollSync.onScrollLeft(leftPaneRef.current, rightPaneRef.current);
   };
 
   const handleScrollRight = () => {
-    if (isSyncingRef.current) return;
-    const left = leftPaneRef.current;
-    const right = rightPaneRef.current;
-    if (!left || !right) return;
-
-    const maxLeft = left.scrollHeight - left.clientHeight;
-    const maxRight = right.scrollHeight - right.clientHeight;
-
-    if (maxLeft <= 0 || maxRight <= 0) return;
-
-    isSyncingRef.current = true;
-    const ratio = right.scrollTop / maxRight;
-    left.scrollTop = ratio * maxLeft;
-
-    requestAnimationFrame(() => {
-      isSyncingRef.current = false;
-    });
+    scrollSync.onScrollRight(leftPaneRef.current, rightPaneRef.current);
   };
 
   // Helper to set decision with Module-Level Cascading Auto-Resolution

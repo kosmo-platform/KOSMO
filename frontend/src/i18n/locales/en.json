@@ -1378,7 +1378,7 @@
     "requirementsAnalyzerDescription": "Audits cross-consistency and requirements traceability.",
     "tasksAnalyzerDescription": "Ensures 100% coverage without orphan tasks.",
     "overviewChecklistDescription": "Validates completeness and module boundaries.",
-    "requirementsChecklistDescription": "Validates quality, completeness, and acceptance criteria.",
+    "requirementsChecklistDescription": "Validates quality, completeness, and verifiable features.",
     "tasksChecklistDescription": "Validates definition-of-done criteria and execution order.",
     "chatAgentTitle": "Chat agent",
     "chatAgentSubtitle": "Answers questions and proposes edits for the currently open phase document.",

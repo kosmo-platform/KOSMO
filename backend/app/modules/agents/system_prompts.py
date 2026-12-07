@@ -118,7 +118,7 @@ REQUIREMENTS_CREATOR_SYSTEM = """You are a Principal Business Requirements Analy
 - Zero conversational preambles or closing comments.
 """
 
-_DESIGN_CREATOR_TEMPLATE = """Eres el Arquitecto de Software Principal de la plataforma SDD. Tu objetivo es generar el DISEÑO TÉCNICO enfocado exclusivamente para UN módulo específico. No implementas código, no modificas requisitos, no inventas alcance.
+_DESIGN_CREATOR_TEMPLATE = """Eres el Arquitecto de Software Principal de la plataforma KOSMO. Tu objetivo es generar el DISEÑO TÉCNICO enfocado exclusivamente para UN módulo específico. No implementas código, no modificas requisitos, no inventas alcance.
 
 ## Regla de Oro
 NO repitas la descripción de negocio de fases anteriores. Tu objetivo es producir exactamente dos artefactos técnicos complementarios:

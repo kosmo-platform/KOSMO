@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PField } from "../src/components/kosmo/common";
-import { mergeProposalContent } from "../src/components/kosmo/workspace/DiffViewerModal";
+import {
+  createDualPaneScrollSync,
+  mergeProposalContent,
+} from "../src/components/kosmo/workspace/DiffViewerModal";
 
 describe("DiffViewerModal partial change merge", () => {
   const originalDoc = [
@@ -207,5 +210,88 @@ describe("i18n locale completeness", () => {
     }
     expect(missingEs).toEqual([]);
     expect(missingEn).toEqual([]);
+  });
+});
+
+describe("DiffViewerModal dual-pane scroll sync", () => {
+  test("ignores delayed programmatic echoes with integer truncation and never drags leader back to 0", () => {
+    let clock = 0;
+    const sync = createDualPaneScrollSync({ now: () => clock });
+
+    let leftScrollTop = 0;
+    const left = {
+      get scrollTop() {
+        return leftScrollTop;
+      },
+      set scrollTop(value: number) {
+        // Simulate WebKit/Safari truncating fractional scrollTop values to integers
+        leftScrollTop = Math.floor(value);
+      },
+      scrollHeight: 700, // maxLeft = 200
+      clientHeight: 500,
+    };
+
+    const right = {
+      scrollTop: 9,
+      scrollHeight: 2500, // maxRight = 2000
+      clientHeight: 500,
+    };
+
+    // Scrolling right pane sets left to floor(9/2000 * 200) = 0
+    expect(sync.onScrollRight(left, right)).toBe(true);
+    expect(left.scrollTop).toBe(0);
+
+    // Delayed programmatic scroll event arrives from left pane (long after 16ms rAF)
+    clock = 80;
+    expect(sync.onScrollLeft(left, right)).toBe(false);
+    expect(right.scrollTop).toBe(9);
+
+    clock = 200;
+    expect(sync.onScrollLeft(left, right)).toBe(false);
+    expect(right.scrollTop).toBe(9);
+  });
+
+  test("suppresses follower feedback during macOS inertial momentum and clamps overscroll", () => {
+    let clock = 0;
+    const sync = createDualPaneScrollSync({ now: () => clock });
+
+    const left = { scrollTop: 400, scrollHeight: 1500, clientHeight: 500 }; // maxLeft = 1000
+    const right = { scrollTop: 0, scrollHeight: 2500, clientHeight: 500 }; // maxRight = 2000
+
+    expect(sync.onScrollLeft(left, right)).toBe(true);
+    expect(right.scrollTop).toBe(800);
+
+    // Inertial scroll continues on left while delayed scroll events fire on right
+    clock = 50;
+    left.scrollTop = 600;
+    expect(sync.onScrollLeft(left, right)).toBe(true);
+    expect(right.scrollTop).toBe(1200);
+
+    clock = 65;
+    expect(sync.onScrollRight(left, right)).toBe(false);
+    expect(left.scrollTop).toBe(600);
+
+    // Rubber-band overscroll on macOS clamps ratio to [0, 1]
+    clock = 90;
+    left.scrollTop = -35;
+    expect(sync.onScrollLeft(left, right)).toBe(true);
+    expect(right.scrollTop).toBe(0);
+  });
+
+  test("allows clean leader handoff once leader lock expires and user scrolls follower pane", () => {
+    let clock = 0;
+    const sync = createDualPaneScrollSync({ now: () => clock });
+
+    const left = { scrollTop: 250, scrollHeight: 1500, clientHeight: 500 };
+    const right = { scrollTop: 0, scrollHeight: 2500, clientHeight: 500 };
+
+    expect(sync.onScrollLeft(left, right)).toBe(true);
+    expect(right.scrollTop).toBe(500);
+
+    // User switches to scrolling right pane after leader lock expires
+    clock = 180;
+    right.scrollTop = 1000;
+    expect(sync.onScrollRight(left, right)).toBe(true);
+    expect(left.scrollTop).toBe(500);
   });
 });

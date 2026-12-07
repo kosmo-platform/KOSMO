@@ -1378,7 +1378,7 @@
     "requirementsAnalyzerDescription": "Audita consistencia cruzada y trazabilidad de requisitos.",
     "tasksAnalyzerDescription": "Asegura 100% de cobertura sin tareas huérfanas.",
     "overviewChecklistDescription": "Valida completitud y límites del módulo.",
-    "requirementsChecklistDescription": "Valida calidad, completitud y criterios de aceptación.",
+    "requirementsChecklistDescription": "Valida calidad, completitud y funcionalidades.",
     "tasksChecklistDescription": "Valida criterios de terminado y orden de ejecución.",
     "chatAgentTitle": "Agente de chat",
     "chatAgentSubtitle": "Responde consultas y propone cambios sobre el documento de la fase abierta.",
