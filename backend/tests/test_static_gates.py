@@ -516,7 +516,9 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         draft = versions / "0002_draft.py"
         keep.write_text("ok", encoding="utf-8")
         draft.write_text("draft", encoding="utf-8")
-        CodegenService._prune_draft_migrations(self.workspace, {"0001_spec1.py"})
+        from app.modules.codegen import workspace_git
+
+        workspace_git.prune_draft_migrations(self.workspace, {"0001_spec1.py"})
         self.assertTrue(keep.exists())
         self.assertFalse(draft.exists())
 

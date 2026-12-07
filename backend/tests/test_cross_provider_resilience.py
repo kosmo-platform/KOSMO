@@ -410,20 +410,22 @@ def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path
     manifest.parent.mkdir(parents=True)
     manifest.write_text("{}", encoding="utf-8")
 
-    fp1 = CodegenService._workspace_non_e2e_fingerprint(
+    from app.modules.codegen import workspace_git
+
+    fp1 = workspace_git.workspace_non_e2e_fingerprint(
         tmp_path, ignore_migrations_after={"0001_base.py"}
     )
     manifest.write_text('{"flows": []}', encoding="utf-8")
     draft_mig.write_text("# draft autogen\n", encoding="utf-8")
     assert (
-        CodegenService._workspace_non_e2e_fingerprint(
+        workspace_git.workspace_non_e2e_fingerprint(
             tmp_path, ignore_migrations_after={"0001_base.py"}
         )
         == fp1
     )
     src_py.write_text("x = 2\n", encoding="utf-8")
     assert (
-        CodegenService._workspace_non_e2e_fingerprint(
+        workspace_git.workspace_non_e2e_fingerprint(
             tmp_path, ignore_migrations_after={"0001_base.py"}
         )
         != fp1
@@ -737,7 +739,9 @@ def test_compact_prompt_index_and_clean_pycache_rollback_and_fail_fast_402(tmp_p
     ghost = repo / "src" / "backend" / "backend" / "compras_y_abastecimiento" / "__pycache__"
     ghost.mkdir(parents=True)
     (ghost / "models.cpython-312.pyc").write_bytes(b"pyc")
-    CodegenService._restore_git_baseline(repo, head)
+    from app.modules.codegen import workspace_git
+
+    workspace_git.restore_git_baseline(repo, head)
     assert not (repo / "src" / "backend" / "backend" / "compras_y_abastecimiento").exists()
 
     # Fail-fast en HTTP 402 mata el proceso en curso sin esperar más eventos
@@ -783,9 +787,11 @@ def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp
         encoding="utf-8",
     )
 
-    fp_be_1 = CodegenService._workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
+    from app.modules.codegen import workspace_git
+
+    fp_be_1 = workspace_git.workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
     (fe / "src" / "App.tsx").write_text("export default function App(){return <div/>}\n", encoding="utf-8")
-    fp_be_2 = CodegenService._workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
+    fp_be_2 = workspace_git.workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
     assert fp_be_1 == fp_be_2
 
     checks = CodegenService._verification_checks(tmp_path, "full", "spec-1", include_e2e=False)

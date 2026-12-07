@@ -471,10 +471,12 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
     assert "migrations postgres" not in ran_checks
 
     # Verifica limpieza del workspace de primera spec conservando .git
+    from app.modules.codegen import workspace_git
+
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     (tmp_path / "stale.txt").write_text("old", encoding="utf-8")
-    CodegenService._clean_first_spec_workspace(tmp_path)
+    workspace_git.clean_first_spec_workspace(tmp_path)
     assert not (tmp_path / "stale.txt").exists()
     assert (tmp_path / ".git" / "HEAD").exists()
 

@@ -10,7 +10,7 @@ import venv
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from app.modules.codegen import static_gates
+from app.modules.codegen import static_gates, workspace_git
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenService
 from app.modules.codegen.templates import write_base_scaffold
@@ -36,7 +36,7 @@ class CodegenVerificationTests(unittest.TestCase):
             target = self.workspace / rel
             target.mkdir(parents=True)
             (target / "artifact.bin").write_text("basura", encoding="utf-8")
-        CodegenService._cleanup_ephemeral_artifacts(self.workspace)
+        workspace_git.cleanup_ephemeral_artifacts(self.workspace)
         self.assertTrue(source.exists())
         self.assertFalse((self.workspace / "src/backend/.venv").exists())
         self.assertFalse((self.workspace / "src/frontend/node_modules").exists())

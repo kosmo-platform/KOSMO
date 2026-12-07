@@ -30,7 +30,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -61,7 +60,7 @@ from app.db.session import get_sync_session
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
-from app.modules.codegen import static_gates
+from app.modules.codegen import static_gates, workspace_git
 from app.modules.codegen.contracts import ArchitectureContract, workspace_file_summary
 from app.modules.codegen.db_profiles import get_db_target, ui_language_policy
 from app.modules.codegen.engine import (
@@ -1791,277 +1790,12 @@ class CodegenService:
                     terminal_error = {"code": err_code, "message": err_msg}
         return terminal_error
 
-    @staticmethod
-    def _workspace_subtree_fingerprint(
-        workspace: Path,
-        rel_roots: tuple[str, ...],
-        *,
-        top_files: tuple[str, ...] = (),
-        ignore_migrations_after: set[str] | None = None,
-    ) -> str:
-        """Huella SHA-256 de un subconjunto de rutas (excluye `.kosmo/`, cachés y borradores Alembic)."""
-        skip_dirs = {
-            ".git", ".kosmo", ".venv", "node_modules", "dist", "build",
-            "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
-        }
-        file_hash_entries: list[tuple[str, bytes]] = []
-        for rel_root in rel_roots:
-            subtree_root_dir = workspace / rel_root
-            if not subtree_root_dir.exists():
-                continue
-            for walk_root, dirs, files in os.walk(subtree_root_dir):
-                dirs[:] = sorted(dir_name for dir_name in dirs if dir_name not in skip_dirs)
-                for fname in sorted(files):
-                    fpath = Path(walk_root) / fname
-                    if fpath.is_symlink():
-                        continue
-                    relative_path = fpath.relative_to(workspace).as_posix()
-                    if (
-                        ignore_migrations_after is not None
-                        and relative_path.startswith("src/backend/migrations/versions/")
-                        and fname.endswith(".py")
-                        and fname not in ignore_migrations_after
-                    ):
-                        continue
-                    with contextlib.suppress(OSError):
-                        file_hash_entries.append((relative_path, fpath.read_bytes()))
-        for top_name in top_files:
-            top_file = workspace / top_name
-            if top_file.is_file() and not top_file.is_symlink():
-                with contextlib.suppress(OSError):
-                    file_hash_entries.append((top_name, top_file.read_bytes()))
-        digest = hashlib.sha256()
-        for relative_path, file_sha256_bytes in sorted(file_hash_entries, key=lambda item: item[0]):
-            digest.update(relative_path.encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(hashlib.sha256(file_sha256_bytes).digest())
-            digest.update(b"\0")
-        return digest.hexdigest()
-
-    @classmethod
-    def _workspace_backend_fingerprint(
-        cls,
-        workspace: Path,
-        *,
-        ignore_migrations_after: set[str] | None = None,
-    ) -> str:
-        return cls._workspace_subtree_fingerprint(
-            workspace,
-            ("src/backend",),
-            top_files=("Dockerfile", "render.yaml"),
-            ignore_migrations_after=ignore_migrations_after,
-        )
-
-    @classmethod
-    def _workspace_non_e2e_fingerprint(
-        cls,
-        workspace: Path,
-        *,
-        ignore_migrations_after: set[str] | None = None,
-    ) -> str:
-        """Huella SHA-256 de archivos fuente/build (excluye `.kosmo/`, cachés y borradores Alembic)."""
-        return cls._workspace_subtree_fingerprint(
-            workspace,
-            ("src",),
-            top_files=("Dockerfile", "render.yaml"),
-            ignore_migrations_after=ignore_migrations_after,
-        )
-
-    @staticmethod
-    def _baseline_migration_files(workspace: Path) -> set[str]:
-        versions = workspace / "src" / "backend" / "migrations" / "versions"
-        if not versions.exists():
-            return set()
-        return {migration_file.name for migration_file in versions.glob("*.py")}
-
-    @staticmethod
-    def _prune_draft_migrations(workspace: Path, baseline: set[str]) -> None:
-        versions = workspace / "src" / "backend" / "migrations" / "versions"
-        if not versions.exists():
-            return
-        for path in versions.glob("*.py"):
-            if path.name not in baseline:
-                with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)
-
     @classmethod
     def _set_git_proc(cls, run_id: str, git_process: Any) -> None:
         if git_process is None:
             cls._active_git_subprocesses.pop(run_id, None)
         else:
             cls._active_git_subprocesses[run_id] = git_process
-
-    @staticmethod
-    def _git_head_sha(workspace: Path) -> str | None:
-        if not (workspace / ".git").exists():
-            return None
-        try:
-            git_result = subprocess.run(
-                ["git", "rev-parse", "--verify", "HEAD"],
-                cwd=str(workspace),
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            return git_result.stdout.strip() if git_result.returncode == 0 and git_result.stdout.strip() else None
-        except Exception:
-            return None
-
-    @staticmethod
-    def _git_safe_env() -> dict[str, str]:
-        env = dict(os.environ)
-        env["GIT_CONFIG_COUNT"] = "1"
-        env["GIT_CONFIG_KEY_0"] = "safe.directory"
-        env["GIT_CONFIG_VALUE_0"] = "*"
-        return env
-
-    @classmethod
-    def _create_git_checkpoint(cls, workspace: Path, spec_id: str | None) -> str | None:
-        """Crea un commit efímero en `refs/kosmo/wip-*` (sin mover HEAD) para salvar Pasada 0."""
-        if not (workspace / ".git").exists():
-            return None
-        env = cls._git_safe_env()
-        try:
-            # Usa un índice temporal para capturar archivos tracked + untracked bajo src/ sin ensuciar HEAD.
-            tmp_index = workspace / ".kosmo" / ".wip-index"
-            tmp_index.parent.mkdir(parents=True, exist_ok=True)
-            idx_env = {**env, "GIT_INDEX_FILE": str(tmp_index)}
-            with contextlib.suppress(OSError):
-                tmp_index.unlink(missing_ok=True)
-            head_tree = subprocess.run(
-                ["git", "read-tree", "HEAD"],
-                cwd=str(workspace),
-                env=idx_env,
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            if head_tree.returncode != 0:
-                return None
-            subprocess.run(
-                ["git", "add", "-A", "src"],
-                cwd=str(workspace),
-                env=idx_env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            tree_res = subprocess.run(
-                ["git", "write-tree"],
-                cwd=str(workspace),
-                env=idx_env,
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            with contextlib.suppress(OSError):
-                tmp_index.unlink(missing_ok=True)
-            tree_sha = tree_res.stdout.strip()
-            if tree_res.returncode != 0 or not tree_sha:
-                return None
-            commit_res = subprocess.run(
-                ["git", "commit-tree", tree_sha, "-p", "HEAD", "-m", f"kosmo-wip:{spec_id or 'spec'}"],
-                cwd=str(workspace),
-                env={
-                    **env,
-                    "GIT_AUTHOR_NAME": "KOSMO",
-                    "GIT_AUTHOR_EMAIL": "kosmo@local",
-                    "GIT_COMMITTER_NAME": "KOSMO",
-                    "GIT_COMMITTER_EMAIL": "kosmo@local",
-                },
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            wip_sha = commit_res.stdout.strip()
-            if commit_res.returncode != 0 or not wip_sha:
-                return None
-            ref_suffix = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(spec_id or "default"))
-            subprocess.run(
-                ["git", "update-ref", f"refs/kosmo/wip-{ref_suffix}", wip_sha],
-                cwd=str(workspace),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            return wip_sha
-        except Exception:
-            return None
-
-    @classmethod
-    def _restore_git_checkpoint(cls, workspace: Path, wip_sha: str) -> bool:
-        """Restaura los archivos de `src/` desde un checkpoint WIP sin mover HEAD."""
-        if not wip_sha or not (workspace / ".git").exists():
-            return False
-        env = cls._git_safe_env()
-        try:
-            git_result = subprocess.run(
-                ["git", "checkout", wip_sha, "--", "src"],
-                cwd=str(workspace),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            subprocess.run(
-                ["git", "reset", "HEAD", "--", "src"],
-                cwd=str(workspace),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            return git_result.returncode == 0
-        except Exception:
-            return False
-
-    @classmethod
-    def _restore_git_baseline(cls, workspace: Path, head_sha: str) -> None:
-        if not head_sha or not (workspace / ".git").exists():
-            return
-        env = cls._git_safe_env()
-        with contextlib.suppress(Exception):
-            subprocess.run(
-                ["git", "reset", "--hard", head_sha],
-                cwd=str(workspace),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            subprocess.run(
-                ["git", "clean", "-fd", "-e", ".kosmo"],
-                cwd=str(workspace),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            # `git clean -fd` (sin `-x`) deja archivos ignorados como `__pycache__/*.pyc`,
-            # dejando carpetas fantasma de módulos fallidos (ej. `compras_y_abastecimiento/`).
-            src_dir = workspace / "src"
-            if src_dir.exists():
-                for pycache in list(src_dir.rglob("__pycache__")):
-                    if pycache.is_dir() and not pycache.is_symlink():
-                        shutil.rmtree(pycache, ignore_errors=True)
-                for root, dirs, files in os.walk(src_dir, topdown=False):
-                    root_path = Path(root)
-                    if root_path == src_dir or root_path.is_symlink():
-                        continue
-                    if not dirs and not files:
-                        with contextlib.suppress(OSError):
-                            root_path.rmdir()
 
     async def _run_generation_pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
@@ -2179,9 +1913,9 @@ class CodegenService:
                 # Si es la primera spec sin módulos aprobados y se clonó un repo previo,
                 # limpia restos anteriores conservando `.git/` para evitar heredar código roto.
                 if was_cloned and not task.implemented_spec_ids:
-                    self._clean_first_spec_workspace(task.workspace_dir)
+                    workspace_git.clean_first_spec_workspace(task.workspace_dir)
 
-                prior_git_head = self._git_head_sha(task.workspace_dir)
+                prior_git_head = workspace_git.git_head_sha(task.workspace_dir)
 
                 if task.level == "full" and (
                     isinstance(strategy, ContainerStrategy) or get_db_target().engine_id == "sqlite"
@@ -2229,7 +1963,7 @@ class CodegenService:
                 write_base_scaffold(task.workspace_dir, task)
                 write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                 write_workspace_gitignore(task.workspace_dir)
-                baseline_migrations = self._baseline_migration_files(task.workspace_dir)
+                baseline_migrations = workspace_git.baseline_migration_files(task.workspace_dir)
 
                 # Ciclo de auto-reparación determinista: si cualquier verificación
                 # falla, alimentar el diagnóstico exacto a OpenCode en el MISMO contenedor
@@ -2381,7 +2115,7 @@ class CodegenService:
                         for blocking_issue in fatal_problems
                     )
                     pre_remediation_non_e2e_fingerprint = (
-                        self._workspace_non_e2e_fingerprint(
+                        workspace_git.workspace_non_e2e_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
                         )
@@ -2389,7 +2123,7 @@ class CodegenService:
                         else ""
                     )
                     pre_remediation_backend_fingerprint = (
-                        self._workspace_backend_fingerprint(
+                        workspace_git.workspace_backend_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
                         )
@@ -2415,7 +2149,7 @@ class CodegenService:
                         task.session_id = None
                     if attempt == 0 and prior_git_head:
                         wip_checkpoint_sha = await asyncio.to_thread(
-                            self._create_git_checkpoint, task.workspace_dir, task.spec_id
+                            workspace_git.create_git_checkpoint, task.workspace_dir, task.spec_id
                         )
                     had_session = bool(task.session_id)
                     remediation_error = await self._consume_execution_stream(
@@ -2458,7 +2192,7 @@ class CodegenService:
                             # Salvaguarda el código funcional ya producido en Pasada 0 (entrega con advertencias)
                             # en lugar de destruir 60-90 min de trabajo por un corte de saldo/timeout en remediación.
                             await asyncio.to_thread(
-                                self._restore_git_checkpoint, task.workspace_dir, wip_checkpoint_sha
+                                workspace_git.restore_git_checkpoint, task.workspace_dir, wip_checkpoint_sha
                             )
                             advisory_problems.append(
                                 f"Remediación interrumpida ({err_code}): {remediation_error.get('message') or ''}"
@@ -2490,7 +2224,7 @@ class CodegenService:
                     write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                     write_workspace_gitignore(task.workspace_dir)
                     post_remediation_non_e2e_fingerprint = (
-                        self._workspace_non_e2e_fingerprint(
+                        workspace_git.workspace_non_e2e_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
                         )
@@ -2498,7 +2232,7 @@ class CodegenService:
                         else ""
                     )
                     post_remediation_backend_fingerprint = (
-                        self._workspace_backend_fingerprint(
+                        workspace_git.workspace_backend_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
                         )
@@ -2518,7 +2252,7 @@ class CodegenService:
                         and pre_remediation_backend_fingerprint == post_remediation_backend_fingerprint
                     )
                     if not next_only_e2e and not next_skip_backend:
-                        self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
+                        workspace_git.prune_draft_migrations(task.workspace_dir, baseline_migrations)
                     attempt += 1
 
                 if task.cancel_requested:
@@ -2545,7 +2279,7 @@ class CodegenService:
 
                 if task.requires_github:
                     self._emit_and_record_event(task, status_event("pushing", "subiendo commit a GitHub"))
-                    message = self._commit_message(task)
+                    message = workspace_git.commit_message(task)
                     try:
                         commit_info = await asyncio.to_thread(
                             GitHubService().commit_and_push_workspace,
@@ -2637,7 +2371,7 @@ class CodegenService:
                 if handle is not None and retain and prior_git_head and (
                     should_purge or outcome not in ("completed", "push_failed")
                 ):
-                    await asyncio.to_thread(self._restore_git_baseline, handle.workspace_dir, prior_git_head)
+                    await asyncio.to_thread(workspace_git.restore_git_baseline, handle.workspace_dir, prior_git_head)
                 if should_purge:
                     with contextlib.suppress(Exception):
                         self.reset_project_code(
@@ -2649,13 +2383,13 @@ class CodegenService:
                     if preserve_prior_specs and handle is not None:
                         with contextlib.suppress(Exception):
                             _remove_symlinks(handle.workspace_dir)
-                            self._cleanup_ephemeral_artifacts(handle.workspace_dir)
+                            workspace_git.cleanup_ephemeral_artifacts(handle.workspace_dir)
                 elif handle is not None and retain:
                     # El código fuente puede conservarse para la siguiente spec, pero
                     # los entornos y builds ocupan cientos de MB y se recrean.
                     with contextlib.suppress(Exception):
                         _remove_symlinks(handle.workspace_dir)
-                        self._cleanup_ephemeral_artifacts(handle.workspace_dir)
+                        workspace_git.cleanup_ephemeral_artifacts(handle.workspace_dir)
                 if task.cancel_requested:
                     outcome = "cancelled"
                 duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
@@ -2703,7 +2437,7 @@ class CodegenService:
                 git_commit_info = await asyncio.to_thread(
                     GitHubService().commit_and_push_workspace,
                     task.access_token, task.user_id, task.repo_name, task.branch,
-                    str(task.workspace_dir), self._commit_message(task),
+                    str(task.workspace_dir), workspace_git.commit_message(task),
                     process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
                 )
                 duration = round((time.monotonic() - started) / 60, 2)
@@ -2848,20 +2582,6 @@ class CodegenService:
     def _playwright_smoke_script(cls) -> str:
         """Script inline para ejecutar un smoke test con Playwright y Chromium sobre el build de Vite."""
         return static_gates.playwright_smoke_script()
-
-    @staticmethod
-    def _clean_first_spec_workspace(workspace: Path) -> None:
-        """Limpia artefactos de intentos previos cuando aún no hay ninguna spec aprobada."""
-        if not workspace.exists():
-            return
-        for entry in list(workspace.iterdir()):
-            if entry.name == ".git":
-                continue
-            with contextlib.suppress(OSError):
-                if entry.is_symlink() or entry.is_file():
-                    entry.unlink(missing_ok=True)
-                elif entry.is_dir():
-                    shutil.rmtree(entry, ignore_errors=True)
 
     @staticmethod
     def _migration_guard(workspace: Path) -> list[str]:
@@ -3200,49 +2920,6 @@ class CodegenService:
                 task.spec_id,
                 exc_info=True,
             )
-
-    @staticmethod
-    def _cleanup_ephemeral_artifacts(workspace: Path) -> None:
-        """Elimina entornos y builds efímeros para no consumir disco.
-
-        El código fuente se conserva (o se elimina según ``retention``); lo que
-        nunca debe persistir son ``.venv``, ``node_modules``, ``dist`` ni caches
-        de herramientas. En la siguiente generación se recrean desde el código
-        clonado de GitHub.
-        """
-        for ephemeral_rel_path in (
-            "src/backend/.venv",
-            "src/frontend/node_modules",
-            "src/frontend/dist",
-            "dist",
-            "build",
-            ".venv",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".mypy_cache",
-            ".kosmo/.bun-cache",
-            ".kosmo/opencode-home",
-            "src/backend/.pytest_cache",
-            "src/backend/.ruff_cache",
-            "src/backend/.mypy_cache",
-        ):
-            target = workspace / ephemeral_rel_path
-            if target.is_symlink():
-                with contextlib.suppress(OSError):
-                    target.unlink(missing_ok=True)
-            elif target.is_dir():
-                shutil.rmtree(target, ignore_errors=True)
-            elif target.is_file():
-                with contextlib.suppress(OSError):
-                    target.unlink(missing_ok=True)
-        for db_dir in (workspace, workspace / "src" / "backend"):
-            if not db_dir.is_dir():
-                continue
-            for pattern in ("*.db", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3"):
-                for db_file in db_dir.glob(pattern):
-                    if db_file.is_file():
-                        with contextlib.suppress(OSError):
-                            db_file.unlink(missing_ok=True)
 
     @classmethod
     def _security_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
@@ -4246,16 +3923,6 @@ class CodegenService:
             logger.debug("Reaper: Docker no disponible para reconciliar contenedores", exc_info=True)
 
     # ── Persistencia ─────────────────────────────────────────────────────
-
-    @staticmethod
-    def _commit_message(task: CodegenTask) -> str:
-        """Mensaje del commit desde la plantilla del sistema (CODEGEN_COMMIT_MESSAGE_TEMPLATE)."""
-        name = task.spec_name or "scaffold"
-        try:
-            return settings.codegen_commit_message_template.format(spec_name=name, spec_id=task.spec_id or "")
-        except (KeyError, ValueError):
-            prefix = "chore" if not task.spec_id else "feat"
-            return f"{prefix}({name}): generación de código — spec {task.spec_id}"
 
     @staticmethod
     def _persist_generation_state_safely(
