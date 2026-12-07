@@ -37,18 +37,43 @@ logger = logging.getLogger("codegen.verification")
 VERIFICATION_TIMEOUT_SECONDS = 600
 MAX_LOG_TAIL = 800
 
+_ALLOWED_SANDBOX_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONUNBUFFERED",
+        "BUN_INSTALL",
+        "BUN_INSTALL_CACHE_DIR",
+        "npm_config_cache",
+        "UV_CACHE_DIR",
+        "RUFF_CACHE_DIR",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "NODE_PATH",
+        "NODE_ENV",
+        "CI",
+    }
+)
+
 
 def _is_python_binary(binary: str) -> bool:
     name = Path(binary).name.lower()
     return name.startswith("python") or "/.venv/" in binary.replace("\\", "/")
 
 
-def _is_ruff_command(cmd: Sequence[str]) -> bool:
-    if not cmd:
+def _is_ruff_command(command: Sequence[str]) -> bool:
+    if not command:
         return False
-    if Path(cmd[0]).name.lower().startswith("ruff"):
+    if Path(command[0]).name.lower().startswith("ruff"):
         return True
-    return len(cmd) >= 3 and cmd[1:3] == ["-m", "ruff"]
+    return len(command) >= 3 and command[1:3] == ["-m", "ruff"]
 
 
 class DatabaseSandbox(Protocol):
@@ -112,8 +137,8 @@ class SqliteSandbox:
 
     def reset_dev_database(self) -> None:
         if self.container_mode:
-            proc = getattr(self.task, "process", None)
-            container = getattr(proc, "container", None)
+            task_process = getattr(self.task, "process", None)
+            container = getattr(task_process, "container", None)
             if container is not None:
                 with contextlib.suppress(Exception):
                     container.exec_run(
@@ -170,8 +195,8 @@ class PostgresSandbox:
             verify_password = secrets.token_hex(12)
             dev_password = secrets.token_hex(12)
             self._admin_password = verify_password
-            pg_mem = str(getattr(settings, "codegen_postgres_memory", "768m") or "768m").strip()
-            pg_cpus = float(getattr(settings, "codegen_postgres_cpus", 1.0) or 1.0)
+            postgres_memory_limit = str(getattr(settings, "codegen_postgres_memory", "768m") or "768m").strip()
+            postgres_cpu_limit = float(getattr(settings, "codegen_postgres_cpus", 1.0) or 1.0)
             self.container = self.client.containers.run(
                 image=image,
                 name=container_name,
@@ -193,8 +218,8 @@ class PostgresSandbox:
                     "POSTGRES_DB": "kosmo_verify",
                 },
                 tmpfs={"/var/lib/postgresql/data": "rw,noexec,nosuid,size=384m"},
-                mem_limit=pg_mem,
-                nano_cpus=int(pg_cpus * 1_000_000_000) if pg_cpus > 0 else None,
+                mem_limit=postgres_memory_limit,
+                nano_cpus=int(postgres_cpu_limit * 1_000_000_000) if postgres_cpu_limit > 0 else None,
                 pids_limit=128,
                 labels={
                     "kosmo_managed": "true",
@@ -221,9 +246,9 @@ class PostgresSandbox:
                         "NOSUPERUSER NOCREATEDB NOCREATEROLE; "
                         "EXCEPTION WHEN duplicate_object THEN NULL; END $$;"
                     )
-                    dev_res = None
+                    dev_db_result = None
                     for _retry in range(4):
-                        dev_res = self.container.exec_run(
+                        dev_db_result = self.container.exec_run(
                             [
                                 "psql",
                                 "-h",
@@ -243,11 +268,11 @@ class PostgresSandbox:
                             ],
                             environment={"PGPASSWORD": verify_password},
                         )
-                        if getattr(dev_res, "exit_code", 1) == 0:
+                        if getattr(dev_db_result, "exit_code", 1) == 0:
                             break
                         time.sleep(0.5)
-                    if getattr(dev_res, "exit_code", 1) != 0:
-                        raw_out = getattr(dev_res, "output", b"")
+                    if getattr(dev_db_result, "exit_code", 1) != 0:
+                        raw_out = getattr(dev_db_result, "output", b"")
                         err_detail = (
                             raw_out.decode("utf-8", "replace").strip()
                             if isinstance(raw_out, bytes)
@@ -404,27 +429,27 @@ class SandboxVerifier:
         if (backend / ".venv" / "pyvenv.cfg").exists() or (backend / "pyproject.toml").exists():
             # El enlace se repara en run_check antes de ejecutar el comando.
             return posixpath.join(self.work_dir, "src", "backend", ".venv", "bin", "python")
-        for rel in (".venv/bin/python", ".venv/bin/python3"):
-            if (backend / rel).exists():
-                return posixpath.join(self.work_dir, "src", "backend", rel)
+        for relative_python_path in (".venv/bin/python", ".venv/bin/python3"):
+            if (backend / relative_python_path).exists():
+                return posixpath.join(self.work_dir, "src", "backend", relative_python_path)
         return "python3"
 
-    def _translate_command(self, cmd: Sequence[str]) -> list[str]:
-        if not cmd:
+    def _translate_command(self, command: Sequence[str]) -> list[str]:
+        if not command:
             return []
-        if _is_ruff_command(cmd):
-            rest = cmd[3:] if len(cmd) >= 3 and cmd[1:3] == ["-m", "ruff"] else cmd[1:]
+        if _is_ruff_command(command):
+            rest = command[3:] if len(command) >= 3 and command[1:3] == ["-m", "ruff"] else command[1:]
             return ["ruff", *rest]
-        if _is_python_binary(cmd[0]):
-            return [self._container_python(), *cmd[1:]]
-        return list(cmd)
+        if _is_python_binary(command[0]):
+            return [self._container_python(), *command[1:]]
+        return list(command)
 
     def _environment(self) -> dict[str, str]:
-        pkg_vol = str(getattr(settings, "codegen_pkg_cache_volume", "") or "").strip()
-        bun_cache = "/kosmo-cache/bun" if pkg_vol else posixpath.join(self.work_dir.rstrip("/"), ".kosmo", ".bun-cache")
-        npm_cache = "/kosmo-cache/npm" if pkg_vol else "/tmp/npm-cache"
-        uv_cache = "/kosmo-cache/uv" if pkg_vol else "/tmp/uv-cache"
-        return {
+        package_cache_volume = str(getattr(settings, "codegen_pkg_cache_volume", "") or "").strip()
+        bun_cache = "/kosmo-cache/bun" if package_cache_volume else posixpath.join(self.work_dir.rstrip("/"), ".kosmo", ".bun-cache")
+        npm_cache = "/kosmo-cache/npm" if package_cache_volume else "/tmp/npm-cache"
+        uv_cache = "/kosmo-cache/uv" if package_cache_volume else "/tmp/uv-cache"
+        sandbox_environment = {
             "PATH": "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin",
             "HOME": "/tmp",
             "TMPDIR": "/tmp",
@@ -446,16 +471,17 @@ class SandboxVerifier:
             "NODE_ENV": "test",
             "CI": "1",
         }
+        return {key: value for key, value in sandbox_environment.items() if key in _ALLOWED_SANDBOX_ENV_NAMES}
 
     def container_environment(self) -> dict[str, str]:
         return {**self._environment(), **self.extra_environment}
 
-    def run_check(self, name: str, cwd_rel: str, cmd: Sequence[str]) -> tuple[bool, str]:
-        if not (self.workspace / cwd_rel).exists():
-            return True, f"{name}: omitido (directorio {cwd_rel} no existe)"
+    def run_check(self, name: str, check_directory_rel: str, command: Sequence[str]) -> tuple[bool, str]:
+        if not (self.workspace / check_directory_rel).exists():
+            return True, f"{name}: omitido (directorio {check_directory_rel} no existe)"
 
-        cwd = posixpath.join(self.work_dir, cwd_rel)
-        translated = self._translate_command(cmd)
+        cwd = posixpath.join(self.work_dir, check_directory_rel)
+        translated = self._translate_command(command)
         # Reparación determinista del enlace de Python del venv. No hace red ni
         # sincroniza paquetes; solo restaura .venv/bin/python si uv lo omitió.
         repair = (
@@ -471,30 +497,30 @@ class SandboxVerifier:
 
         if self._container is not None:
             try:
-                exec_res = self._container.exec_run(
+                exec_result = self._container.exec_run(
                     ["/bin/sh", "-lc", f"timeout {VERIFICATION_TIMEOUT_SECONDS} /bin/sh -lc {shlex.quote(script)}"],
                     environment=check_env,
                     workdir=self.work_dir,
                 )
-                raw_code = getattr(exec_res, "exit_code", None)
+                raw_code = getattr(exec_result, "exit_code", None)
                 status_code = 1 if raw_code is None else int(raw_code)
-                logs = getattr(exec_res, "output", b"")
+                logs = getattr(exec_result, "output", b"")
                 text = logs.decode("utf-8", "replace") if isinstance(logs, bytes) else str(logs)
                 if status_code == 124:
                     return False, f"{name}: timeout ({VERIFICATION_TIMEOUT_SECONDS}s)"
                 if status_code != 0:
                     return False, text[-MAX_LOG_TAIL:].strip() or f"{name} falló (exit={status_code})"
                 return True, ""
-            except Exception as exc:
-                logger.warning("Verificación %s falló en el sandbox: %s", name, exc)
-                return False, f"{name}: sandbox_failed: {exc}"
+            except Exception as error:
+                logger.warning("Verificación %s falló en el sandbox: %s", name, error)
+                return False, f"{name}: sandbox_failed: {error}"
 
         try:
             client = RuntimeEnvironment.get_docker_client()
             ensure_runner_image(client, settings.codegen_container_image)
-        except Exception as exc:
-            logger.warning("Verificación %s no disponible: Docker no disponible: %s", name, exc)
-            return False, f"{name}: sandbox_unavailable: {exc}"
+        except Exception as error:
+            logger.warning("Verificación %s no disponible: Docker no disponible: %s", name, error)
+            return False, f"{name}: sandbox_unavailable: {error}"
 
         container = None
         try:
@@ -526,9 +552,9 @@ class SandboxVerifier:
                     "project_id": self.task.project_id,
                 },
             )
-        except Exception as exc:
-            logger.warning("Verificación %s no pudo iniciar el sandbox: %s", name, exc)
-            return False, f"{name}: sandbox_start_failed: {exc}"
+        except Exception as error:
+            logger.warning("Verificación %s no pudo iniciar el sandbox: %s", name, error)
+            return False, f"{name}: sandbox_start_failed: {error}"
         try:
             result = container.wait(timeout=VERIFICATION_TIMEOUT_SECONDS)
             status_code = int(result.get("StatusCode", 1)) if isinstance(result, dict) else int(result)
@@ -537,9 +563,9 @@ class SandboxVerifier:
             if status_code != 0:
                 return False, text[-MAX_LOG_TAIL:].strip() or f"{name} falló (exit={status_code})"
             return True, ""
-        except Exception as exc:
-            logger.warning("Verificación %s falló en el sandbox: %s", name, exc)
-            return False, f"{name}: sandbox_failed: {exc}"
+        except Exception as error:
+            logger.warning("Verificación %s falló en el sandbox: %s", name, error)
+            return False, f"{name}: sandbox_failed: {error}"
         finally:
             with contextlib.suppress(Exception):
                 container.remove(force=True)
@@ -547,25 +573,4 @@ class SandboxVerifier:
 
 def sandbox_environment_names() -> set[str]:
     """Expose the verifier allowlist for tests without instantiating Docker."""
-    return {
-        "PATH",
-        "HOME",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
-        "XDG_DATA_HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_STATE_HOME",
-        "PYTHONDONTWRITEBYTECODE",
-        "PYTHONUNBUFFERED",
-        "BUN_INSTALL",
-        "BUN_INSTALL_CACHE_DIR",
-        "npm_config_cache",
-        "UV_CACHE_DIR",
-        "RUFF_CACHE_DIR",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "NODE_PATH",
-        "NODE_ENV",
-        "CI",
-    }
+    return set(_ALLOWED_SANDBOX_ENV_NAMES)

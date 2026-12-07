@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -267,40 +266,6 @@ def required_test_names(value: dict[str, Any] | None) -> set[str]:
         for test in item.get("required_tests") or []:
             names.update(TEST_NAME_RE.findall(str(test)))
     return names
-
-
-def verify_required_tests(workspace: Path, value: dict[str, Any] | None) -> list[str]:
-    """Comprueba que los nombres de tests exigidos existan en el código generado."""
-    names = required_test_names(value)
-    if not names:
-        return []
-    roots = [
-        workspace / "src" / "backend" / "tests",
-        workspace / "src" / "backend" / "backend" / "tests",
-        workspace / "src" / "frontend" / "src",
-        workspace / "src" / "frontend" / "tests",
-    ]
-    bodies: list[str] = []
-    for root in roots:
-        if not root.exists():
-            continue
-        for path in root.rglob("*"):
-            if not path.is_file() or path.suffix not in {".py", ".ts", ".tsx"}:
-                continue
-            if any(part in {"node_modules", ".venv", "dist"} for part in path.parts):
-                continue
-            try:
-                bodies.append(path.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-    text = "\n".join(bodies)
-    missing = []
-    for name in sorted(names):
-        back = re.search(rf"\bdef\s+{re.escape(name)}\s*\(", text)
-        front = re.search(rf"\b{re.escape(name)}\b", text)
-        if not (back or front):
-            missing.append(name)
-    return missing
 
 
 _REQ_SECTION_RE = re.compile(

@@ -11,10 +11,10 @@ from app.modules.codegen.technical_requirements import (
     normalize_quality,
     render_markdown,
     validate,
-    verify_required_tests,
     with_generation_state,
 )
 from app.modules.codegen.templates import build_prompt
+from app.modules.codegen.traceability import build_traceability
 
 REQUIREMENTS = """# Requisitos: Catálogo
 ### Requisito 1: Alta
@@ -218,7 +218,13 @@ def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     value, issues = validate(_contract(), REQUIREMENTS, contract)
     assert value is not None and not issues
-    assert verify_required_tests(tmp_path, value) == [
+    tasks_text = (
+        "### TASK-01: Catálogo\n"
+        "- **Requisitos:** REQ-01, REQ-02\n"
+        "- **Archivos:** src/backend/backend/catalogo/routes.py\n"
+    )
+    missing_report = build_traceability(tmp_path, value, tasks_text)
+    assert [name for name, info in sorted(missing_report.tests.items()) if not info["found"]] == [
         "test_alta_negativo",
         "test_alta_positivo",
         "test_baja_negativo",
@@ -227,11 +233,16 @@ def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
     tests = tmp_path / "src" / "backend" / "tests"
     tests.mkdir(parents=True)
     (tests / "test_contract.py").write_text(
-        "def test_alta_positivo():\n    pass\n\ndef test_alta_negativo():\n    pass\n\n"
-        "def test_baja_positivo():\n    pass\n\ndef test_baja_negativo():\n    pass\n",
+        "def test_alta_positivo():\n    status = 201\n    assert status == 201\n\n"
+        "def test_alta_negativo():\n    status = 422\n    assert status == 422\n\n"
+        "def test_baja_positivo():\n    status = 200\n    assert status == 200\n\n"
+        "def test_baja_negativo():\n    status = 404\n    assert status == 404\n",
         encoding="utf-8",
     )
-    assert verify_required_tests(tmp_path, value) == []
+    (tmp_path / "src" / "backend" / "backend" / "catalogo").mkdir(parents=True)
+    (tmp_path / "src" / "backend" / "backend" / "catalogo" / "routes.py").write_text("", encoding="utf-8")
+    present_report = build_traceability(tmp_path, value, tasks_text)
+    assert present_report.issues == []
 
 
 def test_technical_contract_requires_executable_test_names():
