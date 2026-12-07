@@ -16,10 +16,9 @@ from app.core.config import Settings, settings
 from app.modules.agents.prompts.design_prompts import build_design_prompt_messages
 from app.modules.agents.prompts.tasks_prompts import build_tasks_prompt_messages
 from app.modules.agents.tools import get_default_steering
-from app.modules.codegen import static_gates
+from app.modules.codegen import static_gates, verification_orchestrator
 from app.modules.codegen.db_profiles import get_db_target
 from app.modules.codegen.schemas import CodegenTask
-from app.modules.codegen.service import CodegenService
 from app.modules.codegen.technical_requirements import get_technical_requirements_system_prompt
 from app.modules.codegen.templates import (
     build_prompt,
@@ -317,11 +316,11 @@ def test_sqlite_sandbox_and_verification_pipeline_skip_postgres(tmp_path, monkey
             seen.append((name, self.extra_env))
             return True, ""
 
-    monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
+    monkeypatch.setattr("app.modules.codegen.verification_orchestrator.SandboxVerifier", _FakeVerifier)
     (tmp_path / "src" / "backend" / "migrations" / "versions" / "0001_init.py").write_text(
         "def upgrade(): pass\n", encoding="utf-8"
     )
-    fatal, _warnings = asyncio.run(CodegenService()._run_verification_and_collect_issues(task, run_prechecks=False))
+    fatal, _warnings = asyncio.run(verification_orchestrator.run_verification_and_collect_issues(task, run_prechecks=False))
     assert fatal == []
     check_names = [name for name, _ in seen]
     assert "migrations sqlite" in check_names

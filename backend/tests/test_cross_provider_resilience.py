@@ -503,7 +503,7 @@ def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path
             patch("app.modules.codegen.service.write_kosmo_verification_assets"),
             patch("app.modules.codegen.service.write_manifest"),
             patch.object(svc, "_consume_execution_stream", new=AsyncMock(side_effect=_fake_stream)),
-            patch.object(svc, "_run_verification_and_collect_issues", new=AsyncMock(side_effect=_fake_eval)),
+            patch("app.modules.codegen.verification_orchestrator.run_verification_and_collect_issues", new=AsyncMock(side_effect=_fake_eval)),
         ):
             await svc._run_generation_pipeline(task)
         return only_e2e_calls
@@ -527,7 +527,6 @@ def test_e2e_runner_awaits_pending_api_before_goto():
 def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
     from app.modules.codegen.engine import OPENCODE_BASH_TIMEOUT_MS
     from app.modules.codegen.schemas import CodegenTask
-    from app.modules.codegen.service import CodegenService
     from app.modules.codegen.strategies._container_runtime import build_container_config
     from app.modules.codegen.templates import build_prompt, verification_rules
 
@@ -566,7 +565,9 @@ def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
     assert "TS2300" in prompt
     assert "use_alter=True" in prompt
 
-    rem = CodegenService._build_remediation_prompt(task, ["pytest backend falló"], attempt=1, max_attempts=2)
+    from app.modules.codegen import verification_orchestrator
+
+    rem = verification_orchestrator.build_remediation_prompt(task, ["pytest backend falló"], attempt=1, max_attempts=2)
     assert "only failing/module tests" in rem
 
 
@@ -768,7 +769,6 @@ def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp
 
     from app.core.config import settings
     from app.modules.codegen.schemas import CodegenTask
-    from app.modules.codegen.service import CodegenService
     from app.modules.codegen.strategies._container_runtime import build_container_config
     from app.modules.codegen.templates import _write_real_e2e_script
 
@@ -794,7 +794,9 @@ def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp
     fp_be_2 = workspace_git.workspace_backend_fingerprint(tmp_path, ignore_migrations_after={"0001_init.py"})
     assert fp_be_1 == fp_be_2
 
-    checks = CodegenService._verification_checks(tmp_path, "full", "spec-1", include_e2e=False)
+    from app.modules.codegen import verification_orchestrator
+
+    checks = verification_orchestrator.verification_checks(tmp_path, "full", "spec-1", include_e2e=False)
     names = [c[0] for c in checks]
     assert names.index("tsc frontend") < names.index("test frontend")
     test_cmd = next(c[2] for c in checks if c[0] == "test frontend")
@@ -961,9 +963,9 @@ def test_phase4_cross_module_nav_hygiene_and_render_deploy(tmp_path: Path):
     assert not any("catalogo" in msg and "enlace de entrada" in msg for msg in fe_issues_fixed)
 
     # 4) _migration_check_command sincroniza TEST_DATABASE_URL y e2e_runner.mjs soporta expect_text sin selector / con value
-    from app.modules.codegen.service import CodegenService
+    from app.modules.codegen import verification_orchestrator
 
-    mig_cmd = " ".join(CodegenService._migration_check_command(tmp_path))
+    mig_cmd = " ".join(verification_orchestrator.migration_check_command(tmp_path))
     assert 'DATABASE_URL="$TEST_DATABASE_URL" "$PY" -m alembic -c alembic.ini upgrade head' in mig_cmd
 
     runner_mjs = (

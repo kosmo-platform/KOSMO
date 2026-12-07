@@ -23,20 +23,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
-import os
-import re
 import shutil
-import sys
 import threading
 import time
 import traceback
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, ClassVar
 
 from fastapi import HTTPException
@@ -56,10 +51,10 @@ from app.modules.codegen import (
     static_gates,
     synthesis,
     telemetry_and_persistence,
+    verification_orchestrator,
     workspace_git,
 )
-from app.modules.codegen.contracts import ArchitectureContract
-from app.modules.codegen.db_profiles import get_db_target, ui_language_policy
+from app.modules.codegen.db_profiles import get_db_target
 from app.modules.codegen.engine import (
     OpenCodeEngine,
     resolve_binary,
@@ -74,9 +69,6 @@ from app.modules.codegen.events import (
 )
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenError, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import ContainerStrategy, strategy_for
-from app.modules.codegen.tasks_contract import (
-    verify_task_files,
-)
 from app.modules.codegen.technical_requirements import (
     DOC_KEY as TECHNICAL_REQUIREMENTS_DOC_KEY,
 )
@@ -91,10 +83,8 @@ from app.modules.codegen.templates import (
     write_manifest,
     write_workspace_gitignore,
 )
-from app.modules.codegen.traceability import build_traceability, verify_executed_tests
 from app.modules.codegen.verification import (
     DatabaseSandbox,
-    PostgresSandbox,
     SandboxVerifier,
     create_db_sandbox,
 )
@@ -843,9 +833,11 @@ class CodegenService:
                     }
                     if next_skip_backend:
                         eval_kwargs["skip_backend"] = True
-                    fatal_problems, warnings = await self._run_verification_and_collect_issues(
+                    fatal_problems, warnings = await verification_orchestrator.run_verification_and_collect_issues(
                         task,
                         **eval_kwargs,
+                        emit_event=self._emit_and_record_event,
+                        active_verifiers=self._active_verifiers,
                     )
                     for warning in warnings:
                         self._emit_and_record_event(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
@@ -883,7 +875,7 @@ class CodegenService:
                             )
                         break
 
-                    if all(self._is_environment_problem(problem) for problem in fatal_problems):
+                    if all(verification_orchestrator.is_environment_problem(problem) for problem in fatal_problems):
                         if not environment_retried:
                             environment_retried = True
                             self._emit_and_record_event(
@@ -959,7 +951,7 @@ class CodegenService:
                     if shared_postgres is not None:
                         await asyncio.to_thread(shared_postgres.reset_dev_database)
 
-                    remediation_prompt = self._build_remediation_prompt(
+                    remediation_prompt = verification_orchestrator.build_remediation_prompt(
                         task, fatal_problems, attempt + 1, max_remediation_attempts
                     )
 
@@ -1253,7 +1245,11 @@ class CodegenService:
                 artifacts = OpenCodeEngine().collect(task.workspace_dir)
                 if not artifacts.files:
                     raise CodegenError("workspace_missing", "No hay archivos de código local para publicar", 409)
-                await self._verify_artifact_contract(task)
+                await verification_orchestrator.verify_artifact_contract(
+                    task,
+                    emit_event=self._emit_and_record_event,
+                    active_verifiers=self._active_verifiers,
+                )
                 if task.cancel_requested:
                     raise CodegenError("cancelled", "Publicación cancelada; el código local se conserva")
                 _remove_symlinks(task.workspace_dir)
@@ -1366,790 +1362,6 @@ class CodegenService:
                 status="cancelled",
                 generated=False,
                 error="Cancelado por el usuario",
-            )
-
-    # ── Verificación determinista post-agente ─────────────────────────────
-
-    @staticmethod
-    def _build_managed_ruff_command() -> list[str]:
-        # Ruff is KOSMO's verifier, independent of the generated app's venv.
-        binary = shutil.which("ruff")
-        return [binary, "check", "."] if binary else [sys.executable, "-m", "ruff", "check", "."]
-
-    @staticmethod
-    def _resolve_workspace_python_executable(workspace: Path) -> list[str]:
-        """Python del venv del workspace, incluso si el ejecutable aún falta.
-
-        El verificador repara el enlace de Python antes de importar. Si hay
-        ``pyproject.toml`` no se cae al Python global: se exige el entorno del
-        proyecto para no ocultar dependencias ausentes.
-        """
-        backend = workspace / "src" / "backend"
-        for relative_python_path in (".venv/Scripts/python.exe", ".venv/bin/python", ".venv/bin/python3"):
-            candidate = backend / relative_python_path
-            if candidate.exists():
-                return [str(candidate)]
-        venv_cfg = backend / ".venv" / "pyvenv.cfg"
-        if venv_cfg.exists() or (backend / "pyproject.toml").exists():
-            relative_python_path = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
-            return [str(backend / relative_python_path)]
-        return [sys.executable or "python"]
-
-    @classmethod
-    def _deploy_contract_fatal(cls, workspace: Path) -> list[str]:
-        """Violaciones ESTRUCTURALES (la app no desplegaría): bloquean el push."""
-        return static_gates.deploy_contract_fatal(workspace)
-
-    @classmethod
-    def _deploy_contract_warnings(cls, workspace: Path) -> list[str]:
-        """Advertencias de CONFIGURACIÓN (no bloquean): se avisan y el push continúa."""
-        return static_gates.deploy_contract_warnings(workspace)
-
-    @classmethod
-    def _check_spec_implementation(cls, task: CodegenTask) -> list[str]:
-        """Detecta si el agente salió prematuramente sin implementar los archivos del módulo."""
-        return static_gates.check_spec_implementation(task.workspace_dir, task.spec_id, task.spec_name)
-
-    @classmethod
-    def _playwright_smoke_script(cls) -> str:
-        """Script inline para ejecutar un smoke test con Playwright y Chromium sobre el build de Vite."""
-        return static_gates.playwright_smoke_script()
-
-    @staticmethod
-    def _migration_guard(workspace: Path) -> list[str]:
-        """Exige migraciones reales cuando hay modelos ORM y bloquea operaciones destructivas."""
-        versions = workspace / "src" / "backend" / "migrations" / "versions"
-        alembic_ini = workspace / "src" / "backend" / "alembic.ini"
-        backend_pkg = workspace / "src" / "backend" / "backend"
-        problems: list[str] = []
-        version_files = sorted(versions.glob("*.py")) if versions.exists() else []
-        if alembic_ini.exists() and backend_pkg.exists() and not version_files:
-            has_models = any(
-                re.search(r"class\s+\w+\([^)]*\bBase\b", _read_generated_text(py_file))
-                for py_file in backend_pkg.rglob("*.py")
-                if "tests" not in py_file.parts
-            )
-            if has_models:
-                problems.append(
-                    "Faltan migraciones Alembic en src/backend/migrations/versions/ para los modelos SQLAlchemy declarados."
-                )
-        for path in version_files:
-            text = _read_generated_text(path)
-            # Las operaciones del downgrade no bloquean el upgrade; solo auditar upgrade.
-            upgrade_text = text.split("def downgrade", 1)[0]
-            for operation in ("op.drop_table(", "op.drop_column("):
-                if operation in upgrade_text:
-                    problems.append(
-                        f"{path.name}: operación destructiva {operation} requiere revisión"
-                    )
-        return problems
-
-    @staticmethod
-    def _migration_check_command(workspace: Path) -> list[str]:
-        """Genera y valida migraciones dentro de un PostgreSQL efímero."""
-        script = (
-            "set -eu\n"
-            'if [ -z "${DATABASE_URL:-}" ]; then echo "DATABASE_URL no configurada"; exit 1; fi\n'
-            'if [ ! -x .venv/bin/python ] && [ -f pyproject.toml ]; then\n'
-            '  uv venv --allow-existing --system-site-packages --python /usr/local/bin/python >/dev/null 2>&1 || true\n'
-            'fi\n'
-            'PY=.venv/bin/python\n'
-            'if [ ! -x "$PY" ]; then echo "El .venv del proyecto no tiene Python"; exit 1; fi\n'
-            '"$PY" -m alembic -c alembic.ini upgrade head\n'
-            'if [ ! -d migrations/versions ] || [ -z "$(find migrations/versions -maxdepth 1 -name \'*.py\' -print -quit)" ]; then\n'
-            '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_initial\n'
-            '  "$PY" -m alembic -c alembic.ini upgrade head\n'
-            "fi\n"
-            'if ! "$PY" -m alembic -c alembic.ini check; then\n'
-            '  "$PY" -m alembic -c alembic.ini revision --autogenerate -m kosmo_spec\n'
-            '  "$PY" -m alembic -c alembic.ini upgrade head\n'
-            "fi\n"
-            'if command -v ruff >/dev/null 2>&1 && [ -d migrations/versions ]; then\n'
-            '  ruff check --fix --quiet migrations/versions >/dev/null 2>&1 || true\n'
-            "fi\n"
-            '"$PY" -m alembic -c alembic.ini check\n'
-            'test "$("$PY" -m alembic -c alembic.ini heads | wc -l)" -eq 1\n'
-            'if [ -n "${TEST_DATABASE_URL:-}" ] && [ "${TEST_DATABASE_URL}" != "${DATABASE_URL}" ]; then\n'
-            '  DATABASE_URL="$TEST_DATABASE_URL" "$PY" -m alembic -c alembic.ini upgrade head\n'
-            "fi\n"
-        )
-        return ["sh", "-c", script]
-
-    @staticmethod
-    def _has_eslint_setup(frontend_dir: Path) -> bool:
-        has_config = any(
-            (frontend_dir / config_filename).exists()
-            for config_filename in (
-                "eslint.config.js",
-                "eslint.config.mjs",
-                "eslint.config.ts",
-                "eslint.config.cjs",
-                ".eslintrc.js",
-                ".eslintrc.cjs",
-                ".eslintrc.json",
-                ".eslintrc.yml",
-                ".eslintrc",
-            )
-        )
-        if not has_config:
-            return False
-        if (frontend_dir / "node_modules" / ".bin" / "eslint").exists():
-            return True
-        pkg_json = frontend_dir / "package.json"
-        if pkg_json.exists():
-            with contextlib.suppress(Exception):
-                pkg_data = json.loads(_read_generated_text(pkg_json))
-                deps = {
-                    **(pkg_data.get("dependencies") or {}),
-                    **(pkg_data.get("devDependencies") or {}),
-                }
-                return "eslint" in deps
-        return False
-
-    @staticmethod
-    def _frontend_deps_hash(frontend_dir: Path) -> str:
-        hasher = hashlib.sha256()
-        for fname in ("package.json", "bun.lock", "bun.lockb"):
-            fpath = frontend_dir / fname
-            if fpath.exists():
-                hasher.update(fname.encode("utf-8"))
-                hasher.update(fpath.read_bytes())
-        return hasher.hexdigest()
-
-    @classmethod
-    def _frontend_deps_current(cls, workspace: Path, frontend_dir: Path) -> bool:
-        if not (frontend_dir / "node_modules" / ".bin" / "tsc").exists():
-            return False
-        stamp = workspace / ".kosmo" / ".fe-deps.sha256"
-        current_hash = cls._frontend_deps_hash(frontend_dir)
-        if not stamp.exists():
-            # OpenCode instala node_modules en Pasada 0 sin escribir .fe-deps.sha256:
-            # si ya existen binarios clave y bun.lock, asumir dependencias vigentes.
-            if (frontend_dir / "node_modules" / ".bin" / "vite").exists() and (
-                (frontend_dir / "bun.lock").exists() or (frontend_dir / "bun.lockb").exists()
-            ):
-                with contextlib.suppress(OSError):
-                    stamp.parent.mkdir(parents=True, exist_ok=True)
-                    stamp.write_text(current_hash, encoding="utf-8")
-                return True
-            return False
-        with contextlib.suppress(OSError):
-            return stamp.read_text(encoding="utf-8").strip() == current_hash
-        return False
-
-    @classmethod
-    def _verification_checks(
-        cls,
-        workspace: Path,
-        level: str,
-        spec_id: str | None = None,
-        *,
-        include_e2e: bool = True,
-        allow_missing_frontend_deps: bool = False,
-        skip_playwright_smoke: bool = False,
-    ) -> list[tuple[str, str, list[str]]]:
-        """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
-        workspace_python_cmd = cls._resolve_workspace_python_executable(workspace)
-        ruff_cmd = cls._build_managed_ruff_command()
-
-        checks: list[tuple[str, str, list[str]]] = []
-        backend_dir = workspace / "src" / "backend"
-        if (
-            allow_missing_frontend_deps
-            and (backend_dir / "pyproject.toml").exists()
-            and not (backend_dir / ".venv" / "bin" / "python").exists()
-        ):
-            checks.append(
-                (
-                    "prepare backend",
-                    "src/backend",
-                    [
-                        "sh",
-                        "-c",
-                        "uv venv --allow-existing --system-site-packages --python /usr/local/bin/python >/dev/null 2>&1 || true; "
-                        "if [ -f uv.lock ]; then uv sync --frozen --offline >/dev/null 2>&1 || true; fi",
-                    ],
-                )
-            )
-        checks.append(("ruff backend", "src/backend", ruff_cmd))
-        frontend_dir = workspace / "src" / "frontend"
-        has_fe_deps = (
-            (frontend_dir / "node_modules").exists()
-            or (workspace / ".kosmo" / ".bun-cache").exists()
-        )
-        run_frontend = not allow_missing_frontend_deps or has_fe_deps
-        if level != "full":
-            if run_frontend and (frontend_dir / "package.json").exists():
-                checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
-                if cls._has_eslint_setup(frontend_dir):
-                    checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
-            return checks
-
-        checks.append(("import app", "src/backend", [*workspace_python_cmd, "-c", "from backend.main import app"]))
-        if (workspace / "src" / "backend" / "alembic.ini").exists():
-            checks.append(
-                (
-                    get_db_target().migration_check_name,
-                    "src/backend",
-                    cls._migration_check_command(workspace),
-                )
-            )
-            # La migración inicial se autogenera durante el check anterior: lint solo sobre migrations/versions.
-            ruff_migrations_cmd = [*ruff_cmd[:-1], "migrations/versions"] if ruff_cmd and ruff_cmd[-1] == "." else ruff_cmd
-            checks.append(("ruff backend (final)", "src/backend", ruff_migrations_cmd))
-        checks.append(("smoke backend", "src/backend", [*workspace_python_cmd, "-c", static_gates.backend_smoke_script()]))
-        if (workspace / "src" / "backend" / "tests").exists():
-            checks.append(
-                (
-                    "pytest backend",
-                    "src/backend",
-                    [*workspace_python_cmd, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=../../.kosmo/pytest-report.xml"],
-                )
-            )
-        has_build = False
-        if run_frontend and (frontend_dir / "package.json").exists():
-            if not cls._frontend_deps_current(workspace, frontend_dir):
-                checks.append(("prepare frontend", "src/frontend", ["bun", "install", "--offline"]))
-            # Typecheck antes de Vitest para fallar rápido ante errores de tipos.
-            checks.append(("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"]))
-            if cls._has_eslint_setup(frontend_dir):
-                checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
-            frontend_tests = [
-                path
-                for path in frontend_dir.rglob("*")
-                if path.is_file()
-                and path.suffix in {".ts", ".tsx"}
-                and (".test." in path.name or ".spec." in path.name)
-                and "node_modules" not in path.parts
-            ]
-            if frontend_tests:
-                package_json = frontend_dir / "package.json"
-                test_script = ""
-                if package_json.exists():
-                    with contextlib.suppress(Exception):
-                        test_script = str(
-                            json.loads(_read_generated_text(package_json)).get("scripts", {}).get("test") or ""
-                        )
-                if "vitest" in test_script.lower():
-                    test_command = [
-                        "bunx",
-                        "vitest",
-                        "run",
-                        "--maxWorkers=2",
-                        "--reporter=default",
-                        "--reporter=json",
-                        "--outputFile=../../.kosmo/vitest-report.json",
-                    ]
-                elif test_script:
-                    test_command = ["bun", "run", "test"]
-                else:
-                    test_command = ["bun", "test"]
-                checks.append(("test frontend", "src/frontend", test_command))
-
-            pkg_json = frontend_dir / "package.json"
-            if pkg_json.exists():
-                try:
-                    package_json_data = json.loads(_read_generated_text(pkg_json))
-                    has_build = bool(package_json_data.get("scripts", {}).get("build"))
-                except Exception:
-                    pass
-        runner_ready = run_frontend and include_e2e and (
-            (workspace / ".kosmo" / "e2e" / "runner.mjs").exists()
-            and (workspace / "src" / "frontend" / "dist" / "index.html").exists()
-        )
-        has_real_e2e = runner_ready and (workspace / ".kosmo" / "e2e" / "run-real.sh").exists()
-        if has_build:
-            checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
-            if not has_real_e2e and not skip_playwright_smoke:
-                checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", cls._playwright_smoke_script()]))
-        if has_real_e2e:
-            checks.append(
-                (
-                    "e2e frontend (real)",
-                    "src/frontend",
-                    ["sh", "../../.kosmo/e2e/run-real.sh"],
-                )
-            )
-        elif runner_ready:
-            checks.append(
-                ("e2e frontend", "src/frontend", ["bun", "../../.kosmo/e2e/runner.mjs"])
-            )
-        return checks
-
-    @classmethod
-    def _build_remediation_prompt(
-        cls, task: CodegenTask, problems: list[str], attempt: int = 1, max_attempts: int = 3
-    ) -> str:
-        """Generates a targeted remediation prompt for OpenCode to fix verification failures."""
-        formatted_problems = "\n".join(f"• {verification_issue}" for verification_issue in problems)
-        module_slug = ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug
-        lang_policy = ui_language_policy(getattr(task, "content_language", "es"))
-        return (
-            f"{lang_policy}\n\n"
-            f"CRITICAL - AUTOMATED CODE REMEDIATION (Attempt {attempt}/{max_attempts}):\n"
-            "The automated verification suite found the following blocking failures:\n\n"
-            f"{formatted_problems}\n\n"
-            "MANDATORY FIX INSTRUCTIONS:\n"
-            "1. If the failure is Playwright / real E2E / blank screen / JS runtime:\n"
-            "   - Inspect src/frontend/src/App.tsx and main view components immediately.\n"
-            "   - Ensure React components never crash on undefined/loading API data.\n"
-            "   - The root component MUST render visible HTML elements inside `#root`.\n"
-            "   - If `e2e frontend (real)` fails because the freshly migrated DB is empty (e.g. `/login` redirects to `/setup` or seed records/IDs are missing), you are AUTHORIZED to update `.kosmo/e2e/manifest.json` (keeping flow `id`s required by `quality.json`) to complete `/setup` / login (`@example.com` or `@company.com`, never `.test`/`.local`), log out before switching users (`POST /auth/logout`), wait after submit with `expect_url`/`expect_text` before `goto`, and seed real preconditions via UI or `api` steps (`capture` + `${var}`). NEVER weaken auth or guards in `src/` to pass an E2E flow.\n\n"
-            "2. If the failure is API-Frontend Parity:\n"
-            "   - The backend exposes routes not consumed or rendered by the frontend.\n"
-            f"   - Create the missing views/tables/forms in `src/frontend/src/views/{module_slug}/` (never legacy pages/ or components/).\n"
-            "   - Wire requests via `apiRequest` from `@/api/client` and register routes in `App.tsx`.\n\n"
-            "3. If the failure is Auth / Security / Passwords:\n"
-            "   - Expose a real login endpoint and enforce `password: str = Field(..., min_length=8)` in creation/registration Pydantic schemas.\n"
-            "   - Never authorize using `X-Actor-*` headers or `localStorage`.\n\n"
-            "4. If the failure is build/compile (frontend) or backend (`import app` / smoke / ruff / pytest):\n"
-            "   - Fix the TypeScript/JSX, import, or test errors shown above.\n"
-            "   - Ensure `from backend.main import app` and `pytest` pass cleanly.\n\n"
-            f"{get_db_target().remediation_migration_hint}"
-            "6. Fast scoped local check before replying:\n"
-            "   - `.venv` and `node_modules` are already installed in the container: do NOT re-run `uv sync` or `bun install` unless you edited `pyproject.toml` or `package.json`, and run frontend tests via `bun run test` (never raw `vitest`).\n"
-            "   - Do NOT waste turns reading `.kosmo/check.py` or `.kosmo/e2e/runner.mjs`; edit the affected files directly and validate once with `python3 .kosmo/check.py --stage all` (plus `ruff`, only failing/module tests, `tsc`, and `bun run build` for modified layers; KOSMO re-runs the full suite in Phase 4).\n"
-            "   - Always use relative paths starting with `src/` (never absolute paths).\n"
-            "   - You MUST invoke `write`/`edit` tools to fix files on disk; text-only replies are forbidden.\n\n"
-            f"{lang_policy}"
-        )
-
-    @classmethod
-    def _security_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
-        """Impide publicar autenticación basada en cabeceras o localStorage del cliente."""
-        return static_gates.security_contract_issues(workspace, spec_id)
-
-    @classmethod
-    def _auth_contract_issues(cls, workspace: Path, spec_id: str | None) -> list[str]:
-        """Si se crean credenciales, debe existir un login utilizable."""
-        return static_gates.auth_contract_issues(workspace, spec_id)
-
-    @staticmethod
-    def _quality_contract_issues(workspace: Path, spec_id: str | None) -> list[str]:
-        """Gates flexibles derivados del contrato de calidad de la spec."""
-        return static_gates.quality_contract_issues(workspace, spec_id)
-
-    @staticmethod
-    def _is_environment_problem(message: str) -> bool:
-        """Distingue fallos de infraestructura de fallos del código generado."""
-        text = (message or "").lower()
-        markers = (
-            "sandbox_unavailable",
-            "sandbox_start_failed",
-            "sandbox_failed",
-            "codegen_host_workspace_root",
-            "postgresql de verificación no disponible",
-            "sqlite de verificación no disponible",
-            "bun is unable to write files to tempdir",
-            "erofs",
-            "playwright omitido",
-            "e2e real requiere playwright",
-            "executable doesn't exist",
-            "chromium_headless_shell",
-            "browser was not found",
-            "docker-out-of-docker",
-        )
-        return any(marker in text for marker in markers)
-
-    def _collect_precheck_problems(self, task: CodegenTask) -> tuple[list[str], list[str], list[str]]:
-        """Separa fallos estructurales de advertencias heurísticas en prechecks."""
-        workspace_dir = task.workspace_dir
-        structural: list[str] = list(self._deploy_contract_fatal(workspace_dir))
-        advisory: list[str] = []
-        warnings: list[str] = list(self._deploy_contract_warnings(workspace_dir))
-
-        if task.spec_id:
-            spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
-            tasks_valid = spec_docs.get("tasks_valid") is not False
-            tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""
-            if tasks_text and tasks_valid:
-                contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
-                task_issues = verify_task_files(workspace_dir, tasks_text, contract)
-                advisory.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
-
-            technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-            if technical_raw:
-                try:
-                    technical_value = json.loads(technical_raw)
-                    trace = build_traceability(workspace_dir, technical_value, tasks_text)
-                    telemetry_and_persistence.persist_traceability(task, technical_value, trace)
-                    has_tasks = bool((tasks_text or "").strip())
-                    for issue in trace.issues:
-                        if not has_tasks and issue.endswith("sin tarea asociada"):
-                            warnings.append(f"Trazabilidad: {issue}")
-                        else:
-                            advisory.append(f"Trazabilidad: {issue}")
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    structural.append("El contrato técnico oculto no es un JSON válido.")
-
-        quality_issues = self._quality_contract_issues(workspace_dir, task.spec_id)
-        for issue in quality_issues:
-            self._emit_and_record_event(task, event("text", text=f"▲ Calidad: {issue}"))
-        advisory.extend(quality_issues)
-
-        security_issues = self._security_contract_issues(workspace_dir, task.spec_id)
-        for issue in security_issues:
-            self._emit_and_record_event(task, event("text", text=f"▲ Seguridad: {issue}"))
-        advisory.extend(security_issues)
-
-        auth_issues = self._auth_contract_issues(workspace_dir, task.spec_id)
-        for issue in auth_issues:
-            self._emit_and_record_event(task, event("text", text=f"▲ Autenticación: {issue}"))
-        advisory.extend(auth_issues)
-
-        advisory.extend(self._check_spec_implementation(task))
-        return structural, advisory, warnings
-
-    async def _execute_checks_in_sandbox(
-        self,
-        task: CodegenTask,
-        verifier: SandboxVerifier,
-        checks: list[tuple[str, str, list[str]]],
-        fatal_problems: list[str],
-        warnings: list[str],
-        *,
-        fail_fast: bool = True,
-    ) -> bool:
-        """Ejecuta una lista de checks dentro del mismo SandboxVerifier. Devuelve migration_guard_checked."""
-        workspace_dir = task.workspace_dir
-        loop = asyncio.get_running_loop()
-        migration_guard_checked = False
-        blocking_names = {
-            "import app",
-            "smoke backend",
-            "build frontend",
-            "smoke frontend (playwright)",
-            "e2e frontend",
-            "e2e frontend (real)",
-            "ruff backend",
-            "ruff backend (final)",
-            "tsc frontend",
-            "eslint frontend",
-            "migrations postgres",
-            "migrations sqlite",
-            "pytest backend",
-            "test frontend",
-        }
-        for name, cwd_rel, check_command in checks:
-            if task.cancel_requested:
-                break
-            if (
-                task.level != "full"
-                and name in ("tsc frontend", "eslint frontend")
-                and not (workspace_dir / "src" / "frontend" / "node_modules").exists()
-            ):
-                self._emit_and_record_event(
-                    task,
-                    event("text", text=f"[INFO] {name}: omitido (node_modules no instalado en nivel {task.level})"),
-                )
-                continue
-            self._emit_and_record_event(task, status_event("verifying", name))
-            check_started = time.monotonic()
-            check_passed, check_output = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, check_command)
-            logger.info(
-                "[codegen] verificación %s: %.2fs (%s)",
-                name,
-                time.monotonic() - check_started,
-                "ok" if check_passed else "falló",
-            )
-            if check_passed and name == "prepare frontend":
-                with contextlib.suppress(OSError):
-                    stamp = workspace_dir / ".kosmo" / ".fe-deps.sha256"
-                    stamp.parent.mkdir(parents=True, exist_ok=True)
-                    stamp.write_text(
-                        self._frontend_deps_hash(workspace_dir / "src" / "frontend"),
-                        encoding="utf-8",
-                    )
-            if check_passed and name in {"migrations postgres", "migrations sqlite"}:
-                guard_issues = self._migration_guard(workspace_dir)
-                migration_guard_checked = True
-                if guard_issues:
-                    fatal_problems.extend(guard_issues)
-                    if fail_fast:
-                        break
-            if not check_passed:
-                if check_output:
-                    tail = check_output[-800:].strip()
-                    if len(check_output) > 800 and "\n" in tail:
-                        tail = tail.split("\n", 1)[1].strip() or tail
-                else:
-                    tail = "Error desconocido"
-                if name in blocking_names:
-                    fatal_problems.append(f"{name} falló:\n{tail}")
-                    if fail_fast:
-                        break
-                else:
-                    warnings.append(f"{name}: {tail}")
-                    self._emit_and_record_event(
-                        task,
-                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{check_output}"),
-                    )
-            elif check_output and "omitido" in check_output:
-                self._emit_and_record_event(task, event("text", text=f"[INFO] {check_output}"))
-        return migration_guard_checked
-
-    async def _run_verification_and_collect_issues(
-        self,
-        task: CodegenTask,
-        *,
-        include_e2e: bool = True,
-        run_prechecks: bool = True,
-        only_e2e: bool = False,
-        skip_backend: bool = False,
-        fail_fast: bool = True,
-        ignore_advisory: bool = False,
-        advisory_out: list[str] | None = None,
-        postgres: DatabaseSandbox | None = None,
-        audit_fn: Callable[[], list[str]] | None = None,
-        audit_out: dict[str, Any] | None = None,
-    ) -> tuple[list[str], list[str]]:
-        """Ejecuta prechecks y toda la toolchain en 1 DatabaseSandbox + 1 SandboxVerifier."""
-        workspace_dir = task.workspace_dir
-        _remove_symlinks(workspace_dir)
-        (workspace_dir / ".kosmo").mkdir(parents=True, exist_ok=True)
-        if not only_e2e:
-            if not skip_backend:
-                (workspace_dir / ".kosmo" / "pytest-report.xml").unlink(missing_ok=True)
-            (workspace_dir / ".kosmo" / "vitest-report.json").unlink(missing_ok=True)
-        fatal_problems: list[str] = []
-        warnings: list[str] = []
-
-        if run_prechecks:
-            structural, advisory, pre_warnings = self._collect_precheck_problems(task)
-            fatal_problems.extend(structural)
-            if advisory_out is not None:
-                advisory_out.extend(advisory)
-            if not ignore_advisory:
-                fatal_problems.extend(advisory)
-            warnings.extend(pre_warnings)
-
-            # Solo cortar en fail_fast antes de Stage 1 si hay fallos ESTRUCTURALES;
-            # si solo hay advisories, ejecutar igual las herramientas deterministas
-            # (ruff/migrations/pytest/tsc/build) para entregar diagnóstico completo.
-            if structural and fail_fast:
-                return fatal_problems, warnings
-
-        will_run_real_e2e = (
-            include_e2e
-            and not only_e2e
-            and (workspace_dir / ".kosmo" / "e2e" / "runner.mjs").exists()
-            and (workspace_dir / ".kosmo" / "e2e" / "run-real.sh").exists()
-        )
-        stage1_checks = self._verification_checks(
-            workspace_dir,
-            task.level,
-            task.spec_id,
-            include_e2e=False,
-            allow_missing_frontend_deps=task.publish_only,
-            skip_playwright_smoke=will_run_real_e2e,
-        )
-        if only_e2e:
-            stage1_checks = [
-                check
-                for check in self._verification_checks(
-                    workspace_dir,
-                    task.level,
-                    task.spec_id,
-                    include_e2e=True,
-                    allow_missing_frontend_deps=task.publish_only,
-                )
-                if "e2e frontend" in check[0]
-            ]
-        elif skip_backend:
-            stage1_checks = [check for check in stage1_checks if check[1] != "src/backend"]
-
-        owns_postgres = False
-        postgres_failed = False
-        verifier = None
-        try:
-            if (workspace_dir / "src" / "backend" / "alembic.ini").exists():
-                if postgres is not None:
-                    await asyncio.to_thread(postgres.reset_verify_database)
-                else:
-                    postgres = create_db_sandbox(task)
-                    owns_postgres = True
-                    try:
-                        await asyncio.to_thread(postgres.start)
-                    except Exception as exc:
-                        db_label = "PostgreSQL" if isinstance(postgres, PostgresSandbox) else "SQLite"
-                        fatal_problems.append(
-                            f"{db_label} de verificación no disponible: {exc}"
-                        )
-                        await asyncio.to_thread(postgres.close)
-                        postgres = None
-                        postgres_failed = True
-            if postgres_failed:
-                # Aun sin sandbox de BD, ejecutar checks deterministas (ruff, pytest, tsc, build)
-                # para que OpenCode reciba el diagnóstico real del código y no oculte errores.
-                stage1_checks = [
-                    check
-                    for check in stage1_checks
-                    if check[0] not in {"migrations postgres", "migrations sqlite", "e2e frontend (real)"}
-                ]
-                if not stage1_checks:
-                    return fatal_problems, warnings
-            if postgres is not None and postgres.dev_database_url and not only_e2e and not skip_backend:
-                await asyncio.to_thread(postgres.reset_dev_database)
-            verifier_env = None
-            if postgres is not None:
-                ran_migrations_in_pass = (
-                    not only_e2e
-                    and not skip_backend
-                    and (workspace_dir / "src" / "backend" / "alembic.ini").exists()
-                )
-                verifier_env = {
-                    "DATABASE_URL": postgres.database_url,
-                    # Si `migrations postgres` acaba de migrar `kosmo_verify` vacía en esta pasada,
-                    # `run-real.sh` no necesita dropear y re-migrar todo el esquema de nuevo.
-                    "KOSMO_E2E_RESET_DB": "0" if ran_migrations_in_pass else "1",
-                }
-                if postgres.dev_database_url:
-                    verifier_env["TEST_DATABASE_URL"] = postgres.dev_database_url
-            verifier = SandboxVerifier(
-                task,
-                stage1_checks,
-                network_name=postgres.network_name if postgres else None,
-                extra_environment=verifier_env,
-            )
-            try:
-                await asyncio.to_thread(verifier.start)
-                self._active_verifiers[task.run_id] = verifier
-            except Exception as exc:
-                fatal_problems.append(f"sandbox_unavailable: {exc}")
-                return fatal_problems, warnings
-
-            audit_task: asyncio.Task[list[str]] | None = None
-            if only_e2e:
-                migration_guard_checked = await self._execute_checks_in_sandbox(
-                    task, verifier, stage1_checks, fatal_problems, warnings, fail_fast=fail_fast
-                )
-            else:
-                prefix_names = {"prepare backend", "ruff backend", "import app"}
-                prefix_checks = [check_entry for check_entry in stage1_checks if check_entry[0] in prefix_names]
-                backend_checks = [
-                    check_entry for check_entry in stage1_checks if check_entry[0] not in prefix_names and check_entry[1] == "src/backend"
-                ]
-                frontend_checks = [
-                    check_entry for check_entry in stage1_checks if check_entry[0] not in prefix_names and check_entry[1] != "src/backend"
-                ]
-
-                pre_prefix_fatal_count = len(fatal_problems)
-                migration_guard_checked = await self._execute_checks_in_sandbox(
-                    task, verifier, prefix_checks, fatal_problems, warnings, fail_fast=fail_fast
-                )
-                prefix_failed = len(fatal_problems) > pre_prefix_fatal_count
-                if prefix_failed and fail_fast:
-                    _remove_symlinks(workspace_dir)
-                    return fatal_problems, warnings
-
-                if audit_fn is not None and not prefix_failed:
-                    audit_task = asyncio.create_task(asyncio.to_thread(audit_fn))
-
-                backend_fatal_issues: list[str] = []
-                backend_warnings: list[str] = []
-                frontend_fatal_issues: list[str] = []
-                frontend_warnings: list[str] = []
-
-                async def _run_backend_branch() -> bool:
-                    if not backend_checks:
-                        return False
-                    return await self._execute_checks_in_sandbox(
-                        task, verifier, backend_checks, backend_fatal_issues, backend_warnings, fail_fast=fail_fast
-                    )
-
-                async def _run_frontend_branch() -> bool:
-                    if not frontend_checks:
-                        return False
-                    return await self._execute_checks_in_sandbox(
-                        task, verifier, frontend_checks, frontend_fatal_issues, frontend_warnings, fail_fast=fail_fast
-                    )
-
-                backend_migration_guard_checked, _ = await asyncio.gather(
-                    _run_backend_branch(),
-                    _run_frontend_branch(),
-                )
-                migration_guard_checked = migration_guard_checked or backend_migration_guard_checked
-                fatal_problems.extend(backend_fatal_issues)
-                fatal_problems.extend(frontend_fatal_issues)
-                warnings.extend(backend_warnings)
-                warnings.extend(frontend_warnings)
-
-                # Si Stage 1 pasó y se pidió E2E, evaluar E2E en el MISMO Postgres + SandboxVerifier
-                # (aquí dist/index.html ya fue generado por build frontend).
-                if not fatal_problems and include_e2e:
-                    e2e_checks = [
-                        check
-                        for check in self._verification_checks(
-                            workspace_dir,
-                            task.level,
-                            task.spec_id,
-                            include_e2e=True,
-                            allow_missing_frontend_deps=task.publish_only,
-                        )
-                        if "e2e frontend" in check[0]
-                    ]
-                    if e2e_checks:
-                        await self._execute_checks_in_sandbox(
-                            task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
-                        )
-
-            _remove_symlinks(workspace_dir)
-            if not only_e2e and not migration_guard_checked:
-                fatal_problems.extend(self._migration_guard(workspace_dir))
-            if not only_e2e and not fatal_problems and task.spec_id:
-                tech_raw = str(
-                    task.documents.get("specs", {}).get(task.spec_id, {}).get(TECHNICAL_REQUIREMENTS_DOC_KEY) or ""
-                )
-                if tech_raw:
-                    with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
-                        fatal_problems.extend(verify_executed_tests(workspace_dir, json.loads(tech_raw)))
-
-            if not only_e2e and audit_task is not None:
-                joined_fatal = "\n".join(fatal_problems)
-                blocked_audit = any(
-                    migration_or_boot_check in joined_fatal
-                    for migration_or_boot_check in (
-                        "ruff backend",
-                        "import app",
-                        "migrations postgres",
-                        "migrations sqlite",
-                        "sandbox_unavailable",
-                        "PostgreSQL de verificación",
-                        "SQLite de verificación",
-                    )
-                )
-                if blocked_audit:
-                    audit_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError, Exception):
-                        await audit_task
-                else:
-                    audit_gaps = await audit_task
-                    if audit_out is not None:
-                        audit_out["reviewed"] = True
-                        audit_out["gaps"] = audit_gaps
-        finally:
-            if "audit_task" in locals() and audit_task is not None and not audit_task.done():
-                audit_task.cancel()
-            _remove_symlinks(workspace_dir)
-            self._active_verifiers.pop(task.run_id, None)
-            if verifier is not None:
-                await asyncio.to_thread(verifier.close)
-            if owns_postgres and postgres is not None:
-                await asyncio.to_thread(postgres.close)
-
-        return fatal_problems, warnings
-
-    async def _verify_artifact_contract(self, task: CodegenTask) -> None:
-        """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push."""
-        fatal_problems, warnings = await self._run_verification_and_collect_issues(task, ignore_advisory=True)
-        for warning in warnings:
-            self._emit_and_record_event(
-                task, event("text", text=f"▲ Advertencia de despliegue: {warning}")
-            )
-        if fatal_problems:
-            raise CodegenError(
-                "deploy_check_failed",
-                "Contrato de despliegue o verificación violado: " + " | ".join(fatal_problems[:6]),
             )
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────

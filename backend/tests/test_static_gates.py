@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.modules.codegen import alembic_templates, static_gates
+from app.modules.codegen import alembic_templates, static_gates, verification_orchestrator
 from app.modules.codegen.engine import resolve_workspace_session_id
 from app.modules.codegen.events import error_event, status_event
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
@@ -136,7 +136,7 @@ class StaticGatesAndCheckCliTests(unittest.TestCase):
 
     def test_remediation_prompt_targets_canonical_views_not_legacy_pages(self) -> None:
         task = _make_task(self.workspace)
-        prompt = CodegenService._build_remediation_prompt(
+        prompt = verification_orchestrator.build_remediation_prompt(
             task, ["Paridad API-Frontend violada"], attempt=1, max_attempts=2
         )
         self.assertIn("src/frontend/src/views/gesti_n_de_usuarios/", prompt)
@@ -218,7 +218,6 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             "export const API = import.meta.env.VITE_API_URL ?? '/api';\n", encoding="utf-8"
         )
         # Missing custom route/UI parity -> triggers advisory_problems, NOT structural_problems
-        service = CodegenService()
         advisory_out: list[str] = []
         mock_container = MagicMock()
         mock_container.exec_run.return_value = MagicMock(exit_code=0, output=b"ok")
@@ -230,7 +229,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             return_value=mock_client,
         ):
             fatal, _warnings = asyncio.run(
-                service._run_verification_and_collect_issues(
+                verification_orchestrator.run_verification_and_collect_issues(
                     task,
                     include_e2e=False,
                     ignore_advisory=True,
@@ -361,9 +360,8 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 patch("app.modules.codegen.service.write_deploy_files"),
                 patch("app.modules.codegen.service.write_base_scaffold"),
                 patch("app.modules.codegen.service.write_manifest") as manifest_mock,
-                patch.object(
-                    service,
-                    "_run_verification_and_collect_issues",
+                patch(
+                    "app.modules.codegen.verification_orchestrator.run_verification_and_collect_issues",
                     new=AsyncMock(return_value=(["pytest backend: 1 failed"], ["warn-1"])),
                 ),
             ):
@@ -492,9 +490,8 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 patch("app.modules.codegen.service.write_deploy_files"),
                 patch("app.modules.codegen.service.write_base_scaffold"),
                 patch("app.modules.codegen.service.write_manifest") as manifest_mock,
-                patch.object(
-                    service,
-                    "_run_verification_and_collect_issues",
+                patch(
+                    "app.modules.codegen.verification_orchestrator.run_verification_and_collect_issues",
                     new=AsyncMock(return_value=(["pytest failed"], [])),
                 ),
             ):
@@ -779,14 +776,14 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         be.mkdir(parents=True)
         (be / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
 
-        lint_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "static-lint")]
+        lint_checks = [c[0] for c in verification_orchestrator.verification_checks(self.workspace, "static-lint")]
         self.assertEqual(lint_checks, ["ruff backend", "tsc frontend"])
 
-        full_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+        full_checks = [c[0] for c in verification_orchestrator.verification_checks(self.workspace, "full")]
         self.assertNotIn("eslint frontend", full_checks)
         self.assertGreater(full_checks.index("smoke backend"), full_checks.index("migrations sqlite"))
         with patch("app.core.config.settings.codegen_db_engine", "postgres"):
-            pg_checks = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+            pg_checks = [c[0] for c in verification_orchestrator.verification_checks(self.workspace, "full")]
             self.assertGreater(pg_checks.index("smoke backend"), pg_checks.index("migrations postgres"))
 
     def test_cancel_notifies_subscribers_and_resolve_slot_cold_start(self) -> None:
@@ -984,10 +981,10 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         fe_dir = self.workspace / "src" / "frontend"
         fe_dir.mkdir(parents=True, exist_ok=True)
         (fe_dir / "package.json").write_text('{"scripts":{"build":"vite build"}}', encoding="utf-8")
-        checks_default = [c[0] for c in CodegenService._verification_checks(self.workspace, "full")]
+        checks_default = [c[0] for c in verification_orchestrator.verification_checks(self.workspace, "full")]
         checks_publish = [
             c[0]
-            for c in CodegenService._verification_checks(
+            for c in verification_orchestrator.verification_checks(
                 self.workspace, "full", allow_missing_frontend_deps=True
             )
         ]

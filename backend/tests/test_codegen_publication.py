@@ -124,7 +124,7 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_publishes_existing_files_without_provisioning_or_generating(self):
         with (
             patch("app.modules.codegen.service.strategy_for") as strategy,
-            patch.object(self.service, "_verify_artifact_contract", new_callable=AsyncMock),
+            patch("app.modules.codegen.verification_orchestrator.verify_artifact_contract", new_callable=AsyncMock),
             patch("app.modules.codegen.service.GitHubService") as github,
             patch("app.modules.codegen.telemetry_and_persistence.save_code_generation_document") as persist,
         ):
@@ -141,8 +141,8 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
         for failure in ("push", "verification"):
             with (
                 self.subTest(failure=failure),
-                patch.object(
-                    self.service, "_verify_artifact_contract", new_callable=AsyncMock
+                patch(
+                    "app.modules.codegen.verification_orchestrator.verify_artifact_contract", new_callable=AsyncMock
                 ) as verify,
                 patch("app.modules.codegen.service.GitHubService") as github,
                 patch("app.modules.codegen.telemetry_and_persistence.save_code_generation_document") as persist,

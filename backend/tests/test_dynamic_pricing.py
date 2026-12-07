@@ -765,7 +765,6 @@ def test_model_factory_omits_temperature_and_self_heals_on_400(monkeypatch):
 def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_path, monkeypatch):
     import json
 
-    from app.modules.codegen.service import CodegenService
     from app.modules.codegen.technical_requirements import DOC_KEY as TECHNICAL_REQUIREMENTS_DOC_KEY
 
     ws = tmp_path / "ws"
@@ -790,9 +789,10 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
             ],
         }
     )
-    monkeypatch.setattr(CodegenService, "_deploy_contract_fatal", staticmethod(lambda _ws: []))
-    monkeypatch.setattr(CodegenService, "_deploy_contract_warnings", staticmethod(lambda _ws: []))
-    svc = CodegenService()
+    from app.modules.codegen import verification_orchestrator
+
+    monkeypatch.setattr(verification_orchestrator, "deploy_contract_fatal", lambda _ws: [])
+    monkeypatch.setattr(verification_orchestrator, "deploy_contract_warnings", lambda _ws: [])
 
     # Sin plan de tareas backend: 'sin tarea asociada' es warning informativo, no advisory bloqueante
     task_no_tasks = _make_codegen_task("anthropic", "claude-haiku-5-5")
@@ -808,7 +808,7 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
             }
         }
     }
-    structural, advisory, warnings = svc._collect_precheck_problems(task_no_tasks)
+    structural, advisory, warnings = verification_orchestrator.collect_precheck_problems(task_no_tasks)
     assert structural == []
     assert not any("sin tarea asociada" in a for a in advisory)
     assert any("REQ-01: sin tarea asociada" in w for w in warnings)
@@ -827,7 +827,7 @@ def test_precheck_treats_missing_tasks_traceability_as_warning_not_advisory(tmp_
             }
         }
     }
-    _, advisory_with_tasks, _ = svc._collect_precheck_problems(task_with_tasks)
+    _, advisory_with_tasks, _ = verification_orchestrator.collect_precheck_problems(task_with_tasks)
     assert any("REQ-01: sin tarea asociada" in a for a in advisory_with_tasks)
 
 

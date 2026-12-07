@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.config import settings
+from app.modules.codegen import verification_orchestrator
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenError, CodegenService
@@ -89,7 +90,7 @@ def test_architecture_contract_allows_alembic_paths():
 def test_verification_includes_postgres_migration_gate(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "codegen_db_engine", "postgres")
     write_base_scaffold(tmp_path, _task(tmp_path))
-    checks = CodegenService._verification_checks(tmp_path, "full")
+    checks = verification_orchestrator.verification_checks(tmp_path, "full")
     migration_checks = [item for item in checks if item[0] == "migrations postgres"]
     assert len(migration_checks) == 1
     script = migration_checks[0][2][-1]
@@ -148,7 +149,7 @@ def test_migration_guard_blocks_destructive_operations(tmp_path):
         '    op.drop_table("items")\n',
         encoding="utf-8",
     )
-    problems = CodegenService._migration_guard(tmp_path)
+    problems = verification_orchestrator.migration_guard(tmp_path)
     assert any("op.drop_table" in problem for problem in problems)
 
 
@@ -175,7 +176,7 @@ def test_migration_guard_ignores_destructive_downgrade(tmp_path):
         '    op.drop_table("items")\n',
         encoding="utf-8",
     )
-    assert CodegenService._migration_guard(tmp_path) == []
+    assert verification_orchestrator.migration_guard(tmp_path) == []
 
 
 def test_base_scaffold_pins_compatible_fastapi_and_setuptools_layout(tmp_path):

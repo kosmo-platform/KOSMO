@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from app.core.config import settings
-from app.modules.codegen import static_gates, synthesis
+from app.modules.codegen import static_gates, synthesis, verification_orchestrator
 from app.modules.codegen.alembic_templates import ALEMBIC_ENV, SCRIPT_PY_MAKO
 from app.modules.codegen.events import error_event, event
 from app.modules.codegen.project_context import build_project_context_from_docs
@@ -178,19 +178,19 @@ def test_static_lint_skips_tsc_without_node_modules_and_transient_not_wiped_by_t
 
     task = _task(tmp_path, spec_id=None, spec_name=None)
     task.level = "static-lint"
-    service = CodegenService()
     verifier = MagicMock()
     verifier.run_check.return_value = (True, "")
 
     fatal: list[str] = []
     warnings: list[str] = []
     asyncio.run(
-        service._execute_checks_in_sandbox(
+        verification_orchestrator.execute_checks_in_sandbox(
             task,
             verifier,
             [("ruff backend", "src/backend", ["ruff", "check", "."]), ("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"])],
             fatal,
             warnings,
+            emit_event=CodegenService()._emit_and_record_event,
         )
     )
     assert verifier.run_check.call_count == 1
@@ -203,7 +203,7 @@ def test_static_lint_skips_tsc_without_node_modules_and_transient_not_wiped_by_t
             yield event("text", text="trying to continue")
 
     task2 = _task(tmp_path, spec_id=None, spec_name=None)
-    err = asyncio.run(service._consume_execution_stream(MagicMock(), MagicMock(), task2, FakeStrategy()))
+    err = asyncio.run(CodegenService()._consume_execution_stream(MagicMock(), MagicMock(), task2, FakeStrategy()))
     assert err is not None
     assert err["code"] == "insufficient_balance"
 
@@ -441,7 +441,7 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
         "from backend.database import Base\nclass Tutoria(Base):\n    __tablename__ = 'tutorias'\n",
         encoding="utf-8",
     )
-    assert any("Faltan migraciones Alembic" in m for m in CodegenService._migration_guard(tmp_path))
+    assert any("Faltan migraciones Alembic" in m for m in verification_orchestrator.migration_guard(tmp_path))
 
     monkeypatch.setattr(settings, "codegen_db_engine", "postgres")
     # Simula fallo de PostgresSandbox: _evaluate_verification_problems NO debe abortar antes de SandboxVerifier
@@ -462,9 +462,9 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
             ran_checks.append(name)
             return True, ""
 
-    monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
+    monkeypatch.setattr("app.modules.codegen.verification_orchestrator.SandboxVerifier", _FakeVerifier)
     fatal, _warns = asyncio.run(
-        CodegenService()._run_verification_and_collect_issues(task, run_prechecks=False)
+        verification_orchestrator.run_verification_and_collect_issues(task, run_prechecks=False)
     )
     assert any("PostgreSQL de verificación no disponible" in f for f in fatal)
     assert "ruff backend" in ran_checks
@@ -1002,7 +1002,7 @@ def test_verification_checks_skips_playwright_smoke_with_real_e2e_and_caches_fe_
     (e2e / "run-real.sh").write_text("#!/bin/sh\necho ok", encoding="utf-8")
 
     # Sin sello .fe-deps.sha256 debe incluir prepare frontend; con real E2E debe omitir playwright smoke
-    checks_before = CodegenService._verification_checks(tmp_path, "full", include_e2e=True)
+    checks_before = verification_orchestrator.verification_checks(tmp_path, "full", include_e2e=True)
     names_before = [name for name, _, _ in checks_before]
     assert "prepare frontend" in names_before
     assert "e2e frontend (real)" in names_before
@@ -1010,17 +1010,17 @@ def test_verification_checks_skips_playwright_smoke_with_real_e2e_and_caches_fe_
 
     # Con sello actualizado, omite prepare frontend; si cambia package.json lo vuelve a incluir
     (tmp_path / ".kosmo" / ".fe-deps.sha256").write_text(
-        CodegenService._frontend_deps_hash(fe),
+        verification_orchestrator.frontend_deps_hash(fe),
         encoding="utf-8",
     )
-    names_cached = [name for name, _, _ in CodegenService._verification_checks(tmp_path, "full", include_e2e=True)]
+    names_cached = [name for name, _, _ in verification_orchestrator.verification_checks(tmp_path, "full", include_e2e=True)]
     assert "prepare frontend" not in names_cached
 
     (fe / "package.json").write_text(
         json.dumps({"name": "fe", "scripts": {"build": "vite build"}, "dependencies": {"react": "19"}}),
         encoding="utf-8",
     )
-    names_dirty = [name for name, _, _ in CodegenService._verification_checks(tmp_path, "full", include_e2e=True)]
+    names_dirty = [name for name, _, _ in verification_orchestrator.verification_checks(tmp_path, "full", include_e2e=True)]
     assert "prepare frontend" in names_dirty
 
 
@@ -1181,7 +1181,7 @@ def test_static_gates_frontend_hygiene_and_skip_playwright_smoke_flag(tmp_path: 
     assert "solo prueban caminos felices" in hyg_msgs
 
     # Con skip_playwright_smoke=True en stage1, omitirá smoke frontend (playwright) incluso con include_e2e=False
-    checks = CodegenService._verification_checks(tmp_path, "full", include_e2e=False, skip_playwright_smoke=True)
+    checks = verification_orchestrator.verification_checks(tmp_path, "full", include_e2e=False, skip_playwright_smoke=True)
     names = [name for name, _, _ in checks]
     assert "build frontend" in names
     assert "smoke frontend (playwright)" not in names
@@ -1408,7 +1408,7 @@ def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
     (fe_pkg / "node_modules" / ".bin").mkdir(parents=True)
     (fe_pkg / "node_modules" / ".bin" / "tsc").write_text("", encoding="utf-8")
     stamp = tmp_path / ".kosmo" / ".fe-deps.sha256"
-    stamp.write_text(CodegenService._frontend_deps_hash(fe_pkg), encoding="utf-8")
+    stamp.write_text(verification_orchestrator.frontend_deps_hash(fe_pkg), encoding="utf-8")
     (tmp_path / "src" / "backend" / "pyproject.toml").write_text('[project]\nname="b"\n', encoding="utf-8")
     (tmp_path / "src" / "backend" / ".venv" / "bin").mkdir(parents=True)
     (tmp_path / "src" / "backend" / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
@@ -1431,10 +1431,10 @@ def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
             ran.append(name)
             return True, ""
 
-    monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
+    monkeypatch.setattr("app.modules.codegen.verification_orchestrator.SandboxVerifier", _FakeVerifier)
     audit_out: dict[str, object] = {}
     fatal, _warns = asyncio.run(
-        CodegenService()._run_verification_and_collect_issues(
+        verification_orchestrator.run_verification_and_collect_issues(
             task,
             run_prechecks=False,
             include_e2e=False,
