@@ -437,19 +437,19 @@ class CodegenService:
         )
 
         def _strip_edge_fence(text: str) -> str:
-            cleaned = re.sub(r"^\s*```(?:json|markdown|md)?[ \t]*\r?\n?", "", text)
-            return re.sub(r"\r?\n?```\s*$", "", cleaned)
+            sanitized_response_text = re.sub(r"^\s*```(?:json|markdown|md)?[ \t]*\r?\n?", "", text)
+            return re.sub(r"\r?\n?```\s*$", "", sanitized_response_text)
 
         response = chat_model.invoke(messages, config={"callbacks": [tracker]})
-        accumulated = extract_response_text(response)
+        accumulated_response_text = extract_response_text(response)
         if json_mode:
-            accumulated = _strip_edge_fence(accumulated)
+            accumulated_response_text = _strip_edge_fence(accumulated_response_text)
 
         for _ in range(max_continuations):
             truncated, _ = is_model_output_truncated(response)
-            if not truncated or not accumulated.strip():
+            if not truncated or not accumulated_response_text.strip():
                 break
-            anchor = accumulated[-400:]
+            anchor = accumulated_response_text[-400:]
             fmt_hint = (
                 "Continúa exactamente la salida JSON válida hasta cerrar '}' sin abrir otro objeto ni usar bloques ```."
                 if json_mode
@@ -463,7 +463,7 @@ class CodegenService:
             )
             cont_messages = [
                 *messages,
-                AIMessage(content=accumulated),
+                AIMessage(content=accumulated_response_text),
                 HumanMessage(content=cont_prompt),
             ]
             response = chat_model.invoke(cont_messages, config={"callbacks": [tracker]})
@@ -472,16 +472,16 @@ class CodegenService:
                 new_chunk = _strip_edge_fence(new_chunk)
             if not new_chunk.strip():
                 break
-            for overlap in range(min(120, len(accumulated), len(new_chunk)), 11, -1):
-                if accumulated.endswith(new_chunk[:overlap]):
+            for overlap in range(min(120, len(accumulated_response_text), len(new_chunk)), 11, -1):
+                if accumulated_response_text.endswith(new_chunk[:overlap]):
                     new_chunk = new_chunk[overlap:]
                     break
-            if json_mode or accumulated.endswith(("\n", " ")) or new_chunk.startswith(("\n", " ")):
-                accumulated += new_chunk
+            if json_mode or accumulated_response_text.endswith(("\n", " ")) or new_chunk.startswith(("\n", " ")):
+                accumulated_response_text += new_chunk
             else:
-                accumulated = f"{accumulated.rstrip()}\n{new_chunk.lstrip()}"
+                accumulated_response_text = f"{accumulated_response_text.rstrip()}\n{new_chunk.lstrip()}"
 
-        return (_strip_edge_fence(accumulated) if json_mode else strip_markdown_code_fences(accumulated)).strip()
+        return (_strip_edge_fence(accumulated_response_text) if json_mode else strip_markdown_code_fences(accumulated_response_text)).strip()
 
     @classmethod
     def _generate_tasks_plan(
@@ -734,7 +734,7 @@ class CodegenService:
 
         def _process_batch(batch: list[tuple[str, str]]) -> tuple[dict[str, dict[str, Any]], list[str]]:
             expected_ids = {requirement_id for requirement_id, _ in batch}
-            collected: dict[str, dict[str, Any]] = {}
+            batch_requirements_by_id: dict[str, dict[str, Any]] = {}
             batch_issues: list[str] = []
             batch_msgs = build_technical_batch_messages(
                 spec_name=spec_name,
@@ -763,12 +763,12 @@ class CodegenService:
                 by_id, batch_issues = validate_requirements_batch(
                     raw_batch, expected_ids, has_ui=has_ui
                 )
-                for requirement_id, item in by_id.items():
+                for requirement_id, requirement_item in by_id.items():
                     if requirement_id in expected_ids:
-                        collected[requirement_id] = item
+                        batch_requirements_by_id[requirement_id] = requirement_item
                 if not batch_issues:
                     break
-            return collected, batch_issues
+            return batch_requirements_by_id, batch_issues
 
         merged_reqs: dict[str, dict[str, Any]] = {}
         unresolved_issues: list[str] = []
@@ -877,28 +877,28 @@ class CodegenService:
         if not requirements_text:
             return
         contract = ArchitectureContract.for_spec(spec_name, spec_id)
-        existing = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-        if existing:
+        existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+        if existing_technical_contract_json:
             from app.modules.codegen.technical_requirements import is_fallback_contract
 
-            _value, issues = validate_technical_requirements(existing, requirements_text, contract)
-            if not issues and _value is not None and not is_fallback_contract(_value):
-                state = with_generation_state(
-                    _value,
+            existing_contract_data, contract_validation_errors = validate_technical_requirements(existing_technical_contract_json, requirements_text, contract)
+            if not contract_validation_errors and existing_contract_data is not None and not is_fallback_contract(existing_contract_data):
+                contract_with_generation_state = with_generation_state(
+                    existing_contract_data,
                     requirements_text=requirements_text,
                     tasks_text=str(spec_documents.get("tasks") or "") or None,
                 )
-                raw_state = json.dumps(state, ensure_ascii=False, indent=2)
-                if raw_state != existing:
+                serialized_contract_state_json = json.dumps(contract_with_generation_state, ensure_ascii=False, indent=2)
+                if serialized_contract_state_json != existing_technical_contract_json:
                     from app.modules.agents.tools import _save_document
-                    _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw_state, spec_id)
-                    spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw_state
+                    _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, serialized_contract_state_json, spec_id)
+                    spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = serialized_contract_state_json
                 spec_documents["technical_requirements_valid"] = True
                 return
             logger.warning(
                 "[CodegenService] Contrato técnico existente inválido para spec %s: %s",
                 spec_id,
-                "; ".join(issues),
+                "; ".join(contract_validation_errors),
             )
 
         api_key = api_keys.get(provider, "")
@@ -923,9 +923,9 @@ class CodegenService:
             workspace,
         )
         architecture_contract = contract.render_for_prompt()
-        issues: list[str] = []
-        value: dict[str, Any] | None = None
-        raw = ""
+        contract_validation_errors: list[str] = []
+        technical_contract_data: dict[str, Any] | None = None
+        raw_contract_response = ""
         preamble, req_sections = split_requirement_sections(requirements_text)
         candidates = cls._candidate_synthesis_models(
             user_id=user_id,
@@ -936,7 +936,7 @@ class CodegenService:
         )
 
         if len(req_sections) > 4:
-            value, issues = cls._generate_chunked_technical_contract(
+            technical_contract_data, contract_validation_errors = cls._generate_chunked_technical_contract(
                 project_id=project_id,
                 user_id=user_id,
                 spec_id=spec_id,
@@ -955,11 +955,11 @@ class CodegenService:
                 incremental_context=incremental_context,
                 content_language=content_language,
             )
-            if not value or issues:
+            if not technical_contract_data or contract_validation_errors:
                 from app.modules.codegen.technical_requirements import is_fallback_contract
 
                 for backup_provider, backup_model, backup_key in candidates[1:]:
-                    if value and not issues and not is_fallback_contract(value):
+                    if technical_contract_data and not contract_validation_errors and not is_fallback_contract(technical_contract_data):
                         break
                     backup_contract_data, backup_issues = cls._generate_chunked_technical_contract(
                         project_id=project_id,
@@ -982,25 +982,25 @@ class CodegenService:
                     )
                     if backup_contract_data and (
                         not backup_issues
-                        or (not is_fallback_contract(backup_contract_data) and (not value or is_fallback_contract(value)))
+                        or (not is_fallback_contract(backup_contract_data) and (not technical_contract_data or is_fallback_contract(technical_contract_data)))
                     ):
-                        value, issues = backup_contract_data, backup_issues
+                        technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
                         logger.info(
                             "[CodegenService] Contrato técnico por lotes recuperado con respaldo %s/%s para spec %s.",
                             backup_provider,
                             backup_model,
                             spec_id,
                         )
-            if issues:
+            if contract_validation_errors:
                 logger.warning(
                     "[CodegenService] Contrato técnico por lotes con observaciones para spec %s: %s",
                     spec_id,
-                    "; ".join(issues[:6]),
+                    "; ".join(contract_validation_errors[:6]),
                 )
         else:
             # Reintentos internos: máx. 3 intentos con guía explícita si el JSON se truncó.
             for _attempt in range(3):
-                raw = cls._generate_technical_contract(
+                raw_contract_response = cls._generate_technical_contract(
                     project_id=project_id,
                     user_id=user_id,
                     spec_id=spec_id,
@@ -1015,22 +1015,22 @@ class CodegenService:
                     api_key=api_key,
                     architecture_contract=architecture_contract,
                     incremental_context=incremental_context,
-                    validation_errors=issues or None,
+                    validation_errors=contract_validation_errors or None,
                     content_language=content_language,
                 ) or ""
-                value, issues = validate_technical_requirements(raw, requirements_text, contract)
-                if not issues:
+                technical_contract_data, contract_validation_errors = validate_technical_requirements(raw_contract_response, requirements_text, contract)
+                if not contract_validation_errors:
                     break
-                stripped_raw = raw.strip()
+                stripped_raw = raw_contract_response.strip()
                 if stripped_raw.startswith("{") and not stripped_raw.endswith("}"):
-                    issues = [
+                    contract_validation_errors = [
                         "TU JSON ANTERIOR SE TRUNCÓ POR LÍMITE DE TOKENS DE SALIDA (8192/límite del modelo). "
                         "Debes resumir de forma telegráfica (máx 10 palabras por ítem, máx 3 flujos E2E, "
                         "sin texto narrativo) para que TODO el JSON quepa completo y cierre con '}'.",
-                        *issues,
+                        *contract_validation_errors,
                     ]
 
-            if not value or issues:
+            if not technical_contract_data or contract_validation_errors:
                 for backup_provider, backup_model, backup_key in candidates[1:]:
                     backup_raw_text = cls._generate_technical_contract(
                         project_id=project_id,
@@ -1047,12 +1047,12 @@ class CodegenService:
                         api_key=backup_key,
                         architecture_contract=architecture_contract,
                         incremental_context=incremental_context,
-                        validation_errors=issues or None,
+                        validation_errors=contract_validation_errors or None,
                         content_language=content_language,
                     ) or ""
                     backup_contract_data, backup_issues = validate_technical_requirements(backup_raw_text, requirements_text, contract)
                     if backup_contract_data and not backup_issues:
-                        value, issues = backup_contract_data, backup_issues
+                        technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
                         logger.info(
                             "[CodegenService] Contrato técnico recuperado con respaldo %s/%s para spec %s.",
                             backup_provider,
@@ -1061,12 +1061,12 @@ class CodegenService:
                         )
                         break
 
-            if not value or issues:
-                value = technical_requirements_fallback(requirements_text, contract)
+            if not technical_contract_data or contract_validation_errors:
+                technical_contract_data = technical_requirements_fallback(requirements_text, contract)
                 logger.warning(
                     "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
                     spec_id,
-                    "; ".join(issues[:6]) or "respuesta vacía",
+                    "; ".join(contract_validation_errors[:6]) or "respuesta vacía",
                 )
 
         from app.modules.codegen.technical_requirements import (
@@ -1074,9 +1074,9 @@ class CodegenService:
             sanitize_e2e_ui_flows,
         )
 
-        if value and not is_fallback_contract(value):
+        if technical_contract_data and not is_fallback_contract(technical_contract_data):
             e2e_issues = sanitize_e2e_ui_flows(
-                value,
+                technical_contract_data,
                 incremental_context=incremental_context,
                 autofix_emails=True,
             )
@@ -1107,7 +1107,7 @@ class CodegenService:
                             autofix_emails=True,
                         )
                         if not r_e2e_issues:
-                            value = repaired_contract_data
+                            technical_contract_data = repaired_contract_data
                             e2e_issues = []
                 else:
                     # Para specs grandes (>4 REQ), repara solo el bloque global (`ui`/`quality.e2e`)
@@ -1141,11 +1141,11 @@ class CodegenService:
                             autofix_emails=True,
                         )
                         if len(r_e2e_issues) < len(e2e_issues):
-                            value["ui"] = repaired_global["ui"]
+                            technical_contract_data["ui"] = repaired_global["ui"]
                             if isinstance(repaired_global.get("quality"), dict):
                                 e2e_metadata = repaired_global["quality"].get("e2e")
-                                if isinstance(e2e_metadata, dict) and isinstance(value.get("quality"), dict):
-                                    value["quality"]["e2e"] = e2e_metadata
+                                if isinstance(e2e_metadata, dict) and isinstance(technical_contract_data.get("quality"), dict):
+                                    technical_contract_data["quality"]["e2e"] = e2e_metadata
                             e2e_issues = r_e2e_issues
             if e2e_issues:
                 logger.warning(
@@ -1159,15 +1159,15 @@ class CodegenService:
             f"{str(overview_text or '').strip()}\n---\n"
             f"{str(design_classes or '').strip()}"
         )
-        value = with_generation_state(
-            value,
+        technical_contract_data = with_generation_state(
+            technical_contract_data,
             requirements_text=str(requirements_text or "").strip(),
             spec_inputs_text=spec_inputs_text,
         )
-        raw = json.dumps(value, ensure_ascii=False, indent=2)
-        _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw, spec_id)
-        spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw
-        spec_documents["technical_requirements_valid"] = not bool(issues)
+        raw_contract_response = json.dumps(technical_contract_data, ensure_ascii=False, indent=2)
+        _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw_contract_response, spec_id)
+        spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw_contract_response
+        spec_documents["technical_requirements_valid"] = not bool(contract_validation_errors)
         logger.info("[CodegenService] Contrato técnico persistido para spec %s", spec_id)
 
     @classmethod
@@ -1196,46 +1196,46 @@ class CodegenService:
 
         contract = ArchitectureContract.for_spec(spec_name, spec_id)
         existing_tasks = str(spec_documents.get("tasks") or "")
-        issues: list[str] = []
+        task_plan_validation_errors: list[str] = []
         if existing_tasks:
-            normalized_existing = normalize_task_plan(existing_tasks, contract)
-            issues = validate_task_plan(normalized_existing, requirements_text, contract)
-            if not issues:
+            normalized_existing_tasks_plan = normalize_task_plan(existing_tasks, contract)
+            task_plan_validation_errors = validate_task_plan(normalized_existing_tasks_plan, requirements_text, contract)
+            if not task_plan_validation_errors:
                 from app.modules.agents.tools import _save_document
 
-                spec_documents["tasks"] = normalized_existing
-                spec_documents["tasks_json"] = tasks_as_json(normalized_existing)
+                spec_documents["tasks"] = normalized_existing_tasks_plan
+                spec_documents["tasks_json"] = tasks_as_json(normalized_existing_tasks_plan)
                 spec_documents["tasks_valid"] = True
-                technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-                if technical_raw:
+                existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+                if existing_technical_contract_json:
                     with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
-                        technical_value = json.loads(technical_raw)
+                        technical_contract_data = json.loads(existing_technical_contract_json)
                         spec_inputs_text = (
                             f"{requirements_text}\n---\n{str(spec_documents.get('overview') or '').strip()}"
                             f"\n---\n{str(spec_documents.get('design') or '').strip()}"
                         )
-                        technical_value = with_generation_state(
-                            technical_value,
+                        technical_contract_data = with_generation_state(
+                            technical_contract_data,
                             requirements_text=requirements_text,
-                            tasks_text=normalized_existing,
+                            tasks_text=normalized_existing_tasks_plan,
                             spec_inputs_text=spec_inputs_text,
                         )
                         trace = build_traceability(
                             workspace,
-                            technical_value,
-                            normalized_existing,
+                            technical_contract_data,
+                            normalized_existing_tasks_plan,
                             check_artifacts=False,
                         )
-                        technical_value["traceability"] = trace.as_dict()
-                        technical_value["traceability_valid"] = not trace.issues
-                        updated_raw = json.dumps(technical_value, ensure_ascii=False, indent=2)
-                        _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_raw, spec_id)
-                        spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_raw
+                        technical_contract_data["traceability"] = trace.as_dict()
+                        technical_contract_data["traceability_valid"] = not trace.issues
+                        updated_technical_contract_json = json.dumps(technical_contract_data, ensure_ascii=False, indent=2)
+                        _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_technical_contract_json, spec_id)
+                        spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_technical_contract_json
                 return
             logger.warning(
                 "[CodegenService] Plan de tareas existente inválido para spec %s: %s",
                 spec_id,
-                "; ".join(issues),
+                "; ".join(task_plan_validation_errors),
             )
 
         api_key = api_keys.get(provider, "")
@@ -1264,7 +1264,7 @@ class CodegenService:
             spec_id,
             workspace,
         )
-        validation_errors: list[str] | None = issues or None
+        validation_errors: list[str] | None = task_plan_validation_errors or None
         tasks_content = existing_tasks
         candidates = cls._candidate_synthesis_models(
             user_id=user_id,
@@ -1301,18 +1301,18 @@ class CodegenService:
                 ]
                 continue
             tasks_content = normalize_task_plan(tasks_content, contract)
-            issues = validate_task_plan(tasks_content, requirements_text, contract)
-            if not issues:
+            task_plan_validation_errors = validate_task_plan(tasks_content, requirements_text, contract)
+            if not task_plan_validation_errors:
                 break
             if len(tasks_content) >= 18000:
-                issues = [
+                task_plan_validation_errors = [
                     "EL PLAN ANTERIOR FUE DEMASIADO EXTENSO (riesgo de truncado en 8192 tokens). "
                     "Reduce a máximo 18 tareas consolidadas y <=4 líneas breves por tarea.",
-                    *issues,
+                    *task_plan_validation_errors,
                 ]
-            validation_errors = issues
+            validation_errors = task_plan_validation_errors
 
-        if not tasks_content or issues:
+        if not tasks_content or task_plan_validation_errors:
             for backup_provider, backup_model, backup_key in candidates[1:]:
                 backup_tasks_text = cls._generate_tasks_plan(
                     project_id=project_id,
@@ -1340,7 +1340,7 @@ class CodegenService:
                 backup_issues = validate_task_plan(backup_tasks_text, requirements_text, contract)
                 if not backup_issues:
                     tasks_content = backup_tasks_text
-                    issues = []
+                    task_plan_validation_errors = []
                     logger.info(
                         "[CodegenService] Plan de tareas generado con respaldo %s/%s para spec %s.",
                         backup_provider,
@@ -1350,7 +1350,7 @@ class CodegenService:
                     break
                 if not tasks_content:
                     tasks_content = backup_tasks_text
-                    issues = backup_issues
+                    task_plan_validation_errors = backup_issues
 
         if not tasks_content:
             spec_documents["tasks_valid"] = False
@@ -1360,32 +1360,32 @@ class CodegenService:
         _save_document(project_id, "tasks", tasks_content, spec_id)
         spec_documents["tasks"] = tasks_content
         spec_documents["tasks_json"] = tasks_as_json(tasks_content)
-        spec_documents["tasks_valid"] = not issues
-        technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-        if technical_raw:
+        spec_documents["tasks_valid"] = not task_plan_validation_errors
+        existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+        if existing_technical_contract_json:
             with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
-                technical_value = json.loads(technical_raw)
-                technical_value = with_generation_state(
-                    technical_value,
+                technical_contract_data = json.loads(existing_technical_contract_json)
+                technical_contract_data = with_generation_state(
+                    technical_contract_data,
                     requirements_text=requirements_text,
                     tasks_text=tasks_content,
                 )
                 trace = build_traceability(
                     workspace,
-                    technical_value,
+                    technical_contract_data,
                     tasks_content,
                     check_artifacts=False,
                 )
-                technical_value["traceability"] = trace.as_dict()
-                technical_value["traceability_valid"] = not trace.issues
-                updated_raw = json.dumps(technical_value, ensure_ascii=False, indent=2)
-                _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_raw, spec_id)
-                spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_raw
-        if issues:
+                technical_contract_data["traceability"] = trace.as_dict()
+                technical_contract_data["traceability_valid"] = not trace.issues
+                updated_technical_contract_json = json.dumps(technical_contract_data, ensure_ascii=False, indent=2)
+                _save_document(project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, updated_technical_contract_json, spec_id)
+                spec_documents[TECHNICAL_REQUIREMENTS_DOC_KEY] = updated_technical_contract_json
+        if task_plan_validation_errors:
             logger.warning(
                 "[CodegenService] Plan de tareas guardado con observaciones para spec %s: %s",
                 spec_id,
-                "; ".join(issues[:8]),
+                "; ".join(task_plan_validation_errors[:8]),
             )
         else:
             logger.info("[CodegenService] Plan de tareas validado y guardado para spec %s", spec_id)
@@ -1631,11 +1631,11 @@ class CodegenService:
     def get_active_generation(cls, project_id: str) -> CodegenTask | None:
         """Run de codegen activo del proyecto (o None). Fuente única para guards/locks."""
         try:
-            normalized = str(uuid.UUID(str(project_id).strip()))
+            normalized_project_id = str(uuid.UUID(str(project_id).strip()))
         except (ValueError, TypeError, AttributeError):
-            normalized = str(project_id)
+            normalized_project_id = str(project_id)
         for active_task in list(cls._active_generation_tasks.values()):
-            if getattr(active_task, "project_id", None) == normalized and (
+            if getattr(active_task, "project_id", None) == normalized_project_id and (
                 not active_task.finished or getattr(active_task, "_cleanup_pending", False)
             ):
                 return active_task
@@ -1645,18 +1645,18 @@ class CodegenService:
     def release_project_concurrency_lock(cls, project_id: str) -> None:
         """Remueve locks y recursos en memoria asociados a un proyecto eliminado."""
         try:
-            normalized = str(uuid.UUID(str(project_id).strip()))
+            normalized_project_id = str(uuid.UUID(str(project_id).strip()))
         except (ValueError, TypeError, AttributeError):
-            normalized = str(project_id)
-        cls._project_locks.pop(normalized, None)
+            normalized_project_id = str(project_id)
+        cls._project_locks.pop(normalized_project_id, None)
 
     @staticmethod
     def _check_concurrency_and_lock_guards(task: CodegenTask) -> tuple[str, str] | None:
         """(code, message) si el run viola orden de specs o hay otro run activo en el proyecto."""
         from app.modules.codegen.lock import CodegenLock, LockedError
 
-        other = CodegenService.get_active_generation(task.project_id)
-        busy = other is not None and other.run_id != task.run_id
+        active_project_generation = CodegenService.get_active_generation(task.project_id)
+        busy = active_project_generation is not None and active_project_generation.run_id != task.run_id
         if task.publish_only:
             return ("project_busy", "Hay otra ejecución activa en este proyecto") if busy else None
         try:
@@ -1677,8 +1677,8 @@ class CodegenService:
         El streaming (inicial y reconexiones) lee de `subscribe_generation_events()`, que hace replay del
         `event_log` y luego transmite en vivo — el pipeline no conoce al consumidor.
         """
-        existing = self.get_active_generation(task.project_id)
-        if existing is not None and existing.run_id != task.run_id:
+        active_project_generation = self.get_active_generation(task.project_id)
+        if active_project_generation is not None and active_project_generation.run_id != task.run_id:
             raise CodegenError(
                 "project_busy",
                 "Hay otra ejecución activa en este proyecto",
@@ -1804,15 +1804,15 @@ class CodegenService:
             ".git", ".kosmo", ".venv", "node_modules", "dist", "build",
             "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
         }
-        entries: list[tuple[str, bytes]] = []
+        file_hash_entries: list[tuple[str, bytes]] = []
         for rel_root in rel_roots:
-            base = workspace / rel_root
-            if not base.exists():
+            subtree_root_dir = workspace / rel_root
+            if not subtree_root_dir.exists():
                 continue
-            for root, dirs, files in os.walk(base):
+            for walk_root, dirs, files in os.walk(subtree_root_dir):
                 dirs[:] = sorted(dir_name for dir_name in dirs if dir_name not in skip_dirs)
                 for fname in sorted(files):
-                    fpath = Path(root) / fname
+                    fpath = Path(walk_root) / fname
                     if fpath.is_symlink():
                         continue
                     relative_path = fpath.relative_to(workspace).as_posix()
@@ -1824,17 +1824,17 @@ class CodegenService:
                     ):
                         continue
                     with contextlib.suppress(OSError):
-                        entries.append((relative_path, fpath.read_bytes()))
+                        file_hash_entries.append((relative_path, fpath.read_bytes()))
         for top_name in top_files:
             top_file = workspace / top_name
             if top_file.is_file() and not top_file.is_symlink():
                 with contextlib.suppress(OSError):
-                    entries.append((top_name, top_file.read_bytes()))
+                    file_hash_entries.append((top_name, top_file.read_bytes()))
         digest = hashlib.sha256()
-        for relative_path, content in sorted(entries, key=lambda item: item[0]):
+        for relative_path, file_sha256_bytes in sorted(file_hash_entries, key=lambda item: item[0]):
             digest.update(relative_path.encode("utf-8"))
             digest.update(b"\0")
-            digest.update(hashlib.sha256(content).digest())
+            digest.update(hashlib.sha256(file_sha256_bytes).digest())
             digest.update(b"\0")
         return digest.hexdigest()
 
@@ -2092,9 +2092,9 @@ class CodegenService:
 
         # Guarda de integridad: rechazo inmediato (proyecto ocupado / orden de specs).
         # Se emite como evento SSE tipado — el frontend muestra el mensaje/CTA.
-        guard = self._check_concurrency_and_lock_guards(task)
-        if guard is not None:
-            self._emit_and_record_event(task, error_event(guard[0], guard[1]))
+        lock_guard_violation = self._check_concurrency_and_lock_guards(task)
+        if lock_guard_violation is not None:
+            self._emit_and_record_event(task, error_event(lock_guard_violation[0], lock_guard_violation[1]))
             self._finalize_generation_stream(task, "error", {})
             task._cleanup_pending = False
             self._schedule_task_expiration(task)
@@ -2677,12 +2677,12 @@ class CodegenService:
         """Publica el workspace verificado sin invocar IA ni borrar sus archivos/documentos."""
         started = time.monotonic()
         outcome = "error"
-        info: dict[str, Any] = {}
+        git_commit_info: dict[str, Any] = {}
         task._cleanup_pending = True
         try:
-            guard = self._check_concurrency_and_lock_guards(task)
-            if guard:
-                raise CodegenError(*guard, status_code=409)
+            lock_guard_violation = self._check_concurrency_and_lock_guards(task)
+            if lock_guard_violation:
+                raise CodegenError(*lock_guard_violation, status_code=409)
             self._emit_and_record_event(task, status_event("queued"))
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
@@ -2700,17 +2700,17 @@ class CodegenService:
                 _remove_symlinks(task.workspace_dir)
                 write_workspace_gitignore(task.workspace_dir)
                 self._emit_and_record_event(task, status_event("pushing", "publicando código existente en GitHub"))
-                info = await asyncio.to_thread(
+                git_commit_info = await asyncio.to_thread(
                     GitHubService().commit_and_push_workspace,
                     task.access_token, task.user_id, task.repo_name, task.branch,
                     str(task.workspace_dir), self._commit_message(task),
                     process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
                 )
                 duration = round((time.monotonic() - started) / 60, 2)
-                self._save_code_generation_document(task, artifacts, info, status="completed", generated=True, duration_minutes=duration)
-                info.update(files_count=len(artifacts.files), repo_url=f"https://github.com/{task.repo_name}", duration_minutes=duration)
+                self._save_code_generation_document(task, artifacts, git_commit_info, status="completed", generated=True, duration_minutes=duration)
+                git_commit_info.update(files_count=len(artifacts.files), repo_url=f"https://github.com/{task.repo_name}", duration_minutes=duration)
                 outcome = "completed"
-                self._emit_and_record_event(task, done_event("ok", files_count=len(artifacts.files), summary="", commit_sha=info.get("commit_sha"), repo_url=info["repo_url"], duration_minutes=duration))
+                self._emit_and_record_event(task, done_event("ok", files_count=len(artifacts.files), summary="", commit_sha=git_commit_info.get("commit_sha"), repo_url=git_commit_info["repo_url"], duration_minutes=duration))
         except CodegenError as exc:
             outcome = "cancelled" if exc.code == "cancelled" else "error"
             self._emit_and_record_event(task, error_event(exc.code, redact_secrets(exc.message, task.api_keys.values())))
@@ -2726,7 +2726,7 @@ class CodegenService:
         finally:
             try:
                 # Un fallo de publicación nunca invalida la generación anterior ni borra el workspace.
-                self._finalize_generation_stream(task, outcome, info)
+                self._finalize_generation_stream(task, outcome, git_commit_info)
                 self._schedule_task_expiration(task)
             finally:
                 task._cleanup_pending = False
@@ -3097,8 +3097,8 @@ class CodegenService:
             pkg_json = frontend_dir / "package.json"
             if pkg_json.exists():
                 try:
-                    data = json.loads(_read_generated_text(pkg_json))
-                    has_build = bool(data.get("scripts", {}).get("build"))
+                    package_json_data = json.loads(_read_generated_text(pkg_json))
+                    has_build = bool(package_json_data.get("scripts", {}).get("build"))
                 except Exception:
                     pass
         runner_ready = run_frontend and include_e2e and (
@@ -3173,14 +3173,14 @@ class CodegenService:
         try:
             from app.modules.agents.tools import _save_document
 
-            value = dict(technical_value)
-            value["traceability"] = trace.as_dict()
-            value["traceability_valid"] = not trace.issues
-            raw = json.dumps(value, ensure_ascii=False, indent=2)
+            contract_with_traceability = dict(technical_value)
+            contract_with_traceability["traceability"] = trace.as_dict()
+            contract_with_traceability["traceability_valid"] = not trace.issues
+            serialized_contract_json = json.dumps(contract_with_traceability, ensure_ascii=False, indent=2)
             spec_docs = task.documents.setdefault("specs", {}).setdefault(task.spec_id, {})
-            spec_docs[TECHNICAL_REQUIREMENTS_DOC_KEY] = raw
+            spec_docs[TECHNICAL_REQUIREMENTS_DOC_KEY] = serialized_contract_json
             _save_document(
-                task.project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, raw, task.spec_id
+                task.project_id, TECHNICAL_REQUIREMENTS_DOC_KEY, serialized_contract_json, task.spec_id
             )
             hidden = (
                 task.workspace_dir
@@ -3353,45 +3353,45 @@ class CodegenService:
         if len(source_text) <= max_block_chars:
             return [(relative_path, source_text)]
 
-        parts: list[str] = []
+        split_chunks: list[str] = []
         if relative_path.endswith(".py"):
             try:
                 tree = ast.parse(source_text)
-                lines = source_text.splitlines(keepends=True)
+                source_lines = source_text.splitlines(keepends=True)
                 chunk_buffer: list[str] = []
                 buffer_length = 0
                 for stmt in tree.body:
                     start = max(0, getattr(stmt, "lineno", 1) - 1)
-                    end = getattr(stmt, "end_lineno", len(lines)) or len(lines)
-                    segment = "".join(lines[start:end])
+                    end = getattr(stmt, "end_lineno", len(source_lines)) or len(source_lines)
+                    segment = "".join(source_lines[start:end])
                     if chunk_buffer and buffer_length + len(segment) > max_block_chars:
-                        parts.append("".join(chunk_buffer))
+                        split_chunks.append("".join(chunk_buffer))
                         chunk_buffer = [segment]
                         buffer_length = len(segment)
                     else:
                         chunk_buffer.append(segment)
                         buffer_length += len(segment)
                 if chunk_buffer:
-                    parts.append("".join(chunk_buffer))
+                    split_chunks.append("".join(chunk_buffer))
             except SyntaxError:
-                parts = []
+                split_chunks = []
 
-        if not parts:
+        if not split_chunks:
             chunk_buffer = []
             buffer_length = 0
             for line in source_text.splitlines(keepends=True):
                 if chunk_buffer and buffer_length + len(line) > max_block_chars:
-                    parts.append("".join(chunk_buffer))
+                    split_chunks.append("".join(chunk_buffer))
                     chunk_buffer = [line]
                     buffer_length = len(line)
                 else:
                     chunk_buffer.append(line)
                     buffer_length += len(line)
             if chunk_buffer:
-                parts.append("".join(chunk_buffer))
+                split_chunks.append("".join(chunk_buffer))
 
-        total_parts = len(parts)
-        return [(f"{relative_path} [parte {part_index}/{total_parts}]", chunk) for part_index, chunk in enumerate(parts, start=1)]
+        total_parts = len(split_chunks)
+        return [(f"{relative_path} [parte {part_index}/{total_parts}]", chunk) for part_index, chunk in enumerate(split_chunks, start=1)]
 
     @classmethod
     def _build_audit_batches(
@@ -3446,24 +3446,24 @@ class CodegenService:
         for scope_name, file_list in (("backend", backend_files), ("frontend", frontend_files)):
             if not file_list:
                 continue
-            current: list[tuple[str, str]] = []
+            current_batch_entries: list[tuple[str, str]] = []
             current_chars = 0
             for source_path in file_list:
                 relative_path = source_path.relative_to(workspace_dir).as_posix()
                 source_text = _read_generated_text(source_path)
                 if not source_text:
                     continue
-                for label, chunk in cls._split_code_for_audit(relative_path, source_text, max_single):
-                    block = f"\n--- {label} ---\n{chunk}"
-                    if current and current_chars + len(block) > budget_chars:
-                        batches.append((scope_name, current))
-                        current = [(label, block)]
-                        current_chars = len(block)
+                for file_section_label, chunk in cls._split_code_for_audit(relative_path, source_text, max_single):
+                    formatted_file_block = f"\n--- {file_section_label} ---\n{chunk}"
+                    if current_batch_entries and current_chars + len(formatted_file_block) > budget_chars:
+                        batches.append((scope_name, current_batch_entries))
+                        current_batch_entries = [(file_section_label, formatted_file_block)]
+                        current_chars = len(formatted_file_block)
                     else:
-                        current.append((label, block))
-                        current_chars += len(block)
-            if current:
-                batches.append((scope_name, current))
+                        current_batch_entries.append((file_section_label, formatted_file_block))
+                        current_chars += len(formatted_file_block)
+            if current_batch_entries:
+                batches.append((scope_name, current_batch_entries))
 
         return symbol_index, batches
 
@@ -4077,12 +4077,14 @@ class CodegenService:
 
         try:
             # Replay desde el log asegurando no perder eventos emitidos durante la conexión
-            for entry in list(task.event_log):
-                if entry["seq"] > after:
-                    yield CodegenEvent(kind=entry["kind"], payload=entry["payload"], seq=entry["seq"])
-                    highest_replayed_seq = max(highest_replayed_seq, entry["seq"])
+            for logged_event_entry in list(task.event_log):
+                if logged_event_entry["seq"] > after:
+                    yield CodegenEvent(kind=logged_event_entry["kind"], payload=logged_event_entry["payload"], seq=logged_event_entry["seq"])
+                    highest_replayed_seq = max(highest_replayed_seq, logged_event_entry["seq"])
 
-            if task.finished and not any(entry["seq"] > highest_replayed_seq for entry in task.event_log):
+            if task.finished and not any(
+                event_entry["seq"] > highest_replayed_seq for event_entry in task.event_log
+            ):
                 return
 
             while True:
@@ -4217,13 +4219,13 @@ class CodegenService:
                     if not running_document.content:
                         continue
                     try:
-                        data = json.loads(running_document.content)
+                        code_doc_payload = json.loads(running_document.content)
                     except (TypeError, ValueError):
                         continue
-                    if isinstance(data, dict) and data.get("status") == "running":
-                        data["status"] = "error"
-                        data["error"] = "Generación interrumpida por reinicio del servidor."
-                        running_document.content = json.dumps(data, ensure_ascii=False)
+                    if isinstance(code_doc_payload, dict) and code_doc_payload.get("status") == "running":
+                        code_doc_payload["status"] = "error"
+                        code_doc_payload["error"] = "Generación interrumpida por reinicio del servidor."
+                        running_document.content = json.dumps(code_doc_payload, ensure_ascii=False)
                         running_document.updated_at = datetime.now(UTC)
         except Exception:
             logger.debug("Reaper: no se pudieron reconciliar filas 'running' en BD", exc_info=True)
@@ -4305,7 +4307,7 @@ class CodegenService:
         }
         if warnings:
             payload["warnings"] = warnings
-        content = json.dumps(
+        serialized_code_payload = json.dumps(
             payload,
             ensure_ascii=False,
         )
@@ -4314,18 +4316,18 @@ class CodegenService:
             spec_uuid = uuid.UUID(str(task.spec_id)) if task.spec_id else None
 
             with get_sync_session() as session:
-                stmt = select(Document).where(
+                existing_code_doc_query = select(Document).where(
                     Document.project_id == project_uuid,
                     Document.doc_key == "code",
                 )
                 if spec_uuid:
-                    stmt = stmt.where(Document.spec_id == spec_uuid)
+                    existing_code_doc_query = existing_code_doc_query.where(Document.spec_id == spec_uuid)
                 else:
-                    stmt = stmt.where(Document.spec_id.is_(None))
+                    existing_code_doc_query = existing_code_doc_query.where(Document.spec_id.is_(None))
 
-                doc = session.execute(stmt).scalar_one_or_none()
+                doc = session.execute(existing_code_doc_query).scalar_one_or_none()
                 if doc:
-                    doc.content = content
+                    doc.content = serialized_code_payload
                     doc.generated = generated
                     doc.updated_at = datetime.now(UTC)
                 else:
@@ -4333,7 +4335,7 @@ class CodegenService:
                         project_id=project_uuid,
                         spec_id=spec_uuid,
                         doc_key="code",
-                        content=content,
+                        serialized_code_payload=serialized_code_payload,
                         generated=generated,
                     )
                     session.add(doc)
@@ -4354,14 +4356,14 @@ class CodegenService:
             project = session.get(Project, project_uuid)
             if not project or project.deleted_at is not None or project.owner_id != user_uuid:
                 return None
-            rows = session.execute(
+            persisted_code_doc_rows = session.execute(
                 select(Document.spec_id, Document.content).where(
                     Document.project_id == project_uuid,
                     Document.doc_key == "code",
                     Document.spec_id.is_not(None),
                 )
             ).all()
-        for row_spec_uuid, raw_document_json in rows:
+        for row_spec_uuid, raw_document_json in persisted_code_doc_rows:
             with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
                 if str(json.loads(raw_document_json or "{}").get("run_id") or "") == str(run_id):
                     return str(row_spec_uuid)
@@ -4399,13 +4401,13 @@ class CodegenService:
             if not project or project.deleted_at is not None or project.owner_id != user_uuid:
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
 
-            stmt = delete(Document).where(
+            delete_docs_stmt = delete(Document).where(
                 Document.project_id == project_uuid,
                 Document.doc_key.in_(docs_to_delete),
             )
             if spec_uuid:
-                stmt = stmt.where(Document.spec_id == spec_uuid)
-            session.execute(stmt)
+                delete_docs_stmt = delete_docs_stmt.where(Document.spec_id == spec_uuid)
+            session.execute(delete_docs_stmt)
             session.commit()
             remaining_code = session.scalars(
                 select(Document.id).where(
