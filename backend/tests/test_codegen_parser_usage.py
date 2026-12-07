@@ -2,9 +2,9 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+from app.modules.codegen import telemetry_and_persistence
 from app.modules.codegen.parsers import OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenTask
-from app.modules.codegen.service import CodegenService
 
 
 def _parse(payload: dict):
@@ -99,7 +99,7 @@ def test_codegen_usage_is_recorded_once_with_reasoning_as_output():
         branch="main",
         workspace_dir=Path("."),
     )
-    CodegenService._accumulate_usage(
+    telemetry_and_persistence.accumulate_usage(
         task,
         {
             "input_tokens": 100,
@@ -112,8 +112,8 @@ def test_codegen_usage_is_recorded_once_with_reasoning_as_output():
     )
 
     with patch("app.modules.agents.token_tracking_service.record_token_usage") as record_usage:
-        CodegenService._record_codegen_usage(task)
-        CodegenService._record_codegen_usage(task)
+        telemetry_and_persistence.record_codegen_usage(task)
+        telemetry_and_persistence.record_codegen_usage(task)
 
     record_usage.assert_called_once_with(
         project_id="project-1",

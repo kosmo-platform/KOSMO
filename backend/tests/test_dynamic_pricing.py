@@ -18,6 +18,7 @@ from app.core.pricing import ModelPricingRate, PricingCatalogService
 from app.core.pricing.schemas import PricingFetchResult
 from app.core.pricing.sources.models_dev import ModelsDevPricingSource
 from app.modules.agents.token_tracking_service import calculate_token_cost
+from app.modules.codegen import telemetry_and_persistence
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenService
 
@@ -210,7 +211,7 @@ def test_l2_persistence_reloads_across_l1_reset_and_enriches_catalog():
 def test_codegen_per_step_cost_fixes_cache_undercount_and_long_context_false_positive():
     # 1) Prompt caching en Anthropic: 10,000 uncached ($3/M = $0.03) + 100,000 cache read ($0.30/M = $0.03) = $0.06
     task_cache = _make_codegen_task("anthropic", "claude-sonnet-4-5")
-    CodegenService._accumulate_usage(
+    telemetry_and_persistence.accumulate_usage(
         task_cache,
         {
             "input_tokens": 10_000,
@@ -227,7 +228,7 @@ def test_codegen_per_step_cost_fixes_cache_undercount_and_long_context_false_pos
     # 2) 20 pasos de 80k tokens cada uno (1.6M totales) en gemini-2.5-pro NO deben disparar tarifa >200k ($1.25/M)
     task_multi = _make_codegen_task("google", "gemini-2.5-pro")
     for _ in range(20):
-        CodegenService._accumulate_usage(
+        telemetry_and_persistence.accumulate_usage(
             task_multi,
             {
                 "input_tokens": 80_000,
@@ -245,7 +246,7 @@ def test_codegen_per_step_cost_fixes_cache_undercount_and_long_context_false_pos
 
     # Un solo paso de 250k SÍ supera el umbral de 200k => 250k * $2.50/1M = $0.625 entrada
     task_single_long = _make_codegen_task("google", "gemini-2.5-pro")
-    CodegenService._accumulate_usage(
+    telemetry_and_persistence.accumulate_usage(
         task_single_long,
         {
             "input_tokens": 250_000,
@@ -266,7 +267,7 @@ def test_codegen_uses_reported_cost_fallback_and_deepseek_chat_alias():
 
     # Modelo desconocido experimental pero OpenCode reportó `cost` real en step_finish
     task_unknown = _make_codegen_task("openai", "experimental-next-gen-model")
-    CodegenService._accumulate_usage(
+    telemetry_and_persistence.accumulate_usage(
         task_unknown,
         {
             "input_tokens": 10_000,
@@ -369,7 +370,7 @@ def test_pricing_resilience_aliases_and_sub_microdollar_precision():
     # 3) Acumulación de pasos sub-microdólar sin redondeo prematuro por paso
     task_tiny = _make_codegen_task("deepseek", "deepseek-flash")
     for _ in range(10):
-        CodegenService._accumulate_usage(
+        telemetry_and_persistence.accumulate_usage(
             task_tiny,
             {
                 "input_tokens": 500,  # 500 * 0.4 / 1M = 0.0002 (o 0.0000002? wait: 500 * 0.4 / 1M = 2e-4; use 1 token!)
@@ -383,7 +384,7 @@ def test_pricing_resilience_aliases_and_sub_microdollar_precision():
     # Use tiny token count directly verifying round_result=False preserves <5e-7 USD steps:
     task_micro = _make_codegen_task("deepseek", "deepseek-flash")
     for _ in range(100):
-        CodegenService._accumulate_usage(
+        telemetry_and_persistence.accumulate_usage(
             task_micro,
             {
                 "input_tokens": 1,  # 1 * 0.4 / 1M = 4e-7 (< 5e-7 que redondearía a 0.0)

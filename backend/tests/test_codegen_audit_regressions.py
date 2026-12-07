@@ -660,7 +660,7 @@ def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None
         mock_tasks.side_effect = _run_tasks
         with (
             patch.object(svc, "_validate_generation_prerequisites"),
-            patch.object(svc, "_persist_generation_state_safely"),
+            patch("app.modules.codegen.telemetry_and_persistence.persist_generation_state_safely"),
             patch("app.modules.codegen.service.strategy_for", return_value=MagicMock()),
         ):
             asyncio.run(svc._run_generation_pipeline(task))

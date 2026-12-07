@@ -126,7 +126,7 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
             patch("app.modules.codegen.service.strategy_for") as strategy,
             patch.object(self.service, "_verify_artifact_contract", new_callable=AsyncMock),
             patch("app.modules.codegen.service.GitHubService") as github,
-            patch.object(CodegenService, "_save_code_generation_document") as persist,
+            patch("app.modules.codegen.telemetry_and_persistence.save_code_generation_document") as persist,
         ):
             github.return_value.commit_and_push_workspace.return_value = {"commit_sha": "abc123"}
             await self.service._run_generation_pipeline(self.task)
@@ -145,7 +145,7 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
                     self.service, "_verify_artifact_contract", new_callable=AsyncMock
                 ) as verify,
                 patch("app.modules.codegen.service.GitHubService") as github,
-                patch.object(CodegenService, "_save_code_generation_document") as persist,
+                patch("app.modules.codegen.telemetry_and_persistence.save_code_generation_document") as persist,
             ):
                 if failure == "push":
                     github.return_value.commit_and_push_workspace.side_effect = HTTPException(
@@ -253,7 +253,7 @@ class CodegenCancelTests(unittest.TestCase):
         service = CodegenService()
         with (
             patch.object(CodegenService, "_active_generation_tasks", {"run-cancel": task}),
-            patch.object(CodegenService, "_persist_generation_state_safely") as persist,
+            patch("app.modules.codegen.telemetry_and_persistence.persist_generation_state_safely") as persist,
         ):
             service.cancel_generation("run-cancel")
         persist.assert_called_once()

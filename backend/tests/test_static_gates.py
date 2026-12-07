@@ -355,7 +355,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 patch.object(CodegenService, "_schedule_task_expiration"),
                 patch.object(CodegenService, "_check_concurrency_and_lock_guards", return_value=None),
                 patch.object(CodegenService, "_validate_generation_prerequisites"),
-                patch.object(CodegenService, "_persist_generation_state_safely") as persist_mock,
+                patch("app.modules.codegen.telemetry_and_persistence.persist_generation_state_safely") as persist_mock,
                 patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
                 patch("app.modules.codegen.service.GitHubService") as gh_cls,
                 patch("app.modules.codegen.service.write_deploy_files"),
@@ -440,9 +440,9 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         mock_client.networks.list.return_value = [mock_network]
 
         with (
-            patch("app.modules.codegen.service.settings.generated_code_root", str(missing_root)),
+            patch("app.modules.codegen.telemetry_and_persistence.settings.generated_code_root", str(missing_root)),
             patch(
-                "app.modules.codegen.service.RuntimeEnvironment.get_docker_client",
+                "app.modules.codegen.telemetry_and_persistence.RuntimeEnvironment.get_docker_client",
                 return_value=mock_client,
             ),
         ):
@@ -487,7 +487,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 patch.object(CodegenService, "_schedule_task_expiration"),
                 patch.object(CodegenService, "_check_concurrency_and_lock_guards", return_value=None),
                 patch.object(CodegenService, "_validate_generation_prerequisites"),
-                patch.object(CodegenService, "_persist_generation_state_safely") as persist_mock,
+                patch("app.modules.codegen.telemetry_and_persistence.persist_generation_state_safely") as persist_mock,
                 patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
                 patch("app.modules.codegen.service.write_deploy_files"),
                 patch("app.modules.codegen.service.write_base_scaffold"),
@@ -531,7 +531,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         with (
             patch.object(CodegenService, "_active_generation_tasks", {task.run_id: task}),
             patch.object(CodegenService, "_active_verifiers", {task.run_id: mock_verifier}),
-            patch.object(CodegenService, "_persist_generation_state_safely"),
+            patch("app.modules.codegen.telemetry_and_persistence.persist_generation_state_safely"),
         ):
             service.cancel_generation(task.run_id)
         mock_proc.kill.assert_called_once()
@@ -797,7 +797,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         task.subscribers.add(queue)
         with (
             patch.object(CodegenService, "_active_generation_tasks", {task.run_id: task}),
-            patch.object(CodegenService, "_persist_generation_state_safely") as persist,
+            patch("app.modules.codegen.telemetry_and_persistence.persist_generation_state_safely") as persist,
         ):
             service.cancel_generation(task.run_id)
         persist.assert_not_called()
@@ -950,7 +950,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
             fake_cm = MagicMock()
             fake_cm.__enter__.return_value = fake_session
             fake_cm.__exit__.return_value = False
-            with patch("app.modules.codegen.service.get_sync_session", return_value=fake_cm):
+            with patch("app.modules.codegen.telemetry_and_persistence.get_sync_session", return_value=fake_cm):
                 res = service.reset_project_code(
                     task.user_id, task.project_id, _ignore_active_run_id=task.run_id
                 )
