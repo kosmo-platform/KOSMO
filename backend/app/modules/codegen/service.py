@@ -9,7 +9,7 @@ Responsabilidades (en orden):
      commit/push (backend) → doc_key="code" → cleanup(retain_files según retention).
 
 Broadcast/reconexión (estándar SSE):
-  - `start()` registra el run y lanza `_pipeline()` como tarea de background: la
+  - `start()` registra el run y lanza `_run_generation_pipeline()` como tarea de background: la
     desconexión del cliente NUNCA cancela la generación. El streaming (inicial y
     reconexiones) lee de `attach()`, que hace replay del `event_log` (últimos 500,
     con `seq` monótono) y luego transmite en vivo vía colas de suscriptores.
@@ -159,11 +159,11 @@ class CodegenError(Exception):
 class CodegenService:
     _semaphore = asyncio.Semaphore(settings.codegen_max_concurrent)
     _project_locks: ClassVar[dict[str, asyncio.Lock]] = {}
-    _runs: ClassVar[dict[str, CodegenTask]] = {}
+    _active_generation_tasks: ClassVar[dict[str, CodegenTask]] = {}
     _active_verifiers: ClassVar[dict[str, SandboxVerifier]] = {}
-    _active_postgres: ClassVar[dict[str, DatabaseSandbox]] = {}
-    _active_git_procs: ClassVar[dict[str, Any]] = {}
-    _bg_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
+    _active_db_sandboxes: ClassVar[dict[str, DatabaseSandbox]] = {}
+    _active_git_subprocesses: ClassVar[dict[str, Any]] = {}
+    _background_pipeline_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
 
     # ── Construcción del task ────────────────────────────────────────────
 
@@ -1392,7 +1392,7 @@ class CodegenService:
 
     # ── Preflight ────────────────────────────────────────────────────────
 
-    def _preflight(self, task: CodegenTask) -> None:
+    def _validate_generation_prerequisites(self, task: CodegenTask) -> None:
         if task.publish_only and not (task.workspace_dir / "src").is_dir():
             raise CodegenError("workspace_missing", "El código local ya no está disponible para publicar", 409)
         if not task.publish_only:
@@ -1424,7 +1424,7 @@ class CodegenService:
 
     # ── Publicación / broadcast ──────────────────────────────────────────
 
-    def _publish(self, task: CodegenTask, codegen_event: CodegenEvent) -> CodegenEvent:
+    def _emit_and_record_event(self, task: CodegenTask, codegen_event: CodegenEvent) -> CodegenEvent:
         if codegen_event.kind == "session":
             session_id = str(codegen_event.payload.get("session_id") or "").strip()
             if session_id and not task.session_id:
@@ -1596,7 +1596,7 @@ class CodegenService:
                 "No se pudo registrar el consumo de OpenCode para el run %s", task.run_id
             )
 
-    def _finish(self, task: CodegenTask, status: str, extra: dict[str, Any] | None = None) -> None:
+    def _finalize_generation_stream(self, task: CodegenTask, status: str, extra: dict[str, Any] | None = None) -> None:
         self._record_codegen_usage(task)
         task.finished = True
         usage = {
@@ -1620,7 +1620,12 @@ class CodegenService:
 
     def register(self, task: CodegenTask) -> None:
         """Registra el run ANTES de emitir el primer frame: cierra la carrera del attach."""
-        self._runs[task.run_id] = task
+        self._active_generation_tasks[task.run_id] = task
+
+    @classmethod
+    def get_generation_task(cls, run_id: str) -> CodegenTask | None:
+        """Devuelve el task en memoria por `run_id` si sigue registrado."""
+        return cls._active_generation_tasks.get(run_id)
 
     @classmethod
     def active_run(cls, project_id: str) -> CodegenTask | None:
@@ -1629,7 +1634,7 @@ class CodegenService:
             normalized = str(uuid.UUID(str(project_id).strip()))
         except (ValueError, TypeError, AttributeError):
             normalized = str(project_id)
-        for active_task in list(cls._runs.values()):
+        for active_task in list(cls._active_generation_tasks.values()):
             if getattr(active_task, "project_id", None) == normalized and (
                 not active_task.finished or getattr(active_task, "_cleanup_pending", False)
             ):
@@ -1646,7 +1651,7 @@ class CodegenService:
         cls._project_locks.pop(normalized, None)
 
     @staticmethod
-    def _guard_violation(task: CodegenTask) -> tuple[str, str] | None:
+    def _check_concurrency_and_lock_guards(task: CodegenTask) -> tuple[str, str] | None:
         """(code, message) si el run viola orden de specs o hay otro run activo en el proyecto."""
         from app.modules.codegen.lock import CodegenLock, LockedError
 
@@ -1661,10 +1666,10 @@ class CodegenService:
             return exc.code, exc.message
 
     @classmethod
-    def _schedule_eviction(cls, task: CodegenTask) -> None:
+    def _schedule_task_expiration(cls, task: CodegenTask) -> None:
         """Gracia post-fin: el run sigue consultable FINISH_GRACE_SECONDS para reconexiones."""
         loop = asyncio.get_running_loop()
-        loop.call_later(FINISH_GRACE_SECONDS, lambda: cls._runs.pop(task.run_id, None))
+        loop.call_later(FINISH_GRACE_SECONDS, lambda: cls._active_generation_tasks.pop(task.run_id, None))
 
     def start(self, task: CodegenTask) -> None:
         """Lanza el pipeline en background: la desconexión del cliente nunca lo cancela.
@@ -1683,7 +1688,7 @@ class CodegenService:
         if limit > 0:
             active_for_user = sum(
                 1
-                for tracked_run in list(self._runs.values())
+                for tracked_run in list(self._active_generation_tasks.values())
                 if tracked_run.user_id == task.user_id and (not tracked_run.finished or getattr(tracked_run, "_cleanup_pending", False))
             )
             if active_for_user >= limit:
@@ -1695,9 +1700,9 @@ class CodegenService:
                 )
         task._cleanup_pending = True
         self.register(task)
-        pipeline_task = asyncio.create_task(self._pipeline(task))
-        self._bg_tasks.add(pipeline_task)
-        pipeline_task.add_done_callback(self._bg_tasks.discard)
+        pipeline_task = asyncio.create_task(self._run_generation_pipeline(task))
+        self._background_pipeline_tasks.add(pipeline_task)
+        pipeline_task.add_done_callback(self._background_pipeline_tasks.discard)
 
     async def _consume_execution_stream(
         self,
@@ -1725,7 +1730,7 @@ class CodegenService:
             if codegen_event.kind == "error":
                 code = codegen_event.payload.get("code")
                 if code == "cancelled":
-                    self._publish(task, codegen_event)
+                    self._emit_and_record_event(task, codegen_event)
                     break
                 if codegen_event.payload.get("transient"):
                     transient_message = str(codegen_event.payload.get("message") or "").strip()
@@ -1733,7 +1738,7 @@ class CodegenService:
                     classified = _classify_provider_error(transient_message, status_code)
                     if classified is not None and classified[0] in ("insufficient_balance", "invalid_api_key"):
                         err_code, err_msg = classified
-                        self._publish(task, error_event(err_code, err_msg))
+                        self._emit_and_record_event(task, error_event(err_code, err_msg))
                         terminal_error = {"code": err_code, "message": err_msg}
                         last_transient = None
                         proc = task.process
@@ -1744,7 +1749,7 @@ class CodegenService:
                     last_transient = codegen_event
                     progress_after_transient = False
                     if transient_message:
-                        self._publish(task, event("text", text=f"▲ Aviso de ejecución del agente: {transient_message[:500]}"))
+                        self._emit_and_record_event(task, event("text", text=f"▲ Aviso de ejecución del agente: {transient_message[:500]}"))
                     continue
                 if allow_session_fallback and code == "agent_error":
                     terminal_error = {
@@ -1754,7 +1759,7 @@ class CodegenService:
                     }
                     last_transient = None
                     continue
-                self._publish(task, codegen_event)
+                self._emit_and_record_event(task, codegen_event)
                 terminal_error = {
                     "code": code,
                     "message": codegen_event.payload.get("message", ""),
@@ -1770,7 +1775,7 @@ class CodegenService:
                     last_transient_message = str(last_transient.payload.get("message") or "")
                     if last_transient_code not in (401, 402) and _classify_provider_error(last_transient_message, last_transient_code) is None:
                         last_transient = None
-            self._publish(task, codegen_event)
+            self._emit_and_record_event(task, codegen_event)
 
         if terminal_error is None and last_transient is not None and not task.cancel_requested:
             status_code = last_transient.payload.get("status_code")
@@ -1782,7 +1787,7 @@ class CodegenService:
                 if allow_session_fallback and err_code == "agent_error":
                     terminal_error = {"code": err_code, "message": err_msg, "_unpublished_event": codegen_event}
                 else:
-                    self._publish(task, codegen_event)
+                    self._emit_and_record_event(task, codegen_event)
                     terminal_error = {"code": err_code, "message": err_msg}
         return terminal_error
 
@@ -1882,9 +1887,9 @@ class CodegenService:
     @classmethod
     def _set_git_proc(cls, run_id: str, git_process: Any) -> None:
         if git_process is None:
-            cls._active_git_procs.pop(run_id, None)
+            cls._active_git_subprocesses.pop(run_id, None)
         else:
-            cls._active_git_procs[run_id] = git_process
+            cls._active_git_subprocesses[run_id] = git_process
 
     @staticmethod
     def _git_head_sha(workspace: Path) -> str | None:
@@ -2058,11 +2063,11 @@ class CodegenService:
                         with contextlib.suppress(OSError):
                             root_path.rmdir()
 
-    async def _pipeline(self, task: CodegenTask) -> None:
+    async def _run_generation_pipeline(self, task: CodegenTask) -> None:
         """Flujo completo del run. Corre como tarea de background (nunca cancelada por SSE)."""
         task._loop = asyncio.get_running_loop()
         if task.publish_only:
-            await self._publish_existing(task)
+            await self._verify_and_push_existing_workspace(task)
             return
         started_monotonic = time.monotonic()
         task._cleanup_pending = True
@@ -2071,10 +2076,10 @@ class CodegenService:
             strategy = strategy_for(settings.codegen_strategy)
         except Exception as exc:
             logger.exception("Estrategia de codegen inválida: %s", exc)
-            self._publish(task, error_event("internal", "Estrategia de codegen inválida"))
-            self._finish(task, "error", {})
+            self._emit_and_record_event(task, error_event("internal", "Estrategia de codegen inválida"))
+            self._finalize_generation_stream(task, "error", {})
             task._cleanup_pending = False
-            self._schedule_eviction(task)
+            self._schedule_task_expiration(task)
             return
         handle = None
         shared_postgres: DatabaseSandbox | None = None
@@ -2087,29 +2092,29 @@ class CodegenService:
 
         # Guarda de integridad: rechazo inmediato (proyecto ocupado / orden de specs).
         # Se emite como evento SSE tipado — el frontend muestra el mensaje/CTA.
-        guard = self._guard_violation(task)
+        guard = self._check_concurrency_and_lock_guards(task)
         if guard is not None:
-            self._publish(task, error_event(guard[0], guard[1]))
-            self._finish(task, "error", {})
+            self._emit_and_record_event(task, error_event(guard[0], guard[1]))
+            self._finalize_generation_stream(task, "error", {})
             task._cleanup_pending = False
-            self._schedule_eviction(task)
+            self._schedule_task_expiration(task)
             return
 
         # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
-        self._safe_persist(task, artifacts, {}, status="running", generated=False)
+        self._persist_generation_state_safely(task, artifacts, {}, status="running", generated=False)
 
         try:
-            self._publish(task, status_event("queued"))
+            self._emit_and_record_event(task, status_event("queued"))
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
                 if task.cancel_requested:
                     outcome = "cancelled"
-                    self._safe_persist(
+                    self._persist_generation_state_safely(
                         task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
                     )
-                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
                     return
-                self._preflight(task)
+                self._validate_generation_prerequisites(task)
                 synth_repo_synced = False
                 if task._pending_synthesis:
                     synth = task._pending_synthesis
@@ -2124,7 +2129,7 @@ class CodegenService:
                         and synth["api_keys"].get("github")
                         and not (task.workspace_dir / "src").exists()
                     ):
-                        self._publish(task, status_event("cloning", "analizando código previo del repositorio..."))
+                        self._emit_and_record_event(task, status_event("cloning", "analizando código previo del repositorio..."))
                         with contextlib.suppress(Exception):
                             synth_repo_synced = bool(
                                 await asyncio.to_thread(
@@ -2137,20 +2142,20 @@ class CodegenService:
                                     pull_if_present=True,
                                 )
                             )
-                    self._publish(task, status_event("queued", "Sintetizando contrato técnico..."))
+                    self._emit_and_record_event(task, status_event("queued", "Sintetizando contrato técnico..."))
                     await asyncio.to_thread(self._ensure_technical_requirements, **synth_kwargs)
                     if not task.cancel_requested:
-                        self._publish(task, status_event("queued", "Planificando tareas de implementación..."))
+                        self._emit_and_record_event(task, status_event("queued", "Planificando tareas de implementación..."))
                         await asyncio.to_thread(self._ensure_headless_tasks, **synth_kwargs)
                     task._pending_synthesis = None
                     if task.cancel_requested:
                         outcome = "cancelled"
-                        self._safe_persist(
+                        self._persist_generation_state_safely(
                             task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
                         )
-                        self._publish(task, error_event("cancelled", "Generación cancelada"))
+                        self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
                         return
-                self._publish(task, status_event("preparing", "preparando workspace"))
+                self._emit_and_record_event(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
 
                 was_cloned = synth_repo_synced
@@ -2169,7 +2174,7 @@ class CodegenService:
                     except HTTPException as exc:
                         raise CodegenError("github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}") from exc
                     if was_cloned:
-                        self._publish(task, status_event("cloning", "restaurando código desde GitHub"))
+                        self._emit_and_record_event(task, status_event("cloning", "restaurando código desde GitHub"))
 
                 # Si es la primera spec sin módulos aprobados y se clonó un repo previo,
                 # limpia restos anteriores conservando `.git/` para evitar heredar código roto.
@@ -2184,7 +2189,7 @@ class CodegenService:
                     db_target = get_db_target()
                     try:
                         shared_postgres = await asyncio.to_thread(create_db_sandbox(task).start)
-                        self._active_postgres[task.run_id] = shared_postgres
+                        self._active_db_sandboxes[task.run_id] = shared_postgres
                         if isinstance(strategy, ContainerStrategy):
                             handle.network_name = shared_postgres.network_name
                             if shared_postgres.dev_database_url:
@@ -2203,10 +2208,10 @@ class CodegenService:
                 )
                 if task.cancel_requested:
                     outcome = "cancelled"
-                    self._safe_persist(
+                    self._persist_generation_state_safely(
                         task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
                     )
-                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
                     return
                 if not task.session_id:
                     task.session_id = resolve_workspace_session_id(
@@ -2214,7 +2219,7 @@ class CodegenService:
                     )
                 if terminal_error:
                     outcome = terminal_error["code"] or "error"
-                    self._safe_persist(
+                    self._persist_generation_state_safely(
                         task, artifacts, {}, status=outcome, generated=False, error=terminal_error["message"]
                     )
                     return
@@ -2246,7 +2251,7 @@ class CodegenService:
 
                     is_final_pass = attempt >= max_remediation_attempts
                     if next_only_e2e:
-                        self._publish(
+                        self._emit_and_record_event(
                             task,
                             status_event(
                                 "verifying",
@@ -2254,7 +2259,7 @@ class CodegenService:
                             ),
                         )
                     elif next_skip_backend:
-                        self._publish(
+                        self._emit_and_record_event(
                             task,
                             status_event(
                                 "verifying",
@@ -2279,12 +2284,12 @@ class CodegenService:
                     }
                     if next_skip_backend:
                         eval_kwargs["skip_backend"] = True
-                    fatal_problems, warnings = await self._evaluate_verification_problems(
+                    fatal_problems, warnings = await self._run_verification_and_collect_issues(
                         task,
                         **eval_kwargs,
                     )
                     for warning in warnings:
-                        self._publish(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
+                        self._emit_and_record_event(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
 
                     if audit_out.get("reviewed"):
                         adversarial_reviewed = True
@@ -2297,7 +2302,7 @@ class CodegenService:
 
                     if not fatal_problems:
                         for advisory_issue in advisory_problems:
-                            self._publish(
+                            self._emit_and_record_event(
                                 task,
                                 event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
                             )
@@ -2305,12 +2310,12 @@ class CodegenService:
 
                     if is_final_pass:
                         for advisory_issue in advisory_problems:
-                            self._publish(
+                            self._emit_and_record_event(
                                 task,
                                 event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
                             )
                         for blocking_issue in fatal_problems:
-                            self._publish(
+                            self._emit_and_record_event(
                                 task,
                                 event(
                                     "text",
@@ -2322,7 +2327,7 @@ class CodegenService:
                     if all(self._is_environment_problem(problem) for problem in fatal_problems):
                         if not environment_retried:
                             environment_retried = True
-                            self._publish(
+                            self._emit_and_record_event(
                                 task,
                                 status_event(
                                     "verifying",
@@ -2331,7 +2336,7 @@ class CodegenService:
                             )
                             continue
                         for blocking_issue in fatal_problems:
-                            self._publish(
+                            self._emit_and_record_event(
                                 task,
                                 event(
                                     "text",
@@ -2340,14 +2345,14 @@ class CodegenService:
                             )
                         break
 
-                    self._publish(
+                    self._emit_and_record_event(
                         task,
                         status_event(
                             "running",
                             f"Verificación detectó {len(fatal_problems)} problema(s). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{max_remediation_attempts})...",
                         ),
                     )
-                    self._publish(
+                    self._emit_and_record_event(
                         task,
                         event(
                             "text",
@@ -2429,7 +2434,7 @@ class CodegenService:
                     ):
                         # Si falló al reanudar --session (sesión corrupta/caduca), reintentar con sesión limpia.
                         task.session_id = None
-                        self._publish(
+                        self._emit_and_record_event(
                             task,
                             event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
                         )
@@ -2458,7 +2463,7 @@ class CodegenService:
                             advisory_problems.append(
                                 f"Remediación interrumpida ({err_code}): {remediation_error.get('message') or ''}"
                             )
-                            self._publish(
+                            self._emit_and_record_event(
                                 task,
                                 event(
                                     "text",
@@ -2468,9 +2473,9 @@ class CodegenService:
                             break
                         unpublished = remediation_error.get("_unpublished_event")
                         if unpublished is not None:
-                            self._publish(task, unpublished)
+                            self._emit_and_record_event(task, unpublished)
                         outcome = err_code
-                        self._safe_persist(
+                        self._persist_generation_state_safely(
                             task,
                             artifacts,
                             {},
@@ -2518,10 +2523,10 @@ class CodegenService:
 
                 if task.cancel_requested:
                     outcome = "cancelled"
-                    self._safe_persist(
+                    self._persist_generation_state_safely(
                         task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
                     )
-                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
                     return
 
                 delivery_warnings = list(dict.fromkeys([*warnings, *advisory_problems, *fatal_problems]))
@@ -2539,7 +2544,7 @@ class CodegenService:
                 artifacts = strategy.collect(handle)
 
                 if task.requires_github:
-                    self._publish(task, status_event("pushing", "subiendo commit a GitHub"))
+                    self._emit_and_record_event(task, status_event("pushing", "subiendo commit a GitHub"))
                     message = self._commit_message(task)
                     try:
                         commit_info = await asyncio.to_thread(
@@ -2556,25 +2561,25 @@ class CodegenService:
                         # El código SÍ existe y se conserva (push_ok=False → nunca se borra).
                         outcome = "push_failed"
                         safe_detail = redact_secrets(str(exc.detail), task.api_keys.values())
-                        self._safe_persist(
+                        self._persist_generation_state_safely(
                             task, artifacts, {}, status="push_failed", generated=True,
                             error=f"GitHub: {safe_detail}",
                         )
-                        self._publish(task, error_event("github_push_failed", f"GitHub: {safe_detail}"))
+                        self._emit_and_record_event(task, error_event("github_push_failed", f"GitHub: {safe_detail}"))
                         return
                     push_ok = True
 
                 if task.cancel_requested:
                     outcome = "cancelled"
-                    self._safe_persist(
+                    self._persist_generation_state_safely(
                         task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
                     )
-                    self._publish(task, error_event("cancelled", "Generación cancelada"))
+                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
                     return
 
                 outcome = "completed"
                 duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
-                self._safe_persist(
+                self._persist_generation_state_safely(
                     task, artifacts, commit_info, status="completed", generated=True,
                     duration_minutes=duration_minutes,
                     warnings=delivery_warnings or None,
@@ -2588,24 +2593,24 @@ class CodegenService:
                 }
                 if delivery_warnings:
                     done_payload["warnings"] = delivery_warnings
-                self._publish(
+                self._emit_and_record_event(
                     task,
                     done_event("ok", **done_payload),
                 )
         except CodegenError as exc:
             outcome = exc.code if exc.code in ("timeout", "deploy_check_failed", "verification_failed") else "error"
-            self._safe_persist(task, artifacts, {}, status=outcome, generated=False, error=exc.message)
-            self._publish(task, error_event(exc.code, exc.message))
+            self._persist_generation_state_safely(task, artifacts, {}, status=outcome, generated=False, error=exc.message)
+            self._emit_and_record_event(task, error_event(exc.code, exc.message))
         except FileNotFoundError as exc:
             outcome = "error"
-            self._safe_persist(task, artifacts, {}, status="error", generated=False, error=str(exc))
-            self._publish(task, error_event("opencode_not_found", str(exc)))
+            self._persist_generation_state_safely(task, artifacts, {}, status="error", generated=False, error=str(exc))
+            self._emit_and_record_event(task, error_event("opencode_not_found", str(exc)))
         except Exception as exc:  # defensivo: nunca romper el pipeline sin evento
             outcome = "internal"
             traceback_text = traceback.format_exc()
             logger.error("Error interno en run %s: %s\n%s", task.run_id, exc, traceback_text)
-            self._safe_persist(task, artifacts, {}, status="internal", generated=False, error=str(exc))
-            self._publish(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
+            self._persist_generation_state_safely(task, artifacts, {}, status="internal", generated=False, error=str(exc))
+            self._emit_and_record_event(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
         finally:
             try:
                 # No borrar el workspace si el usuario ya relanzó otro run sobre el mismo
@@ -2626,7 +2631,7 @@ class CodegenService:
                             if handle.workspace_dir.exists():
                                 shutil.rmtree(handle.workspace_dir, ignore_errors=True)
                 if shared_postgres is not None:
-                    self._active_postgres.pop(task.run_id, None)
+                    self._active_db_sandboxes.pop(task.run_id, None)
                     with contextlib.suppress(Exception):
                         shared_postgres.close()
                 if handle is not None and retain and prior_git_head and (
@@ -2662,26 +2667,26 @@ class CodegenService:
                 }
                 if delivery_warnings:
                     finish_extra["warnings"] = delivery_warnings
-                self._finish(task, outcome, finish_extra)
+                self._finalize_generation_stream(task, outcome, finish_extra)
                 # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
-                self._schedule_eviction(task)
+                self._schedule_task_expiration(task)
             finally:
                 task._cleanup_pending = False
 
-    async def _publish_existing(self, task: CodegenTask) -> None:
+    async def _verify_and_push_existing_workspace(self, task: CodegenTask) -> None:
         """Publica el workspace verificado sin invocar IA ni borrar sus archivos/documentos."""
         started = time.monotonic()
         outcome = "error"
         info: dict[str, Any] = {}
         task._cleanup_pending = True
         try:
-            guard = self._guard_violation(task)
+            guard = self._check_concurrency_and_lock_guards(task)
             if guard:
                 raise CodegenError(*guard, status_code=409)
-            self._publish(task, status_event("queued"))
+            self._emit_and_record_event(task, status_event("queued"))
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
-                self._preflight(task)
+                self._validate_generation_prerequisites(task)
                 write_deploy_files(task.workspace_dir, task)
                 write_base_scaffold(task.workspace_dir, task)
                 write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
@@ -2694,7 +2699,7 @@ class CodegenService:
                     raise CodegenError("cancelled", "Publicación cancelada; el código local se conserva")
                 _remove_symlinks(task.workspace_dir)
                 write_workspace_gitignore(task.workspace_dir)
-                self._publish(task, status_event("pushing", "publicando código existente en GitHub"))
+                self._emit_and_record_event(task, status_event("pushing", "publicando código existente en GitHub"))
                 info = await asyncio.to_thread(
                     GitHubService().commit_and_push_workspace,
                     task.access_token, task.user_id, task.repo_name, task.branch,
@@ -2702,32 +2707,32 @@ class CodegenService:
                     process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
                 )
                 duration = round((time.monotonic() - started) / 60, 2)
-                self._persist_code_doc(task, artifacts, info, status="completed", generated=True, duration_minutes=duration)
+                self._save_code_generation_document(task, artifacts, info, status="completed", generated=True, duration_minutes=duration)
                 info.update(files_count=len(artifacts.files), repo_url=f"https://github.com/{task.repo_name}", duration_minutes=duration)
                 outcome = "completed"
-                self._publish(task, done_event("ok", files_count=len(artifacts.files), summary="", commit_sha=info.get("commit_sha"), repo_url=info["repo_url"], duration_minutes=duration))
+                self._emit_and_record_event(task, done_event("ok", files_count=len(artifacts.files), summary="", commit_sha=info.get("commit_sha"), repo_url=info["repo_url"], duration_minutes=duration))
         except CodegenError as exc:
             outcome = "cancelled" if exc.code == "cancelled" else "error"
-            self._publish(task, error_event(exc.code, redact_secrets(exc.message, task.api_keys.values())))
+            self._emit_and_record_event(task, error_event(exc.code, redact_secrets(exc.message, task.api_keys.values())))
         except HTTPException as exc:
             outcome = "push_failed"
-            self._publish(
+            self._emit_and_record_event(
                 task,
                 error_event("github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}"),
             )
         except Exception:
             logger.exception("No se pudo publicar el código existente del run %s", task.run_id)
-            self._publish(task, error_event("internal", "No se pudo completar la publicación; el código local se conserva"))
+            self._emit_and_record_event(task, error_event("internal", "No se pudo completar la publicación; el código local se conserva"))
         finally:
             try:
                 # Un fallo de publicación nunca invalida la generación anterior ni borra el workspace.
-                self._finish(task, outcome, info)
-                self._schedule_eviction(task)
+                self._finalize_generation_stream(task, outcome, info)
+                self._schedule_task_expiration(task)
             finally:
                 task._cleanup_pending = False
 
     def cancel(self, run_id: str) -> None:
-        task = self._runs.get(run_id)
+        task = self._active_generation_tasks.get(run_id)
         if task is None or getattr(task, "finished", False) is True:
             return
         task.cancel_requested = True
@@ -2751,11 +2756,11 @@ class CodegenService:
             if verifier is not None:
                 with contextlib.suppress(Exception):
                     verifier.close()
-            db_sandbox = self._active_postgres.pop(run_id, None)
+            db_sandbox = self._active_db_sandboxes.pop(run_id, None)
             if db_sandbox is not None:
                 with contextlib.suppress(Exception):
                     db_sandbox.close()
-            git_proc = self._active_git_procs.pop(run_id, None)
+            git_proc = self._active_git_subprocesses.pop(run_id, None)
             if git_proc is not None:
                 from app.modules.codegen.engine import kill_process_tree
 
@@ -2770,7 +2775,7 @@ class CodegenService:
         else:
             _abort_runtime()
 
-        self._publish(task, error_event("cancelled", "Cancelado por el usuario"))
+        self._emit_and_record_event(task, error_event("cancelled", "Cancelado por el usuario"))
 
         def _notify_close() -> None:
             for queue in list(task.subscribers or ()):
@@ -2788,7 +2793,7 @@ class CodegenService:
         task.finished = True
         task.final_info = {"status": "cancelled", "error": "Cancelado por el usuario"}
         if getattr(task, "publish_only", False) is not True:
-            self._safe_persist(
+            self._persist_generation_state_safely(
                 task,
                 CodegenArtifacts(),
                 {},
@@ -2800,13 +2805,13 @@ class CodegenService:
     # ── Verificación determinista post-agente ─────────────────────────────
 
     @staticmethod
-    def _ruff_command() -> list[str]:
+    def _build_managed_ruff_command() -> list[str]:
         # Ruff is KOSMO's verifier, independent of the generated app's venv.
         binary = shutil.which("ruff")
         return [binary, "check", "."] if binary else [sys.executable, "-m", "ruff", "check", "."]
 
     @staticmethod
-    def _workspace_python(workspace: Path) -> list[str]:
+    def _resolve_workspace_python_executable(workspace: Path) -> list[str]:
         """Python del venv del workspace, incluso si el ejecutable aún falta.
 
         El verificador repara el enlace de Python antes de importar. Si hay
@@ -2992,8 +2997,8 @@ class CodegenService:
         skip_playwright_smoke: bool = False,
     ) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
-        workspace_python_cmd = cls._workspace_python(workspace)
-        ruff_cmd = cls._ruff_command()
+        workspace_python_cmd = cls._resolve_workspace_python_executable(workspace)
+        ruff_cmd = cls._build_managed_ruff_command()
 
         checks: list[tuple[str, str, list[str]]] = []
         backend_dir = workspace / "src" / "backend"
@@ -3596,7 +3601,7 @@ class CodegenService:
         if not batches:
             return []
 
-        self._publish(task, status_event("verifying", "Ejecutando auditoría adversarial de requisitos..."))
+        self._emit_and_record_event(task, status_event("verifying", "Ejecutando auditoría adversarial de requisitos..."))
         try:
             from app.modules.agents.common.model_factory import get_chat_model
             from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
@@ -3690,23 +3695,23 @@ class CodegenService:
 
         quality_issues = self._quality_contract_issues(workspace_dir, task.spec_id)
         for issue in quality_issues:
-            self._publish(task, event("text", text=f"▲ Calidad: {issue}"))
+            self._emit_and_record_event(task, event("text", text=f"▲ Calidad: {issue}"))
         advisory.extend(quality_issues)
 
         security_issues = self._security_contract_issues(workspace_dir, task.spec_id)
         for issue in security_issues:
-            self._publish(task, event("text", text=f"▲ Seguridad: {issue}"))
+            self._emit_and_record_event(task, event("text", text=f"▲ Seguridad: {issue}"))
         advisory.extend(security_issues)
 
         auth_issues = self._auth_contract_issues(workspace_dir, task.spec_id)
         for issue in auth_issues:
-            self._publish(task, event("text", text=f"▲ Autenticación: {issue}"))
+            self._emit_and_record_event(task, event("text", text=f"▲ Autenticación: {issue}"))
         advisory.extend(auth_issues)
 
         advisory.extend(self._check_spec_implementation(task))
         return structural, advisory, warnings
 
-    async def _run_check_list(
+    async def _execute_checks_in_sandbox(
         self,
         task: CodegenTask,
         verifier: SandboxVerifier,
@@ -3744,12 +3749,12 @@ class CodegenService:
                 and name in ("tsc frontend", "eslint frontend")
                 and not (workspace_dir / "src" / "frontend" / "node_modules").exists()
             ):
-                self._publish(
+                self._emit_and_record_event(
                     task,
                     event("text", text=f"[INFO] {name}: omitido (node_modules no instalado en nivel {task.level})"),
                 )
                 continue
-            self._publish(task, status_event("verifying", name))
+            self._emit_and_record_event(task, status_event("verifying", name))
             check_started = time.monotonic()
             check_passed, check_output = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, check_command)
             logger.info(
@@ -3786,15 +3791,15 @@ class CodegenService:
                         break
                 else:
                     warnings.append(f"{name}: {tail}")
-                    self._publish(
+                    self._emit_and_record_event(
                         task,
                         event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{check_output}"),
                     )
             elif check_output and "omitido" in check_output:
-                self._publish(task, event("text", text=f"[INFO] {check_output}"))
+                self._emit_and_record_event(task, event("text", text=f"[INFO] {check_output}"))
         return migration_guard_checked
 
-    async def _evaluate_verification_problems(
+    async def _run_verification_and_collect_issues(
         self,
         task: CodegenTask,
         *,
@@ -3926,7 +3931,7 @@ class CodegenService:
 
             audit_task: asyncio.Task[list[str]] | None = None
             if only_e2e:
-                migration_guard_checked = await self._run_check_list(
+                migration_guard_checked = await self._execute_checks_in_sandbox(
                     task, verifier, stage1_checks, fatal_problems, warnings, fail_fast=fail_fast
                 )
             else:
@@ -3940,7 +3945,7 @@ class CodegenService:
                 ]
 
                 pre_prefix_fatal_count = len(fatal_problems)
-                migration_guard_checked = await self._run_check_list(
+                migration_guard_checked = await self._execute_checks_in_sandbox(
                     task, verifier, prefix_checks, fatal_problems, warnings, fail_fast=fail_fast
                 )
                 prefix_failed = len(fatal_problems) > pre_prefix_fatal_count
@@ -3959,14 +3964,14 @@ class CodegenService:
                 async def _run_backend_branch() -> bool:
                     if not backend_checks:
                         return False
-                    return await self._run_check_list(
+                    return await self._execute_checks_in_sandbox(
                         task, verifier, backend_checks, backend_fatal_issues, backend_warnings, fail_fast=fail_fast
                     )
 
                 async def _run_frontend_branch() -> bool:
                     if not frontend_checks:
                         return False
-                    return await self._run_check_list(
+                    return await self._execute_checks_in_sandbox(
                         task, verifier, frontend_checks, frontend_fatal_issues, frontend_warnings, fail_fast=fail_fast
                     )
 
@@ -3995,7 +4000,7 @@ class CodegenService:
                         if "e2e frontend" in check[0]
                     ]
                     if e2e_checks:
-                        await self._run_check_list(
+                        await self._execute_checks_in_sandbox(
                             task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
                         )
 
@@ -4047,9 +4052,9 @@ class CodegenService:
 
     async def _verify_artifact_contract(self, task: CodegenTask) -> None:
         """Hard gates post-agente: solo lo ESTRUCTURAL bloquea el push."""
-        fatal_problems, warnings = await self._evaluate_verification_problems(task, ignore_advisory=True)
+        fatal_problems, warnings = await self._run_verification_and_collect_issues(task, ignore_advisory=True)
         for warning in warnings:
-            self._publish(
+            self._emit_and_record_event(
                 task, event("text", text=f"▲ Advertencia de despliegue: {warning}")
             )
         if fatal_problems:
@@ -4062,7 +4067,7 @@ class CodegenService:
 
     async def attach(self, user_id: str, run_id: str, after: int = 0) -> AsyncIterator[CodegenEvent]:
         """Replay de eventos faltantes (seq > after) + transmisión en vivo."""
-        task = self._runs.get(run_id)
+        task = self._active_generation_tasks.get(run_id)
         if task is None or task.user_id != user_id:
             raise CodegenError("run_not_found", "La generación no existe o ya expiró", 404)
 
@@ -4103,7 +4108,7 @@ class CodegenService:
             task.subscribers.discard(queue)
 
     def get_run_status(self, user_id: str, run_id: str) -> dict[str, Any] | None:
-        task = self._runs.get(run_id)
+        task = self._active_generation_tasks.get(run_id)
         if task is None or task.user_id != user_id:
             return None
         final_summary = task.final_info
@@ -4127,7 +4132,7 @@ class CodegenService:
 
     def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
         generation_runs = []
-        for task in list(self._runs.values()):
+        for task in list(self._active_generation_tasks.values()):
             if task.user_id != user_id:
                 continue
             if project_id and task.project_id != project_id:
@@ -4251,7 +4256,7 @@ class CodegenService:
             return f"{prefix}({name}): generación de código — spec {task.spec_id}"
 
     @staticmethod
-    def _safe_persist(
+    def _persist_generation_state_safely(
         task: CodegenTask,
         artifacts: CodegenArtifacts,
         commit_info: dict[str, Any],
@@ -4268,7 +4273,7 @@ class CodegenService:
             else error
         )
         try:
-            CodegenService._persist_code_doc(
+            CodegenService._save_code_generation_document(
                 task, artifacts, commit_info, status=status, generated=generated,
                 error=safe_error, duration_minutes=duration_minutes, warnings=warnings,
             )
@@ -4276,7 +4281,7 @@ class CodegenService:
             logger.warning("No se pudo persistir doc_key=code del run %s", task.run_id, exc_info=True)
 
     @staticmethod
-    def _persist_code_doc(
+    def _save_code_generation_document(
         task: CodegenTask,
         artifacts: CodegenArtifacts,
         commit_info: dict[str, Any],

@@ -185,7 +185,7 @@ def test_static_lint_skips_tsc_without_node_modules_and_transient_not_wiped_by_t
     fatal: list[str] = []
     warnings: list[str] = []
     asyncio.run(
-        service._run_check_list(
+        service._execute_checks_in_sandbox(
             task,
             verifier,
             [("ruff backend", "src/backend", ["ruff", "check", "."]), ("tsc frontend", "src/frontend", ["bunx", "tsc", "--noEmit"])],
@@ -461,7 +461,7 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
 
     monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
     fatal, _warns = asyncio.run(
-        CodegenService()._evaluate_verification_problems(task, run_prechecks=False)
+        CodegenService()._run_verification_and_collect_issues(task, run_prechecks=False)
     )
     assert any("PostgreSQL de verificación no disponible" in f for f in fatal)
     assert "ruff backend" in ran_checks
@@ -653,11 +653,11 @@ def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None
         mock_tr.side_effect = _run_tr
         mock_tasks.side_effect = _run_tasks
         with (
-            patch.object(svc, "_preflight"),
-            patch.object(svc, "_safe_persist"),
+            patch.object(svc, "_validate_generation_prerequisites"),
+            patch.object(svc, "_persist_generation_state_safely"),
             patch("app.modules.codegen.service.strategy_for", return_value=MagicMock()),
         ):
-            asyncio.run(svc._pipeline(task))
+            asyncio.run(svc._run_generation_pipeline(task))
 
     assert call_order == ["tr", "tasks"]
     assert task._pending_synthesis is None
@@ -1427,7 +1427,7 @@ def test_frontend_dev_session_gate_and_parallel_verification_with_audit(
     monkeypatch.setattr("app.modules.codegen.service.SandboxVerifier", _FakeVerifier)
     audit_out: dict[str, object] = {}
     fatal, _warns = asyncio.run(
-        CodegenService()._evaluate_verification_problems(
+        CodegenService()._run_verification_and_collect_issues(
             task,
             run_prechecks=False,
             include_e2e=False,

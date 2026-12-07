@@ -26,7 +26,7 @@ class CodegenVerificationTests(unittest.TestCase):
         self.backend.mkdir(parents=True)
 
     def test_workspace_python_falls_back_to_system_without_running_uv_sync(self):
-        self.assertEqual(CodegenService._workspace_python(self.workspace), [sys.executable or "python"])
+        self.assertEqual(CodegenService._resolve_workspace_python_executable(self.workspace), [sys.executable or "python"])
 
     def test_cleanup_ephemeral_artifacts_keeps_source(self):
         source = self.backend / "backend" / "module" / "routes.py"
@@ -47,13 +47,13 @@ class CodegenVerificationTests(unittest.TestCase):
         venv.mkdir(parents=True)
         (venv / "pyvenv.cfg").write_text("home = /usr/local/bin\n", encoding="utf-8")
         self.assertEqual(
-            CodegenService._workspace_python(self.workspace),
+            CodegenService._resolve_workspace_python_executable(self.workspace),
             [str(venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python")],
         )
 
     def test_ruff_does_not_use_generated_virtualenv(self):
         with (
-            patch.object(CodegenService, "_workspace_python", return_value=["project-venv-python"]),
+            patch.object(CodegenService, "_resolve_workspace_python_executable", return_value=["project-venv-python"]),
             patch("app.modules.codegen.service.shutil.which", return_value=None),
         ):
             checks = CodegenService._verification_checks(self.workspace, "full")
@@ -114,7 +114,7 @@ class CodegenVerificationTests(unittest.TestCase):
             ok, message = verifier.run_check(
                 "ruff backend",
                 "src/backend",
-                CodegenService._ruff_command(),
+                CodegenService._build_managed_ruff_command(),
             )
         self.assertFalse(ok)
         self.assertIn("sandbox_unavailable", message)
@@ -135,7 +135,7 @@ class CodegenVerificationTests(unittest.TestCase):
     def test_real_lint_works_with_a_project_venv_without_ruff(self):
         # No pip, network, API keys or model calls. Reproduce the screenshot.
         venv.EnvBuilder(with_pip=False).create(self.backend / ".venv")
-        python = CodegenService._workspace_python(self.workspace)
+        python = CodegenService._resolve_workspace_python_executable(self.workspace)
         environment = {key: value for key, value in os.environ.items() if key not in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")}
         missing = subprocess.run([*python, "-m", "ruff", "--version"], capture_output=True, text=True, env=environment)
         self.assertNotEqual(missing.returncode, 0)

@@ -486,13 +486,13 @@ def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path
         )
         svc = CodegenService()
         with (
-            patch.object(CodegenService, "_runs", {}),
+            patch.object(CodegenService, "_active_generation_tasks", {}),
             patch.object(CodegenService, "_project_locks", {}),
             patch.object(CodegenService, "_semaphore", asyncio.Semaphore(1)),
-            patch.object(CodegenService, "_schedule_eviction"),
-            patch.object(CodegenService, "_guard_violation", return_value=None),
-            patch.object(CodegenService, "_preflight"),
-            patch.object(CodegenService, "_safe_persist"),
+            patch.object(CodegenService, "_schedule_task_expiration"),
+            patch.object(CodegenService, "_check_concurrency_and_lock_guards", return_value=None),
+            patch.object(CodegenService, "_validate_generation_prerequisites"),
+            patch.object(CodegenService, "_persist_generation_state_safely"),
             patch.object(CodegenService, "_run_adversarial_requirements_audit", return_value=[]),
             patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
             patch("app.modules.codegen.service.OpenCodeEngine", return_value=_FakeEngine()),
@@ -501,9 +501,9 @@ def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path
             patch("app.modules.codegen.service.write_kosmo_verification_assets"),
             patch("app.modules.codegen.service.write_manifest"),
             patch.object(svc, "_consume_execution_stream", new=AsyncMock(side_effect=_fake_stream)),
-            patch.object(svc, "_evaluate_verification_problems", new=AsyncMock(side_effect=_fake_eval)),
+            patch.object(svc, "_run_verification_and_collect_issues", new=AsyncMock(side_effect=_fake_eval)),
         ):
-            await svc._pipeline(task)
+            await svc._run_generation_pipeline(task)
         return only_e2e_calls
 
     assert asyncio.run(_run(touch_src=False)) == [False, True]

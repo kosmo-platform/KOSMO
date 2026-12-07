@@ -110,14 +110,14 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
         )
         self.service = CodegenService()
         for name, value in (
-            ("_runs", {}),
+            ("_active_generation_tasks", {}),
             ("_project_locks", {}),
             ("_semaphore", asyncio.Semaphore(1)),
         ):
             patcher = patch.object(CodegenService, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = patch.object(CodegenService, "_schedule_eviction")
+        patcher = patch.object(CodegenService, "_schedule_task_expiration")
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -126,10 +126,10 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
             patch("app.modules.codegen.service.strategy_for") as strategy,
             patch.object(self.service, "_verify_artifact_contract", new_callable=AsyncMock),
             patch("app.modules.codegen.service.GitHubService") as github,
-            patch.object(CodegenService, "_persist_code_doc") as persist,
+            patch.object(CodegenService, "_save_code_generation_document") as persist,
         ):
             github.return_value.commit_and_push_workspace.return_value = {"commit_sha": "abc123"}
-            await self.service._pipeline(self.task)
+            await self.service._run_generation_pipeline(self.task)
             strategy.assert_not_called()
             github.return_value.commit_and_push_workspace.assert_called_once()
             self.assertTrue(persist.call_args.kwargs["generated"])
@@ -145,7 +145,7 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
                     self.service, "_verify_artifact_contract", new_callable=AsyncMock
                 ) as verify,
                 patch("app.modules.codegen.service.GitHubService") as github,
-                patch.object(CodegenService, "_persist_code_doc") as persist,
+                patch.object(CodegenService, "_save_code_generation_document") as persist,
             ):
                 if failure == "push":
                     github.return_value.commit_and_push_workspace.side_effect = HTTPException(
@@ -153,7 +153,7 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
                     )
                 else:
                     verify.side_effect = CodegenError("verification_failed", "Tests failed")
-                await self.service._pipeline(self.task)
+                await self.service._run_generation_pipeline(self.task)
                 persist.assert_not_called()
                 if failure == "verification":
                     github.return_value.commit_and_push_workspace.assert_not_called()
@@ -165,14 +165,14 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
             patch.object(CodegenService, "active_run", return_value=MagicMock(run_id="other")),
             patch("app.modules.codegen.service.GitHubService") as github,
         ):
-            await self.service._pipeline(self.task)
+            await self.service._run_generation_pipeline(self.task)
             github.assert_not_called()
         self.assertEqual(self.task.event_log[-1]["payload"]["code"], "project_busy")
 
     async def test_missing_workspace_does_not_invoke_github(self):
         self.task.workspace_dir = self.workspace / "absent"
         with patch("app.modules.codegen.service.GitHubService") as github:
-            await self.service._pipeline(self.task)
+            await self.service._run_generation_pipeline(self.task)
             github.assert_not_called()
         self.assertEqual(self.task.event_log[-1]["payload"]["code"], "workspace_missing")
 
@@ -252,8 +252,8 @@ class CodegenCancelTests(unittest.TestCase):
         task.finished = False
         service = CodegenService()
         with (
-            patch.object(CodegenService, "_runs", {"run-cancel": task}),
-            patch.object(CodegenService, "_safe_persist") as persist,
+            patch.object(CodegenService, "_active_generation_tasks", {"run-cancel": task}),
+            patch.object(CodegenService, "_persist_generation_state_safely") as persist,
         ):
             service.cancel("run-cancel")
         persist.assert_called_once()

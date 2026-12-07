@@ -142,7 +142,7 @@ def cancel_codegen(
     project=Depends(get_authorized_project),
 ) -> dict:
     service = CodegenService()
-    task = service._runs.get(payload.run_id)
+    task = service.get_generation_task(payload.run_id)
     active = CodegenService.active_run(project.id)
     if task is not None and task.user_id == current_user.id and task.project_id == str(project.id):
         service.cancel(payload.run_id)

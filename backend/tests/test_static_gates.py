@@ -230,7 +230,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             return_value=mock_client,
         ):
             fatal, _warnings = asyncio.run(
-                service._evaluate_verification_problems(
+                service._run_verification_and_collect_issues(
                     task,
                     include_e2e=False,
                     ignore_advisory=True,
@@ -349,13 +349,13 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                     return None
 
             with (
-                patch.object(CodegenService, "_runs", {}),
+                patch.object(CodegenService, "_active_generation_tasks", {}),
                 patch.object(CodegenService, "_project_locks", {}),
                 patch.object(CodegenService, "_semaphore", asyncio.Semaphore(1)),
-                patch.object(CodegenService, "_schedule_eviction"),
-                patch.object(CodegenService, "_guard_violation", return_value=None),
-                patch.object(CodegenService, "_preflight"),
-                patch.object(CodegenService, "_safe_persist") as persist_mock,
+                patch.object(CodegenService, "_schedule_task_expiration"),
+                patch.object(CodegenService, "_check_concurrency_and_lock_guards", return_value=None),
+                patch.object(CodegenService, "_validate_generation_prerequisites"),
+                patch.object(CodegenService, "_persist_generation_state_safely") as persist_mock,
                 patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
                 patch("app.modules.codegen.service.GitHubService") as gh_cls,
                 patch("app.modules.codegen.service.write_deploy_files"),
@@ -363,13 +363,13 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 patch("app.modules.codegen.service.write_manifest") as manifest_mock,
                 patch.object(
                     service,
-                    "_evaluate_verification_problems",
+                    "_run_verification_and_collect_issues",
                     new=AsyncMock(return_value=(["pytest backend: 1 failed"], ["warn-1"])),
                 ),
             ):
                 gh_cls.return_value.prepare_workspace_repo.return_value = False
                 gh_cls.return_value.commit_and_push_workspace.return_value = {"commit_sha": "abc999"}
-                await service._pipeline(task)
+                await service._run_generation_pipeline(task)
 
             manifest_mock.assert_called_once()
             gh_cls.return_value.commit_and_push_workspace.assert_called_once()
@@ -481,24 +481,24 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                     return None
 
             with (
-                patch.object(CodegenService, "_runs", {}),
+                patch.object(CodegenService, "_active_generation_tasks", {}),
                 patch.object(CodegenService, "_project_locks", {}),
                 patch.object(CodegenService, "_semaphore", asyncio.Semaphore(1)),
-                patch.object(CodegenService, "_schedule_eviction"),
-                patch.object(CodegenService, "_guard_violation", return_value=None),
-                patch.object(CodegenService, "_preflight"),
-                patch.object(CodegenService, "_safe_persist") as persist_mock,
+                patch.object(CodegenService, "_schedule_task_expiration"),
+                patch.object(CodegenService, "_check_concurrency_and_lock_guards", return_value=None),
+                patch.object(CodegenService, "_validate_generation_prerequisites"),
+                patch.object(CodegenService, "_persist_generation_state_safely") as persist_mock,
                 patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
                 patch("app.modules.codegen.service.write_deploy_files"),
                 patch("app.modules.codegen.service.write_base_scaffold"),
                 patch("app.modules.codegen.service.write_manifest") as manifest_mock,
                 patch.object(
                     service,
-                    "_evaluate_verification_problems",
+                    "_run_verification_and_collect_issues",
                     new=AsyncMock(return_value=(["pytest failed"], [])),
                 ),
             ):
-                await service._pipeline(task)
+                await service._run_generation_pipeline(task)
 
             self.assertEqual(call_count["exec"], 2)
             manifest_mock.assert_not_called()
@@ -527,9 +527,9 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
         task.process = mock_proc
         mock_verifier = MagicMock()
         with (
-            patch.object(CodegenService, "_runs", {task.run_id: task}),
+            patch.object(CodegenService, "_active_generation_tasks", {task.run_id: task}),
             patch.object(CodegenService, "_active_verifiers", {task.run_id: mock_verifier}),
-            patch.object(CodegenService, "_safe_persist"),
+            patch.object(CodegenService, "_persist_generation_state_safely"),
         ):
             service.cancel(task.run_id)
         mock_proc.kill.assert_called_once()
@@ -794,8 +794,8 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         queue: asyncio.Queue = asyncio.Queue()
         task.subscribers.add(queue)
         with (
-            patch.object(CodegenService, "_runs", {task.run_id: task}),
-            patch.object(CodegenService, "_safe_persist") as persist,
+            patch.object(CodegenService, "_active_generation_tasks", {task.run_id: task}),
+            patch.object(CodegenService, "_persist_generation_state_safely") as persist,
         ):
             service.cancel(task.run_id)
         persist.assert_not_called()

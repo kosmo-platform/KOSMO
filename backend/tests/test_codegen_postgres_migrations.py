@@ -158,7 +158,7 @@ def test_codegen_limits_concurrent_runs_per_user(tmp_path, monkeypatch):
         "a": SimpleNamespace(user_id="user", finished=False),
         "b": SimpleNamespace(user_id="user", finished=False),
     }
-    monkeypatch.setattr(CodegenService, "_runs", active)
+    monkeypatch.setattr(CodegenService, "_active_generation_tasks", active)
     with pytest.raises(CodegenError) as exc:
         service.start(_task(tmp_path))
     assert exc.value.code == "user_busy"
