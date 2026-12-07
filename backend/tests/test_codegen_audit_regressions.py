@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from app.core.config import settings
-from app.modules.codegen import static_gates, synthesis, verification_orchestrator
+from app.modules.codegen import static_gates, technical_planning, verification_orchestrator
 from app.modules.codegen.alembic_templates import ALEMBIC_ENV, SCRIPT_PY_MAKO
 from app.modules.codegen.events import error_event, event
 from app.modules.codegen.project_context import build_project_context_from_docs
@@ -595,7 +595,7 @@ def test_requirements_audit_detects_gaps_and_degrades_safely(tmp_path: Path) -> 
         assert requirements_audit.audit_requirements_coverage(task) == []
 
 
-def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None:
+def test_build_task_defer_planning_executes_in_pipeline(tmp_path: Path) -> None:
     from app.modules.auth.dependencies import CurrentUser
     from app.modules.codegen.schemas import CodegenRequest
 
@@ -631,10 +631,10 @@ def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None
     with (
         patch("app.modules.codegen.service.get_sync_session") as ctx,
         patch("app.modules.codegen.service.ApiKeysService") as keys_cls,
-        patch("app.modules.codegen.synthesis.resolve_slot", return_value=("deepseek", "deepseek-chat")),
+        patch("app.modules.codegen.technical_planning.resolve_slot", return_value=("deepseek", "deepseek-chat")),
         patch("app.modules.codegen.lock.CodegenLock.assert_codegen_allowed"),
-        patch("app.modules.codegen.synthesis.ensure_technical_requirements") as mock_tr,
-        patch("app.modules.codegen.synthesis.ensure_headless_tasks") as mock_tasks,
+        patch("app.modules.codegen.technical_planning.ensure_technical_requirements") as mock_tr,
+        patch("app.modules.codegen.technical_planning.ensure_headless_tasks") as mock_tasks,
     ):
         ctx.return_value.__enter__.return_value = session
         keys_cls.return_value.get_keys.return_value = {"deepseek": "sk-test"}
@@ -643,11 +643,11 @@ def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None
             CurrentUser(id=user_id, email="u@example.com", access_token="tok"),
             project_id,
             CodegenRequest(spec_id=spec_id),
-            defer_synthesis=True,
+            defer_planning=True,
         )
         mock_tr.assert_not_called()
         mock_tasks.assert_not_called()
-        assert task._pending_synthesis is not None
+        assert task._pending_planning is not None
 
         def _run_tr(**kwargs):
             call_order.append("tr")
@@ -666,7 +666,7 @@ def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None
             asyncio.run(svc._run_generation_pipeline(task))
 
     assert call_order == ["tr", "tasks"]
-    assert task._pending_synthesis is None
+    assert task._pending_planning is None
     details = [e["payload"].get("detail") for e in task.event_log if e["kind"] == "status"]
     assert "Sintetizando contrato técnico..." in details
     assert "Planificando tareas de implementación..." in details
@@ -693,10 +693,10 @@ def test_ensure_technical_requirements_retries_at_most_3_and_warns_truncation(tm
     }
     specs = [{"id": spec_id, "name": "Tutorias", "description": "Registro", "dependencies": []}]
     with (
-        patch.object(synthesis, "generate_technical_contract", side_effect=_fake_generate),
+        patch.object(technical_planning, "generate_technical_contract", side_effect=_fake_generate),
         patch("app.modules.agents.tools._save_document"),
     ):
-        synthesis.ensure_technical_requirements(
+        technical_planning.ensure_technical_requirements(
             project_id=str(uuid.uuid4()),
             user_id=str(uuid.uuid4()),
             spec_id=spec_id,
@@ -789,7 +789,7 @@ def test_invoke_with_continuation_stitches_truncated_json_cleanly() -> None:
     fake_model = MagicMock()
     fake_model.invoke.side_effect = [part1, part2]
 
-    out = synthesis.invoke_with_continuation(
+    out = technical_planning.invoke_with_continuation(
         fake_model,
         [HumanMessage(content="genera json")],
         MagicMock(),
@@ -853,10 +853,10 @@ def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_
         "specs": {spec_id: {"requirements": reqs_md, "overview": "", "design_files": "src/frontend/src/App.tsx", "design": ""}},
     }
     with (
-        patch.object(synthesis, "invoke_technical_messages", side_effect=_fake_invoke_messages),
+        patch.object(technical_planning, "invoke_technical_messages", side_effect=_fake_invoke_messages),
         patch("app.modules.agents.tools._save_document"),
     ):
-        synthesis.ensure_technical_requirements(
+        technical_planning.ensure_technical_requirements(
             project_id=str(uuid.uuid4()),
             user_id=str(uuid.uuid4()),
             spec_id=spec_id,
@@ -893,10 +893,10 @@ def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_
         "specs": {spec_id: {"requirements": reqs_md, "overview": "", "design_files": "src/frontend/src/App.tsx", "design": ""}},
     }
     with (
-        patch.object(synthesis, "invoke_technical_messages", side_effect=_partial_fail),
+        patch.object(technical_planning, "invoke_technical_messages", side_effect=_partial_fail),
         patch("app.modules.agents.tools._save_document"),
     ):
-        synthesis.ensure_technical_requirements(
+        technical_planning.ensure_technical_requirements(
             project_id=str(uuid.uuid4()),
             user_id=str(uuid.uuid4()),
             spec_id=spec_id,
@@ -1486,7 +1486,7 @@ def test_remediation_variant_and_no_smoke_contradiction_in_agents_md(tmp_path: P
     assert "Playwright" in verification_rules("full")
 
 
-def test_fatal_provider_errors_abort_synthesis_and_fallback_never_reused(tmp_path: Path) -> None:
+def test_fatal_provider_errors_abort_planning_and_fallback_never_reused(tmp_path: Path) -> None:
     import pytest
 
     from app.modules.codegen.engine import classify_provider_error
@@ -1535,7 +1535,7 @@ def test_fatal_provider_errors_abort_synthesis_and_fallback_never_reused(tmp_pat
         patch("app.modules.agents.tools._save_document") as save_mock,
         pytest.raises(CodegenError) as exc_info,
     ):
-        synthesis.ensure_technical_requirements(
+        technical_planning.ensure_technical_requirements(
             project_id=str(uuid.uuid4()),
             user_id=str(uuid.uuid4()),
             spec_id="spec-1",
@@ -1584,10 +1584,10 @@ def test_fatal_provider_errors_abort_synthesis_and_fallback_never_reused(tmp_pat
         }
     )
     with (
-        patch.object(synthesis, "generate_technical_contract", return_value=valid_llm) as gen_mock,
+        patch.object(technical_planning, "generate_technical_contract", return_value=valid_llm) as gen_mock,
         patch("app.modules.agents.tools._save_document"),
     ):
-        synthesis.ensure_technical_requirements(
+        technical_planning.ensure_technical_requirements(
             project_id=str(uuid.uuid4()),
             user_id=str(uuid.uuid4()),
             spec_id="spec-1",

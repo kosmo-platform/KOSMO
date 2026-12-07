@@ -63,7 +63,7 @@ async def generate_code_stream(
     service = CodegenService()
     try:
         task = await asyncio.to_thread(
-            service.prepare_generation_task, current_user, project_id, payload, defer_synthesis=True
+            service.prepare_generation_task, current_user, project_id, payload, defer_planning=True
         )
         # Registrar ANTES de emitir el primer frame: la suscripción inmediata del cliente
         # (o una reconexión temprana) ya encuentra el run.

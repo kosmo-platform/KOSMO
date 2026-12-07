@@ -49,7 +49,7 @@ from app.modules.auth.dependencies import CurrentUser
 from app.modules.codegen import (
     requirements_audit,
     static_gates,
-    synthesis,
+    technical_planning,
     telemetry_and_persistence,
     verification_orchestrator,
     workspace_git,
@@ -121,7 +121,7 @@ class CodegenService:
         project_id: str,
         payload: CodegenRequest,
         *,
-        defer_synthesis: bool = False,
+        defer_planning: bool = False,
     ) -> CodegenTask:
         if settings.app_env.lower() in ("production", "prod") and settings.codegen_strategy.strip().lower() == "local":
             raise CodegenError(
@@ -238,11 +238,11 @@ class CodegenService:
         api_keys = ApiKeysService().get_keys(token, user_id)
         if payload.publish_only and not publishable:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
-        provider, model = ("", "") if payload.publish_only else synthesis.resolve_slot(token, user_id, project_id, api_keys)
+        provider, model = ("", "") if payload.publish_only else technical_planning.resolve_slot(token, user_id, project_id, api_keys)
 
-        should_synthesize_tasks = bool(spec_id and not payload.publish_only and provider and model)
-        pending_synthesis: dict[str, Any] | None = None
-        if should_synthesize_tasks:
+        should_plan_spec = bool(spec_id and not payload.publish_only and provider and model)
+        pending_planning: dict[str, Any] | None = None
+        if should_plan_spec:
             from app.modules.codegen.lock import CodegenLock, LockedError
 
             busy = self.get_active_generation(project_id) is not None
@@ -251,7 +251,7 @@ class CodegenService:
             except LockedError as exc:
                 raise CodegenError(exc.code, exc.message, 409) from exc
 
-            synth_kwargs: dict[str, Any] = {
+            planning_kwargs: dict[str, Any] = {
                 "project_id": project_id,
                 "user_id": user_id,
                 "spec_id": spec_id,
@@ -267,9 +267,9 @@ class CodegenService:
                 "workspace": workspace_dir,
                 "content_language": content_language,
             }
-            if defer_synthesis:
-                pending_synthesis = {
-                    **synth_kwargs,
+            if defer_planning:
+                pending_planning = {
+                    **planning_kwargs,
                     "github_repo_name": github_repo_name,
                     "github_branch": github_branch,
                     "token": token,
@@ -290,8 +290,8 @@ class CodegenService:
                             str(workspace_dir),
                             pull_if_present=True,
                         )
-                synthesis.ensure_technical_requirements(**synth_kwargs)
-                synthesis.ensure_headless_tasks(**synth_kwargs)
+                technical_planning.ensure_technical_requirements(**planning_kwargs)
+                technical_planning.ensure_headless_tasks(**planning_kwargs)
 
         task = CodegenTask(
             user_id=user_id,
@@ -318,7 +318,7 @@ class CodegenService:
             implemented_spec_ids=implemented_spec_ids,
             started_at=datetime.now(UTC).isoformat(),
             publish_only=payload.publish_only,
-            _pending_synthesis=pending_synthesis,
+            _pending_planning=pending_planning,
         )
         return task
 
@@ -662,7 +662,7 @@ class CodegenService:
                     outcome = _abort_cancelled()
                     return
                 self._validate_generation_prerequisites(task)
-                synth_repo_synced = await self._run_pending_synthesis_if_needed(task)
+                planning_repo_synced = await self._run_pending_planning_if_needed(task)
                 if task.cancel_requested:
                     outcome = _abort_cancelled()
                     return
@@ -670,7 +670,7 @@ class CodegenService:
                 self._emit_and_record_event(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
                 prior_git_head, shared_postgres = await self._prepare_workspace_and_sandbox(
-                    task, strategy, handle, synth_repo_synced=synth_repo_synced
+                    task, strategy, handle, planning_repo_synced=planning_repo_synced
                 )
 
                 pass0_started_ms = int(time.time() * 1000)
@@ -792,43 +792,43 @@ class CodegenService:
                 delivery_warnings=delivery_warnings,
             )
 
-    async def _run_pending_synthesis_if_needed(self, task: CodegenTask) -> bool:
-        """Ejecuta síntesis diferida (contrato técnico + tareas) si quedó pendiente al encolar."""
-        synth_repo_synced = False
-        if not task._pending_synthesis:
-            return synth_repo_synced
-        synth = task._pending_synthesis
-        synth_kwargs = {
-            synth_key: synth_value
-            for synth_key, synth_value in synth.items()
-            if synth_key not in ("github_repo_name", "github_branch", "token")
+    async def _run_pending_planning_if_needed(self, task: CodegenTask) -> bool:
+        """Ejecuta planificación técnica diferida (contrato técnico + tareas) si quedó pendiente al encolar."""
+        planning_repo_synced = False
+        if not task._pending_planning:
+            return planning_repo_synced
+        pending_plan = task._pending_planning
+        planning_kwargs = {
+            planning_key: planning_value
+            for planning_key, planning_value in pending_plan.items()
+            if planning_key not in ("github_repo_name", "github_branch", "token")
         }
         if (
-            synth["implemented_spec_ids"]
-            and synth["github_repo_name"]
-            and synth["api_keys"].get("github")
+            pending_plan["implemented_spec_ids"]
+            and pending_plan["github_repo_name"]
+            and pending_plan["api_keys"].get("github")
             and not (task.workspace_dir / "src").exists()
         ):
             self._emit_and_record_event(task, status_event("cloning", "analizando código previo del repositorio..."))
             with contextlib.suppress(Exception):
-                synth_repo_synced = bool(
+                planning_repo_synced = bool(
                     await asyncio.to_thread(
                         GitHubService().prepare_workspace_repo,
-                        synth["token"],
-                        synth["user_id"],
-                        synth["github_repo_name"],
-                        synth["github_branch"],
+                        pending_plan["token"],
+                        pending_plan["user_id"],
+                        pending_plan["github_repo_name"],
+                        pending_plan["github_branch"],
                         str(task.workspace_dir),
                         pull_if_present=True,
                     )
                 )
         self._emit_and_record_event(task, status_event("queued", "Sintetizando contrato técnico..."))
-        await asyncio.to_thread(synthesis.ensure_technical_requirements, **synth_kwargs)
+        await asyncio.to_thread(technical_planning.ensure_technical_requirements, **planning_kwargs)
         if not task.cancel_requested:
             self._emit_and_record_event(task, status_event("queued", "Planificando tareas de implementación..."))
-            await asyncio.to_thread(synthesis.ensure_headless_tasks, **synth_kwargs)
-        task._pending_synthesis = None
-        return synth_repo_synced
+            await asyncio.to_thread(technical_planning.ensure_headless_tasks, **planning_kwargs)
+        task._pending_planning = None
+        return planning_repo_synced
 
     async def _prepare_workspace_and_sandbox(
         self,
@@ -836,11 +836,11 @@ class CodegenService:
         strategy: CodegenStrategy,
         handle: Any,
         *,
-        synth_repo_synced: bool,
+        planning_repo_synced: bool,
     ) -> tuple[str | None, DatabaseSandbox | None]:
         """Restaura repositorio desde GitHub, limpia spec 0 si aplica y pre-inicia sandbox de BD."""
-        was_cloned = synth_repo_synced
-        if task.requires_github and not synth_repo_synced:
+        was_cloned = planning_repo_synced
+        if task.requires_github and not planning_repo_synced:
             try:
                 was_cloned = await asyncio.to_thread(
                     GitHubService().prepare_workspace_repo,

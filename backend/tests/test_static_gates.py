@@ -803,15 +803,15 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         self.assertEqual(ev.payload["code"], "cancelled")
         self.assertIsNone(queue.get_nowait())
 
-        from app.modules.codegen import synthesis
+        from app.modules.codegen import technical_planning
 
         with (
-            patch("app.modules.codegen.synthesis.AgentConfigService") as cfg,
-            patch("app.modules.codegen.synthesis.models_for", return_value=[]),
-            patch("app.modules.codegen.synthesis.default_model_for", return_value=""),
+            patch("app.modules.codegen.technical_planning.AgentConfigService") as cfg,
+            patch("app.modules.codegen.technical_planning.models_for", return_value=[]),
+            patch("app.modules.codegen.technical_planning.default_model_for", return_value=""),
         ):
             cfg.return_value.get_or_default.return_value = {"code": {"provider": "anthropic", "model": ""}}
-            prov, model = synthesis.resolve_slot("tok", "usr", "proj", {"anthropic": "sk-ant"})
+            prov, model = technical_planning.resolve_slot("tok", "usr", "proj", {"anthropic": "sk-ant"})
             self.assertEqual((prov, model), ("anthropic", "claude-sonnet-4-5"))
 
     def test_dood_volume_binding_uses_settings_when_env_omits_root(self) -> None:

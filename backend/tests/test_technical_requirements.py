@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from app.modules.codegen import synthesis
+from app.modules.codegen import technical_planning
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
@@ -103,13 +103,13 @@ def test_codegen_never_stops_when_technical_contract_generation_fails():
     }
     with (
         patch.object(
-            synthesis,
+            technical_planning,
             "generate_technical_contract",
             return_value="no es json",
         ),
         patch("app.modules.agents.tools._save_document") as save_document,
     ):
-        synthesis.ensure_technical_requirements(
+        technical_planning.ensure_technical_requirements(
             project_id="project-1",
             user_id="user-1",
             spec_id="spec-1",

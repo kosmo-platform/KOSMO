@@ -1,4 +1,4 @@
-"""Síntesis LLM headless de Contrato Técnico (`technical_requirements`) y Plan de Tareas (`tasks`).
+"""Planificación técnica headless previa a la generación de código: Contrato Técnico (`technical_requirements`) y Plan de Tareas (`tasks`).
 
 Incluye resolución del slot `code` con fallback del catálogo, continuación automática ante
 cortes por `max_tokens`, síntesis chunked por lotes para specs grandes y respaldo multi-modelo.
@@ -502,7 +502,7 @@ def generate_chunked_technical_contract(
     return (validated_doc or merged_doc), (final_issues or unresolved_issues)
 
 
-def candidate_synthesis_models(
+def candidate_planning_models(
     *,
     user_id: str,
     project_id: str,
@@ -626,7 +626,7 @@ def ensure_technical_requirements(
     technical_contract_data: dict[str, Any] | None = None
     raw_contract_response = ""
     preamble, req_sections = split_requirement_sections(requirements_text)
-    candidates = candidate_synthesis_models(
+    candidates = candidate_planning_models(
         user_id=user_id,
         project_id=project_id,
         primary_provider=provider,
@@ -981,7 +981,7 @@ def ensure_headless_tasks(
     )
     validation_errors: list[str] | None = task_plan_validation_errors or None
     tasks_content: str | None = existing_tasks
-    candidates = candidate_synthesis_models(
+    candidates = candidate_planning_models(
         user_id=user_id,
         project_id=project_id,
         primary_provider=provider,
