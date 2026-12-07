@@ -37,13 +37,12 @@ sequenceDiagram
 
 ## Decisiones de diseño (respetarlas)
 
-- **Persistencia normalizada**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService._save` hace upsert directo con `get_sync_session`; `update_status` valida y persiste `status/urls/slug`. `repository.py` no es el camino de escritura del servicio.
+- **Persistencia normalizada**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService._save` hace upsert directo con `get_sync_session`; `update_status` valida y persiste `status/urls/slug`.
 - **Validación de URLs**: `DeploymentUpdateRequest` solo acepta claves `web`/`api` y valores `http://`/`https://`.
 - **Sin secretos**: este flujo no guarda ninguna credencial de Render. El único requisito
   previo es GitHub (PAT, ya usado por codegen) + repo vinculado.
 - **Render Blueprint**: con `CODEGEN_DB_ENGINE=sqlite` (default) despliega `sqlite:///./app.db` (`--workers 1` en Docker) sin bloque `databases:`, permitiendo múltiples proyectos en Render Free (nota: el disco del plan Free es efímero tras redeploys/reinicios). Con `CODEGEN_DB_ENGINE=postgres`, crea PostgreSQL Free (`databases:`) y conecta `DATABASE_URL` mediante `fromDatabase` (expira a los 30 días y Render Free limita a 1 BD gratuita). El contenedor ejecuta `alembic upgrade head` al arrancar; no hay `preDeployCommand` en Free. Para producción real se requiere plan pago o PostgreSQL externo.
-- **Errores tipados**: `project_not_found` (404), `repo_not_linked` (400 en `mark_awaiting_blueprint`),
-  `deployment_storage_error` (500). El resto del manejo de errores de Render es del
+- **Errores tipados**: `project_not_found` (404), `deployment_storage_error` (500). El resto del manejo de errores de Render es del
   usuario dentro del wizard (KOSMO no puede verlos sin API: por eso existe el estado
   `awaiting_blueprint` y el campo para pegar la URL).
 
@@ -69,7 +68,7 @@ sequenceDiagram
 
 1. **Aislamiento Multi-Inquilino y Anti-IDOR en Despliegues:**
    - *Amenaza:* Un usuario malicioso podría alterar la URL de despliegue o consultar la configuración de repositorios de proyectos ajenos.
-   - *Prevención:* `service.py` (`_project_row`) valida explícitamente que el proyecto exista y que `str(project.owner_id) == str(user_id)`. Intentos no autorizados arrojan un error 404 tipado.
+   - *Prevención:* `service.py` (`_load_project_deployment_state`) valida explícitamente que el proyecto exista y que `str(project.owner_id) == str(user_id)`. Intentos no autorizados arrojan un error 404 tipado.
 2. **Control de Tasa en Cambios de Estado:**
    - *Amenaza:* Bombardeo de mutaciones falsas en el estado de despliegue.
    - *Prevención:* `PUT /projects/{project_id}/deployment` aplica un rate limit de **15 peticiones por minuto**, mientras que la lectura `GET` está acotada a **60 peticiones por minuto**.

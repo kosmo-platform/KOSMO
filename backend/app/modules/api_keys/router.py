@@ -26,7 +26,12 @@ def get_keys(
     keys = service.get_keys(current_user.access_token, current_user.id)
     from app.core.crypto import mask_key
 
-    return ApiKeysResponse(keys={p: mask_key(v) for p, v in keys.items()})
+    return ApiKeysResponse(
+        keys={
+            provider_name: mask_key(secret_value)
+            for provider_name, secret_value in keys.items()
+        }
+    )
 
 
 @router.put("", response_model=ApiKeysResponse)

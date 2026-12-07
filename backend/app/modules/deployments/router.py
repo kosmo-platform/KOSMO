@@ -38,8 +38,8 @@ def get_project_deployment(
 ) -> DeploymentStateResponse:
     """Estado del despliegue Blueprint + enlace 1-Click de Render + URLs esperadas."""
     try:
-        deployment, deploy_url, expected = DeploymentService().get_state(
-            current_user.access_token, current_user.id, project_id
+        deployment, deploy_url, expected_urls = DeploymentService().get_state(
+            current_user.id, project_id
         )
     except DeploymentError as exc:
         raise _to_http(exc) from exc
@@ -47,7 +47,7 @@ def get_project_deployment(
         project_id=project_id,
         deployment=deployment,
         deploy_url=deploy_url,
-        expected_urls=expected,
+        expected_urls=expected_urls,
     )
 
 
@@ -62,8 +62,8 @@ def put_project_deployment(
     """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""
     try:
         service = DeploymentService()
-        deployment, deploy_url, expected = service.update_status(
-            current_user.access_token, current_user.id, project_id, payload
+        deployment, deploy_url, expected_urls = service.update_status(
+            current_user.id, project_id, payload
         )
     except DeploymentError as exc:
         logger.warning("PUT /deployment rechazado (project=%s) → %s: %s", project_id, exc.code, exc.message)
@@ -72,5 +72,5 @@ def put_project_deployment(
         project_id=project_id,
         deployment=deployment,
         deploy_url=deploy_url,
-        expected_urls=expected,
+        expected_urls=expected_urls,
     )

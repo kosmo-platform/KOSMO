@@ -37,7 +37,7 @@ class DeploymentStateResponse(BaseModel):
 class DeploymentUpdateRequest(BaseModel):
     """Confirmación manual del usuario tras completar el wizard de Render."""
 
-    status: str = Field(default=STATUS_LIVE, pattern="^(created|awaiting_blueprint|live)$")
+    status: str = Field(default=STATUS_LIVE, pattern=f"^({'|'.join(VALID_STATUSES)})$")
     urls: dict[str, str] = Field(default_factory=dict, max_length=2)  # {web?, api?}
 
     @field_validator("urls")

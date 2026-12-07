@@ -2,10 +2,10 @@
 
 Este módulo almacena por usuario un conjunto cifrado de API keys, permite probar proveedores y mantiene la configuración de agentes compatible con las claves activas.
 
-## Arquitectura de Datos (`models.py` y `repository.py`)
+## Arquitectura de Datos (`models.py` y `service.py`)
 
 - **`models.py`**: `ApiKey` modela la tabla `api_keys` con clave primaria `user_id` (UUID) y columna `encrypted_keys` (JSON serializado con cifrado Fernet).
-- **`repository.py`**: `ApiKeyRepository` implementa las operaciones de lectura y guardado atómico (upsert) de credenciales mediante SQLAlchemy ORM.
+- **`service.py`**: `ApiKeysService` implementa las operaciones de lectura y guardado atómico (`_locked_record` + `_upsert_encrypted_keys_record`) mediante SQLAlchemy ORM (`get_sync_session`).
 
 ## Seguridad obligatoria
 

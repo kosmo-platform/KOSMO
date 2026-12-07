@@ -197,14 +197,13 @@ def test_deployments_partial_urls_and_none_repo_name(audit_db):
         )
 
     svc = DeploymentService()
-    state, _deploy_url, expected = svc.get_state("", str(user_uuid), str(proj_uuid))
+    state, _deploy_url, expected = svc.get_state(str(user_uuid), str(proj_uuid))
     assert state is not None
     assert state.urls == {"web": "https://web.onrender.com"}
     assert "api" not in state.urls
     assert "web" in expected
 
     updated, _url, _exp = svc.update_status(
-        "",
         str(user_uuid),
         str(proj_uuid),
         DeploymentUpdateRequest(status="awaiting_blueprint"),
