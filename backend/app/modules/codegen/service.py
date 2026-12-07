@@ -183,41 +183,41 @@ class CodegenService:
             )
         token = current_user.access_token
         try:
-            p_uuid = uuid.UUID(str(project_id).strip())
-            u_uuid = uuid.UUID(str(current_user.id).strip())
+            project_uuid = uuid.UUID(str(project_id).strip())
+            user_uuid = uuid.UUID(str(current_user.id).strip())
             spec_id = str(uuid.UUID(str(payload.spec_id).strip())) if payload.spec_id else None
         except (ValueError, TypeError, AttributeError):
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
-        project_id = str(p_uuid)
-        user_id = str(u_uuid)
+        project_id = str(project_uuid)
+        user_id = str(user_uuid)
 
         with get_sync_session() as session:
-            project = session.get(Project, p_uuid)
-            if not project or project.deleted_at is not None or project.owner_id != u_uuid:
+            project = session.get(Project, project_uuid)
+            if not project or project.deleted_at is not None or project.owner_id != user_uuid:
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
             project_name = project.name or "Proyecto"
             content_language = project.content_language if project.content_language in ("es", "en") else "es"
             github_repo_name = project.github_repo_name
             github_branch = project.github_branch or "main"
 
-            spec_stmt = select(Spec).where(Spec.project_id == p_uuid).order_by(Spec.position)
+            spec_stmt = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
             spec_entities = list(session.execute(spec_stmt).scalars().all())
             specs = [
                 {
-                    "id": str(s.id),
-                    "name": s.name,
-                    "description": s.description or "",
-                    "position": s.position,
-                    "dependencies": [str(d.id) for d in (s.dependencies or [])],
+                    "id": str(spec_entity.id),
+                    "name": spec_entity.name,
+                    "description": spec_entity.description or "",
+                    "position": spec_entity.position,
+                    "dependencies": [str(dependency_id_item.id) for dependency_id_item in (spec_entity.dependencies or [])],
                 }
-                for s in spec_entities
+                for spec_entity in spec_entities
             ]
 
             spec_name = None
             spec_description = ""
             spec_dependencies: list[str] = []
             if spec_id:
-                spec_info = next((s for s in specs if s.get("id") == spec_id), None)
+                spec_info = next((spec_dict for spec_dict in specs if spec_dict.get("id") == spec_id), None)
                 if spec_info is None:
                     raise CodegenError("spec_not_found", "Especificación no encontrada en el proyecto", 404)
                 spec_name = spec_info.get("name")
@@ -225,14 +225,14 @@ class CodegenService:
                 dependency_ids = list(spec_info.get("dependencies") or [])
                 spec_dependencies = [
                     next(
-                        (s.get("name") for s in specs if s.get("id") == dependency_id),
+                        (dependency_spec.get("name") for dependency_spec in specs if dependency_spec.get("id") == dependency_id),
                         dependency_id,
                     )
                     for dependency_id in dependency_ids
                 ]
 
             doc_stmt = select(Document.doc_key, Document.spec_id, Document.content, Document.generated).where(
-                Document.project_id == p_uuid
+                Document.project_id == project_uuid
             )
             docs_rows = session.execute(doc_stmt).all()
 
@@ -389,7 +389,7 @@ class CodegenService:
         model = (slot.get("model") or "").strip()
 
         if not provider or not api_keys.get(provider):
-            provider = next((p for p in LLM_PROVIDERS if api_keys.get(p)), "")
+            provider = next((provider_name for provider_name in LLM_PROVIDERS if api_keys.get(provider_name)), "")
             model = ""
 
         if not provider:
@@ -402,7 +402,7 @@ class CodegenService:
             default_choice = ""
         else:
             available_models = [
-                m for m in catalog_models if is_opencode_model_supported(provider, m)
+                catalog_model for catalog_model in catalog_models if is_opencode_model_supported(provider, catalog_model)
             ] or opencode_models_for(provider)
             default_choice = (
                 catalog_default
@@ -733,7 +733,7 @@ class CodegenService:
         batches = chunk_requirement_sections(sections, batch_size=4)
 
         def _process_batch(batch: list[tuple[str, str]]) -> tuple[dict[str, dict[str, Any]], list[str]]:
-            expected_ids = {rid for rid, _ in batch}
+            expected_ids = {requirement_id for requirement_id, _ in batch}
             collected: dict[str, dict[str, Any]] = {}
             batch_issues: list[str] = []
             batch_msgs = build_technical_batch_messages(
@@ -763,9 +763,9 @@ class CodegenService:
                 by_id, batch_issues = validate_requirements_batch(
                     raw_batch, expected_ids, has_ui=has_ui
                 )
-                for rid, item in by_id.items():
-                    if rid in expected_ids:
-                        collected[rid] = item
+                for requirement_id, item in by_id.items():
+                    if requirement_id in expected_ids:
+                        collected[requirement_id] = item
                 if not batch_issues:
                     break
             return collected, batch_issues
@@ -777,18 +777,18 @@ class CodegenService:
                 merged_reqs.update(batch_reqs)
                 unresolved_issues.extend(batch_issues)
 
-        ordered_ids = [rid for rid, _ in sections]
-        missing_ids = [rid for rid in ordered_ids if rid not in merged_reqs]
+        ordered_ids = [requirement_id for requirement_id, _ in sections]
+        missing_ids = [requirement_id for requirement_id in ordered_ids if requirement_id not in merged_reqs]
         if missing_ids:
-            fb_doc = technical_requirements_fallback(requirements_text, contract)
-            fb_map = {
+            fallback_contract = technical_requirements_fallback(requirements_text, contract)
+            fallback_items_by_id = {
                 str(item.get("id")): item
-                for item in fb_doc.get("requirements", [])
+                for item in fallback_contract.get("requirements", [])
                 if isinstance(item, dict) and item.get("id")
             }
-            for rid in missing_ids:
-                if rid in fb_map:
-                    merged_reqs[rid] = fb_map[rid]
+            for requirement_id in missing_ids:
+                if requirement_id in fallback_items_by_id:
+                    merged_reqs[requirement_id] = fallback_items_by_id[requirement_id]
             unresolved_issues.append(
                 "Requisitos en recuperación tras lote: " + ", ".join(missing_ids)
             )
@@ -820,13 +820,13 @@ class CodegenService:
         seen: set[tuple[str, str]] = set()
 
         def _add(prov: str, mod: str) -> None:
-            p = (prov or "").strip().lower()
-            m = (mod or "").strip()
-            key = api_keys.get(p, "")
-            if not p or not m or not key or (p, m) in seen:
+            provider_name = (prov or "").strip().lower()
+            model_name = (mod or "").strip()
+            key = api_keys.get(provider_name, "")
+            if not provider_name or not model_name or not key or (provider_name, model_name) in seen:
                 return
-            seen.add((p, m))
-            candidates.append((p, m, key))
+            seen.add((provider_name, model_name))
+            candidates.append((provider_name, model_name, key))
 
         _add(primary_provider, primary_model)
 
@@ -961,7 +961,7 @@ class CodegenService:
                 for backup_provider, backup_model, backup_key in candidates[1:]:
                     if value and not issues and not is_fallback_contract(value):
                         break
-                    b_value, b_issues = cls._generate_chunked_technical_contract(
+                    backup_contract_data, backup_issues = cls._generate_chunked_technical_contract(
                         project_id=project_id,
                         user_id=user_id,
                         spec_id=spec_id,
@@ -980,11 +980,11 @@ class CodegenService:
                         incremental_context=incremental_context,
                         content_language=content_language,
                     )
-                    if b_value and (
-                        not b_issues
-                        or (not is_fallback_contract(b_value) and (not value or is_fallback_contract(value)))
+                    if backup_contract_data and (
+                        not backup_issues
+                        or (not is_fallback_contract(backup_contract_data) and (not value or is_fallback_contract(value)))
                     ):
-                        value, issues = b_value, b_issues
+                        value, issues = backup_contract_data, backup_issues
                         logger.info(
                             "[CodegenService] Contrato técnico por lotes recuperado con respaldo %s/%s para spec %s.",
                             backup_provider,
@@ -1032,7 +1032,7 @@ class CodegenService:
 
             if not value or issues:
                 for backup_provider, backup_model, backup_key in candidates[1:]:
-                    b_raw = cls._generate_technical_contract(
+                    backup_raw_text = cls._generate_technical_contract(
                         project_id=project_id,
                         user_id=user_id,
                         spec_id=spec_id,
@@ -1050,9 +1050,9 @@ class CodegenService:
                         validation_errors=issues or None,
                         content_language=content_language,
                     ) or ""
-                    b_value, b_issues = validate_technical_requirements(b_raw, requirements_text, contract)
-                    if b_value and not b_issues:
-                        value, issues = b_value, b_issues
+                    backup_contract_data, backup_issues = validate_technical_requirements(backup_raw_text, requirements_text, contract)
+                    if backup_contract_data and not backup_issues:
+                        value, issues = backup_contract_data, backup_issues
                         logger.info(
                             "[CodegenService] Contrato técnico recuperado con respaldo %s/%s para spec %s.",
                             backup_provider,
@@ -1099,15 +1099,15 @@ class CodegenService:
                         incremental_context=incremental_context,
                         validation_errors=e2e_issues,
                     ) or ""
-                    r_value, r_issues = validate_technical_requirements(repaired_raw, requirements_text, contract)
-                    if r_value and not r_issues:
+                    repaired_contract_data, repaired_issues = validate_technical_requirements(repaired_raw, requirements_text, contract)
+                    if repaired_contract_data and not repaired_issues:
                         r_e2e_issues = sanitize_e2e_ui_flows(
-                            r_value,
+                            repaired_contract_data,
                             incremental_context=incremental_context,
                             autofix_emails=True,
                         )
                         if not r_e2e_issues:
-                            value = r_value
+                            value = repaired_contract_data
                             e2e_issues = []
                 else:
                     # Para specs grandes (>4 REQ), repara solo el bloque global (`ui`/`quality.e2e`)
@@ -1143,9 +1143,9 @@ class CodegenService:
                         if len(r_e2e_issues) < len(e2e_issues):
                             value["ui"] = repaired_global["ui"]
                             if isinstance(repaired_global.get("quality"), dict):
-                                r_e2e_meta = repaired_global["quality"].get("e2e")
-                                if isinstance(r_e2e_meta, dict) and isinstance(value.get("quality"), dict):
-                                    value["quality"]["e2e"] = r_e2e_meta
+                                e2e_metadata = repaired_global["quality"].get("e2e")
+                                if isinstance(e2e_metadata, dict) and isinstance(value.get("quality"), dict):
+                                    value["quality"]["e2e"] = e2e_metadata
                             e2e_issues = r_e2e_issues
             if e2e_issues:
                 logger.warning(
@@ -1314,7 +1314,7 @@ class CodegenService:
 
         if not tasks_content or issues:
             for backup_provider, backup_model, backup_key in candidates[1:]:
-                b_tasks = cls._generate_tasks_plan(
+                backup_tasks_text = cls._generate_tasks_plan(
                     project_id=project_id,
                     user_id=user_id,
                     spec_id=spec_id,
@@ -1334,12 +1334,12 @@ class CodegenService:
                     technical_requirements=technical_requirements,
                     validation_errors=validation_errors,
                 )
-                if not b_tasks:
+                if not backup_tasks_text:
                     continue
-                b_tasks = normalize_task_plan(b_tasks, contract)
-                b_issues = validate_task_plan(b_tasks, requirements_text, contract)
-                if not b_issues:
-                    tasks_content = b_tasks
+                backup_tasks_text = normalize_task_plan(backup_tasks_text, contract)
+                backup_issues = validate_task_plan(backup_tasks_text, requirements_text, contract)
+                if not backup_issues:
+                    tasks_content = backup_tasks_text
                     issues = []
                     logger.info(
                         "[CodegenService] Plan de tareas generado con respaldo %s/%s para spec %s.",
@@ -1349,8 +1349,8 @@ class CodegenService:
                     )
                     break
                 if not tasks_content:
-                    tasks_content = b_tasks
-                    issues = b_issues
+                    tasks_content = backup_tasks_text
+                    issues = backup_issues
 
         if not tasks_content:
             spec_documents["tasks_valid"] = False
@@ -1409,7 +1409,7 @@ class CodegenService:
             elif strategy_name == "local" and resolve_binary() is None:
                 raise CodegenError("opencode_not_found", "opencode no está instalado ni configurado (opencode_binary)")
 
-        llm_keys = {p: k for p, k in task.api_keys.items() if p in LLM_PROVIDERS and k}
+        llm_keys = {provider_name: provider_key for provider_name, provider_key in task.api_keys.items() if provider_name in LLM_PROVIDERS and provider_key}
         if not task.publish_only and not llm_keys:
             raise CodegenError("llm_key_missing", "Configura una API key de un proveedor LLM en Ajustes → API Keys")
 
@@ -1439,7 +1439,7 @@ class CodegenService:
                 if isinstance(val, str):
                     return redact_secrets(val, secrets_vals)
                 if isinstance(val, dict):
-                    return {k: _redact_nested(v) for k, v in val.items()}
+                    return {nested_key: _redact_nested(nested_value) for nested_key, nested_value in val.items()}
                 if isinstance(val, list):
                     return [_redact_nested(item) for item in val]
                 return val
@@ -1476,23 +1476,23 @@ class CodegenService:
     @staticmethod
     def _resolve_step_usage_cost(task: CodegenTask, payload: dict[str, Any]) -> dict[str, float]:
         """Calcula el costo USD de un único `step_finish` (caché + tier por turno + fallback)."""
-        step_in = max(0, int(payload.get("input_tokens") or 0))
-        step_out = max(0, int(payload.get("output_tokens") or 0))
+        step_input_tokens = max(0, int(payload.get("input_tokens") or 0))
+        step_output_tokens = max(0, int(payload.get("output_tokens") or 0))
         step_reason = max(0, int(payload.get("reasoning_tokens") or 0))
         step_cache_read = max(0, int(payload.get("cached_input_tokens") or 0))
         step_cache_write = max(0, int(payload.get("cache_creation_tokens") or 0))
         step_reported = max(0.0, float(payload.get("cost") or 0.0))
 
-        total_step_in = step_in + step_cache_read + step_cache_write
-        if total_step_in > 0 or step_out > 0 or step_reason > 0:
+        total_step_input_tokens = step_input_tokens + step_cache_read + step_cache_write
+        if total_step_input_tokens > 0 or step_output_tokens > 0 or step_reason > 0:
             try:
                 from app.modules.agents.token_tracking_service import calculate_token_cost
 
                 costs = calculate_token_cost(
                     task.provider or "unknown",
                     task.model or "unknown",
-                    total_step_in,
-                    step_out,
+                    total_step_input_tokens,
+                    step_output_tokens,
                     cached_input_tokens=step_cache_read,
                     cache_creation_tokens=step_cache_write,
                     reasoning_tokens=step_reason,
@@ -1505,32 +1505,32 @@ class CodegenService:
                 pass
 
         if step_reported > 0.0:
-            in_weight = max(1, total_step_in)
-            out_weight = 4 * (step_out + step_reason)
-            if total_step_in == 0 and out_weight > 0:
-                in_c = 0.0
-                out_c = step_reported
+            input_token_weight = max(1, total_step_input_tokens)
+            out_weight = 4 * (step_output_tokens + step_reason)
+            if total_step_input_tokens == 0 and out_weight > 0:
+                input_cost_usd = 0.0
+                output_cost_usd = step_reported
             else:
-                share_in = in_weight / (in_weight + out_weight)
-                in_c = step_reported * share_in
-                out_c = step_reported - in_c
+                input_cost_share = input_token_weight / (input_token_weight + out_weight)
+                input_cost_usd = step_reported * input_cost_share
+                output_cost_usd = step_reported - input_cost_usd
             return {
-                "input_cost": in_c,
-                "output_cost": out_c,
-                "total_cost": in_c + out_c,
+                "input_cost": input_cost_usd,
+                "output_cost": output_cost_usd,
+                "total_cost": input_cost_usd + output_cost_usd,
             }
         return {"input_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0}
 
     @classmethod
     def _accumulate_usage(cls, task: CodegenTask, payload: dict[str, Any]) -> None:
-        step_in = max(0, int(payload.get("input_tokens") or 0))
+        step_input_tokens = max(0, int(payload.get("input_tokens") or 0))
         step_out = max(0, int(payload.get("output_tokens") or 0))
         step_reason = max(0, int(payload.get("reasoning_tokens") or 0))
         step_cache_read = max(0, int(payload.get("cached_input_tokens") or 0))
         step_cache_write = max(0, int(payload.get("cache_creation_tokens") or 0))
         step_reported = max(0.0, float(payload.get("cost") or 0.0))
 
-        task.input_tokens += step_in
+        task.input_tokens += step_input_tokens
         task.output_tokens += step_out
         task.reasoning_tokens += step_reason
         task.cached_input_tokens += step_cache_read
@@ -1629,11 +1629,11 @@ class CodegenService:
             normalized = str(uuid.UUID(str(project_id).strip()))
         except (ValueError, TypeError, AttributeError):
             normalized = str(project_id)
-        for t in list(cls._runs.values()):
-            if getattr(t, "project_id", None) == normalized and (
-                not t.finished or getattr(t, "_cleanup_pending", False)
+        for active_task in list(cls._runs.values()):
+            if getattr(active_task, "project_id", None) == normalized and (
+                not active_task.finished or getattr(active_task, "_cleanup_pending", False)
             ):
-                return t
+                return active_task
         return None
 
     @classmethod
@@ -1683,8 +1683,8 @@ class CodegenService:
         if limit > 0:
             active_for_user = sum(
                 1
-                for run in list(self._runs.values())
-                if run.user_id == task.user_id and (not run.finished or getattr(run, "_cleanup_pending", False))
+                for tracked_run in list(self._runs.values())
+                if tracked_run.user_id == task.user_id and (not tracked_run.finished or getattr(tracked_run, "_cleanup_pending", False))
             )
             if active_for_user >= limit:
                 raise CodegenError(
@@ -1695,9 +1695,9 @@ class CodegenService:
                 )
         task._cleanup_pending = True
         self.register(task)
-        bg = asyncio.create_task(self._pipeline(task))
-        self._bg_tasks.add(bg)
-        bg.add_done_callback(self._bg_tasks.discard)
+        pipeline_task = asyncio.create_task(self._pipeline(task))
+        self._bg_tasks.add(pipeline_task)
+        pipeline_task.add_done_callback(self._bg_tasks.discard)
 
     async def _consume_execution_stream(
         self,
@@ -1716,21 +1716,21 @@ class CodegenService:
         last_transient: CodegenEvent | None = None
         progress_after_transient = False
 
-        async for ev in strategy.execute(handle, engine, task, prompt_override=prompt_override):
-            if ev.kind == "usage":
-                self._accumulate_usage(task, ev.payload)
+        async for codegen_event in strategy.execute(handle, engine, task, prompt_override=prompt_override):
+            if codegen_event.kind == "usage":
+                self._accumulate_usage(task, codegen_event.payload)
                 continue
             if task.cancel_requested:
                 break
-            if ev.kind == "error":
-                code = ev.payload.get("code")
+            if codegen_event.kind == "error":
+                code = codegen_event.payload.get("code")
                 if code == "cancelled":
-                    self._publish(task, ev)
+                    self._publish(task, codegen_event)
                     break
-                if ev.payload.get("transient"):
-                    msg = str(ev.payload.get("message") or "").strip()
-                    status_code = ev.payload.get("status_code")
-                    classified = _classify_provider_error(msg, status_code)
+                if codegen_event.payload.get("transient"):
+                    transient_message = str(codegen_event.payload.get("message") or "").strip()
+                    status_code = codegen_event.payload.get("status_code")
+                    classified = _classify_provider_error(transient_message, status_code)
                     if classified is not None and classified[0] in ("insufficient_balance", "invalid_api_key"):
                         err_code, err_msg = classified
                         self._publish(task, error_event(err_code, err_msg))
@@ -1741,36 +1741,36 @@ class CodegenService:
                             with contextlib.suppress(Exception):
                                 await asyncio.to_thread(proc.kill)
                         break
-                    last_transient = ev
+                    last_transient = codegen_event
                     progress_after_transient = False
-                    if msg:
-                        self._publish(task, event("text", text=f"▲ Aviso de ejecución del agente: {msg[:500]}"))
+                    if transient_message:
+                        self._publish(task, event("text", text=f"▲ Aviso de ejecución del agente: {transient_message[:500]}"))
                     continue
                 if allow_session_fallback and code == "agent_error":
                     terminal_error = {
                         "code": code,
-                        "message": ev.payload.get("message", ""),
-                        "_unpublished_event": ev,
+                        "message": codegen_event.payload.get("message", ""),
+                        "_unpublished_event": codegen_event,
                     }
                     last_transient = None
                     continue
-                self._publish(task, ev)
+                self._publish(task, codegen_event)
                 terminal_error = {
                     "code": code,
-                    "message": ev.payload.get("message", ""),
+                    "message": codegen_event.payload.get("message", ""),
                 }
                 last_transient = None
                 continue
 
-            is_failed_tool = ev.kind == "tool_call" and ev.payload.get("status") == "error"
-            if ev.kind == "file_written" or (ev.kind == "tool_call" and not is_failed_tool):
+            is_failed_tool = codegen_event.kind == "tool_call" and codegen_event.payload.get("status") == "error"
+            if codegen_event.kind == "file_written" or (codegen_event.kind == "tool_call" and not is_failed_tool):
                 progress_after_transient = True
                 if last_transient is not None:
-                    lt_code = last_transient.payload.get("status_code")
-                    lt_msg = str(last_transient.payload.get("message") or "")
-                    if lt_code not in (401, 402) and _classify_provider_error(lt_msg, lt_code) is None:
+                    last_transient_code = last_transient.payload.get("status_code")
+                    last_transient_message = str(last_transient.payload.get("message") or "")
+                    if last_transient_code not in (401, 402) and _classify_provider_error(last_transient_message, last_transient_code) is None:
                         last_transient = None
-            self._publish(task, ev)
+            self._publish(task, codegen_event)
 
         if terminal_error is None and last_transient is not None and not task.cancel_requested:
             status_code = last_transient.payload.get("status_code")
@@ -1778,11 +1778,11 @@ class CodegenService:
             classified = _classify_provider_error(raw_msg, status_code)
             if classified is not None or not progress_after_transient:
                 err_code, err_msg = classified or ("agent_error", raw_msg or "Error durante la ejecución del agente")
-                ev = error_event(err_code, err_msg)
+                codegen_event = error_event(err_code, err_msg)
                 if allow_session_fallback and err_code == "agent_error":
-                    terminal_error = {"code": err_code, "message": err_msg, "_unpublished_event": ev}
+                    terminal_error = {"code": err_code, "message": err_msg, "_unpublished_event": codegen_event}
                 else:
-                    self._publish(task, ev)
+                    self._publish(task, codegen_event)
                     terminal_error = {"code": err_code, "message": err_msg}
         return terminal_error
 
@@ -1805,29 +1805,29 @@ class CodegenService:
             if not base.exists():
                 continue
             for root, dirs, files in os.walk(base):
-                dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+                dirs[:] = sorted(dir_name for dir_name in dirs if dir_name not in skip_dirs)
                 for fname in sorted(files):
                     fpath = Path(root) / fname
                     if fpath.is_symlink():
                         continue
-                    rel = fpath.relative_to(workspace).as_posix()
+                    relative_path = fpath.relative_to(workspace).as_posix()
                     if (
                         ignore_migrations_after is not None
-                        and rel.startswith("src/backend/migrations/versions/")
+                        and relative_path.startswith("src/backend/migrations/versions/")
                         and fname.endswith(".py")
                         and fname not in ignore_migrations_after
                     ):
                         continue
                     with contextlib.suppress(OSError):
-                        entries.append((rel, fpath.read_bytes()))
+                        entries.append((relative_path, fpath.read_bytes()))
         for top_name in top_files:
             top_file = workspace / top_name
             if top_file.is_file() and not top_file.is_symlink():
                 with contextlib.suppress(OSError):
                     entries.append((top_name, top_file.read_bytes()))
         digest = hashlib.sha256()
-        for rel, content in sorted(entries, key=lambda item: item[0]):
-            digest.update(rel.encode("utf-8"))
+        for relative_path, content in sorted(entries, key=lambda item: item[0]):
+            digest.update(relative_path.encode("utf-8"))
             digest.update(b"\0")
             digest.update(hashlib.sha256(content).digest())
             digest.update(b"\0")
@@ -1867,7 +1867,7 @@ class CodegenService:
         versions = workspace / "src" / "backend" / "migrations" / "versions"
         if not versions.exists():
             return set()
-        return {p.name for p in versions.glob("*.py")}
+        return {migration_file.name for migration_file in versions.glob("*.py")}
 
     @staticmethod
     def _prune_draft_migrations(workspace: Path, baseline: set[str]) -> None:
@@ -1891,7 +1891,7 @@ class CodegenService:
         if not (workspace / ".git").exists():
             return None
         try:
-            res = subprocess.run(
+            git_result = subprocess.run(
                 ["git", "rev-parse", "--verify", "HEAD"],
                 cwd=str(workspace),
                 capture_output=True,
@@ -1899,7 +1899,7 @@ class CodegenService:
                 timeout=10,
                 check=False,
             )
-            return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+            return git_result.stdout.strip() if git_result.returncode == 0 and git_result.stdout.strip() else None
         except Exception:
             return None
 
@@ -1997,7 +1997,7 @@ class CodegenService:
             return False
         env = cls._git_safe_env()
         try:
-            res = subprocess.run(
+            git_result = subprocess.run(
                 ["git", "checkout", wip_sha, "--", "src"],
                 cwd=str(workspace),
                 env=env,
@@ -2015,7 +2015,7 @@ class CodegenService:
                 timeout=15,
                 check=False,
             )
-            return res.returncode == 0
+            return git_result.returncode == 0
         except Exception:
             return False
 
@@ -2114,9 +2114,9 @@ class CodegenService:
                 if task._pending_synthesis:
                     synth = task._pending_synthesis
                     synth_kwargs = {
-                        k: v
-                        for k, v in synth.items()
-                        if k not in ("github_repo_name", "github_branch", "token")
+                        synth_key: synth_value
+                        for synth_key, synth_value in synth.items()
+                        if synth_key not in ("github_repo_name", "github_branch", "token")
                     }
                     if (
                         synth["implemented_spec_ids"]
@@ -2296,25 +2296,25 @@ class CodegenService:
                                 advisory_problems.extend(audit_gaps)
 
                     if not fatal_problems:
-                        for adv in advisory_problems:
+                        for advisory_issue in advisory_problems:
                             self._publish(
                                 task,
-                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {adv}"),
+                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
                             )
                         break
 
                     if is_final_pass:
-                        for adv in advisory_problems:
+                        for advisory_issue in advisory_problems:
                             self._publish(
                                 task,
-                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {adv}"),
+                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
                             )
-                        for prob in fatal_problems:
+                        for blocking_issue in fatal_problems:
                             self._publish(
                                 task,
                                 event(
                                     "text",
-                                    text=f"▲ Advertencia de verificación (se entrega sin bloqueo): {prob}",
+                                    text=f"▲ Advertencia de verificación (se entrega sin bloqueo): {blocking_issue}",
                                 ),
                             )
                         break
@@ -2330,12 +2330,12 @@ class CodegenService:
                                 ),
                             )
                             continue
-                        for prob in fatal_problems:
+                        for blocking_issue in fatal_problems:
                             self._publish(
                                 task,
                                 event(
                                     "text",
-                                    text=f"▲ Advertencia de entorno (se entrega sin bloqueo): {prob}",
+                                    text=f"▲ Advertencia de entorno (se entrega sin bloqueo): {blocking_issue}",
                                 ),
                             )
                         break
@@ -2352,14 +2352,14 @@ class CodegenService:
                         event(
                             "text",
                             text=f"▲ Observaciones a resolver por OpenCode (intento {attempt + 1}/{max_remediation_attempts}):\n"
-                            + "\n".join(f"• {p}" for p in fatal_problems),
+                            + "\n".join(f"• {blocking_issue}" for blocking_issue in fatal_problems),
                         ),
                     )
 
                     only_e2e_failed = (
                         bool(fatal_problems)
                         and not advisory_problems
-                        and all(p.startswith("e2e frontend") for p in fatal_problems)
+                        and all(blocking_issue.startswith("e2e frontend") for blocking_issue in fatal_problems)
                     )
                     backend_problem_prefixes = (
                         "prepare backend",
@@ -2372,10 +2372,10 @@ class CodegenService:
                         "sandbox_unavailable",
                     )
                     backend_passed_cleanly = bool(fatal_problems) and not any(
-                        p.startswith(backend_problem_prefixes) or "src/backend" in p
-                        for p in fatal_problems
+                        blocking_issue.startswith(backend_problem_prefixes) or "src/backend" in blocking_issue
+                        for blocking_issue in fatal_problems
                     )
-                    pre_non_e2e_fp = (
+                    pre_remediation_non_e2e_fingerprint = (
                         self._workspace_non_e2e_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
@@ -2383,7 +2383,7 @@ class CodegenService:
                         if only_e2e_failed
                         else ""
                     )
-                    pre_backend_fp = (
+                    pre_remediation_backend_fingerprint = (
                         self._workspace_backend_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
@@ -2484,7 +2484,7 @@ class CodegenService:
                     write_base_scaffold(task.workspace_dir, task)
                     write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                     write_workspace_gitignore(task.workspace_dir)
-                    post_non_e2e_fp = (
+                    post_remediation_non_e2e_fingerprint = (
                         self._workspace_non_e2e_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
@@ -2492,7 +2492,7 @@ class CodegenService:
                         if only_e2e_failed
                         else ""
                     )
-                    post_backend_fp = (
+                    post_remediation_backend_fingerprint = (
                         self._workspace_backend_fingerprint(
                             task.workspace_dir,
                             ignore_migrations_after=baseline_migrations,
@@ -2502,15 +2502,15 @@ class CodegenService:
                     )
                     next_only_e2e = bool(
                         only_e2e_failed
-                        and pre_non_e2e_fp
-                        and pre_non_e2e_fp == post_non_e2e_fp
+                        and pre_remediation_non_e2e_fingerprint
+                        and pre_remediation_non_e2e_fingerprint == post_remediation_non_e2e_fingerprint
                         and (task.workspace_dir / "src" / "frontend" / "dist" / "index.html").exists()
                     )
                     next_skip_backend = bool(
                         not next_only_e2e
                         and backend_passed_cleanly
-                        and pre_backend_fp
-                        and pre_backend_fp == post_backend_fp
+                        and pre_remediation_backend_fingerprint
+                        and pre_remediation_backend_fingerprint == post_remediation_backend_fingerprint
                     )
                     if not next_only_e2e and not next_skip_backend:
                         self._prune_draft_migrations(task.workspace_dir, baseline_migrations)
@@ -2602,8 +2602,8 @@ class CodegenService:
             self._publish(task, error_event("opencode_not_found", str(exc)))
         except Exception as exc:  # defensivo: nunca romper el pipeline sin evento
             outcome = "internal"
-            tb = traceback.format_exc()
-            logger.error("Error interno en run %s: %s\n%s", task.run_id, exc, tb)
+            traceback_text = traceback.format_exc()
+            logger.error("Error interno en run %s: %s\n%s", task.run_id, exc, traceback_text)
             self._safe_persist(task, artifacts, {}, status="internal", generated=False, error=str(exc))
             self._publish(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
         finally:
@@ -2751,10 +2751,10 @@ class CodegenService:
             if verifier is not None:
                 with contextlib.suppress(Exception):
                     verifier.close()
-            pg = self._active_postgres.pop(run_id, None)
-            if pg is not None:
+            db_sandbox = self._active_postgres.pop(run_id, None)
+            if db_sandbox is not None:
                 with contextlib.suppress(Exception):
-                    pg.close()
+                    db_sandbox.close()
             git_proc = self._active_git_procs.pop(run_id, None)
             if git_proc is not None:
                 from app.modules.codegen.engine import kill_process_tree
@@ -2814,14 +2814,14 @@ class CodegenService:
         proyecto para no ocultar dependencias ausentes.
         """
         backend = workspace / "src" / "backend"
-        for rel in (".venv/Scripts/python.exe", ".venv/bin/python", ".venv/bin/python3"):
-            candidate = backend / rel
+        for relative_python_path in (".venv/Scripts/python.exe", ".venv/bin/python", ".venv/bin/python3"):
+            candidate = backend / relative_python_path
             if candidate.exists():
                 return [str(candidate)]
         venv_cfg = backend / ".venv" / "pyvenv.cfg"
         if venv_cfg.exists() or (backend / "pyproject.toml").exists():
-            rel = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
-            return [str(backend / rel)]
+            relative_python_path = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
+            return [str(backend / relative_python_path)]
         return [sys.executable or "python"]
 
     @classmethod
@@ -2921,8 +2921,8 @@ class CodegenService:
     @staticmethod
     def _has_eslint_setup(frontend_dir: Path) -> bool:
         has_config = any(
-            (frontend_dir / cfg).exists()
-            for cfg in (
+            (frontend_dir / config_filename).exists()
+            for config_filename in (
                 "eslint.config.js",
                 "eslint.config.mjs",
                 "eslint.config.ts",
@@ -2992,7 +2992,7 @@ class CodegenService:
         skip_playwright_smoke: bool = False,
     ) -> list[tuple[str, str, list[str]]]:
         """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
-        py = cls._workspace_python(workspace)
+        workspace_python_cmd = cls._workspace_python(workspace)
         ruff_cmd = cls._ruff_command()
 
         checks: list[tuple[str, str, list[str]]] = []
@@ -3028,7 +3028,7 @@ class CodegenService:
                     checks.append(("eslint frontend", "src/frontend", ["bunx", "eslint", "."]))
             return checks
 
-        checks.append(("import app", "src/backend", [*py, "-c", "from backend.main import app"]))
+        checks.append(("import app", "src/backend", [*workspace_python_cmd, "-c", "from backend.main import app"]))
         if (workspace / "src" / "backend" / "alembic.ini").exists():
             checks.append(
                 (
@@ -3040,13 +3040,13 @@ class CodegenService:
             # La migración inicial se autogenera durante el check anterior: lint solo sobre migrations/versions.
             ruff_migrations_cmd = [*ruff_cmd[:-1], "migrations/versions"] if ruff_cmd and ruff_cmd[-1] == "." else ruff_cmd
             checks.append(("ruff backend (final)", "src/backend", ruff_migrations_cmd))
-        checks.append(("smoke backend", "src/backend", [*py, "-c", static_gates.backend_smoke_script()]))
+        checks.append(("smoke backend", "src/backend", [*workspace_python_cmd, "-c", static_gates.backend_smoke_script()]))
         if (workspace / "src" / "backend" / "tests").exists():
             checks.append(
                 (
                     "pytest backend",
                     "src/backend",
-                    [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=../../.kosmo/pytest-report.xml"],
+                    [*workspace_python_cmd, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=../../.kosmo/pytest-report.xml"],
                 )
             )
         has_build = False
@@ -3124,7 +3124,7 @@ class CodegenService:
         cls, task: CodegenTask, problems: list[str], attempt: int = 1, max_attempts: int = 3
     ) -> str:
         """Generates a targeted remediation prompt for OpenCode to fix verification failures."""
-        formatted_problems = "\n".join(f"• {p}" for p in problems)
+        formatted_problems = "\n".join(f"• {verification_issue}" for verification_issue in problems)
         module_slug = ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug
         lang_policy = ui_language_policy(getattr(task, "content_language", "es"))
         return (
@@ -3205,7 +3205,7 @@ class CodegenService:
         de herramientas. En la siguiente generación se recrean desde el código
         clonado de GitHub.
         """
-        for rel in (
+        for ephemeral_rel_path in (
             "src/backend/.venv",
             "src/frontend/node_modules",
             "src/frontend/dist",
@@ -3221,7 +3221,7 @@ class CodegenService:
             "src/backend/.ruff_cache",
             "src/backend/.mypy_cache",
         ):
-            target = workspace / rel
+            target = workspace / ephemeral_rel_path
             if target.is_symlink():
                 with contextlib.suppress(OSError):
                     target.unlink(missing_ok=True)
@@ -3333,8 +3333,8 @@ class CodegenService:
                     symbols = re.findall(r"^(?:def|async def|class)\s+([a-zA-Z_]\w*)", text, re.MULTILINE)
             else:
                 symbols = [
-                    m.group(1) or m.group(2)
-                    for m in re.finditer(
+                    export_match.group(1) or export_match.group(2)
+                    for export_match in re.finditer(
                         r"export\s+(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z_]\w*)|export\s+const\s+([a-zA-Z_]\w*)",
                         text,
                     )
@@ -3353,40 +3353,40 @@ class CodegenService:
             try:
                 tree = ast.parse(text)
                 lines = text.splitlines(keepends=True)
-                buf: list[str] = []
+                chunk_buffer: list[str] = []
                 buf_len = 0
                 for stmt in tree.body:
                     start = max(0, getattr(stmt, "lineno", 1) - 1)
                     end = getattr(stmt, "end_lineno", len(lines)) or len(lines)
                     segment = "".join(lines[start:end])
-                    if buf and buf_len + len(segment) > max_block_chars:
-                        parts.append("".join(buf))
-                        buf = [segment]
+                    if chunk_buffer and buf_len + len(segment) > max_block_chars:
+                        parts.append("".join(chunk_buffer))
+                        chunk_buffer = [segment]
                         buf_len = len(segment)
                     else:
-                        buf.append(segment)
+                        chunk_buffer.append(segment)
                         buf_len += len(segment)
-                if buf:
-                    parts.append("".join(buf))
+                if chunk_buffer:
+                    parts.append("".join(chunk_buffer))
             except SyntaxError:
                 parts = []
 
         if not parts:
-            buf = []
+            chunk_buffer = []
             buf_len = 0
             for line in text.splitlines(keepends=True):
-                if buf and buf_len + len(line) > max_block_chars:
-                    parts.append("".join(buf))
-                    buf = [line]
+                if chunk_buffer and buf_len + len(line) > max_block_chars:
+                    parts.append("".join(chunk_buffer))
+                    chunk_buffer = [line]
                     buf_len = len(line)
                 else:
-                    buf.append(line)
+                    chunk_buffer.append(line)
                     buf_len += len(line)
-            if buf:
-                parts.append("".join(buf))
+            if chunk_buffer:
+                parts.append("".join(chunk_buffer))
 
         total_parts = len(parts)
-        return [(f"{rel} [parte {idx}/{total_parts}]", chunk) for idx, chunk in enumerate(parts, start=1)]
+        return [(f"{rel} [parte {part_index}/{total_parts}]", chunk) for part_index, chunk in enumerate(parts, start=1)]
 
     @classmethod
     def _build_audit_batches(
@@ -3397,40 +3397,40 @@ class CodegenService:
     ) -> tuple[str, list[tuple[str, list[tuple[str, str]]]]]:
         """Arma lotes completos Backend y Frontend respetando el presupuesto del modelo sin descartar archivos."""
         backend_files: list[Path] = []
-        be_mod = ws / contract.backend_dir
-        if be_mod.is_dir():
+        backend_module_dir = ws / contract.backend_dir
+        if backend_module_dir.is_dir():
             backend_files.extend(
                 sorted(
-                    p
-                    for p in be_mod.rglob("*.py")
-                    if "__pycache__" not in p.parts and p.name != "__init__.py"
+                    backend_file
+                    for backend_file in backend_module_dir.rglob("*.py")
+                    if "__pycache__" not in backend_file.parts and backend_file.name != "__init__.py"
                 )
             )
         fe_files: list[Path] = []
-        fe_src = ws / "src" / "frontend" / "src"
-        if (fe_src / "App.tsx").is_file():
-            fe_files.append(fe_src / "App.tsx")
-        fe_api = fe_src / "api"
-        if fe_api.is_dir():
-            slug_tokens = [tok for tok in contract.module_slug.split("_") if len(tok) >= 4]
+        frontend_src_dir = ws / "src" / "frontend" / "src"
+        if (frontend_src_dir / "App.tsx").is_file():
+            fe_files.append(frontend_src_dir / "App.tsx")
+        frontend_api_dir = frontend_src_dir / "api"
+        if frontend_api_dir.is_dir():
+            slug_tokens = [slug_token for slug_token in contract.module_slug.split("_") if len(slug_token) >= 4]
             fe_files.extend(
                 sorted(
-                    p
-                    for p in fe_api.glob("*.ts*")
-                    if p.name != "client.ts"
+                    api_file
+                    for api_file in frontend_api_dir.glob("*.ts*")
+                    if api_file.name != "client.ts"
                     and (
-                        contract.module_slug in p.stem.lower()
-                        or any(tok in p.stem.lower() for tok in slug_tokens)
+                        contract.module_slug in api_file.stem.lower()
+                        or any(slug_token in api_file.stem.lower() for slug_token in slug_tokens)
                     )
                 )
             )
-        fe_mod = ws / contract.frontend_dir
-        if fe_mod.is_dir():
+        frontend_module_dir = ws / contract.frontend_dir
+        if frontend_module_dir.is_dir():
             fe_files.extend(
                 sorted(
-                    p
-                    for p in fe_mod.rglob("*.ts*")
-                    if p.is_file() and ".test." not in p.name and ".spec." not in p.name
+                    frontend_file
+                    for frontend_file in frontend_module_dir.rglob("*.ts*")
+                    if frontend_file.is_file() and ".test." not in frontend_file.name and ".spec." not in frontend_file.name
                 )
             )
 
@@ -3466,8 +3466,8 @@ class CodegenService:
     def _is_audit_size_or_rate_error(exc: Exception) -> bool:
         msg = str(exc or "").lower()
         return any(
-            tok in msg
-            for tok in (
+            error_marker in msg
+            for error_marker in (
                 "context_length",
                 "context window",
                 "maximum context",
@@ -3517,7 +3517,7 @@ class CodegenService:
         except Exception as exc:
             if depth < 3 and self._is_audit_size_or_rate_error(exc):
                 if len(items) > 1:
-                    mid = len(items) // 2
+                    batch_midpoint = len(items) // 2
                     left = self._invoke_audit_batch(
                         task=task,
                         chat_model=chat_model,
@@ -3526,7 +3526,7 @@ class CodegenService:
                         requirements_text=requirements_text,
                         symbol_index=symbol_index,
                         scope_name=scope_name,
-                        items=items[:mid],
+                        items=items[:batch_midpoint],
                         depth=depth + 1,
                     )
                     right = self._invoke_audit_batch(
@@ -3537,7 +3537,7 @@ class CodegenService:
                         requirements_text=requirements_text,
                         symbol_index=symbol_index,
                         scope_name=scope_name,
-                        items=items[mid:],
+                        items=items[batch_midpoint:],
                         depth=depth + 1,
                     )
                     return left + right
@@ -3545,7 +3545,7 @@ class CodegenService:
                     label, block = items[0]
                     lines = block.splitlines(keepends=True)
                     if len(lines) > 20:
-                        mid_l = len(lines) // 2
+                        left_sub_batch_chars = len(lines) // 2
                         return self._invoke_audit_batch(
                             task=task,
                             chat_model=chat_model,
@@ -3554,7 +3554,7 @@ class CodegenService:
                             requirements_text=requirements_text,
                             symbol_index=symbol_index,
                             scope_name=scope_name,
-                            items=[(f"{label} [a]", "".join(lines[:mid_l]))],
+                            items=[(f"{label} [a]", "".join(lines[:left_sub_batch_chars]))],
                             depth=depth + 1,
                         ) + self._invoke_audit_batch(
                             task=task,
@@ -3564,7 +3564,7 @@ class CodegenService:
                             requirements_text=requirements_text,
                             symbol_index=symbol_index,
                             scope_name=scope_name,
-                            items=[(f"{label} [b]", "".join(lines[mid_l:]))],
+                            items=[(f"{label} [b]", "".join(lines[left_sub_batch_chars:]))],
                             depth=depth + 1,
                         )
             raise
@@ -3640,16 +3640,16 @@ class CodegenService:
                     )
                     for scope_name, items in batches
                 ]
-                for fut in futures:
-                    all_gaps.extend(fut.result())
+                for batch_future in futures:
+                    all_gaps.extend(batch_future.result())
 
             seen: set[str] = set()
             deduped: list[str] = []
-            for gap in all_gaps:
-                key = gap.lower()
+            for audit_gap in all_gaps:
+                key = audit_gap.lower()
                 if key not in seen:
                     seen.add(key)
-                    deduped.append(gap)
+                    deduped.append(audit_gap)
                 if len(deduped) >= 8:
                     break
             return deduped
@@ -3659,10 +3659,10 @@ class CodegenService:
 
     def _collect_precheck_problems(self, task: CodegenTask) -> tuple[list[str], list[str], list[str]]:
         """Separa fallos estructurales de advertencias heurísticas en prechecks."""
-        ws = task.workspace_dir
-        structural: list[str] = list(self._deploy_contract_fatal(ws))
+        workspace_dir = task.workspace_dir
+        structural: list[str] = list(self._deploy_contract_fatal(workspace_dir))
         advisory: list[str] = []
-        warnings: list[str] = list(self._deploy_contract_warnings(ws))
+        warnings: list[str] = list(self._deploy_contract_warnings(workspace_dir))
 
         if task.spec_id:
             spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
@@ -3670,14 +3670,14 @@ class CodegenService:
             tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""
             if tasks_text and tasks_valid:
                 contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
-                task_issues = verify_task_files(ws, tasks_text, contract)
+                task_issues = verify_task_files(workspace_dir, tasks_text, contract)
                 advisory.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
 
             technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
             if technical_raw:
                 try:
                     technical_value = json.loads(technical_raw)
-                    trace = build_traceability(ws, technical_value, tasks_text)
+                    trace = build_traceability(workspace_dir, technical_value, tasks_text)
                     self._persist_traceability(task, technical_value, trace)
                     has_tasks = bool((tasks_text or "").strip())
                     for issue in trace.issues:
@@ -3688,17 +3688,17 @@ class CodegenService:
                 except (TypeError, ValueError, json.JSONDecodeError):
                     structural.append("El contrato técnico oculto no es un JSON válido.")
 
-        quality_issues = self._quality_contract_issues(ws, task.spec_id)
+        quality_issues = self._quality_contract_issues(workspace_dir, task.spec_id)
         for issue in quality_issues:
             self._publish(task, event("text", text=f"▲ Calidad: {issue}"))
         advisory.extend(quality_issues)
 
-        security_issues = self._security_contract_issues(ws, task.spec_id)
+        security_issues = self._security_contract_issues(workspace_dir, task.spec_id)
         for issue in security_issues:
             self._publish(task, event("text", text=f"▲ Seguridad: {issue}"))
         advisory.extend(security_issues)
 
-        auth_issues = self._auth_contract_issues(ws, task.spec_id)
+        auth_issues = self._auth_contract_issues(workspace_dir, task.spec_id)
         for issue in auth_issues:
             self._publish(task, event("text", text=f"▲ Autenticación: {issue}"))
         advisory.extend(auth_issues)
@@ -3717,7 +3717,7 @@ class CodegenService:
         fail_fast: bool = True,
     ) -> bool:
         """Ejecuta una lista de checks dentro del mismo SandboxVerifier. Devuelve migration_guard_checked."""
-        ws = task.workspace_dir
+        workspace_dir = task.workspace_dir
         loop = asyncio.get_running_loop()
         migration_guard_checked = False
         blocking_names = {
@@ -3736,13 +3736,13 @@ class CodegenService:
             "pytest backend",
             "test frontend",
         }
-        for name, cwd_rel, cmd in checks:
+        for name, cwd_rel, check_command in checks:
             if task.cancel_requested:
                 break
             if (
                 task.level != "full"
                 and name in ("tsc frontend", "eslint frontend")
-                and not (ws / "src" / "frontend" / "node_modules").exists()
+                and not (workspace_dir / "src" / "frontend" / "node_modules").exists()
             ):
                 self._publish(
                     task,
@@ -3751,32 +3751,32 @@ class CodegenService:
                 continue
             self._publish(task, status_event("verifying", name))
             check_started = time.monotonic()
-            ok, msg = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, cmd)
+            check_passed, check_output = await loop.run_in_executor(None, verifier.run_check, name, cwd_rel, check_command)
             logger.info(
                 "[codegen] verificación %s: %.2fs (%s)",
                 name,
                 time.monotonic() - check_started,
-                "ok" if ok else "falló",
+                "ok" if check_passed else "falló",
             )
-            if ok and name == "prepare frontend":
+            if check_passed and name == "prepare frontend":
                 with contextlib.suppress(OSError):
-                    stamp = ws / ".kosmo" / ".fe-deps.sha256"
+                    stamp = workspace_dir / ".kosmo" / ".fe-deps.sha256"
                     stamp.parent.mkdir(parents=True, exist_ok=True)
                     stamp.write_text(
-                        self._frontend_deps_hash(ws / "src" / "frontend"),
+                        self._frontend_deps_hash(workspace_dir / "src" / "frontend"),
                         encoding="utf-8",
                     )
-            if ok and name in {"migrations postgres", "migrations sqlite"}:
-                guard_issues = self._migration_guard(ws)
+            if check_passed and name in {"migrations postgres", "migrations sqlite"}:
+                guard_issues = self._migration_guard(workspace_dir)
                 migration_guard_checked = True
                 if guard_issues:
                     fatal_problems.extend(guard_issues)
                     if fail_fast:
                         break
-            if not ok:
-                if msg:
-                    tail = msg[-800:].strip()
-                    if len(msg) > 800 and "\n" in tail:
+            if not check_passed:
+                if check_output:
+                    tail = check_output[-800:].strip()
+                    if len(check_output) > 800 and "\n" in tail:
                         tail = tail.split("\n", 1)[1].strip() or tail
                 else:
                     tail = "Error desconocido"
@@ -3788,10 +3788,10 @@ class CodegenService:
                     warnings.append(f"{name}: {tail}")
                     self._publish(
                         task,
-                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{msg}"),
+                        event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{check_output}"),
                     )
-            elif msg and "omitido" in msg:
-                self._publish(task, event("text", text=f"[INFO] {msg}"))
+            elif check_output and "omitido" in check_output:
+                self._publish(task, event("text", text=f"[INFO] {check_output}"))
         return migration_guard_checked
 
     async def _evaluate_verification_problems(
@@ -3810,13 +3810,13 @@ class CodegenService:
         audit_out: dict[str, Any] | None = None,
     ) -> tuple[list[str], list[str]]:
         """Ejecuta prechecks y toda la toolchain en 1 DatabaseSandbox + 1 SandboxVerifier."""
-        ws = task.workspace_dir
-        _remove_symlinks(ws)
-        (ws / ".kosmo").mkdir(parents=True, exist_ok=True)
+        workspace_dir = task.workspace_dir
+        _remove_symlinks(workspace_dir)
+        (workspace_dir / ".kosmo").mkdir(parents=True, exist_ok=True)
         if not only_e2e:
             if not skip_backend:
-                (ws / ".kosmo" / "pytest-report.xml").unlink(missing_ok=True)
-            (ws / ".kosmo" / "vitest-report.json").unlink(missing_ok=True)
+                (workspace_dir / ".kosmo" / "pytest-report.xml").unlink(missing_ok=True)
+            (workspace_dir / ".kosmo" / "vitest-report.json").unlink(missing_ok=True)
         fatal_problems: list[str] = []
         warnings: list[str] = []
 
@@ -3838,11 +3838,11 @@ class CodegenService:
         will_run_real_e2e = (
             include_e2e
             and not only_e2e
-            and (ws / ".kosmo" / "e2e" / "runner.mjs").exists()
-            and (ws / ".kosmo" / "e2e" / "run-real.sh").exists()
+            and (workspace_dir / ".kosmo" / "e2e" / "runner.mjs").exists()
+            and (workspace_dir / ".kosmo" / "e2e" / "run-real.sh").exists()
         )
         stage1_checks = self._verification_checks(
-            ws,
+            workspace_dir,
             task.level,
             task.spec_id,
             include_e2e=False,
@@ -3853,7 +3853,7 @@ class CodegenService:
             stage1_checks = [
                 check
                 for check in self._verification_checks(
-                    ws,
+                    workspace_dir,
                     task.level,
                     task.spec_id,
                     include_e2e=True,
@@ -3868,7 +3868,7 @@ class CodegenService:
         postgres_failed = False
         verifier = None
         try:
-            if (ws / "src" / "backend" / "alembic.ini").exists():
+            if (workspace_dir / "src" / "backend" / "alembic.ini").exists():
                 if postgres is not None:
                     await asyncio.to_thread(postgres.reset_verify_database)
                 else:
@@ -3901,7 +3901,7 @@ class CodegenService:
                 ran_migrations_in_pass = (
                     not only_e2e
                     and not skip_backend
-                    and (ws / "src" / "backend" / "alembic.ini").exists()
+                    and (workspace_dir / "src" / "backend" / "alembic.ini").exists()
                 )
                 verifier_env = {
                     "DATABASE_URL": postgres.database_url,
@@ -3931,12 +3931,12 @@ class CodegenService:
                 )
             else:
                 prefix_names = {"prepare backend", "ruff backend", "import app"}
-                prefix_checks = [c for c in stage1_checks if c[0] in prefix_names]
+                prefix_checks = [check_entry for check_entry in stage1_checks if check_entry[0] in prefix_names]
                 backend_checks = [
-                    c for c in stage1_checks if c[0] not in prefix_names and c[1] == "src/backend"
+                    check_entry for check_entry in stage1_checks if check_entry[0] not in prefix_names and check_entry[1] == "src/backend"
                 ]
                 frontend_checks = [
-                    c for c in stage1_checks if c[0] not in prefix_names and c[1] != "src/backend"
+                    check_entry for check_entry in stage1_checks if check_entry[0] not in prefix_names and check_entry[1] != "src/backend"
                 ]
 
                 pre_prefix_fatal_count = len(fatal_problems)
@@ -3945,40 +3945,40 @@ class CodegenService:
                 )
                 prefix_failed = len(fatal_problems) > pre_prefix_fatal_count
                 if prefix_failed and fail_fast:
-                    _remove_symlinks(ws)
+                    _remove_symlinks(workspace_dir)
                     return fatal_problems, warnings
 
                 if audit_fn is not None and not prefix_failed:
                     audit_task = asyncio.create_task(asyncio.to_thread(audit_fn))
 
-                be_fatal: list[str] = []
-                be_warnings: list[str] = []
-                fe_fatal: list[str] = []
-                fe_warnings: list[str] = []
+                backend_fatal_issues: list[str] = []
+                backend_warnings: list[str] = []
+                frontend_fatal_issues: list[str] = []
+                frontend_warnings: list[str] = []
 
                 async def _run_backend_branch() -> bool:
                     if not backend_checks:
                         return False
                     return await self._run_check_list(
-                        task, verifier, backend_checks, be_fatal, be_warnings, fail_fast=fail_fast
+                        task, verifier, backend_checks, backend_fatal_issues, backend_warnings, fail_fast=fail_fast
                     )
 
                 async def _run_frontend_branch() -> bool:
                     if not frontend_checks:
                         return False
                     return await self._run_check_list(
-                        task, verifier, frontend_checks, fe_fatal, fe_warnings, fail_fast=fail_fast
+                        task, verifier, frontend_checks, frontend_fatal_issues, frontend_warnings, fail_fast=fail_fast
                     )
 
-                be_guard_checked, _ = await asyncio.gather(
+                backend_migration_guard_checked, _ = await asyncio.gather(
                     _run_backend_branch(),
                     _run_frontend_branch(),
                 )
-                migration_guard_checked = migration_guard_checked or be_guard_checked
-                fatal_problems.extend(be_fatal)
-                fatal_problems.extend(fe_fatal)
-                warnings.extend(be_warnings)
-                warnings.extend(fe_warnings)
+                migration_guard_checked = migration_guard_checked or backend_migration_guard_checked
+                fatal_problems.extend(backend_fatal_issues)
+                fatal_problems.extend(frontend_fatal_issues)
+                warnings.extend(backend_warnings)
+                warnings.extend(frontend_warnings)
 
                 # Si Stage 1 pasó y se pidió E2E, evaluar E2E en el MISMO Postgres + SandboxVerifier
                 # (aquí dist/index.html ya fue generado por build frontend).
@@ -3986,7 +3986,7 @@ class CodegenService:
                     e2e_checks = [
                         check
                         for check in self._verification_checks(
-                            ws,
+                            workspace_dir,
                             task.level,
                             task.spec_id,
                             include_e2e=True,
@@ -3999,22 +3999,22 @@ class CodegenService:
                             task, verifier, e2e_checks, fatal_problems, warnings, fail_fast=fail_fast
                         )
 
-            _remove_symlinks(ws)
+            _remove_symlinks(workspace_dir)
             if not only_e2e and not migration_guard_checked:
-                fatal_problems.extend(self._migration_guard(ws))
+                fatal_problems.extend(self._migration_guard(workspace_dir))
             if not only_e2e and not fatal_problems and task.spec_id:
                 tech_raw = str(
                     task.documents.get("specs", {}).get(task.spec_id, {}).get(TECHNICAL_REQUIREMENTS_DOC_KEY) or ""
                 )
                 if tech_raw:
                     with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
-                        fatal_problems.extend(verify_executed_tests(ws, json.loads(tech_raw)))
+                        fatal_problems.extend(verify_executed_tests(workspace_dir, json.loads(tech_raw)))
 
             if not only_e2e and audit_task is not None:
                 joined_fatal = "\n".join(fatal_problems)
                 blocked_audit = any(
-                    m in joined_fatal
-                    for m in (
+                    migration_or_boot_check in joined_fatal
+                    for migration_or_boot_check in (
                         "ruff backend",
                         "import app",
                         "migrations postgres",
@@ -4036,7 +4036,7 @@ class CodegenService:
         finally:
             if "audit_task" in locals() and audit_task is not None and not audit_task.done():
                 audit_task.cancel()
-            _remove_symlinks(ws)
+            _remove_symlinks(workspace_dir)
             self._active_verifiers.pop(task.run_id, None)
             if verifier is not None:
                 await asyncio.to_thread(verifier.close)
@@ -4082,19 +4082,19 @@ class CodegenService:
 
             while True:
                 try:
-                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    replayed_or_live_event = await asyncio.wait_for(queue.get(), timeout=15.0)
                 except TimeoutError:
                     if task.finished:
                         break
                     yield CodegenEvent(kind="ping", payload={})
                     continue
-                if ev is None:
+                if replayed_or_live_event is None:
                     break
-                if ev.seq is not None and ev.seq <= highest_replayed_seq:
+                if replayed_or_live_event.seq is not None and replayed_or_live_event.seq <= highest_replayed_seq:
                     continue
-                yield ev
-                if ev.seq is not None:
-                    highest_replayed_seq = max(highest_replayed_seq, ev.seq)
+                yield replayed_or_live_event
+                if replayed_or_live_event.seq is not None:
+                    highest_replayed_seq = max(highest_replayed_seq, replayed_or_live_event.seq)
                 if task.finished and queue.empty():
                     break
                 if queue not in task.subscribers and queue.empty():
@@ -4106,34 +4106,34 @@ class CodegenService:
         task = self._runs.get(run_id)
         if task is None or task.user_id != user_id:
             return None
-        fin = task.final_info
+        final_summary = task.final_info
         return {
             "run_id": task.run_id,
             "active": not task.finished,
-            "status": "running" if not task.finished else fin.get("status", "unknown"),
+            "status": "running" if not task.finished else final_summary.get("status", "unknown"),
             "project_id": task.project_id,
             "project_name": getattr(task, "project_name", ""),
             "spec_id": task.spec_id,
             "spec_name": task.spec_name,
             "started_at": task.started_at,
-            "files_count": fin.get("files_count"),
-            "commit_sha": fin.get("commit_sha"),
-            "repo_url": fin.get("repo_url"),
-            "duration_minutes": fin.get("duration_minutes"),
-            "usage": fin.get("usage"),
-            "error": fin.get("error"),
-            "warnings": fin.get("warnings"),
+            "files_count": final_summary.get("files_count"),
+            "commit_sha": final_summary.get("commit_sha"),
+            "repo_url": final_summary.get("repo_url"),
+            "duration_minutes": final_summary.get("duration_minutes"),
+            "usage": final_summary.get("usage"),
+            "error": final_summary.get("error"),
+            "warnings": final_summary.get("warnings"),
         }
 
     def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
-        runs = []
+        generation_runs = []
         for task in list(self._runs.values()):
             if task.user_id != user_id:
                 continue
             if project_id and task.project_id != project_id:
                 continue
-            runs.append(self.get_run_status(user_id, task.run_id) or {})
-        return runs
+            generation_runs.append(self.get_run_status(user_id, task.run_id) or {})
+        return generation_runs
 
     # ── Huérfanos ────────────────────────────────────────────────────────
 
@@ -4157,9 +4157,9 @@ class CodegenService:
                     pid_file.unlink(missing_ok=True)
                     continue
                 try:
-                    proc = psutil.Process(pid)
-                    cmdline = " ".join(proc.cmdline()).lower()
-                    cwd = Path(proc.cwd()).resolve()
+                    running_process = psutil.Process(pid)
+                    cmdline = " ".join(running_process.cmdline()).lower()
+                    cwd = Path(running_process.cwd()).resolve()
                     workspace = pid_file.parent.resolve()
                     if "opencode" not in cmdline or (cwd != workspace and workspace not in cwd.parents):
                         pid_file.unlink(missing_ok=True)
@@ -4171,10 +4171,10 @@ class CodegenService:
                     pid_file.unlink(missing_ok=True)
                     continue
                 try:
-                    children = proc.children(recursive=True)
+                    children = running_process.children(recursive=True)
                     for child in reversed(children):
                         child.kill()
-                    proc.kill()
+                    running_process.kill()
                     logger.warning("Reaper: matado huérfano %s (pid=%s)", pid_file.parent, pid)
                 except Exception:
                     logger.warning("Reaper: no se pudo matar pid=%s", pid, exc_info=True)
@@ -4182,11 +4182,11 @@ class CodegenService:
 
             # Smoke servers huérfanos (python/uvicorn con el workspace en CommandLine o CWD).
             root_lower = str(root).lower()
-            for proc in psutil.process_iter(attrs=["pid", "name", "cmdline", "cwd"]):
+            for running_process in psutil.process_iter(attrs=["pid", "name", "cmdline", "cwd"]):
                 try:
-                    name = (proc.info.get("name") or "").lower()
-                    cmd = " ".join(proc.info.get("cmdline") or [])
-                    cwd_str = str(proc.info.get("cwd") or "").lower()
+                    name = (running_process.info.get("name") or "").lower()
+                    cmd = " ".join(running_process.info.get("cmdline") or [])
+                    cwd_str = str(running_process.info.get("cwd") or "").lower()
                 except Exception:
                     continue
                 if root_lower not in cmd.lower() and root_lower not in cwd_str:
@@ -4194,13 +4194,13 @@ class CodegenService:
                 if not (name.startswith("python") or name.startswith("uvicorn")):
                     continue
                 try:
-                    children = proc.children(recursive=True)
+                    children = running_process.children(recursive=True)
                     for child in reversed(children):
                         child.kill()
-                    proc.kill()
-                    logger.warning("Reaper: matado smoke server huérfano (pid=%s)", proc.info.get("pid"))
+                    running_process.kill()
+                    logger.warning("Reaper: matado smoke server huérfano (pid=%s)", running_process.info.get("pid"))
                 except Exception:
-                    logger.warning("Reaper: no se pudo matar smoke pid=%s", proc.info.get("pid"), exc_info=True)
+                    logger.warning("Reaper: no se pudo matar smoke pid=%s", running_process.info.get("pid"), exc_info=True)
 
         # Reconciliar filas doc_key="code" atascadas en status="running" tras un reinicio.
         try:
@@ -4208,18 +4208,18 @@ class CodegenService:
                 running_docs = session.execute(
                     select(Document).where(Document.doc_key == "code", Document.generated.is_(False))
                 ).scalars().all()
-                for doc in running_docs:
-                    if not doc.content:
+                for running_document in running_docs:
+                    if not running_document.content:
                         continue
                     try:
-                        data = json.loads(doc.content)
+                        data = json.loads(running_document.content)
                     except (TypeError, ValueError):
                         continue
                     if isinstance(data, dict) and data.get("status") == "running":
                         data["status"] = "error"
                         data["error"] = "Generación interrumpida por reinicio del servidor."
-                        doc.content = json.dumps(data, ensure_ascii=False)
-                        doc.updated_at = datetime.now(UTC)
+                        running_document.content = json.dumps(data, ensure_ascii=False)
+                        running_document.updated_at = datetime.now(UTC)
         except Exception:
             logger.debug("Reaper: no se pudieron reconciliar filas 'running' en BD", exc_info=True)
 
@@ -4231,10 +4231,10 @@ class CodegenService:
                 with contextlib.suppress(Exception):
                     container.remove(force=True)
                     logger.warning("Reaper: eliminado contenedor huérfano %s", container.id[:12])
-            for net in client.networks.list(filters={"label": "kosmo_managed=true"}):
+            for managed_network in client.networks.list(filters={"label": "kosmo_managed=true"}):
                 with contextlib.suppress(Exception):
-                    net.remove()
-                    logger.warning("Reaper: eliminada red huérfana %s", getattr(net, "name", net.id[:12]))
+                    managed_network.remove()
+                    logger.warning("Reaper: eliminada red huérfana %s", getattr(managed_network, "name", managed_network.id[:12]))
         except Exception:
             logger.debug("Reaper: Docker no disponible para reconciliar contenedores", exc_info=True)
 
@@ -4305,16 +4305,16 @@ class CodegenService:
             ensure_ascii=False,
         )
         try:
-            p_uuid = uuid.UUID(str(task.project_id))
-            s_uuid = uuid.UUID(str(task.spec_id)) if task.spec_id else None
+            project_uuid = uuid.UUID(str(task.project_id))
+            spec_uuid = uuid.UUID(str(task.spec_id)) if task.spec_id else None
 
             with get_sync_session() as session:
                 stmt = select(Document).where(
-                    Document.project_id == p_uuid,
+                    Document.project_id == project_uuid,
                     Document.doc_key == "code",
                 )
-                if s_uuid:
-                    stmt = stmt.where(Document.spec_id == s_uuid)
+                if spec_uuid:
+                    stmt = stmt.where(Document.spec_id == spec_uuid)
                 else:
                     stmt = stmt.where(Document.spec_id.is_(None))
 
@@ -4325,8 +4325,8 @@ class CodegenService:
                     doc.updated_at = datetime.now(UTC)
                 else:
                     doc = Document(
-                        project_id=p_uuid,
-                        spec_id=s_uuid,
+                        project_id=project_uuid,
+                        spec_id=spec_uuid,
                         doc_key="code",
                         content=content,
                         generated=generated,
@@ -4341,25 +4341,25 @@ class CodegenService:
     def find_spec_id_for_run(user_id: str, project_id: str, run_id: str) -> str | None:
         """Busca el `spec_id` asociado a un `run_id` persistido en BD si expiró en RAM."""
         try:
-            p_uuid = uuid.UUID(str(project_id).strip())
-            u_uuid = uuid.UUID(str(user_id).strip())
+            project_uuid = uuid.UUID(str(project_id).strip())
+            user_uuid = uuid.UUID(str(user_id).strip())
         except (ValueError, TypeError, AttributeError):
             return None
         with get_sync_session() as session:
-            project = session.get(Project, p_uuid)
-            if not project or project.deleted_at is not None or project.owner_id != u_uuid:
+            project = session.get(Project, project_uuid)
+            if not project or project.deleted_at is not None or project.owner_id != user_uuid:
                 return None
             rows = session.execute(
                 select(Document.spec_id, Document.content).where(
-                    Document.project_id == p_uuid,
+                    Document.project_id == project_uuid,
                     Document.doc_key == "code",
                     Document.spec_id.is_not(None),
                 )
             ).all()
-        for s_uuid, raw in rows:
+        for row_spec_uuid, raw_document_json in rows:
             with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
-                if str(json.loads(raw or "{}").get("run_id") or "") == str(run_id):
-                    return str(s_uuid)
+                if str(json.loads(raw_document_json or "{}").get("run_id") or "") == str(run_id):
+                    return str(row_spec_uuid)
         return None
 
     def reset_project_code(
@@ -4373,13 +4373,13 @@ class CodegenService:
     ) -> dict[str, Any]:
         """Elimina el registro de fases generadas en BD y purga el workspace local."""
         try:
-            p_uuid = uuid.UUID(str(project_id).strip())
-            u_uuid = uuid.UUID(str(user_id).strip())
+            project_uuid = uuid.UUID(str(project_id).strip())
+            user_uuid = uuid.UUID(str(user_id).strip())
             spec_uuid = uuid.UUID(str(spec_id).strip()) if spec_id else None
         except (ValueError, TypeError, AttributeError):
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
-        project_id = str(p_uuid)
-        user_id = str(u_uuid)
+        project_id = str(project_uuid)
+        user_id = str(user_uuid)
         active = self.active_run(project_id)
         if active and active.run_id != _ignore_active_run_id:
             raise CodegenError("project_busy", "Hay una generación de código en curso en este proyecto", 409)
@@ -4390,12 +4390,12 @@ class CodegenService:
             docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code", "tasks"]
 
         with get_sync_session() as session:
-            project = session.get(Project, p_uuid)
-            if not project or project.deleted_at is not None or project.owner_id != u_uuid:
+            project = session.get(Project, project_uuid)
+            if not project or project.deleted_at is not None or project.owner_id != user_uuid:
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
 
             stmt = delete(Document).where(
-                Document.project_id == p_uuid,
+                Document.project_id == project_uuid,
                 Document.doc_key.in_(docs_to_delete),
             )
             if spec_uuid:
@@ -4404,16 +4404,16 @@ class CodegenService:
             session.commit()
             remaining_code = session.scalars(
                 select(Document.id).where(
-                    Document.project_id == p_uuid,
+                    Document.project_id == project_uuid,
                     Document.doc_key == "code",
                     Document.generated.is_(True),
                 )
             ).first()
 
         if spec_uuid is None or remaining_code is None:
-            ws = project_workspace(user_id, project_id)
-            if ws.exists():
-                shutil.rmtree(ws, ignore_errors=True)
+            workspace_dir = project_workspace(user_id, project_id)
+            if workspace_dir.exists():
+                shutil.rmtree(workspace_dir, ignore_errors=True)
 
         logger.info(
             "Reset de codegen completado para user=%s project=%s spec=%s from_phase=%s",
