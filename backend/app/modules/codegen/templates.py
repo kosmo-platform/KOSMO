@@ -87,14 +87,14 @@ LEVELS = ("static-pure", "static-lint", "full")
 
 def _slugify(name: str, salt: str | None = None) -> str:
     """Slug determinista para nombres de servicios/URLs de Render ([a-z0-9-])."""
-    s = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
-    s = re.sub(r"-{2,}", "-", s)
+    slug_text = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    slug_text = re.sub(r"-{2,}", "-", slug_text)
     if salt:
         clean_salt = re.sub(r"[^a-z0-9]+", "", str(salt).strip().lower())[:6]
-        if clean_salt and not s.endswith(clean_salt):
-            s = f"{s[:25]}-{clean_salt}".strip("-") if s else clean_salt
-    s = s[:40].strip("-")
-    return s or "app"
+        if clean_salt and not slug_text.endswith(clean_salt):
+            slug_text = f"{slug_text[:25]}-{clean_salt}".strip("-") if slug_text else clean_salt
+    slug_text = slug_text[:40].strip("-")
+    return slug_text or "app"
 
 
 def _deploy_rules_fastapi_react() -> str:
@@ -275,13 +275,13 @@ def _manifest(specs: list[dict[str, Any]], implemented_spec_ids: set[str] | None
     return {
         "specs": [
             {
-                "id": s.get("id"),
-                "name": s.get("name"),
-                "position": s.get("position", i),
-                "dependencies": s.get("dependencies") or [],
-                "implemented": (s.get("id") in implemented),
+                "id": spec_entry.get("id"),
+                "name": spec_entry.get("name"),
+                "position": spec_entry.get("position", spec_index),
+                "dependencies": spec_entry.get("dependencies") or [],
+                "implemented": (spec_entry.get("id") in implemented),
             }
-            for i, s in enumerate(specs)
+            for spec_index, spec_entry in enumerate(specs)
         ]
     }
 
@@ -442,20 +442,20 @@ def build_prompt(task: CodegenTask) -> str:
             f"{lang_policy}"
         )
 
-    deps = next((s for s in task.specs if s.get("id") == task.spec_id), {})
-    spec_names = {s.get("id"): (s.get("name") or s.get("id")) for s in task.specs if s.get("id")}
-    dep_ids = [d for d in (deps.get("dependencies") or []) if isinstance(d, str)]
-    dep_pairs = [(d, str(spec_names.get(d) or d)) for d in dep_ids]
+    current_spec = next((spec_entry for spec_entry in task.specs if spec_entry.get("id") == task.spec_id), {})
+    spec_names = {spec_entry.get("id"): (spec_entry.get("name") or spec_entry.get("id")) for spec_entry in task.specs if spec_entry.get("id")}
+    dep_ids = [dep_id for dep_id in (current_spec.get("dependencies") or []) if isinstance(dep_id, str)]
+    dep_pairs = [(dep_id, str(spec_names.get(dep_id) or dep_id)) for dep_id in dep_ids]
     dep_lines = "\n".join(
-        f"- Upstream functional area '{n}' is already implemented in "
-        f"'src/backend/backend/{ArchitectureContract.for_spec(n, d).module_slug}/'. "
+        f"- Upstream functional area '{dep_name}' is already implemented in "
+        f"'src/backend/backend/{ArchitectureContract.for_spec(dep_name, dep_id).module_slug}/'. "
         f"Inspect its 'models.py' and 'routes.py' directly on disk to import its models or reference its ForeignKeys."
-        for d, n in dep_pairs
+        for dep_id, dep_name in dep_pairs
     )
 
     implemented_names = [
-        s.get("name") for s in task.specs
-        if s.get("id") in task.implemented_spec_ids and s.get("id") != task.spec_id
+        spec_entry.get("name") for spec_entry in task.specs
+        if spec_entry.get("id") in task.implemented_spec_ids and spec_entry.get("id") != task.spec_id
     ]
     implemented_line = (
         f"Already implemented modules in src/ (do NOT rewrite their internal logic): {', '.join(implemented_names)}."
@@ -464,7 +464,7 @@ def build_prompt(task: CodegenTask) -> str:
 
     contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
     module_name, new_files = _extract_module_hints(task, contract)
-    files_hint = "\n".join(f"   - {f}" for f in new_files[:15]) if new_files else ""
+    files_hint = "\n".join(f"   - {file_path}" for file_path in new_files[:15]) if new_files else ""
     files_section = (
         f"\nKey files declared in the specification:\n{files_hint}\n"
         if files_hint else ""
@@ -495,19 +495,19 @@ def build_prompt(task: CodegenTask) -> str:
             rendered_tech = render_technical_requirements(parsed_tech)
             if len(rendered_tech) > 10_000 and task.spec_id:
                 req_index_lines: list[str] = []
-                for req in parsed_tech.get("requirements") or []:
-                    if not isinstance(req, dict):
+                for requirement_entry in parsed_tech.get("requirements") or []:
+                    if not isinstance(requirement_entry, dict):
                         continue
-                    rid = str(req.get("id") or "REQ")
-                    goal = str(req.get("business_goal") or "").strip()
-                    apis = ", ".join(str(a) for a in (req.get("api_contracts") or [])[:4])
-                    n_tests = len(req.get("required_tests") or [])
+                    requirement_id = str(requirement_entry.get("id") or "REQ")
+                    goal = str(requirement_entry.get("business_goal") or "").strip()
+                    apis = ", ".join(str(api_entry) for api_entry in (requirement_entry.get("api_contracts") or [])[:4])
+                    required_tests_count = len(requirement_entry.get("required_tests") or [])
                     req_index_lines.append(
-                        f"- {rid}: {goal}"
+                        f"- {requirement_id}: {goal}"
                         + (f" | API: {apis}" if apis else "")
-                        + (f" | required tests: {n_tests}" if n_tests else "")
+                        + (f" | required tests: {required_tests_count}" if required_tests_count else "")
                     )
-                ui_routes = ", ".join(str(r) for r in ((parsed_tech.get("ui") or {}).get("routes") or [])[:16])
+                ui_routes = ", ".join(str(route_entry) for route_entry in ((parsed_tech.get("ui") or {}).get("routes") or [])[:16])
                 body_tech = (
                     f"Full technical contract on disk: read `specs/{task.spec_id}/technical_requirements.md` "
                     "(contains ALL AC criteria, API/data/security contracts, and exact required `test_...` names).\n"
@@ -707,19 +707,19 @@ def _ensure_frontend_quality_tooling(frontend_root: Path) -> None:
         scripts["test"] = "vitest run --passWithNoTests"
         scripts.setdefault("test:watch", "vitest")
         changed = True
-    dev = package.setdefault("devDependencies", {})
+    dev_dependencies = package.setdefault("devDependencies", {})
     required = {
         "vitest": "^2.1.9",
         "@testing-library/react": "^16.0.0",
         "@testing-library/jest-dom": "^6.4.0",
         "@testing-library/user-event": "^14.5.2",
     }
-    if isinstance(dev, dict):
-        if "jsdom" not in dev and "happy-dom" not in dev:
+    if isinstance(dev_dependencies, dict):
+        if "jsdom" not in dev_dependencies and "happy-dom" not in dev_dependencies:
             required["jsdom"] = "^25.0.0"
         for name, version in required.items():
-            if name not in dev:
-                dev[name] = version
+            if name not in dev_dependencies:
+                dev_dependencies[name] = version
                 changed = True
     if changed:
         package_path.write_text(json.dumps(package, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -1516,7 +1516,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(
-        f"- {s.get('name')}: {s.get('dependencies') or '—'}" for s in task.specs
+        f"- {spec_entry.get('name')}: {spec_entry.get('dependencies') or '—'}" for spec_entry in task.specs
     )
     (workspace / "AGENTS.md").write_text(
         "# Reglas del proyecto (generado por KOSMO)\n\n"

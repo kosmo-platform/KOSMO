@@ -49,14 +49,12 @@ from app.modules.codegen.technical_requirements import (
     build_messages as build_technical_requirements_messages,
 )
 from app.modules.codegen.technical_requirements import (
+    build_recovery_contract,
     chunk_requirement_sections,
     merge_technical_contract_parts,
     split_requirement_sections,
     validate_requirements_batch,
     with_generation_state,
-)
-from app.modules.codegen.technical_requirements import (
-    fallback as technical_requirements_fallback,
 )
 from app.modules.codegen.technical_requirements import (
     validate as validate_technical_requirements,
@@ -478,15 +476,15 @@ def generate_chunked_technical_contract(
     ordered_ids = [requirement_id for requirement_id, _ in sections]
     missing_ids = [requirement_id for requirement_id in ordered_ids if requirement_id not in merged_reqs]
     if missing_ids:
-        fallback_contract = technical_requirements_fallback(requirements_text, contract)
-        fallback_items_by_id = {
+        recovery_contract = build_recovery_contract(requirements_text, contract)
+        recovery_items_by_id = {
             str(item.get("id")): item
-            for item in fallback_contract.get("requirements", [])
+            for item in recovery_contract.get("requirements", [])
             if isinstance(item, dict) and item.get("id")
         }
         for requirement_id in missing_ids:
-            if requirement_id in fallback_items_by_id:
-                merged_reqs[requirement_id] = fallback_items_by_id[requirement_id]
+            if requirement_id in recovery_items_by_id:
+                merged_reqs[requirement_id] = recovery_items_by_id[requirement_id]
         unresolved_issues.append("Requisitos en recuperación tras lote: " + ", ".join(missing_ids))
 
     merged_doc = merge_technical_contract_parts(
@@ -494,7 +492,7 @@ def generate_chunked_technical_contract(
         merged_reqs,
         ordered_ids,
         contract,
-        fallback=bool(missing_ids),
+        is_recovery=bool(missing_ids),
     )
     validated_doc, final_issues = validate_technical_requirements(
         json.dumps(merged_doc, ensure_ascii=False), requirements_text, contract
@@ -575,12 +573,12 @@ def ensure_technical_requirements(
     contract = ArchitectureContract.for_spec(spec_name, spec_id)
     existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
     if existing_technical_contract_json:
-        from app.modules.codegen.technical_requirements import is_fallback_contract
+        from app.modules.codegen.technical_requirements import is_recovery_contract
 
         existing_contract_data, contract_validation_errors = validate_technical_requirements(
             existing_technical_contract_json, requirements_text, contract
         )
-        if not contract_validation_errors and existing_contract_data is not None and not is_fallback_contract(existing_contract_data):
+        if not contract_validation_errors and existing_contract_data is not None and not is_recovery_contract(existing_contract_data):
             contract_with_generation_state = with_generation_state(
                 existing_contract_data,
                 requirements_text=requirements_text,
@@ -655,10 +653,10 @@ def ensure_technical_requirements(
             content_language=content_language,
         )
         if not technical_contract_data or contract_validation_errors:
-            from app.modules.codegen.technical_requirements import is_fallback_contract
+            from app.modules.codegen.technical_requirements import is_recovery_contract
 
             for backup_provider, backup_model, backup_key in candidates[1:]:
-                if technical_contract_data and not contract_validation_errors and not is_fallback_contract(technical_contract_data):
+                if technical_contract_data and not contract_validation_errors and not is_recovery_contract(technical_contract_data):
                     break
                 backup_contract_data, backup_issues = generate_chunked_technical_contract(
                     project_id=project_id,
@@ -682,8 +680,8 @@ def ensure_technical_requirements(
                 if backup_contract_data and (
                     not backup_issues
                     or (
-                        not is_fallback_contract(backup_contract_data)
-                        and (not technical_contract_data or is_fallback_contract(technical_contract_data))
+                        not is_recovery_contract(backup_contract_data)
+                        and (not technical_contract_data or is_recovery_contract(technical_contract_data))
                     )
                 ):
                     technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
@@ -773,7 +771,7 @@ def ensure_technical_requirements(
                     break
 
         if not technical_contract_data or contract_validation_errors:
-            technical_contract_data = technical_requirements_fallback(requirements_text, contract)
+            technical_contract_data = build_recovery_contract(requirements_text, contract)
             logger.warning(
                 "[CodegenService] Contrato técnico en modo recuperación para spec %s: %s",
                 spec_id,
@@ -781,11 +779,11 @@ def ensure_technical_requirements(
             )
 
     from app.modules.codegen.technical_requirements import (
-        is_fallback_contract,
+        is_recovery_contract,
         sanitize_e2e_ui_flows,
     )
 
-    if technical_contract_data and not is_fallback_contract(technical_contract_data):
+    if technical_contract_data and not is_recovery_contract(technical_contract_data):
         e2e_issues = sanitize_e2e_ui_flows(
             technical_contract_data,
             incremental_context=incremental_context,

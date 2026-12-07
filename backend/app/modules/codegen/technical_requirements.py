@@ -282,10 +282,10 @@ def split_requirement_sections(requirements_text: str) -> tuple[str, list[tuple[
     preamble = text[: matches[0].start()].strip()
     sections: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for idx, match in enumerate(matches):
+    for section_idx, match in enumerate(matches):
         req_id = f"REQ-{int(match.group(1)):02d}"
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
-        section_text = text[match.start() : end].strip()
+        section_end = matches[section_idx + 1].start() if section_idx + 1 < len(matches) else len(text)
+        section_text = text[match.start() : section_end].strip()
         if req_id in seen:
             continue
         seen.add(req_id)
@@ -299,7 +299,7 @@ def chunk_requirement_sections(
     batch_size: int = 4,
 ) -> list[list[tuple[str, str]]]:
     size = max(1, batch_size)
-    return [sections[i : i + size] for i in range(0, len(sections), size)]
+    return [sections[start_idx : start_idx + size] for start_idx in range(0, len(sections), size)]
 
 
 def _shared_context_text(
@@ -422,7 +422,7 @@ def build_batch_messages(
 ) -> list[BaseMessage]:
     """Scoped prompt to generate the technical contract for a small batch of requirements."""
     target_ids = [req_id for req_id, _ in batch_sections]
-    batch_text = "\n\n".join(sec for _, sec in batch_sections)
+    batch_text = "\n\n".join(section_text for _, section_text in batch_sections)
     if preamble:
         batch_text = f"{preamble}\n\n{batch_text}"
     shared = _shared_context_text(
@@ -517,7 +517,7 @@ def _validate_requirement_items(
             )
         criteria = normalized_item.get("acceptance_criteria")
         if isinstance(criteria, list):
-            clean_criteria = [str(c).strip() for c in criteria if str(c).strip()]
+            clean_criteria = [str(criterion).strip() for criterion in criteria if str(criterion).strip()]
             if clean_criteria and len(test_names) < max(2, len(clean_criteria)):
                 issues.append(
                     f"{req_id}: declara {len(clean_criteria)} criterios en 'acceptance_criteria' "
@@ -527,7 +527,7 @@ def _validate_requirement_items(
             if (
                 has_ui_flag
                 and normalized_item.get("api_contracts")
-                and (not isinstance(ui_obs, list) or not [x for x in ui_obs if str(x).strip()])
+                and (not isinstance(ui_obs, list) or not [obligation for obligation in ui_obs if str(obligation).strip()])
             ):
                 issues.append(
                     f"{req_id}: falta 'ui_obligations' para garantizar cobertura Frontend (o ['backend_only'] si no aplica UI)."
@@ -555,7 +555,7 @@ def validate_requirements_batch(
     )
 
 
-def is_fallback_contract(value: dict[str, Any] | None) -> bool:
+def is_recovery_contract(value: dict[str, Any] | None) -> bool:
     """True si el contrato técnico provino de recuperación determinista sin LLM válido."""
     if not isinstance(value, dict):
         return True
@@ -569,7 +569,7 @@ def is_fallback_contract(value: dict[str, Any] | None) -> bool:
         not value.get("ui")
         and reqs
         and all(
-            any("Implementar el comportamiento de REQ-" in str(c) for c in (item.get("api_contracts") or []))
+            any("Implementar el comportamiento de REQ-" in str(contract_entry) for contract_entry in (item.get("api_contracts") or []))
             for item in reqs
         )
     )
@@ -581,13 +581,13 @@ def merge_technical_contract_parts(
     ordered_ids: list[str],
     contract: ArchitectureContract,
     *,
-    fallback: bool = False,
+    is_recovery: bool = False,
 ) -> dict[str, Any]:
     """Ensambla en Python el contrato técnico global con los lotes de requisitos validados."""
     base = dict(global_doc) if isinstance(global_doc, dict) else {}
-    ordered_reqs = [req_by_id[rid] for rid in ordered_ids if rid in req_by_id]
-    for rid, item in sorted(req_by_id.items()):
-        if rid not in ordered_ids:
+    ordered_reqs = [req_by_id[req_id] for req_id in ordered_ids if req_id in req_by_id]
+    for req_id, item in sorted(req_by_id.items()):
+        if req_id not in ordered_ids:
             ordered_reqs.append(item)
     merged: dict[str, Any] = {
         "module": str(base.get("module") or contract.module_slug),
@@ -599,7 +599,7 @@ def merge_technical_contract_parts(
     if isinstance(base.get("quality"), dict):
         merged["quality"] = base["quality"]
     merged["quality"] = normalize_quality(merged)
-    if fallback or base.get("fallback"):
+    if is_recovery or base.get("fallback"):
         merged["fallback"] = True
     return merged
 
@@ -649,27 +649,27 @@ _LITERAL_PARAM_PATH_RE = re.compile(r"/:[A-Za-z_]\w*(?:/|$)")
 _SELECT_SELECTOR_RE = re.compile(r"^\s*select(?:\b|\[|#|\.)", re.IGNORECASE)
 
 
-def _replace_reserved_email_obj(obj: Any) -> tuple[Any, bool]:
-    if isinstance(obj, str):
-        replaced, n = _RESERVED_E2E_EMAIL_RE.subn(r"\1@example.com", obj)
-        return replaced, n > 0
-    if isinstance(obj, dict):
+def _replace_reserved_email_in_value(value: Any) -> tuple[Any, bool]:
+    if isinstance(value, str):
+        replaced, replacements_count = _RESERVED_E2E_EMAIL_RE.subn(r"\1@example.com", value)
+        return replaced, replacements_count > 0
+    if isinstance(value, dict):
         changed = False
-        out: dict[str, Any] = {}
-        for k, v in obj.items():
-            nv, c = _replace_reserved_email_obj(v)
-            out[k] = nv
-            changed = changed or c
-        return out, changed
-    if isinstance(obj, list):
+        sanitized_dict: dict[str, Any] = {}
+        for dict_key, dict_value in value.items():
+            updated_value, value_changed = _replace_reserved_email_in_value(dict_value)
+            sanitized_dict[dict_key] = updated_value
+            changed = changed or value_changed
+        return sanitized_dict, changed
+    if isinstance(value, list):
         changed = False
-        out_list: list[Any] = []
-        for item in obj:
-            nv, c = _replace_reserved_email_obj(item)
-            out_list.append(nv)
-            changed = changed or c
-        return out_list, changed
-    return obj, False
+        sanitized_list: list[Any] = []
+        for item in value:
+            updated_value, value_changed = _replace_reserved_email_in_value(item)
+            sanitized_list.append(updated_value)
+            changed = changed or value_changed
+        return sanitized_list, changed
+    return value, False
 
 
 def _step_has_reserved_email(step: dict[str, Any], *, autofix: bool = False) -> bool:
@@ -679,7 +679,7 @@ def _step_has_reserved_email(step: dict[str, Any], *, autofix: bool = False) -> 
         if raw is None:
             continue
         if autofix:
-            new_val, changed = _replace_reserved_email_obj(raw)
+            new_val, changed = _replace_reserved_email_in_value(raw)
             if changed:
                 step[key] = new_val
                 found = True
@@ -694,20 +694,20 @@ def _step_has_short_password(step: dict[str, Any]) -> bool:
     action = str(step.get("action") or "").strip().lower()
     if action == "fill":
         target = " ".join(
-            str(step.get(k) or "") for k in ("selector", "testId", "name", "label")
+            str(step.get(field_name) or "") for field_name in ("selector", "testId", "name", "label")
         ).lower()
-        val = step.get("value")
-        if isinstance(val, str) and not val.startswith("${") and any(
-            kw in target for kw in ("password", "contrasena", "contraseña", "clave")
+        step_value = step.get("value")
+        if isinstance(step_value, str) and not step_value.startswith("${") and any(
+            keyword in target for keyword in ("password", "contrasena", "contraseña", "clave")
         ):
-            return 0 < len(val) < 8
+            return 0 < len(step_value) < 8
     elif action == "api" and isinstance(step.get("body"), dict):
-        for k, v in step["body"].items():
+        for body_key, body_value in step["body"].items():
             if (
-                any(kw in str(k).lower() for kw in ("password", "contrasena", "contraseña"))
-                and isinstance(v, str)
-                and not v.startswith("${")
-                and 0 < len(v) < 8
+                any(keyword in str(body_key).lower() for keyword in ("password", "contrasena", "contraseña"))
+                and isinstance(body_value, str)
+                and not body_value.startswith("${")
+                and 0 < len(body_value) < 8
             ):
                 return True
     return False
@@ -727,11 +727,11 @@ def _is_auth_submit_click(step: dict[str, Any], in_auth_route: bool) -> bool:
     if str(step.get("action") or "").strip().lower() != "click":
         return False
     target = " ".join(
-        str(step.get(k) or "") for k in ("selector", "testId", "name", "text", "label")
+        str(step.get(field_name) or "") for field_name in ("selector", "testId", "name", "text", "label")
     ).lower()
     if in_auth_route and any(
-        kw in target
-        for kw in (
+        keyword in target
+        for keyword in (
             "submit",
             "login",
             "ingres",
@@ -898,30 +898,30 @@ def render_markdown(value: dict[str, Any]) -> str:
         lines.append("")
     ui = value.get("ui")
     if isinstance(ui, dict):
-        routes = [str(r) for r in (ui.get("routes") or []) if r]
-        flows = [f for f in (ui.get("flows") or []) if isinstance(f, dict)]
+        routes = [str(route) for route in (ui.get("routes") or []) if route]
+        flows = [flow_entry for flow_entry in (ui.get("flows") or []) if isinstance(flow_entry, dict)]
         if routes or flows:
             lines.append("## Interfaz y flujos E2E")
             if routes:
                 lines.append(f"- Rutas UI: {', '.join(routes)}")
             for flow in flows:
                 flow_id = flow.get("id") or "flujo"
-                req = flow.get("requirement_id") or ""
+                requirement_id = flow.get("requirement_id") or ""
                 readonly_tag = " [read_only]" if flow.get("read_only") else ""
-                req_tag = f" ({req})" if req else ""
+                req_tag = f" ({requirement_id})" if requirement_id else ""
                 lines.append(f"- Flujo `{flow_id}`{req_tag}{readonly_tag}:")
                 for step in flow.get("steps") or []:
                     if not isinstance(step, dict):
                         continue
                     action = step.get("action") or "step"
                     parts = [
-                        f"{k}={json.dumps(step[k], ensure_ascii=False) if isinstance(step[k], (dict, list)) else step[k]}"
-                        for k in (
+                        f"{step_field}={json.dumps(step[step_field], ensure_ascii=False) if isinstance(step[step_field], (dict, list)) else step[step_field]}"
+                        for step_field in (
                             "path", "selector", "testId", "role", "label", "name",
                             "value", "text", "expected", "method", "body", "headers",
                             "timeout", "ms",
                         )
-                        if step.get(k) not in (None, "")
+                        if step.get(step_field) not in (None, "")
                     ]
                     detail = f" ({', '.join(parts)})" if parts else ""
                     lines.append(f"  - {action}{detail}")
@@ -933,7 +933,7 @@ def render_markdown(value: dict[str, Any]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str, Any]:
+def build_recovery_contract(requirements_text: str, contract: ArchitectureContract) -> dict[str, Any]:
     """Contrato mínimo determinista: permite continuar si el modelo no responde."""
     chunks = re.split(
         r"(?mi)^###\s+(?:Requisito|Requirement)\s+(\d+)[^\n]*\n",
@@ -945,13 +945,13 @@ def fallback(requirements_text: str, contract: ArchitectureContract) -> dict[str
             number = int(chunks[index])
             body = chunks[index + 1].strip() if index + 1 < len(chunks) else ""
             ac_lines = [
-                re.sub(r"^\s*\d+\.\s+", "", ln).strip()
-                for ln in body.splitlines()
-                if re.match(r"^\s*\d+\.\s+\S+", ln)
+                re.sub(r"^\s*\d+\.\s+", "", ac_line).strip()
+                for ac_line in body.splitlines()
+                if re.match(r"^\s*\d+\.\s+\S+", ac_line)
             ]
             req_tests = [
-                f"test_req_{number:02d}_ac{idx}_{'positivo' if idx == 1 else 'caso'}"
-                for idx in range(1, max(2, len(ac_lines)) + 1)
+                f"test_req_{number:02d}_ac{test_idx}_{'positivo' if test_idx == 1 else 'caso'}"
+                for test_idx in range(1, max(2, len(ac_lines)) + 1)
             ]
             requirements.append(
                 {

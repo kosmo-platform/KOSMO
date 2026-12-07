@@ -6,8 +6,8 @@ from app.modules.codegen import technical_planning
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
+    build_recovery_contract,
     content_hash,
-    fallback,
     normalize_quality,
     render_markdown,
     validate,
@@ -84,9 +84,9 @@ def test_technical_contract_reports_missing_requirement():
     assert any("REQ-02" in issue for issue in issues)
 
 
-def test_technical_contract_fallback_is_usable_and_never_blocks():
+def test_technical_contract_recovery_is_usable_and_never_blocks():
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value = fallback(REQUIREMENTS, contract)
+    value = build_recovery_contract(REQUIREMENTS, contract)
     assert {item["id"] for item in value["requirements"]} == {"REQ-01", "REQ-02"}
     assert value["fallback"] is True
 
@@ -126,7 +126,7 @@ def test_codegen_never_stops_when_technical_contract_generation_fails():
     assert "technical_requirements" in documents["specs"]["spec-1"]
     assert documents["specs"]["spec-1"]["technical_requirements_valid"] is False
     save_document.assert_called_once()
-    assert fallback(REQUIREMENTS, ArchitectureContract.for_spec("Catálogo", "spec-1"))["module"] == "cat_logo"
+    assert build_recovery_contract(REQUIREMENTS, ArchitectureContract.for_spec("Catálogo", "spec-1"))["module"] == "cat_logo"
 
 
 def test_codegen_prompt_contains_hidden_technical_contract(tmp_path):

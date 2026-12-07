@@ -1492,7 +1492,7 @@ def test_fatal_provider_errors_abort_planning_and_fallback_never_reused(tmp_path
     from app.modules.codegen.engine import classify_provider_error
     from app.modules.codegen.service import CodegenError
     from app.modules.codegen.technical_requirements import (
-        is_fallback_contract,
+        is_recovery_contract,
         normalize_quality,
     )
 
@@ -1516,7 +1516,7 @@ def test_fatal_provider_errors_abort_planning_and_fallback_never_reused(tmp_path
             "cross_cutting": [],
         }
     )
-    assert is_fallback_contract(json.loads(broken_saved)) is True
+    assert is_recovery_contract(json.loads(broken_saved)) is True
     q = normalize_quality(json.loads(broken_saved))
     assert q["has_ui"] is True
 
