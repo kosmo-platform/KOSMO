@@ -54,10 +54,8 @@ from app.modules.codegen.technical_requirements import (
     merge_technical_contract_parts,
     split_requirement_sections,
     validate_requirements_batch,
+    validate_technical_requirements_document,
     with_generation_state,
-)
-from app.modules.codegen.technical_requirements import (
-    validate as validate_technical_requirements,
 )
 from app.modules.codegen.traceability import build_traceability
 
@@ -73,7 +71,9 @@ _COLD_START_DEFAULT_MODELS: dict[str, str] = {
 }
 
 
-def resolve_slot(access_token: str, user_id: str, project_id: str, api_keys: dict[str, str]) -> tuple[str, str]:
+def resolve_code_agent_provider_and_model(
+    access_token: str, user_id: str, project_id: str, api_keys: dict[str, str]
+) -> tuple[str, str]:
     """Resuelve proveedor y modelo configurados para el slot `code` con fallback al catálogo."""
     configs = AgentConfigService().get_or_default(access_token, user_id, project_id)
     slot = configs.get("code") or {}
@@ -494,7 +494,7 @@ def generate_chunked_technical_contract(
         contract,
         is_recovery=bool(missing_ids),
     )
-    validated_doc, final_issues = validate_technical_requirements(
+    validated_doc, final_issues = validate_technical_requirements_document(
         json.dumps(merged_doc, ensure_ascii=False), requirements_text, contract
     )
     return (validated_doc or merged_doc), (final_issues or unresolved_issues)
@@ -562,7 +562,7 @@ def _try_reuse_existing_technical_contract(
 
     from app.modules.codegen.technical_requirements import is_recovery_contract
 
-    existing_contract_data, contract_validation_errors = validate_technical_requirements(
+    existing_contract_data, contract_validation_errors = validate_technical_requirements_document(
         existing_technical_contract_json, requirements_text, contract
     )
     if (
@@ -683,7 +683,7 @@ def _generate_monolithic_with_backups(
             )
             or ""
         )
-        technical_contract_data, contract_validation_errors = validate_technical_requirements(
+        technical_contract_data, contract_validation_errors = validate_technical_requirements_document(
             raw_contract_response, requirements_text, contract
         )
         if not contract_validation_errors:
@@ -709,7 +709,7 @@ def _generate_monolithic_with_backups(
                 )
                 or ""
             )
-            backup_contract_data, backup_issues = validate_technical_requirements(
+            backup_contract_data, backup_issues = validate_technical_requirements_document(
                 backup_raw_text, requirements_text, contract
             )
             if backup_contract_data and not backup_issues:
@@ -780,7 +780,7 @@ def _repair_e2e_flows_if_needed(
             )
             or ""
         )
-        repaired_contract_data, repaired_issues = validate_technical_requirements(
+        repaired_contract_data, repaired_issues = validate_technical_requirements_document(
             repaired_raw, requirements_text, contract
         )
         if repaired_contract_data and not repaired_issues:

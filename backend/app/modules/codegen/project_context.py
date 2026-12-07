@@ -22,7 +22,7 @@ MAX_SPEC_CHARS = 2200
 MAX_TOTAL_CHARS = 18000
 
 
-def _clip(value: str, limit: int) -> str:
+def _truncate_text(value: str, limit: int) -> str:
     text = str(value or "").strip()
     if len(text) <= limit:
         return text
@@ -93,7 +93,7 @@ def _contract_summary(spec: dict[str, Any], raw: str) -> str:
             f"E2E={'sí' if (quality.get('e2e') or {}).get('required') else 'no'}",
         ]
         lines.append("- Quality: " + ", ".join(flags))
-    return _clip("\n".join(lines), MAX_SPEC_CHARS)
+    return _truncate_text("\n".join(lines), MAX_SPEC_CHARS)
 
 
 def _router_prefixes_from_main(backend: Path) -> dict[str, str]:
@@ -320,7 +320,7 @@ def build_project_context_from_docs(
             "no inventes autenticación, roles, integraciones externas ni datos de otras áreas."
         )
 
-    return _clip(
+    return _truncate_text(
         "=== CONTEXTO DEL PROYECTO (specs previas + código actual) ===\n"
         "Usa este contexto para integrarte. No reimplementes módulos existentes ni "
         "modifiques archivos de specs previas salvo que la tarea actual lo indique. "

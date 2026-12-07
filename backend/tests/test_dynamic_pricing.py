@@ -611,7 +611,9 @@ def test_opencode_dynamic_intersection_preserves_langchain_catalog_and_guards_co
                     system_prompt="",
                 )
             )
-        resolved_provider, resolved_model = technical_planning.resolve_slot("", uid, "proj-1", {"openai": "sk-test"})
+        resolved_provider, resolved_model = technical_planning.resolve_code_agent_provider_and_model(
+            "", uid, "proj-1", {"openai": "sk-test"}
+        )
         assert resolved_provider == "openai"
         assert resolved_model == "gpt-5.4"
 

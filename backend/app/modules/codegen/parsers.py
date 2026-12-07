@@ -40,7 +40,7 @@ def _redact_args(value: Any) -> Any:
     return value
 
 
-def _stringify(value: Any) -> str:
+def _format_and_redact_text(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
@@ -189,7 +189,7 @@ class OpenCodeEventParser:
             return
 
         if etype == "session.diff":
-            yield event("file_written", path=_stringify(props.get("path") or "diff"))
+            yield event("file_written", path=_format_and_redact_text(props.get("path") or "diff"))
             return
 
         if etype in ("error", "session.error"):
@@ -212,19 +212,19 @@ class OpenCodeEventParser:
             extra_payload: dict[str, Any] = {"transient": True}
             if status_code is not None:
                 extra_payload["status_code"] = status_code
-            yield error_event("agent_error", _stringify(message), **extra_payload)
+            yield error_event("agent_error", _format_and_redact_text(message), **extra_payload)
             return
 
         if etype == "session.status":
             detail = props.get("title") or props.get("key") or props.get("status") or ""
             if detail:
-                yield status_event("running", _stringify(detail)[:200])
+                yield status_event("running", _format_and_redact_text(detail)[:200])
             return
 
         if etype == "tool.execute":
             tool = props.get("tool") or props.get("name") or props.get("command") or ""
             if tool:
-                yield event("tool_call", tool=_stringify(tool), args=_redact_args(props.get("args") or {}), output="")
+                yield event("tool_call", tool=_format_and_redact_text(tool), args=_redact_args(props.get("args") or {}), output="")
             return
 
         # Otros tipos (session.idle, etc.): ignorar (tolerancia).
@@ -253,7 +253,7 @@ class OpenCodeEventParser:
             raw_output = state.get("output")
             if raw_output in (None, ""):
                 raw_output = state.get("error")
-            output = _stringify(raw_output)
+            output = _format_and_redact_text(raw_output)
             yield event("tool_call", tool=tool, args=_redact_args(args), output=output, status=status or "")
             if status == "completed" and tool in FILE_TOOLS:
                 # v1.18 usa input.filePath (camelCase) en write; otros tools usan file_path.

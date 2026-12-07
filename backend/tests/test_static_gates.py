@@ -401,7 +401,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             alembic_templates.SCRIPT_PY_MAKO.index("import sqlalchemy as sa"),
             alembic_templates.SCRIPT_PY_MAKO.index("from alembic import op"),
         )
-        smoke = static_gates.backend_smoke_script()
+        smoke = static_gates.backend_startup_health_and_cors_script()
         self.assertIn("postgresql+psycopg://", smoke)
         self.assertIn("urllib.error.HTTPError", smoke)
 
@@ -766,7 +766,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         self.assertEqual(static_gates._singularize_entity("categories"), "category")
         self.assertEqual(static_gates._singularize_entity("batches"), "batch")
         self.assertEqual(static_gates._singularize_entity("statuses"), "status")
-        self.assertIn("url.pathname.startsWith('/api')", static_gates.playwright_smoke_script())
+        self.assertIn("url.pathname.startsWith('/api')", static_gates.frontend_dist_browser_check_script())
 
     def test_verification_checks_level_gating_and_conditional_eslint(self) -> None:
         fe = self.workspace / "src" / "frontend"
@@ -811,7 +811,9 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
             patch("app.modules.codegen.technical_planning.default_model_for", return_value=""),
         ):
             cfg.return_value.get_or_default.return_value = {"code": {"provider": "anthropic", "model": ""}}
-            prov, model = technical_planning.resolve_slot("tok", "usr", "proj", {"anthropic": "sk-ant"})
+            prov, model = technical_planning.resolve_code_agent_provider_and_model(
+                "tok", "usr", "proj", {"anthropic": "sk-ant"}
+            )
             self.assertEqual((prov, model), ("anthropic", "claude-sonnet-4-5"))
 
     def test_dood_volume_binding_uses_settings_when_env_omits_root(self) -> None:

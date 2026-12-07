@@ -238,7 +238,13 @@ class CodegenService:
         api_keys = ApiKeysService().get_keys(token, user_id)
         if payload.publish_only and not publishable:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
-        provider, model = ("", "") if payload.publish_only else technical_planning.resolve_slot(token, user_id, project_id, api_keys)
+        provider, model = (
+            ("", "")
+            if payload.publish_only
+            else technical_planning.resolve_code_agent_provider_and_model(
+                token, user_id, project_id, api_keys
+            )
+        )
 
         should_plan_spec = bool(spec_id and not payload.publish_only and provider and model)
         pending_planning: dict[str, Any] | None = None

@@ -60,8 +60,8 @@ _EXPIRED_MODEL_SYNC_LOCK = threading.Lock()
 _ACTIVE_MODEL_SYNC_PROVIDERS: set[str] = set()
 
 
-def _schedule_background_provider_models_sync(provider: str, api_key: str) -> None:
-    """Programa en segundo plano la resincronización de modelos cuando supera el intervalo de caché."""
+def _refresh_expired_provider_models(provider: str, api_key: str) -> None:
+    """Actualiza el catálogo de modelos del proveedor cuando supera el intervalo de caché."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
     with _EXPIRED_MODEL_SYNC_LOCK:
@@ -69,7 +69,7 @@ def _schedule_background_provider_models_sync(provider: str, api_key: str) -> No
             return
         _ACTIVE_MODEL_SYNC_PROVIDERS.add(provider)
 
-    def _run_background_model_sync() -> None:
+    def _sync_models() -> None:
         try:
             _validate_provider_api_key(provider, api_key)
         except Exception:
@@ -79,7 +79,7 @@ def _schedule_background_provider_models_sync(provider: str, api_key: str) -> No
                 _ACTIVE_MODEL_SYNC_PROVIDERS.discard(provider)
 
     threading.Thread(
-        target=_run_background_model_sync,
+        target=_sync_models,
         name=f"kosmo-sync-models-{provider}",
         daemon=True,
     ).start()
@@ -236,7 +236,7 @@ class ApiKeysService:
                                 else latest_synced_at.replace(tzinfo=UTC)
                             )
                             if last_synced_utc < catalog_expiration_cutoff:
-                                _schedule_background_provider_models_sync(
+                                _refresh_expired_provider_models(
                                     provider_name, provider_api_key
                                 )
             return decrypted_keys

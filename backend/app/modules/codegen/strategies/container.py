@@ -149,10 +149,10 @@ class ContainerStrategy(CodegenStrategy):
             task.process = None
             yield error_event("cancelled", "Cancelado por el usuario")
             return
-        from app.modules.codegen.templates import build_prompt, materialize_cli_prompt
+        from app.modules.codegen.templates import build_prompt, write_large_prompt_to_file
 
         work_dir = str(config.get("working_dir") or "/workspace")
-        effective_prompt = materialize_cli_prompt(
+        effective_prompt = write_large_prompt_to_file(
             task.workspace_dir, prompt_override or build_prompt(task)
         )
         opencode_cmd = [

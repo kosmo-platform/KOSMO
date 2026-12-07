@@ -29,7 +29,7 @@ from app.core.crypto import redact_secrets
 from app.modules.codegen.events import CodegenEvent, error_event
 from app.modules.codegen.parsers import EngineEventParser, OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask
-from app.modules.codegen.templates import build_prompt, materialize_cli_prompt, write_workspace
+from app.modules.codegen.templates import build_prompt, write_large_prompt_to_file, write_workspace
 
 MAX_FILE_BYTES = 500_000
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
@@ -405,7 +405,7 @@ class OpenCodeEngine:
         if model_flag:
             args = ["--model", model_flag, *args]
         raw_prompt = prompt_override or build_prompt(task)
-        args.append(materialize_cli_prompt(task.workspace_dir, raw_prompt))
+        args.append(write_large_prompt_to_file(task.workspace_dir, raw_prompt))
 
         # Windows: los shims npm (.cmd/.bat) requieren cmd.exe /c
         if self.binary.lower().endswith((".cmd", ".bat")):

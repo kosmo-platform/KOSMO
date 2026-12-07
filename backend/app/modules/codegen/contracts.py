@@ -10,13 +10,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-def module_slug(name: str) -> str:
-    """Convierte el nombre visible de una spec en el slug canónico del módulo."""
-    raw = re.sub(r"[^a-z0-9]+", "-", (name or "modulo").strip().lower()).strip("-")
-    slug = raw.replace("-", "_") or "modulo"
-    if slug[0].isdigit():
-        slug = f"m_{slug}"
-    return slug[:60]
+def build_module_package_name(spec_name: str) -> str:
+    """Convierte el nombre visible de una spec en el identificador Python/directorio canónico del módulo."""
+    raw = re.sub(r"[^a-z0-9]+", "-", (spec_name or "modulo").strip().lower()).strip("-")
+    package_name = raw.replace("-", "_") or "modulo"
+    if package_name[0].isdigit():
+        package_name = f"m_{package_name}"
+    return package_name[:60]
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class ArchitectureContract:
 
     @classmethod
     def for_spec(cls, spec_name: str | None, spec_id: str | None = None) -> ArchitectureContract:
-        return cls(module_slug=module_slug(spec_name or "modulo"), spec_id=spec_id)
+        return cls(module_slug=build_module_package_name(spec_name or "modulo"), spec_id=spec_id)
 
     @property
     def backend_dir(self) -> str:

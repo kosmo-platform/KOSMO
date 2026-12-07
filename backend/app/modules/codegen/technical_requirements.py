@@ -604,7 +604,9 @@ def merge_technical_contract_parts(
     return merged
 
 
-def validate(text: str, requirements_text: str, contract: ArchitectureContract) -> tuple[dict[str, Any] | None, list[str]]:
+def validate_technical_requirements_document(
+    text: str, requirements_text: str, contract: ArchitectureContract
+) -> tuple[dict[str, Any] | None, list[str]]:
     value = _extract_json(text)
     if value is None:
         return None, ["La respuesta no es un objeto JSON válido."]

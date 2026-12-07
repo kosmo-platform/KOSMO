@@ -81,9 +81,9 @@ def check_spec_implementation(task: CodegenTask) -> list[str]:
     return static_gates.check_spec_implementation(task.workspace_dir, task.spec_id, task.spec_name)
 
 
-def playwright_smoke_script() -> str:
-    """Script inline para ejecutar un smoke test con Playwright y Chromium sobre el build de Vite."""
-    return static_gates.playwright_smoke_script()
+def frontend_dist_browser_check_script() -> str:
+    """Script inline para verificar el build de Vite con Playwright y Chromium sobre ./dist."""
+    return static_gates.frontend_dist_browser_check_script()
 
 
 def migration_guard(workspace: Path) -> list[str]:
@@ -262,7 +262,13 @@ def verification_checks(
         )
         ruff_migrations_cmd = [*ruff_cmd[:-1], "migrations/versions"] if ruff_cmd and ruff_cmd[-1] == "." else ruff_cmd
         checks.append(("ruff backend (final)", "src/backend", ruff_migrations_cmd))
-    checks.append(("smoke backend", "src/backend", [*workspace_python_cmd, "-c", static_gates.backend_smoke_script()]))
+    checks.append(
+        (
+            "smoke backend",
+            "src/backend",
+            [*workspace_python_cmd, "-c", static_gates.backend_startup_health_and_cors_script()],
+        )
+    )
     if (workspace / "src" / "backend" / "tests").exists():
         checks.append(
             (
@@ -333,7 +339,13 @@ def verification_checks(
     if has_build:
         checks.append(("build frontend", "src/frontend", ["bun", "run", "build"]))
         if not has_real_e2e and not skip_playwright_smoke:
-            checks.append(("smoke frontend (playwright)", "src/frontend", ["bun", "-e", playwright_smoke_script()]))
+            checks.append(
+                (
+                    "smoke frontend (playwright)",
+                    "src/frontend",
+                    ["bun", "-e", frontend_dist_browser_check_script()],
+                )
+            )
     if has_real_e2e:
         checks.append(("e2e frontend (real)", "src/frontend", ["sh", "../../.kosmo/e2e/run-real.sh"]))
     elif runner_ready:

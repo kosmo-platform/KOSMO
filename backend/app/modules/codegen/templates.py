@@ -85,16 +85,24 @@ LINT_ALLOWLIST = [
 LEVELS = ("static-pure", "static-lint", "full")
 
 
-def _slugify(name: str, salt: str | None = None) -> str:
-    """Slug determinista para nombres de servicios/URLs de Render ([a-z0-9-])."""
-    slug_text = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
-    slug_text = re.sub(r"-{2,}", "-", slug_text)
-    if salt:
-        clean_salt = re.sub(r"[^a-z0-9]+", "", str(salt).strip().lower())[:6]
-        if clean_salt and not slug_text.endswith(clean_salt):
-            slug_text = f"{slug_text[:25]}-{clean_salt}".strip("-") if slug_text else clean_salt
-    slug_text = slug_text[:40].strip("-")
-    return slug_text or "app"
+def _build_render_subdomain_prefix(
+    service_name: str, project_id_suffix: str | None = None
+) -> str:
+    """Construye el prefijo DNS seguro de Render ([a-z0-9-]) para servicios y URLs."""
+    subdomain_prefix = re.sub(r"[^a-z0-9]+", "-", service_name.strip().lower()).strip("-")
+    subdomain_prefix = re.sub(r"-{2,}", "-", subdomain_prefix)
+    if project_id_suffix:
+        alphanumeric_suffix = re.sub(
+            r"[^a-z0-9]+", "", str(project_id_suffix).strip().lower()
+        )[:6]
+        if alphanumeric_suffix and not subdomain_prefix.endswith(alphanumeric_suffix):
+            subdomain_prefix = (
+                f"{subdomain_prefix[:25]}-{alphanumeric_suffix}".strip("-")
+                if subdomain_prefix
+                else alphanumeric_suffix
+            )
+    subdomain_prefix = subdomain_prefix[:40].strip("-")
+    return subdomain_prefix or "app"
 
 
 def _deploy_rules_fastapi_react() -> str:
@@ -407,7 +415,7 @@ def _extract_module_hints(
         ]
         new_files = [path for path in normalized_files if contract.is_allowed_path(path)]
     elif not module_name and task.spec_name:
-        module_name = _slugify(task.spec_name).replace("-", "_")
+        module_name = _build_render_subdomain_prefix(task.spec_name).replace("-", "_")
     return module_name or "modulo", new_files
 
 
@@ -667,8 +675,13 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     agente los haya tocado.
     """
     _remove_symlinks(workspace)
-    slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
-    (workspace / "render.yaml").write_text(render_yaml_for(task.stack, slug), encoding="utf-8")
+    render_subdomain_prefix = _build_render_subdomain_prefix(
+        (task.repo_name or task.project_name).split("/")[-1],
+        project_id_suffix=task.project_id,
+    )
+    (workspace / "render.yaml").write_text(
+        render_yaml_for(task.stack, render_subdomain_prefix), encoding="utf-8"
+    )
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
     (workspace / ".dockerignore").write_text(_dockerignore_fastapi_react(), encoding="utf-8")
 
@@ -956,11 +969,14 @@ def write_base_scaffold(workspace: Path, task: CodegenTask) -> None:
     pkg_json = frontend_root / "package.json"
     if not pkg_json.exists():
         frontend_root.mkdir(parents=True, exist_ok=True)
-        app_slug = _slugify((task.repo_name or task.project_name).split("/")[-1], salt=task.project_id)
+        app_name_prefix = _build_render_subdomain_prefix(
+            (task.repo_name or task.project_name).split("/")[-1],
+            project_id_suffix=task.project_id,
+        )
         pkg_json.write_text(
             json.dumps(
                 {
-                    "name": f"{app_slug}-frontend",
+                    "name": f"{app_name_prefix}-frontend",
                     "private": True,
                     "version": "0.1.0",
                     "type": "module",
@@ -1381,8 +1397,8 @@ def write_kosmo_verification_assets(
     _remove_symlinks(workspace)
 
 
-def materialize_cli_prompt(workspace_dir: Path | None, prompt_text: str, threshold: int = 4000) -> str:
-    """Evita límites de longitud de argv (`ARG_MAX` / `cmd.exe`) guardando prompts extensos en `.kosmo/prompt.txt`."""
+def write_large_prompt_to_file(workspace_dir: Path | None, prompt_text: str, threshold: int = 4000) -> str:
+    """Guarda prompts extensos en `.kosmo/prompt.txt` cuando superan `threshold` para evitar límites de longitud CLI."""
     if workspace_dir is None or len(prompt_text) <= threshold:
         return prompt_text
     prompt_dir = workspace_dir / ".kosmo"

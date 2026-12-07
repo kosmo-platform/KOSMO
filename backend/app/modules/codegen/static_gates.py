@@ -2110,7 +2110,7 @@ def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list
     return issues
 
 
-def backend_smoke_script() -> str:
+def backend_startup_health_and_cors_script() -> str:
     """Script inline cerrado para validar arranque de FastAPI + /health + CORS."""
     return (
         "import os, socket, threading, time, urllib.error, urllib.request, uvicorn\n"
@@ -2162,7 +2162,7 @@ def backend_smoke_script() -> str:
     )
 
 
-def playwright_smoke_script() -> str:
+def frontend_dist_browser_check_script() -> str:
     """Script inline para ejecutar un smoke test con Playwright y Chromium sobre ./dist."""
     return (
         "let chromium;\n"
@@ -2274,7 +2274,7 @@ def run_smoke(workspace: Path) -> dict[str, list[str]]:
         python_executable = _smoke_python(backend_dir)
         try:
             smoke_process = subprocess.run(
-                [python_executable, "-c", backend_smoke_script()],
+                [python_executable, "-c", backend_startup_health_and_cors_script()],
                 cwd=backend_dir,
                 env=os.environ.copy(),
                 capture_output=True,
@@ -2306,7 +2306,7 @@ def run_smoke(workspace: Path) -> dict[str, list[str]]:
                     smoke_env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/playwright"
                 try:
                     smoke_process = subprocess.run(
-                        [bun_bin, "-e", playwright_smoke_script()],
+                        [bun_bin, "-e", frontend_dist_browser_check_script()],
                         cwd=frontend_dir,
                         env=smoke_env,
                         capture_output=True,

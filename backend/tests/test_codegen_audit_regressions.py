@@ -17,10 +17,10 @@ from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenService
 from app.modules.codegen.technical_requirements import render_markdown, with_generation_state
 from app.modules.codegen.templates import (
-    _slugify,
-    materialize_cli_prompt,
+    _build_render_subdomain_prefix,
     write_base_scaffold,
     write_kosmo_verification_assets,
+    write_large_prompt_to_file,
 )
 from app.modules.deployments.service import build_render_subdomain_prefix
 
@@ -61,10 +61,10 @@ def test_code_summary_is_prioritized_and_prompt_materialized_to_file(tmp_path: P
     ctx = build_project_context_from_docs(docs, specs, {"spec-1"}, "spec-2", tmp_path, max_chars=2500)
     assert "Account" in ctx
 
-    short = materialize_cli_prompt(tmp_path, "corrige esto")
+    short = write_large_prompt_to_file(tmp_path, "corrige esto")
     assert short == "corrige esto"
     long_prompt = "X" * 5000
-    pointer = materialize_cli_prompt(tmp_path, long_prompt)
+    pointer = write_large_prompt_to_file(tmp_path, long_prompt)
     assert len(pointer) < 400
     assert (tmp_path / ".kosmo" / "prompt.txt").read_text(encoding="utf-8") == long_prompt
 
@@ -98,8 +98,8 @@ def test_technical_markdown_e2e_fields_and_spec_inputs_hash() -> None:
 
 
 def test_slugify_alembic_templates_and_client_ts(tmp_path: Path) -> None:
-    assert not _slugify("---", salt="123456").startswith("-")
-    assert _slugify("---", salt="123456") == "123456"
+    assert not _build_render_subdomain_prefix("---", project_id_suffix="123456").startswith("-")
+    assert _build_render_subdomain_prefix("---", project_id_suffix="123456") == "123456"
     assert not build_render_subdomain_prefix("???", project_id_suffix="abc999").startswith("-")
     assert ".models." in ALEMBIC_ENV
     assert "# ruff: noqa: F401" not in SCRIPT_PY_MAKO
@@ -483,7 +483,9 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
 
 def test_acceptance_criteria_test_count_ui_obligations_and_subroute_parity(tmp_path: Path) -> None:
     from app.modules.codegen.contracts import ArchitectureContract
-    from app.modules.codegen.technical_requirements import validate as validate_tr
+    from app.modules.codegen.technical_requirements import (
+        validate_technical_requirements_document as validate_tr,
+    )
     from app.modules.codegen.traceability import verify_executed_tests
 
     reqs = (
@@ -631,7 +633,7 @@ def test_build_task_defer_planning_executes_in_pipeline(tmp_path: Path) -> None:
     with (
         patch("app.modules.codegen.service.get_sync_session") as ctx,
         patch("app.modules.codegen.service.ApiKeysService") as keys_cls,
-        patch("app.modules.codegen.technical_planning.resolve_slot", return_value=("deepseek", "deepseek-chat")),
+        patch("app.modules.codegen.technical_planning.resolve_code_agent_provider_and_model", return_value=("deepseek", "deepseek-chat")),
         patch("app.modules.codegen.lock.CodegenLock.assert_codegen_allowed"),
         patch("app.modules.codegen.technical_planning.ensure_technical_requirements") as mock_tr,
         patch("app.modules.codegen.technical_planning.ensure_headless_tasks") as mock_tasks,
@@ -808,7 +810,7 @@ def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_
         split_requirement_sections,
     )
     from app.modules.codegen.technical_requirements import (
-        validate as validate_tr,
+        validate_technical_requirements_document as validate_tr,
     )
 
     reqs_md = "\n\n".join(
@@ -1233,8 +1235,8 @@ def test_regex_prefix_length_cookie_logout_conftest_and_smoke_cors(tmp_path: Pat
     fe_msgs = "\n".join(static_gates._frontend_hygiene_issues(tmp_path, {"has_ui": True}))
     assert "setAuthToken(null)" in fe_msgs
 
-    # 5) backend_smoke_script respeta BACKEND_CORS_ORIGINS y usa localhost:5173 por defecto
-    smoke = static_gates.backend_smoke_script()
+    # 5) backend_startup_health_and_cors_script respeta BACKEND_CORS_ORIGINS y usa localhost:5173 por defecto
+    smoke = static_gates.backend_startup_health_and_cors_script()
     assert "http://localhost:5173" in smoke
     assert "BACKEND_CORS_ORIGINS" in smoke
 

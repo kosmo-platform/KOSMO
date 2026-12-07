@@ -10,7 +10,7 @@ from app.modules.codegen.technical_requirements import (
     content_hash,
     normalize_quality,
     render_markdown,
-    validate,
+    validate_technical_requirements_document,
     with_generation_state,
 )
 from app.modules.codegen.templates import build_prompt
@@ -36,7 +36,7 @@ def _contract() -> str:
 
 def test_technical_contract_validates_every_requirement():
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value, issues = validate(_contract(), REQUIREMENTS, contract)
+    value, issues = validate_technical_requirements_document(_contract(), REQUIREMENTS, contract)
     assert value is not None
     assert issues == []
     rendered = render_markdown(value)
@@ -46,7 +46,7 @@ def test_technical_contract_validates_every_requirement():
 
 def test_quality_contract_is_derived_for_ui_projects():
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value, issues = validate(
+    value, issues = validate_technical_requirements_document(
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
         '"security_rules":["login requerido"],"required_tests":["test_alta_positivo","test_alta_negativo"]},'
@@ -80,7 +80,7 @@ def test_technical_contract_reports_missing_requirement():
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
         '"required_tests":["test_alta_positivo","test_alta_negativo"]}]}'
     )
-    _value, issues = validate(only_one, REQUIREMENTS, contract)
+    _value, issues = validate_technical_requirements_document(only_one, REQUIREMENTS, contract)
     assert any("REQ-02" in issue for issue in issues)
 
 
@@ -216,7 +216,7 @@ def test_hash_state_changes_when_requirements_change():
 
 def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value, issues = validate(_contract(), REQUIREMENTS, contract)
+    value, issues = validate_technical_requirements_document(_contract(), REQUIREMENTS, contract)
     assert value is not None and not issues
     tasks_text = (
         "### TASK-01: Catálogo\n"
@@ -254,7 +254,7 @@ def test_technical_contract_requires_executable_test_names():
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
         '"required_tests":["test_baja"]}]}'
     )
-    _value, issues = validate(no_names, REQUIREMENTS, contract)
+    _value, issues = validate_technical_requirements_document(no_names, REQUIREMENTS, contract)
     assert any("no declara nombres test_" in issue for issue in issues)
 
 
@@ -268,7 +268,7 @@ def test_technical_contract_requires_negative_test_for_error_cases():
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
         '"required_tests":["test_baja"]}]}'
     )
-    _value, issues = validate(one_test, REQUIREMENTS, contract)
+    _value, issues = validate_technical_requirements_document(one_test, REQUIREMENTS, contract)
     assert any("al menos dos tests" in issue for issue in issues)
 
 
@@ -415,7 +415,7 @@ def test_quality_tooling_merges_into_existing_frontend_package(tmp_path):
 
 def test_technical_contract_allows_extra_critical_tests():
     contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value, issues = validate(
+    value, issues = validate_technical_requirements_document(
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
         '"required_tests":["test_alta_positivo","test_alta_negativo","test_alta_sin_auth"]},'
