@@ -521,15 +521,34 @@ pickLocator(fakePage, { selector: 'label=Nombre' });
 pickLocator(fakePage, { selector: 'label="Correo electrónico"' });
 pickLocator(fakePage, { selector: "testid='btn-guardar'" });
 pickLocator(fakePage, { selector: '[data-testid=a@b.com]' });
-console.log(JSON.stringify(calls));
+pickLocator(fakePage, { selector: { label: 'Usuario' } });
+pickLocator(fakePage, { selector: { testId: 'app-shell' } });
+pickLocator(fakePage, { selector: { role: 'button', name: 'Guardar' } });
+pickLocator(fakePage, { css: '[data-testid=review-status]' });
+console.log(JSON.stringify({
+  calls,
+  upper: matchesExpectedText('REPORTADA', 'Reportada'),
+  ws: matchesExpectedText('Estado:\\n  Reportada', 'Estado: Reportada'),
+  mismatch: matchesExpectedText('Aprobada', 'Reportada'),
+  strict: matchesExpectedText('REPORTADA', 'Reportada', true),
+}));
 """
     )
     res = subprocess.run([runtime, "-e", script], capture_output=True, text=True, check=True)
     import json
 
-    assert json.loads(res.stdout) == [
+    parsed = json.loads(res.stdout)
+    assert parsed["calls"] == [
         ["label", "Nombre"],
         ["label", "Correo electrónico"],
         ["testid", "btn-guardar"],
         ["locator", '[data-testid="a@b.com"]'],
+        ["label", "Usuario"],
+        ["testid", "app-shell"],
+        ["role", ["button", {"name": "Guardar"}]],
+        ["locator", '[data-testid="review-status"]'],
     ]
+    assert parsed["upper"] is True
+    assert parsed["ws"] is True
+    assert parsed["mismatch"] is False
+    assert parsed["strict"] is False

@@ -426,7 +426,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
 - `technical_requirements.py` — Generador/validador del contrato técnico oculto por spec (`technical_requirements`).
 - `traceability.py` — Matriz requisito ↔ tarea ↔ test ↔ archivos (`.kosmo/specs/<id>/traceability.json`).
 - `alembic_templates.py` — Plantillas `alembic.ini`, `env.py`, `script.py.mako` inyectadas por `write_base_scaffold`.
-- `e2e_runner.mjs` — Runner Playwright E2E copiado a `.kosmo/e2e/runner.mjs`; `normalizeSelector` cita `[data-testid=...]` con espacios/`@` y `pickLocator` normaliza prefijos `label=` (`getByLabel`) y `testid=`/`test-id=` (`getByTestId`).
+- `e2e_runner.mjs` — Runner Playwright E2E copiado a `.kosmo/e2e/runner.mjs`; `normalizeSelector` cita `[data-testid=...]` con espacios/`@`, `pickLocator` normaliza prefijos `label=`/`testid=` y objetos `selector`, `runApiStep` acepta `expectedStatus`/`expected_status`/`expect_status`, y `expect_text` normaliza espacios/mayúsculas frente a CSS `uppercase` (`sanitize_e2e_ui_flows` además aplana `selector` objeto y corrige `capture` invertidos).
 - `skills/` — Skills copiadas a `.opencode/skills/` en cada workspace (incluye `kosmo-self-review`, `backend-security`, `frontend-design`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`). Ver [skills/NOTICE.md](skills/NOTICE.md).
 - `strategies/` — Subsistema de estrategias de ejecución (patrón Strategy: `provision` → `execute` → `collect` → `cleanup`). Ver [strategies/AGENTS.md](strategies/AGENTS.md).
   - `__init__.py` — Re-exporta `CodegenStrategy`, `LocalStrategy`, `ContainerStrategy`, alias `DockerStrategy` y la factoría `strategy_for(kind)`.

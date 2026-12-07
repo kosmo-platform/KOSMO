@@ -1691,8 +1691,15 @@ def _manifest_testid_issues(workspace: Path, manifest_value: dict[str, Any]) -> 
         for step in flow.get("steps", []) or []:
             if not isinstance(step, dict):
                 continue
-            selector = str(step.get("selector") or "")
-            for testid in testid_re.findall(selector):
+            raw_selector = step.get("selector")
+            selector = raw_selector if isinstance(raw_selector, str) else ""
+            step_testids = testid_re.findall(selector)
+            direct_testid = step.get("testId") or (
+                raw_selector.get("testId") if isinstance(raw_selector, dict) else None
+            )
+            if isinstance(direct_testid, str) and direct_testid.strip():
+                step_testids.append(direct_testid.strip())
+            for testid in step_testids:
                 if testid in combined:
                     continue
                 parts = testid.split("-")

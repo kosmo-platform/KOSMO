@@ -109,7 +109,7 @@ async function runApiStep(page, rawStep) {
     headers,
     data: bodyData,
   });
-  const expectedStatus = step.expectedStatus ?? step.expected_status;
+  const expectedStatus = step.expectedStatus ?? step.expected_status ?? step.expect_status;
   if (expectedStatus !== undefined) {
     if (response.status() !== Number(expectedStatus)) {
       throw new Error(`API seed ${method} ${step.path} falló: HTTP ${response.status()} (esperado ${expectedStatus})`);
@@ -148,7 +148,10 @@ function stripSelectorQuotes(raw) {
 }
 
 function pickLocator(page, spec = {}) {
-  if (typeof spec.selector === 'string') {
+  if (spec.selector && typeof spec.selector === 'object' && !Array.isArray(spec.selector)) {
+    return pickLocator(page, spec.selector);
+  }
+  if (typeof spec.selector === 'string' && spec.selector.trim()) {
     const rawSelector = spec.selector.trim();
     const labelMatch = rawSelector.match(/^label=(.+)$/i);
     if (labelMatch) return page.getByLabel(stripSelectorQuotes(labelMatch[1])).first();
@@ -156,12 +159,30 @@ function pickLocator(page, spec = {}) {
     if (testIdMatch) return page.getByTestId(stripSelectorQuotes(testIdMatch[1])).first();
     return page.locator(normalizeSelector(rawSelector)).first();
   }
-  if (spec.selector) return page.locator(normalizeSelector(spec.selector)).first();
+  if (typeof spec.css === 'string' && spec.css.trim()) {
+    return page.locator(normalizeSelector(spec.css.trim())).first();
+  }
   if (spec.testId) return page.getByTestId(spec.testId).first();
   if (spec.role) return page.getByRole(spec.role, spec.name ? { name: spec.name } : undefined).first();
   if (spec.label) return page.getByLabel(spec.label).first();
   if (spec.text) return page.getByText(spec.text).first();
   throw new Error(`Paso sin selector: ${JSON.stringify(spec)}`);
+}
+
+function normalizeExpectedWhitespace(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function matchesExpectedText(actualText, expectedText, caseSensitive = false) {
+  const rawActual = String(actualText || '');
+  const rawExpected = String(expectedText ?? '');
+  if (!rawExpected) return rawActual.includes(rawExpected);
+  if (rawActual.includes(rawExpected)) return true;
+  const normalizedActual = normalizeExpectedWhitespace(rawActual);
+  const normalizedExpected = normalizeExpectedWhitespace(rawExpected);
+  if (normalizedActual.includes(normalizedExpected)) return true;
+  if (caseSensitive) return false;
+  return normalizedActual.toLowerCase().includes(normalizedExpected.toLowerCase());
 }
 
 function matchesExpectedPath(currentUrl, expected) {
@@ -228,13 +249,14 @@ async function runFlow(page, flow, baseUrl, flowPageErrors, waitForPendingApi = 
         const expected = String(step.expected ?? step.text ?? step.value ?? '');
         await locator.waitFor({ state: 'visible', timeout });
         const deadline = Date.now() + timeout;
+        const caseSensitive = Boolean(step.case_sensitive ?? step.caseSensitive);
         let text = '';
         while (Date.now() < deadline) {
           text = await locator.innerText().catch(() => '');
-          if (text.includes(expected)) break;
+          if (matchesExpectedText(text, expected, caseSensitive)) break;
           await page.waitForTimeout(50);
         }
-        if (!text.includes(expected)) {
+        if (!matchesExpectedText(text, expected, caseSensitive)) {
           throw new Error(`Texto esperado no encontrado: ${expected} (actual: ${text.slice(0, 120)})`);
         }
       } else if (action === 'expect_visible') {

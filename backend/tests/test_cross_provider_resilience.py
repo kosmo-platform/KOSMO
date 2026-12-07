@@ -625,6 +625,52 @@ def test_chunked_global_metadata_prompt_and_e2e_autofix_rules():
     assert any("placeholder literal" in i for i in issues)
     assert any("read_only" in i for i in issues)
 
+    # Normalización genérica de selector objeto, expect_status y capture invertido
+    nested_contract = {
+        "ui": {
+            "routes": ["/setup", "/login", "/ordenes", "/ordenes/:id"],
+            "flows": [
+                {
+                    "id": "orden-completa",
+                    "steps": [
+                        {
+                            "action": "api",
+                            "method": "POST",
+                            "path": "/api/setup",
+                            "body": {"username": "admin", "password": "Password123"},
+                            "expect_status": 201,
+                        },
+                        {
+                            "action": "api",
+                            "method": "POST",
+                            "path": "/api/ordenes",
+                            "body": {"titulo": "Orden 1"},
+                            "expect_status": 201,
+                            "capture": {"idVar": "orderId"},
+                        },
+                        {
+                            "action": "api",
+                            "method": "POST",
+                            "path": "/api/clientes",
+                            "body": {"nombre": "Acme"},
+                            "capture": {"slug": "clientSlug"},
+                        },
+                        {"action": "goto", "path": "/ordenes/${orderId}?cliente=${clientSlug}"},
+                        {"action": "fill", "selector": {"label": "Detalle"}, "value": "Listo"},
+                        {"action": "expect_text", "selector": {"testId": "order-status"}, "text": "Creada"},
+                    ],
+                }
+            ],
+        }
+    }
+    assert sanitize_e2e_ui_flows(nested_contract) == []
+    steps = nested_contract["ui"]["flows"][0]["steps"]
+    assert steps[0]["expected_status"] == 201 and "expect_status" not in steps[0]
+    assert steps[1]["capture"] == {"orderId": "id"}
+    assert steps[2]["capture"] == {"clientSlug": "slug"}
+    assert steps[4] == {"action": "fill", "value": "Listo", "label": "Detalle"}
+    assert steps[5] == {"action": "expect_text", "text": "Creada", "testId": "order-status"}
+
 
 def test_project_context_prioritizes_direct_dependencies_and_includes_router_prefixes(tmp_path: Path):
     from app.modules.codegen.project_context import build_project_context_from_docs

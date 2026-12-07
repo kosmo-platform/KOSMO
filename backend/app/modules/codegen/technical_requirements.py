@@ -21,7 +21,7 @@ DOC_KEY = "technical_requirements"
 _E2E_RULES_BLOCK = (
     "- E2E flows MUST use complete valid data, standard email domains (`@example.com` or `@company.com`, NEVER `.test`/`.invalid`/`.local`), "
     "passwords of at least 8 characters, `action: \"select\"` (NEVER `fill`) for `<select>`, concrete paths without literal `:id` placeholders, "
-    "stable CSS selectors (`#id`, `[data-testid=...]`, `[name=...]`) or `{\"testId\": \"...\"}` / `{\"label\": \"...\"}` objects, "
+    "stable CSS selectors (`#id`, `[data-testid=...]`, `[name=...]`) or flat step keys (`\"testId\": \"...\"`, `\"label\": \"...\"` for inputs/selects, `\"role\": \"button\", \"name\": \"...\"` or `\"testId\": \"...\"` for clickable buttons — NEVER wrap them inside `\"selector\": {...}` and NEVER use `label` for button clicks), "
     "and STRICT SEQUENTIAL COHERENCE: all flows share browser session state sequentially "
     "(if a flow switches user from the previous flow, log out via an `api` step `POST /auth/logout` or logout button before visiting `/login`), "
     "every entity/code used by a later flow (e.g., source/target records) MUST be created earlier in the same manifest, "
@@ -31,7 +31,7 @@ _E2E_RULES_BLOCK = (
     "and/or create/log in with that real user BEFORE visiting `/login` or protected routes; after any submit `click` on `/login` or `/setup`, "
     "MUST include an `expect_visible` (on the authenticated shell) or `expect_url` matching that role's real post-login redirect BEFORE the next `goto`. "
     "NEVER invent magic credentials or static IDs (`/items/1`, `/orders/:id`) not created earlier in the manifest "
-    "(use `\"capture\": {\"idVar\": \"id\"}` on `api` steps and `${idVar}` in subsequent steps).\n"
+    "(use `\"expected_status\": 201` and `\"capture\": {\"createdItemId\": \"id\"}` — mapping `{variableName: responseJsonField}` — on `api` steps and `${createdItemId}` in subsequent steps).\n"
     "- In `ui.flows`, use ONLY supported actions: `goto`, `fill`, `click`, `select`, `check`, `uncheck`, `expect_text`, `expect_visible`, "
     "`expect_url`, `expect_path`, `wait`, `api` (every flow MUST include at least one `expect_visible` or `expect_text`).\n"
     "- Read-only flows MUST declare `\"read_only\": true`. All other flows MUST perform at least one real API mutation (POST/PATCH/PUT/DELETE).\n"
@@ -752,6 +752,55 @@ def _is_auth_submit_click(step: dict[str, Any], in_auth_route: bool) -> bool:
     return "login-submit" in target or "setup-submit" in target
 
 
+_CAPTURE_GENERIC_PLACEHOLDER_KEYS = frozenset({"idVar", "varName", "var"})
+_SIMPLE_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_TEMPLATE_REF_RE = re.compile(r"\$\{([A-Za-z0-9_.-]+)\}")
+
+
+def _flatten_nested_selector(step: dict[str, Any]) -> None:
+    nested = step.get("selector")
+    while isinstance(nested, dict):
+        step.pop("selector", None)
+        for key in ("testId", "label", "role", "name", "text"):
+            if nested.get(key) and key not in step:
+                step[key] = nested[key]
+        if isinstance(nested.get("css"), str) and nested["css"].strip():
+            step["selector"] = nested["css"].strip()
+            break
+        inner = nested.get("selector")
+        if isinstance(inner, str) and inner.strip():
+            step["selector"] = inner.strip()
+            break
+        nested = inner if isinstance(inner, dict) else None
+
+
+def _normalize_capture_mapping(capture: dict[str, Any], referenced_vars: set[str]) -> dict[str, Any]:
+    normalized: dict[str, Any] = {}
+    for raw_key, raw_value in capture.items():
+        if isinstance(raw_key, str) and isinstance(raw_value, str):
+            if raw_key in _CAPTURE_GENERIC_PLACEHOLDER_KEYS and _SIMPLE_VAR_NAME_RE.match(raw_value):
+                normalized[raw_value] = "id"
+                continue
+            if (
+                raw_key not in referenced_vars
+                and raw_value in referenced_vars
+                and _SIMPLE_VAR_NAME_RE.match(raw_value)
+            ):
+                normalized[raw_value] = raw_key
+                continue
+        normalized[raw_key] = raw_value
+    return normalized
+
+
+def _normalize_e2e_step(step: dict[str, Any], referenced_vars: set[str]) -> None:
+    _flatten_nested_selector(step)
+    if "expect_status" in step and "expected_status" not in step and "expectedStatus" not in step:
+        step["expected_status"] = step.pop("expect_status")
+    capture = step.get("capture")
+    if isinstance(capture, dict) and capture:
+        step["capture"] = _normalize_capture_mapping(capture, referenced_vars)
+
+
 def sanitize_e2e_ui_flows(
     value: dict[str, Any] | None,
     *,
@@ -768,6 +817,9 @@ def sanitize_e2e_ui_flows(
     if not isinstance(flows, list) or not flows:
         return []
 
+    referenced_vars = set(
+        _TEMPLATE_REF_RE.findall(json.dumps(flows, ensure_ascii=False))
+    )
     issues: list[str] = []
     project_has_setup = "/setup" in (incremental_context or "").lower() or any(
         str(r).startswith("/setup") for r in (ui.get("routes") or [])
@@ -788,6 +840,7 @@ def sanitize_e2e_ui_flows(
         for step in steps:
             if not isinstance(step, dict):
                 continue
+            _normalize_e2e_step(step, referenced_vars)
             raw_action = str(step.get("action") or "").strip().lower()
             mapped = _E2E_ACTION_ALIASES.get(raw_action, raw_action)
             if mapped == "fill" and _SELECT_SELECTOR_RE.match(str(step.get("selector") or "")):
