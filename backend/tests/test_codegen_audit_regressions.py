@@ -552,9 +552,10 @@ def test_acceptance_criteria_test_count_ui_obligations_and_subroute_parity(tmp_p
     assert any("test_req_01_ac3_lote" in msg for msg in exec_issues)
 
 
-def test_adversarial_requirements_audit_detects_gaps_and_degrades_safely(tmp_path: Path) -> None:
+def test_requirements_audit_detects_gaps_and_degrades_safely(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
+    from app.modules.codegen import requirements_audit
     from app.modules.codegen.contracts import ArchitectureContract
 
     contract = ArchitectureContract.for_spec("Tutorias", "spec-1")
@@ -585,13 +586,13 @@ def test_adversarial_requirements_audit_detects_gaps_and_degrades_safely(tmp_pat
         )
     )
     with patch("app.modules.agents.common.model_factory.get_chat_model", return_value=fake_model):
-        gaps = CodegenService()._run_adversarial_requirements_audit(task)
+        gaps = requirements_audit.audit_requirements_coverage(task)
     assert len(gaps) == 1
     assert "REQ-08" in gaps[0]
     assert "tutor.account_status" in gaps[0]
 
     with patch("app.modules.agents.common.model_factory.get_chat_model", side_effect=RuntimeError("timeout")):
-        assert CodegenService()._run_adversarial_requirements_audit(task) == []
+        assert requirements_audit.audit_requirements_coverage(task) == []
 
 
 def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None:
@@ -1287,9 +1288,10 @@ def test_regex_prefix_length_cookie_logout_conftest_and_smoke_cors(tmp_path: Pat
     assert all("facturacion" not in m for m in inc_int_msgs)
 
 
-def test_adversarial_audit_dynamic_budget_no_truncation_and_halving(tmp_path: Path) -> None:
+def test_requirements_audit_dynamic_budget_no_truncation_and_halving(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
+    from app.modules.codegen import requirements_audit
     from app.modules.codegen.contracts import ArchitectureContract
 
     contract = ArchitectureContract.for_spec("Inventario", "spec-inv")
@@ -1308,15 +1310,15 @@ def test_adversarial_audit_dynamic_budget_no_truncation_and_halving(tmp_path: Pa
     (fe_mod / "ItemsPage.tsx").write_text("export default function ItemsPage() { return <div>Items</div>; }\n", encoding="utf-8")
 
     with patch("app.core.pricing.service.PricingCatalogService.get_rate", return_value=SimpleNamespace(context_window=64_000, max_output_tokens=4_096)):
-        budget = CodegenService._resolve_audit_char_budget("deepseek", "deepseek-chat")
+        budget = requirements_audit.resolve_audit_char_budget("deepseek", "deepseek-chat")
         assert 40_000 <= budget <= 90_000
 
     with patch("app.core.pricing.service.PricingCatalogService.get_rate", return_value=None):
-        fallback_budget = CodegenService._resolve_audit_char_budget("custom", "unknown-model")
+        fallback_budget = requirements_audit.resolve_audit_char_budget("custom", "unknown-model")
         assert 12_000 <= fallback_budget <= 40_000
 
     # Con presupuesto acotado (ej. modelo pequeño = 14,000 chars), particiona por AST en lotes sin perder critical_final_fn
-    symbol_index, batches = CodegenService._build_audit_batches(tmp_path, contract, budget_chars=14_000)
+    symbol_index, batches = requirements_audit.build_audit_batches(tmp_path, contract, budget_chars=14_000)
     assert "critical_final_fn" in symbol_index
     joined_all = "".join(block for _scope, items in batches for _lbl, block in items)
     assert "critical_final_fn" in joined_all
@@ -1344,9 +1346,9 @@ def test_adversarial_audit_dynamic_budget_no_truncation_and_halving(tmp_path: Pa
     fake_model.invoke.side_effect = _fake_invoke
     with (
         patch("app.modules.agents.common.model_factory.get_chat_model", return_value=fake_model),
-        patch.object(CodegenService, "_resolve_audit_char_budget", return_value=90_000),
+        patch.object(requirements_audit, "resolve_audit_char_budget", return_value=90_000),
     ):
-        gaps = CodegenService()._run_adversarial_requirements_audit(task)
+        gaps = requirements_audit.audit_requirements_coverage(task)
     assert gaps == []
     # 1 llamada backend rechazada -> 2 sub-lotes backend + 1 lote frontend = >= 4 llamadas totales
     assert len(calls) >= 4

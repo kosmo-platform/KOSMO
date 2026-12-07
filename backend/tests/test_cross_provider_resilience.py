@@ -495,7 +495,7 @@ def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path
             patch.object(CodegenService, "_check_concurrency_and_lock_guards", return_value=None),
             patch.object(CodegenService, "_validate_generation_prerequisites"),
             patch.object(CodegenService, "_persist_generation_state_safely"),
-            patch.object(CodegenService, "_run_adversarial_requirements_audit", return_value=[]),
+            patch("app.modules.codegen.requirements_audit.audit_requirements_coverage", return_value=[]),
             patch("app.modules.codegen.service.strategy_for", return_value=_FakeStrategy()),
             patch("app.modules.codegen.service.OpenCodeEngine", return_value=_FakeEngine()),
             patch("app.modules.codegen.service.write_deploy_files"),
