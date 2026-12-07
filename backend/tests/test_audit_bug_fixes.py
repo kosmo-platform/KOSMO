@@ -141,7 +141,7 @@ def test_config_service_partial_snapshot_and_integrity_error_recovery(audit_db, 
     proj_id = str(uuid.uuid4())
     proj_uuid = uuid.UUID(proj_id)
 
-    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", lambda *args: (True, None))
+    monkeypatch.setattr("app.modules.api_keys.service._validate_provider_api_key", lambda *args: (True, None))
     keys_svc = ApiKeysService()
     agents_svc = AgentConfigService()
     keys_svc.save_key("", user_id, "deepseek", "sk-" + ("a" * 24))

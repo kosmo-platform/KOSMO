@@ -42,11 +42,11 @@ class DeploymentUpdateRequest(BaseModel):
 
     @field_validator("urls")
     @classmethod
-    def valid_urls(cls, value: dict[str, str]) -> dict[str, str]:
-        for key, url in value.items():
-            if key not in {"web", "api"}:
+    def validate_urls(cls, value: dict[str, str]) -> dict[str, str]:
+        for url_key, url_value in value.items():
+            if url_key not in {"web", "api"}:
                 raise ValueError("unsupported deployment URL key")
-            if not url.startswith(("https://", "http://")):
+            if not url_value.startswith(("https://", "http://")):
                 raise ValueError("deployment URLs must use http or https")
         return value
 

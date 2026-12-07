@@ -37,7 +37,7 @@ sequenceDiagram
 
 ## Decisiones de diseño (respetarlas)
 
-- **Persistencia normalizada**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService._save` hace upsert directo con `get_sync_session`; `update_status` valida y persiste `status/urls/slug`.
+- **Persistencia normalizada**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService._save_deployment_status` guarda o actualiza el registro directamente con `get_sync_session`; `update_status` valida y persiste `status/urls/slug`.
 - **Validación de URLs**: `DeploymentUpdateRequest` solo acepta claves `web`/`api` y valores `http://`/`https://`.
 - **Sin secretos**: este flujo no guarda ninguna credencial de Render. El único requisito
   previo es GitHub (PAT, ya usado por codegen) + repo vinculado.
@@ -60,7 +60,7 @@ sequenceDiagram
 - `PUT /projects/{id}/deployment` usa `update_status` y devuelve estado, deploy_url y URLs esperadas; no existe `DeploymentService.update`.
 - No inventar polling: con este flujo el estado solo cambia por acción del usuario.
 - Cualquier cambio en los nombres de servicio del render.yaml (templates.py) debe
-  actualizar `expected_urls_for` (las URLs deterministas dependen de ese contrato).
+  actualizar `build_expected_render_urls` (las URLs deterministas dependen de ese contrato).
 
 ---
 

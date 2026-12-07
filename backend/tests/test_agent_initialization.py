@@ -52,7 +52,7 @@ def store(monkeypatch):
             )
         return True, None
 
-    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", validate_provider)
+    monkeypatch.setattr("app.modules.api_keys.service._validate_provider_api_key", validate_provider)
     yield session
     engine.dispose()
 
@@ -105,7 +105,7 @@ def test_replacing_or_adding_key_preserves_choices_and_ignores_legacy_prompts(st
 
 def test_invalid_key_cannot_initialize_agents(store, monkeypatch):
     user = str(uuid.uuid4())
-    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", lambda *_: (False, "Invalid"))
+    monkeypatch.setattr("app.modules.api_keys.service._validate_provider_api_key", lambda *_: (False, "Invalid"))
     with pytest.raises(HTTPException):
         ApiKeysService().save_key("", user, "deepseek", credential())
     assert ApiKeysService().get_keys("", user) == {}

@@ -464,7 +464,7 @@ def test_warm_provider_catalog_syncs_existing_accounts_keys(monkeypatch):
 
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setattr("app.modules.api_keys.service.get_sync_session", db_session)
-    monkeypatch.setattr("app.modules.api_keys.service._test_provider_key", fake_test)
+    monkeypatch.setattr("app.modules.api_keys.service._validate_provider_api_key", fake_test)
     try:
         synced = ApiKeysService.warm_provider_catalog_from_saved_keys()
         assert synced == 1

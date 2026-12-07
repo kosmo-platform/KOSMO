@@ -59,7 +59,7 @@ app/modules/
 
 ### 6. `deployments/` — Despliegues Cloud 1-Click
 - **Responsabilidad**: Estado del despliegue Render Blueprint (sin API de Render).
-- **Entidades**: `Deployment`; escritura mediante `DeploymentService._save`/`update_status`.
+- **Entidades**: `Deployment`; escritura mediante `DeploymentService._save_deployment_status`/`update_status`.
 
 ### 7. `api_keys/` — Bóveda Cifrada de Credenciales LLM
 - **Responsabilidad**: Permite registrar claves de OpenAI, Anthropic, DeepSeek, Google y token de GitHub.

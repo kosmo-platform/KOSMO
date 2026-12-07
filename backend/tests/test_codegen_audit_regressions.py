@@ -22,7 +22,7 @@ from app.modules.codegen.templates import (
     write_base_scaffold,
     write_kosmo_verification_assets,
 )
-from app.modules.deployments.service import slugify as deploy_slugify
+from app.modules.deployments.service import build_render_service_slug
 
 
 def _task(workspace: Path, spec_id: str | None = "spec-2", spec_name: str | None = "Billing") -> CodegenTask:
@@ -100,7 +100,7 @@ def test_technical_markdown_e2e_fields_and_spec_inputs_hash() -> None:
 def test_slugify_alembic_templates_and_client_ts(tmp_path: Path) -> None:
     assert not _slugify("---", salt="123456").startswith("-")
     assert _slugify("---", salt="123456") == "123456"
-    assert not deploy_slugify("???", salt="abc999").startswith("-")
+    assert not build_render_service_slug("???", id_suffix="abc999").startswith("-")
     assert ".models." in ALEMBIC_ENV
     assert "# ruff: noqa: F401" not in SCRIPT_PY_MAKO
     assert "from __future__ import annotations\n\nfrom collections.abc import Sequence\n\nimport sqlalchemy as sa\nfrom alembic import op\n" in SCRIPT_PY_MAKO

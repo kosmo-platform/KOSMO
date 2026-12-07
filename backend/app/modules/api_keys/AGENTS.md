@@ -5,7 +5,7 @@ Este módulo almacena por usuario un conjunto cifrado de API keys, permite proba
 ## Arquitectura de Datos (`models.py` y `service.py`)
 
 - **`models.py`**: `ApiKey` modela la tabla `api_keys` con clave primaria `user_id` (UUID) y columna `encrypted_keys` (JSON serializado con cifrado Fernet).
-- **`service.py`**: `ApiKeysService` implementa las operaciones de lectura y guardado atómico (`_locked_record` + `_upsert_encrypted_keys_record`) mediante SQLAlchemy ORM (`get_sync_session`).
+- **`service.py`**: `ApiKeysService` implementa las operaciones de lectura y guardado atómico (`_lock_or_create_api_key_row` + `_save_or_update_api_key_row`) mediante SQLAlchemy ORM (`get_sync_session`).
 
 ## Seguridad obligatoria
 
@@ -24,7 +24,7 @@ Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `PO
   incluyendo `code`, `translator` y `chat`. GitHub no es proveedor LLM. Preserva elecciones existentes;
   los proyectos nuevos copian un snapshot de la configuración global al crearse, sin mutar proyectos existentes.
 - `warm_provider_catalog_from_saved_keys()` recorre al arrancar las cuentas existentes en `api_keys` (descifrando por `user_id`) para poblar/actualizar `provider_models` tras migraciones o TTL vencido.
-- `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_test_provider_key` usa `deactivate_missing=False` para aislar modelos entre tenants.
+- `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_validate_provider_api_key` usa `deactivate_missing=False` para aislar modelos entre tenants.
 - Serializa las escrituras de claves por usuario para evitar pérdidas en guardados concurrentes.
 
 ---
@@ -37,9 +37,9 @@ Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `PO
 2. **Control Estricto de Acceso y Revelación (`/reveal`):**
    - *Amenaza:* Exfiltración no autorizada de credenciales privadas de LLM o acceso no autorizado a través de sesiones hijackeadas.
    - *Prevención:* El endpoint `/reveal` exige autenticación JWT válida mediante `get_current_user`, requiere obligatoriamente el parámetro `confirm=true` para prevenir revelaciones accidentales, filtra estrictamente por el `current_user.id` del token (impidiendo consultar claves ajenas) y está protegido con una cuota estricta de rate limiting de **10 peticiones por minuto**.
-3. **Prevención de SSRF en Pruebas de Conectividad (`_test_provider_key`):**
+3. **Prevención de SSRF en Pruebas de Conectividad (`_validate_provider_api_key`):**
    - *Amenaza:* Ataques de Server-Side Request Forgery (SSRF) engañando al servidor para que envíe peticiones HTTP a direcciones IP internas (127.0.0.1, 169.254.169.254, AWS metadata).
-   - *Prevención:* `_test_provider_key` solo conecta con URLs hardcodeadas en `PROVIDER_TEST_CONFIG` para OpenAI, Anthropic, DeepSeek, Google y GitHub (usando además `get_model_adapter(provider)` para sincronizar modelos). Se rechaza cualquier proveedor que no figure en `VALID_PROVIDERS`.
+   - *Prevención:* `_validate_provider_api_key` solo conecta con URLs hardcodeadas en `PROVIDER_VALIDATION_ENDPOINTS` para OpenAI, Anthropic, DeepSeek, Google y GitHub (usando además `get_model_adapter(provider)` para sincronizar modelos). Se rechaza cualquier proveedor que no figure en `VALID_PROVIDERS`.
 4. **Protección contra Fuerza Bruta en Pruebas de Claves (`/test`):**
    - *Amenaza:* Agotamiento de cuotas y ataques de denegación de servicio contra proveedores externos.
    - *Prevención:* El endpoint de prueba de claves cuenta con rate limiting de **10 peticiones por minuto** por usuario. Las mutaciones (`PUT`, `DELETE`) están limitadas a **15 peticiones por minuto**.

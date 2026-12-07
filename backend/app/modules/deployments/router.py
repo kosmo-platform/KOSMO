@@ -21,12 +21,12 @@ logger = logging.getLogger("deployments")
 router = APIRouter(prefix="/projects", tags=["deployments"])
 
 
-def _to_http(exc: DeploymentError) -> HTTPException:
-    if exc.code == "project_not_found":
-        return HTTPException(status_code=404, detail={"code": exc.code, "message": exc.message})
-    if exc.code == "deployment_storage_error":
-        return HTTPException(status_code=500, detail={"code": exc.code, "message": exc.message})
-    return HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message})
+def _deployment_error_to_http_exception(error: DeploymentError) -> HTTPException:
+    if error.code == "project_not_found":
+        return HTTPException(status_code=404, detail={"code": error.code, "message": error.message})
+    if error.code == "deployment_storage_error":
+        return HTTPException(status_code=500, detail={"code": error.code, "message": error.message})
+    return HTTPException(status_code=400, detail={"code": error.code, "message": error.message})
 
 
 @router.get("/{project_id}/deployment", response_model=DeploymentStateResponse)
@@ -38,22 +38,22 @@ def get_project_deployment(
 ) -> DeploymentStateResponse:
     """Estado del despliegue Blueprint + enlace 1-Click de Render + URLs esperadas."""
     try:
-        deployment, deploy_url, expected_urls = DeploymentService().get_state(
+        deployment_status, one_click_deploy_url, expected_urls = DeploymentService().get_state(
             current_user.id, project_id
         )
-    except DeploymentError as exc:
-        raise _to_http(exc) from exc
+    except DeploymentError as error:
+        raise _deployment_error_to_http_exception(error) from error
     return DeploymentStateResponse(
         project_id=project_id,
-        deployment=deployment,
-        deploy_url=deploy_url,
+        deployment=deployment_status,
+        deploy_url=one_click_deploy_url,
         expected_urls=expected_urls,
     )
 
 
 @router.put("/{project_id}/deployment", response_model=DeploymentUpdateResponse)
 @rate_limit("15/minute")
-def put_project_deployment(
+def update_project_deployment(
     project_id: str,
     request: Request,
     payload: DeploymentUpdateRequest = Body(...),
@@ -61,16 +61,21 @@ def put_project_deployment(
 ) -> DeploymentUpdateResponse:
     """Confirma el despliegue manual: el usuario completó el wizard de Render y pega/confirma URLs."""
     try:
-        service = DeploymentService()
-        deployment, deploy_url, expected_urls = service.update_status(
+        deployment_service = DeploymentService()
+        deployment_status, one_click_deploy_url, expected_urls = deployment_service.update_status(
             current_user.id, project_id, payload
         )
-    except DeploymentError as exc:
-        logger.warning("PUT /deployment rechazado (project=%s) → %s: %s", project_id, exc.code, exc.message)
-        raise _to_http(exc) from exc
+    except DeploymentError as error:
+        logger.warning(
+            "PUT /deployment rechazado (project=%s) → %s: %s",
+            project_id,
+            error.code,
+            error.message,
+        )
+        raise _deployment_error_to_http_exception(error) from error
     return DeploymentUpdateResponse(
         project_id=project_id,
-        deployment=deployment,
-        deploy_url=deploy_url,
+        deployment=deployment_status,
+        deploy_url=one_click_deploy_url,
         expected_urls=expected_urls,
     )
