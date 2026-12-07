@@ -68,7 +68,7 @@ from app.modules.codegen.events import (
     status_event,
 )
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenError, CodegenRequest, CodegenTask
-from app.modules.codegen.strategies import ContainerStrategy, strategy_for
+from app.modules.codegen.strategies import CodegenStrategy, ContainerStrategy, strategy_for
 from app.modules.codegen.technical_requirements import (
     DOC_KEY as TECHNICAL_REQUIREMENTS_DOC_KEY,
 )
@@ -647,120 +647,39 @@ class CodegenService:
         # Fila "running" en BD: permite distinguir "en curso" de "nunca existió" tras un reinicio.
         telemetry_and_persistence.persist_generation_state_safely(task, artifacts, {}, status="running", generated=False)
 
+        def _abort_cancelled() -> str:
+            telemetry_and_persistence.persist_generation_state_safely(
+                task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+            )
+            self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
+            return "cancelled"
+
         try:
             self._emit_and_record_event(task, status_event("queued"))
             lock = self._project_locks.setdefault(task.project_id, asyncio.Lock())
             async with lock, self._semaphore:
                 if task.cancel_requested:
-                    outcome = "cancelled"
-                    telemetry_and_persistence.persist_generation_state_safely(
-                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
-                    )
-                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
+                    outcome = _abort_cancelled()
                     return
                 self._validate_generation_prerequisites(task)
-                synth_repo_synced = False
-                if task._pending_synthesis:
-                    synth = task._pending_synthesis
-                    synth_kwargs = {
-                        synth_key: synth_value
-                        for synth_key, synth_value in synth.items()
-                        if synth_key not in ("github_repo_name", "github_branch", "token")
-                    }
-                    if (
-                        synth["implemented_spec_ids"]
-                        and synth["github_repo_name"]
-                        and synth["api_keys"].get("github")
-                        and not (task.workspace_dir / "src").exists()
-                    ):
-                        self._emit_and_record_event(task, status_event("cloning", "analizando código previo del repositorio..."))
-                        with contextlib.suppress(Exception):
-                            synth_repo_synced = bool(
-                                await asyncio.to_thread(
-                                    GitHubService().prepare_workspace_repo,
-                                    synth["token"],
-                                    synth["user_id"],
-                                    synth["github_repo_name"],
-                                    synth["github_branch"],
-                                    str(task.workspace_dir),
-                                    pull_if_present=True,
-                                )
-                            )
-                    self._emit_and_record_event(task, status_event("queued", "Sintetizando contrato técnico..."))
-                    await asyncio.to_thread(synthesis.ensure_technical_requirements, **synth_kwargs)
-                    if not task.cancel_requested:
-                        self._emit_and_record_event(task, status_event("queued", "Planificando tareas de implementación..."))
-                        await asyncio.to_thread(synthesis.ensure_headless_tasks, **synth_kwargs)
-                    task._pending_synthesis = None
-                    if task.cancel_requested:
-                        outcome = "cancelled"
-                        telemetry_and_persistence.persist_generation_state_safely(
-                            task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
-                        )
-                        self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
-                        return
+                synth_repo_synced = await self._run_pending_synthesis_if_needed(task)
+                if task.cancel_requested:
+                    outcome = _abort_cancelled()
+                    return
+
                 self._emit_and_record_event(task, status_event("preparing", "preparando workspace"))
                 handle = await asyncio.to_thread(strategy.provision, task)
-
-                was_cloned = synth_repo_synced
-                if task.requires_github and not synth_repo_synced:
-                    try:
-                        was_cloned = await asyncio.to_thread(
-                            GitHubService().prepare_workspace_repo,
-                            task.access_token,
-                            task.user_id,
-                            task.repo_name,
-                            task.branch,
-                            str(task.workspace_dir),
-                            pull_if_present=True,
-                            process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
-                        )
-                    except HTTPException as exc:
-                        raise CodegenError("github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}") from exc
-                    if was_cloned:
-                        self._emit_and_record_event(task, status_event("cloning", "restaurando código desde GitHub"))
-
-                # Si es la primera spec sin módulos aprobados y se clonó un repo previo,
-                # limpia restos anteriores conservando `.git/` para evitar heredar código roto.
-                if was_cloned and not task.implemented_spec_ids:
-                    workspace_git.clean_first_spec_workspace(task.workspace_dir)
-
-                prior_git_head = workspace_git.git_head_sha(task.workspace_dir)
-
-                if task.level == "full" and (
-                    isinstance(strategy, ContainerStrategy) or get_db_target().engine_id == "sqlite"
-                ):
-                    db_target = get_db_target()
-                    try:
-                        shared_postgres = await asyncio.to_thread(create_db_sandbox(task).start)
-                        self._active_db_sandboxes[task.run_id] = shared_postgres
-                        if isinstance(strategy, ContainerStrategy):
-                            handle.network_name = shared_postgres.network_name
-                            if shared_postgres.dev_database_url:
-                                handle.extra_env["TEST_DATABASE_URL"] = shared_postgres.dev_database_url
-                                if db_target.engine_id == "postgres":
-                                    handle.extra_env["KOSMO_POSTGRES_DEV_URL"] = shared_postgres.dev_database_url
-                    except Exception as exc:
-                        logger.warning("No se pudo pre-iniciar %s para OpenCode: %s", type(shared_postgres).__name__ if shared_postgres else "db_sandbox", exc)
-                        if shared_postgres is not None:
-                            shared_postgres.close()
-                        shared_postgres = None
+                prior_git_head, shared_postgres = await self._prepare_workspace_and_sandbox(
+                    task, strategy, handle, synth_repo_synced=synth_repo_synced
+                )
 
                 pass0_started_ms = int(time.time() * 1000)
-                terminal_error = await self._consume_execution_stream(
-                    handle, engine, task, strategy
-                )
+                terminal_error = await self._consume_execution_stream(handle, engine, task, strategy)
                 if task.cancel_requested:
-                    outcome = "cancelled"
-                    telemetry_and_persistence.persist_generation_state_safely(
-                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
-                    )
-                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
+                    outcome = _abort_cancelled()
                     return
                 if not task.session_id:
-                    task.session_id = resolve_workspace_session_id(
-                        task.workspace_dir, since_ms=pass0_started_ms
-                    )
+                    task.session_id = resolve_workspace_session_id(task.workspace_dir, since_ms=pass0_started_ms)
                 if terminal_error:
                     outcome = terminal_error["code"] or "error"
                     telemetry_and_persistence.persist_generation_state_safely(
@@ -775,363 +694,54 @@ class CodegenService:
                 write_workspace_gitignore(task.workspace_dir)
                 baseline_migrations = workspace_git.baseline_migration_files(task.workspace_dir)
 
-                # Ciclo de auto-reparación determinista: si cualquier verificación
-                # falla, alimentar el diagnóstico exacto a OpenCode en el MISMO contenedor
-                # persistente hasta max_remediation_attempts; al agotar intentos, entregar
-                # siempre con advertencias (nunca bloquear Render/GitHub por verificación).
-                max_remediation_attempts = settings.codegen_max_remediation_attempts
-                fatal_problems: list[str] = []
-                advisory_problems: list[str] = []
-                warnings: list[str] = []
-                environment_retried = False
-                requirements_audit_completed = False
-                next_only_e2e = False
-                next_skip_backend = False
-                wip_checkpoint_sha: str | None = None
-                attempt = 0
-                while attempt <= max_remediation_attempts:
-                    if task.cancel_requested:
-                        break
-
-                    is_final_pass = attempt >= max_remediation_attempts
-                    if next_only_e2e:
-                        self._emit_and_record_event(
-                            task,
-                            status_event(
-                                "verifying",
-                                "Revalidando únicamente E2E (sin cambios en src/)...",
-                            ),
-                        )
-                    elif next_skip_backend:
-                        self._emit_and_record_event(
-                            task,
-                            status_event(
-                                "verifying",
-                                "Revalidando frontend y E2E (backend sin cambios y ya verificado)...",
-                            ),
-                        )
-                    advisory_problems = []
-                    audit_out: dict[str, Any] = {"reviewed": False, "gaps": []}
-                    eval_kwargs: dict[str, Any] = {
-                        "include_e2e": True,
-                        "run_prechecks": not next_only_e2e,
-                        "only_e2e": next_only_e2e,
-                        "ignore_advisory": is_final_pass,
-                        "advisory_out": advisory_problems,
-                        "postgres": shared_postgres,
-                        "audit_fn": (
-                            (
-                                lambda: requirements_audit.audit_requirements_coverage(
-                                    task,
-                                    emit_event=self._emit_and_record_event,
-                                )
-                            )
-                            if not requirements_audit_completed and not next_only_e2e and not task.cancel_requested
-                            else None
-                        ),
-                        "audit_out": audit_out,
-                    }
-                    if next_skip_backend:
-                        eval_kwargs["skip_backend"] = True
-                    fatal_problems, warnings = await verification_orchestrator.run_verification_and_collect_issues(
-                        task,
-                        **eval_kwargs,
-                        emit_event=self._emit_and_record_event,
-                        active_verifiers=self._active_verifiers,
-                    )
-                    for warning in warnings:
-                        self._emit_and_record_event(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
-
-                    if audit_out.get("reviewed"):
-                        requirements_audit_completed = True
-                        audit_gaps = list(audit_out.get("gaps") or [])
-                        if audit_gaps:
-                            if not is_final_pass:
-                                fatal_problems.extend(audit_gaps)
-                            else:
-                                advisory_problems.extend(audit_gaps)
-
-                    if not fatal_problems:
-                        for advisory_issue in advisory_problems:
-                            self._emit_and_record_event(
-                                task,
-                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
-                            )
-                        break
-
-                    if is_final_pass:
-                        for advisory_issue in advisory_problems:
-                            self._emit_and_record_event(
-                                task,
-                                event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
-                            )
-                        for blocking_issue in fatal_problems:
-                            self._emit_and_record_event(
-                                task,
-                                event(
-                                    "text",
-                                    text=f"▲ Advertencia de verificación (se entrega sin bloqueo): {blocking_issue}",
-                                ),
-                            )
-                        break
-
-                    if all(verification_orchestrator.is_environment_problem(problem) for problem in fatal_problems):
-                        if not environment_retried:
-                            environment_retried = True
-                            self._emit_and_record_event(
-                                task,
-                                status_event(
-                                    "verifying",
-                                    "Fallo de entorno detectado; reintentando verificación sin consumir un intento de IA",
-                                ),
-                            )
-                            continue
-                        for blocking_issue in fatal_problems:
-                            self._emit_and_record_event(
-                                task,
-                                event(
-                                    "text",
-                                    text=f"▲ Advertencia de entorno (se entrega sin bloqueo): {blocking_issue}",
-                                ),
-                            )
-                        break
-
-                    self._emit_and_record_event(
-                        task,
-                        status_event(
-                            "running",
-                            f"Verificación detectó {len(fatal_problems)} problema(s). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{max_remediation_attempts})...",
-                        ),
-                    )
-                    self._emit_and_record_event(
-                        task,
-                        event(
-                            "text",
-                            text=f"▲ Observaciones a resolver por OpenCode (intento {attempt + 1}/{max_remediation_attempts}):\n"
-                            + "\n".join(f"• {blocking_issue}" for blocking_issue in fatal_problems),
-                        ),
-                    )
-
-                    only_e2e_failed = (
-                        bool(fatal_problems)
-                        and not advisory_problems
-                        and all(blocking_issue.startswith("e2e frontend") for blocking_issue in fatal_problems)
-                    )
-                    backend_problem_prefixes = (
-                        "prepare backend",
-                        "ruff backend",
-                        "import app",
-                        "migrations postgres",
-                        "smoke backend",
-                        "pytest backend",
-                        "PostgreSQL de verificación",
-                        "sandbox_unavailable",
-                    )
-                    backend_passed_cleanly = bool(fatal_problems) and not any(
-                        blocking_issue.startswith(backend_problem_prefixes) or "src/backend" in blocking_issue
-                        for blocking_issue in fatal_problems
-                    )
-                    pre_remediation_non_e2e_fingerprint = (
-                        workspace_git.workspace_non_e2e_fingerprint(
-                            task.workspace_dir,
-                            ignore_migrations_after=baseline_migrations,
-                        )
-                        if only_e2e_failed
-                        else ""
-                    )
-                    pre_remediation_backend_fingerprint = (
-                        workspace_git.workspace_backend_fingerprint(
-                            task.workspace_dir,
-                            ignore_migrations_after=baseline_migrations,
-                        )
-                        if backend_passed_cleanly
-                        else ""
-                    )
-
-                    if shared_postgres is not None:
-                        await asyncio.to_thread(shared_postgres.reset_dev_database)
-
-                    remediation_prompt = verification_orchestrator.build_remediation_prompt(
-                        task, fatal_problems, attempt + 1, max_remediation_attempts
-                    )
-
-                    remediation_started_ms = int(time.time() * 1000)
-                    total_input_tokens = (
-                        task.input_tokens
-                        + task.cached_input_tokens
-                        + task.cache_creation_tokens
-                    )
-                    if total_input_tokens > 10_000_000:
-                        # Evita reenviar >10M tokens acumulados (incluidos cacheados) en --session.
-                        task.session_id = None
-                    if attempt == 0 and prior_git_head:
-                        wip_checkpoint_sha = await asyncio.to_thread(
-                            workspace_git.create_git_checkpoint, task.workspace_dir, task.spec_id
-                        )
-                    had_session = bool(task.session_id)
-                    remediation_error = await self._consume_execution_stream(
-                        handle,
-                        engine,
-                        task,
-                        strategy,
-                        prompt_override=remediation_prompt,
-                        allow_session_fallback=had_session,
-                    )
-                    if (
-                        not task.cancel_requested
-                        and remediation_error
-                        and had_session
-                        and remediation_error.get("code") == "agent_error"
-                    ):
-                        # Si falló al reanudar --session (sesión corrupta/caduca), reintentar con sesión limpia.
-                        task.session_id = None
-                        self._emit_and_record_event(
-                            task,
-                            event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
-                        )
-                        remediation_started_ms = int(time.time() * 1000)
-                        remediation_error = await self._consume_execution_stream(
-                            handle, engine, task, strategy, prompt_override=remediation_prompt
-                        )
-                    if task.cancel_requested:
-                        break
-                    if not task.session_id:
-                        task.session_id = resolve_workspace_session_id(
-                            task.workspace_dir, since_ms=remediation_started_ms
-                        )
-                    if remediation_error:
-                        err_code = remediation_error.get("code") or "error"
-                        if (
-                            err_code in ("insufficient_balance", "timeout")
-                            and wip_checkpoint_sha
-                            and not static_gates.deploy_contract_fatal(task.workspace_dir, include_frontend=True)
-                        ):
-                            # Salvaguarda el código funcional ya producido en Pasada 0 (entrega con advertencias)
-                            # en lugar de destruir 60-90 min de trabajo por un corte de saldo/timeout en remediación.
-                            await asyncio.to_thread(
-                                workspace_git.restore_git_checkpoint, task.workspace_dir, wip_checkpoint_sha
-                            )
-                            advisory_problems.append(
-                                f"Remediación interrumpida ({err_code}): {remediation_error.get('message') or ''}"
-                            )
-                            self._emit_and_record_event(
-                                task,
-                                event(
-                                    "text",
-                                    text=f"▲ Remediación detenida ({err_code}); se preserva el código válido de Pasada 0 con advertencias.",
-                                ),
-                            )
-                            break
-                        unpublished = remediation_error.get("_unpublished_event")
-                        if unpublished is not None:
-                            self._emit_and_record_event(task, unpublished)
-                        outcome = err_code
-                        telemetry_and_persistence.persist_generation_state_safely(
-                            task,
-                            artifacts,
-                            {},
-                            status=outcome,
-                            generated=False,
-                            error=remediation_error["message"],
-                        )
-                        return
-
-                    write_deploy_files(task.workspace_dir, task)
-                    write_base_scaffold(task.workspace_dir, task)
-                    write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
-                    write_workspace_gitignore(task.workspace_dir)
-                    post_remediation_non_e2e_fingerprint = (
-                        workspace_git.workspace_non_e2e_fingerprint(
-                            task.workspace_dir,
-                            ignore_migrations_after=baseline_migrations,
-                        )
-                        if only_e2e_failed
-                        else ""
-                    )
-                    post_remediation_backend_fingerprint = (
-                        workspace_git.workspace_backend_fingerprint(
-                            task.workspace_dir,
-                            ignore_migrations_after=baseline_migrations,
-                        )
-                        if backend_passed_cleanly
-                        else ""
-                    )
-                    next_only_e2e = bool(
-                        only_e2e_failed
-                        and pre_remediation_non_e2e_fingerprint
-                        and pre_remediation_non_e2e_fingerprint == post_remediation_non_e2e_fingerprint
-                        and (task.workspace_dir / "src" / "frontend" / "dist" / "index.html").exists()
-                    )
-                    next_skip_backend = bool(
-                        not next_only_e2e
-                        and backend_passed_cleanly
-                        and pre_remediation_backend_fingerprint
-                        and pre_remediation_backend_fingerprint == post_remediation_backend_fingerprint
-                    )
-                    if not next_only_e2e and not next_skip_backend:
-                        workspace_git.prune_draft_migrations(task.workspace_dir, baseline_migrations)
-                    attempt += 1
-
-                if task.cancel_requested:
-                    outcome = "cancelled"
+                delivery_warnings, terminal_remediation_error = await self._run_remediation_loop(
+                    task,
+                    handle=handle,
+                    engine=engine,
+                    strategy=strategy,
+                    shared_postgres=shared_postgres,
+                    baseline_migrations=baseline_migrations,
+                    prior_git_head=prior_git_head,
+                )
+                if terminal_remediation_error is not None:
+                    outcome, error_message = terminal_remediation_error
                     telemetry_and_persistence.persist_generation_state_safely(
-                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
+                        task, artifacts, {}, status=outcome, generated=False, error=error_message
                     )
-                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
                     return
 
-                delivery_warnings = list(dict.fromkeys([*warnings, *advisory_problems, *fatal_problems]))
+                if task.cancel_requested:
+                    outcome = _abort_cancelled()
+                    return
 
                 # La spec actual ya está verificada: refrescar manifest, .gitignore y limpiar symlinks antes del commit.
                 _remove_symlinks(task.workspace_dir)
                 write_workspace_gitignore(task.workspace_dir)
                 if task.spec_id:
-                    write_manifest(
-                        task.workspace_dir,
-                        task,
-                        task.implemented_spec_ids | {task.spec_id},
-                    )
+                    write_manifest(task.workspace_dir, task, task.implemented_spec_ids | {task.spec_id})
 
                 artifacts = strategy.collect(handle)
 
                 if task.requires_github:
-                    self._emit_and_record_event(task, status_event("pushing", "subiendo commit a GitHub"))
-                    message = workspace_git.commit_message(task)
-                    try:
-                        commit_info = await asyncio.to_thread(
-                            GitHubService().commit_and_push_workspace,
-                            task.access_token,
-                            task.user_id,
-                            task.repo_name,
-                            task.branch,
-                            str(task.workspace_dir),
-                            message,
-                            process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
-                        )
-                    except HTTPException as exc:
-                        # El código SÍ existe y se conserva (push_ok=False → nunca se borra).
+                    commit_result = await self._push_verified_workspace(task, artifacts)
+                    if commit_result is None:
                         outcome = "push_failed"
-                        safe_detail = redact_secrets(str(exc.detail), task.api_keys.values())
-                        telemetry_and_persistence.persist_generation_state_safely(
-                            task, artifacts, {}, status="push_failed", generated=True,
-                            error=f"GitHub: {safe_detail}",
-                        )
-                        self._emit_and_record_event(task, error_event("github_push_failed", f"GitHub: {safe_detail}"))
                         return
+                    commit_info = commit_result
                     push_ok = True
 
                 if task.cancel_requested:
-                    outcome = "cancelled"
-                    telemetry_and_persistence.persist_generation_state_safely(
-                        task, artifacts, {}, status="cancelled", generated=False, error="Generación cancelada"
-                    )
-                    self._emit_and_record_event(task, error_event("cancelled", "Generación cancelada"))
+                    outcome = _abort_cancelled()
                     return
 
                 outcome = "completed"
                 duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
                 telemetry_and_persistence.persist_generation_state_safely(
-                    task, artifacts, commit_info, status="completed", generated=True,
+                    task,
+                    artifacts,
+                    commit_info,
+                    status="completed",
+                    generated=True,
                     duration_minutes=duration_minutes,
                     warnings=delivery_warnings or None,
                 )
@@ -1144,85 +754,518 @@ class CodegenService:
                 }
                 if delivery_warnings:
                     done_payload["warnings"] = delivery_warnings
-                self._emit_and_record_event(
-                    task,
-                    done_event("ok", **done_payload),
-                )
+                self._emit_and_record_event(task, done_event("ok", **done_payload))
         except CodegenError as exc:
             outcome = exc.code if exc.code in ("timeout", "deploy_check_failed", "verification_failed") else "error"
-            telemetry_and_persistence.persist_generation_state_safely(task, artifacts, {}, status=outcome, generated=False, error=exc.message)
+            telemetry_and_persistence.persist_generation_state_safely(
+                task, artifacts, {}, status=outcome, generated=False, error=exc.message
+            )
             self._emit_and_record_event(task, error_event(exc.code, exc.message))
         except FileNotFoundError as exc:
             outcome = "error"
-            telemetry_and_persistence.persist_generation_state_safely(task, artifacts, {}, status="error", generated=False, error=str(exc))
+            telemetry_and_persistence.persist_generation_state_safely(
+                task, artifacts, {}, status="error", generated=False, error=str(exc)
+            )
             self._emit_and_record_event(task, error_event("opencode_not_found", str(exc)))
         except Exception as exc:  # defensivo: nunca romper el pipeline sin evento
             outcome = "internal"
             traceback_text = traceback.format_exc()
             logger.error("Error interno en run %s: %s\n%s", task.run_id, exc, traceback_text)
-            telemetry_and_persistence.persist_generation_state_safely(task, artifacts, {}, status="internal", generated=False, error=str(exc))
-            self._emit_and_record_event(task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id."))
+            telemetry_and_persistence.persist_generation_state_safely(
+                task, artifacts, {}, status="internal", generated=False, error=str(exc)
+            )
+            self._emit_and_record_event(
+                task, error_event("internal", "Error interno durante la generación; consulta los logs con el run_id.")
+            )
         finally:
+            await self._cleanup_after_pipeline(
+                task,
+                strategy=strategy,
+                handle=handle,
+                shared_postgres=shared_postgres,
+                prior_git_head=prior_git_head,
+                push_ok=push_ok,
+                outcome=outcome,
+                started_monotonic=started_monotonic,
+                artifacts=artifacts,
+                commit_info=commit_info,
+                delivery_warnings=delivery_warnings,
+            )
+
+    async def _run_pending_synthesis_if_needed(self, task: CodegenTask) -> bool:
+        """Ejecuta síntesis diferida (contrato técnico + tareas) si quedó pendiente al encolar."""
+        synth_repo_synced = False
+        if not task._pending_synthesis:
+            return synth_repo_synced
+        synth = task._pending_synthesis
+        synth_kwargs = {
+            synth_key: synth_value
+            for synth_key, synth_value in synth.items()
+            if synth_key not in ("github_repo_name", "github_branch", "token")
+        }
+        if (
+            synth["implemented_spec_ids"]
+            and synth["github_repo_name"]
+            and synth["api_keys"].get("github")
+            and not (task.workspace_dir / "src").exists()
+        ):
+            self._emit_and_record_event(task, status_event("cloning", "analizando código previo del repositorio..."))
+            with contextlib.suppress(Exception):
+                synth_repo_synced = bool(
+                    await asyncio.to_thread(
+                        GitHubService().prepare_workspace_repo,
+                        synth["token"],
+                        synth["user_id"],
+                        synth["github_repo_name"],
+                        synth["github_branch"],
+                        str(task.workspace_dir),
+                        pull_if_present=True,
+                    )
+                )
+        self._emit_and_record_event(task, status_event("queued", "Sintetizando contrato técnico..."))
+        await asyncio.to_thread(synthesis.ensure_technical_requirements, **synth_kwargs)
+        if not task.cancel_requested:
+            self._emit_and_record_event(task, status_event("queued", "Planificando tareas de implementación..."))
+            await asyncio.to_thread(synthesis.ensure_headless_tasks, **synth_kwargs)
+        task._pending_synthesis = None
+        return synth_repo_synced
+
+    async def _prepare_workspace_and_sandbox(
+        self,
+        task: CodegenTask,
+        strategy: CodegenStrategy,
+        handle: Any,
+        *,
+        synth_repo_synced: bool,
+    ) -> tuple[str | None, DatabaseSandbox | None]:
+        """Restaura repositorio desde GitHub, limpia spec 0 si aplica y pre-inicia sandbox de BD."""
+        was_cloned = synth_repo_synced
+        if task.requires_github and not synth_repo_synced:
             try:
-                # No borrar el workspace si el usuario ya relanzó otro run sobre el mismo
-                # proyecto: ambos comparten ruta y el run nuevo es ahora el dueño.
-                active = self.get_active_generation(task.project_id)
-                owns_workspace = active is None or active.run_id == task.run_id
-                should_purge = task.cancel_requested and owns_workspace
-                preserve_prior_specs = bool(task.spec_id and task.implemented_spec_ids and task.retention == "keep")
-                retain = True
-                if handle is not None:
-                    # Al cancelar la spec 0 o en retention=delete, purgar todo el workspace;
-                    # en incremental con specs previas en retention=keep, conservar las anteriores.
-                    if (should_purge and not preserve_prior_specs) or (task.retention == "delete" and push_ok):
-                        retain = False
-                    strategy.cleanup(handle, retain_files=retain)
-                    if should_purge and not preserve_prior_specs:
-                        with contextlib.suppress(Exception):
-                            if handle.workspace_dir.exists():
-                                shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+                was_cloned = await asyncio.to_thread(
+                    GitHubService().prepare_workspace_repo,
+                    task.access_token,
+                    task.user_id,
+                    task.repo_name,
+                    task.branch,
+                    str(task.workspace_dir),
+                    pull_if_present=True,
+                    process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
+                )
+            except HTTPException as exc:
+                raise CodegenError(
+                    "github_push_failed", f"GitHub: {redact_secrets(str(exc.detail), task.api_keys.values())}"
+                ) from exc
+            if was_cloned:
+                self._emit_and_record_event(task, status_event("cloning", "restaurando código desde GitHub"))
+
+        if was_cloned and not task.implemented_spec_ids:
+            workspace_git.clean_first_spec_workspace(task.workspace_dir)
+
+        prior_git_head = workspace_git.git_head_sha(task.workspace_dir)
+        shared_postgres: DatabaseSandbox | None = None
+
+        if task.level == "full" and (isinstance(strategy, ContainerStrategy) or get_db_target().engine_id == "sqlite"):
+            db_target = get_db_target()
+            try:
+                shared_postgres = await asyncio.to_thread(create_db_sandbox(task).start)
+                self._active_db_sandboxes[task.run_id] = shared_postgres
+                if isinstance(strategy, ContainerStrategy):
+                    handle.network_name = shared_postgres.network_name
+                    if shared_postgres.dev_database_url:
+                        handle.extra_env["TEST_DATABASE_URL"] = shared_postgres.dev_database_url
+                        if db_target.engine_id == "postgres":
+                            handle.extra_env["KOSMO_POSTGRES_DEV_URL"] = shared_postgres.dev_database_url
+            except Exception as exc:
+                logger.warning(
+                    "No se pudo pre-iniciar %s para OpenCode: %s",
+                    type(shared_postgres).__name__ if shared_postgres else "db_sandbox",
+                    exc,
+                )
                 if shared_postgres is not None:
-                    self._active_db_sandboxes.pop(task.run_id, None)
-                    with contextlib.suppress(Exception):
-                        shared_postgres.close()
-                if handle is not None and retain and prior_git_head and (
-                    should_purge or outcome not in ("completed", "push_failed")
-                ):
-                    await asyncio.to_thread(workspace_git.restore_git_baseline, handle.workspace_dir, prior_git_head)
-                if should_purge:
-                    with contextlib.suppress(Exception):
-                        self.reset_project_code(
-                            task.user_id,
-                            task.project_id,
-                            spec_id=task.spec_id,
-                            _ignore_active_run_id=task.run_id,
+                    shared_postgres.close()
+                shared_postgres = None
+
+        return prior_git_head, shared_postgres
+
+    async def _run_remediation_loop(
+        self,
+        task: CodegenTask,
+        *,
+        handle: Any,
+        engine: OpenCodeEngine,
+        strategy: CodegenStrategy,
+        shared_postgres: DatabaseSandbox | None,
+        baseline_migrations: set[str],
+        prior_git_head: str | None,
+    ) -> tuple[list[str], tuple[str, str] | None]:
+        """Ciclo de auto-reparación determinista hasta agotar `max_remediation_attempts`."""
+        max_remediation_attempts = settings.codegen_max_remediation_attempts
+        fatal_problems: list[str] = []
+        advisory_problems: list[str] = []
+        warnings: list[str] = []
+        environment_retried = False
+        requirements_audit_completed = False
+        next_only_e2e = False
+        next_skip_backend = False
+        wip_checkpoint_sha: str | None = None
+        attempt = 0
+
+        while attempt <= max_remediation_attempts:
+            if task.cancel_requested:
+                break
+
+            is_final_pass = attempt >= max_remediation_attempts
+            if next_only_e2e:
+                self._emit_and_record_event(
+                    task,
+                    status_event("verifying", "Revalidando únicamente E2E (sin cambios en src/)..."),
+                )
+            elif next_skip_backend:
+                self._emit_and_record_event(
+                    task,
+                    status_event("verifying", "Revalidando frontend y E2E (backend sin cambios y ya verificado)..."),
+                )
+            advisory_problems = []
+            audit_out: dict[str, Any] = {"reviewed": False, "gaps": []}
+            eval_kwargs: dict[str, Any] = {
+                "include_e2e": True,
+                "run_prechecks": not next_only_e2e,
+                "only_e2e": next_only_e2e,
+                "ignore_advisory": is_final_pass,
+                "advisory_out": advisory_problems,
+                "postgres": shared_postgres,
+                "audit_fn": (
+                    (
+                        lambda: requirements_audit.audit_requirements_coverage(
+                            task,
+                            emit_event=self._emit_and_record_event,
                         )
-                    if preserve_prior_specs and handle is not None:
-                        with contextlib.suppress(Exception):
-                            _remove_symlinks(handle.workspace_dir)
-                            workspace_git.cleanup_ephemeral_artifacts(handle.workspace_dir)
-                elif handle is not None and retain:
-                    # El código fuente puede conservarse para la siguiente spec, pero
-                    # los entornos y builds ocupan cientos de MB y se recrean.
+                    )
+                    if not requirements_audit_completed and not next_only_e2e and not task.cancel_requested
+                    else None
+                ),
+                "audit_out": audit_out,
+            }
+            if next_skip_backend:
+                eval_kwargs["skip_backend"] = True
+            fatal_problems, warnings = await verification_orchestrator.run_verification_and_collect_issues(
+                task,
+                **eval_kwargs,
+                emit_event=self._emit_and_record_event,
+                active_verifiers=self._active_verifiers,
+            )
+            for warning in warnings:
+                self._emit_and_record_event(task, event("text", text=f"▲ Advertencia de despliegue: {warning}"))
+
+            if audit_out.get("reviewed"):
+                requirements_audit_completed = True
+                audit_gaps = list(audit_out.get("gaps") or [])
+                if audit_gaps:
+                    if not is_final_pass:
+                        fatal_problems.extend(audit_gaps)
+                    else:
+                        advisory_problems.extend(audit_gaps)
+
+            if not fatal_problems:
+                for advisory_issue in advisory_problems:
+                    self._emit_and_record_event(
+                        task,
+                        event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
+                    )
+                break
+
+            if is_final_pass:
+                for advisory_issue in advisory_problems:
+                    self._emit_and_record_event(
+                        task,
+                        event("text", text=f"▲ Advertencia de calidad (no bloqueante): {advisory_issue}"),
+                    )
+                for blocking_issue in fatal_problems:
+                    self._emit_and_record_event(
+                        task,
+                        event("text", text=f"▲ Advertencia de verificación (se entrega sin bloqueo): {blocking_issue}"),
+                    )
+                break
+
+            if all(verification_orchestrator.is_environment_problem(problem) for problem in fatal_problems):
+                if not environment_retried:
+                    environment_retried = True
+                    self._emit_and_record_event(
+                        task,
+                        status_event(
+                            "verifying",
+                            "Fallo de entorno detectado; reintentando verificación sin consumir un intento de IA",
+                        ),
+                    )
+                    continue
+                for blocking_issue in fatal_problems:
+                    self._emit_and_record_event(
+                        task,
+                        event("text", text=f"▲ Advertencia de entorno (se entrega sin bloqueo): {blocking_issue}"),
+                    )
+                break
+
+            self._emit_and_record_event(
+                task,
+                status_event(
+                    "running",
+                    f"Verificación detectó {len(fatal_problems)} problema(s). Solicitando a OpenCode que lo solvente (intento {attempt + 1}/{max_remediation_attempts})...",
+                ),
+            )
+            self._emit_and_record_event(
+                task,
+                event(
+                    "text",
+                    text=f"▲ Observaciones a resolver por OpenCode (intento {attempt + 1}/{max_remediation_attempts}):\n"
+                    + "\n".join(f"• {blocking_issue}" for blocking_issue in fatal_problems),
+                ),
+            )
+
+            only_e2e_failed = (
+                bool(fatal_problems)
+                and not advisory_problems
+                and all(blocking_issue.startswith("e2e frontend") for blocking_issue in fatal_problems)
+            )
+            backend_problem_prefixes = (
+                "prepare backend",
+                "ruff backend",
+                "import app",
+                "migrations postgres",
+                "smoke backend",
+                "pytest backend",
+                "PostgreSQL de verificación",
+                "sandbox_unavailable",
+            )
+            backend_passed_cleanly = bool(fatal_problems) and not any(
+                blocking_issue.startswith(backend_problem_prefixes) or "src/backend" in blocking_issue
+                for blocking_issue in fatal_problems
+            )
+            pre_remediation_non_e2e_fingerprint = (
+                workspace_git.workspace_non_e2e_fingerprint(
+                    task.workspace_dir,
+                    ignore_migrations_after=baseline_migrations,
+                )
+                if only_e2e_failed
+                else ""
+            )
+            pre_remediation_backend_fingerprint = (
+                workspace_git.workspace_backend_fingerprint(
+                    task.workspace_dir,
+                    ignore_migrations_after=baseline_migrations,
+                )
+                if backend_passed_cleanly
+                else ""
+            )
+
+            if shared_postgres is not None:
+                await asyncio.to_thread(shared_postgres.reset_dev_database)
+
+            remediation_prompt = verification_orchestrator.build_remediation_prompt(
+                task, fatal_problems, attempt + 1, max_remediation_attempts
+            )
+
+            remediation_started_ms = int(time.time() * 1000)
+            total_input_tokens = task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
+            if total_input_tokens > 10_000_000:
+                task.session_id = None
+            if attempt == 0 and prior_git_head:
+                wip_checkpoint_sha = await asyncio.to_thread(
+                    workspace_git.create_git_checkpoint, task.workspace_dir, task.spec_id
+                )
+            had_session = bool(task.session_id)
+            remediation_error = await self._consume_execution_stream(
+                handle,
+                engine,
+                task,
+                strategy,
+                prompt_override=remediation_prompt,
+                allow_session_fallback=had_session,
+            )
+            if (
+                not task.cancel_requested
+                and remediation_error
+                and had_session
+                and remediation_error.get("code") == "agent_error"
+            ):
+                task.session_id = None
+                self._emit_and_record_event(
+                    task,
+                    event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
+                )
+                remediation_started_ms = int(time.time() * 1000)
+                remediation_error = await self._consume_execution_stream(
+                    handle, engine, task, strategy, prompt_override=remediation_prompt
+                )
+            if task.cancel_requested:
+                break
+            if not task.session_id:
+                task.session_id = resolve_workspace_session_id(task.workspace_dir, since_ms=remediation_started_ms)
+            if remediation_error:
+                err_code = remediation_error.get("code") or "error"
+                if (
+                    err_code in ("insufficient_balance", "timeout")
+                    and wip_checkpoint_sha
+                    and not static_gates.deploy_contract_fatal(task.workspace_dir, include_frontend=True)
+                ):
+                    await asyncio.to_thread(workspace_git.restore_git_checkpoint, task.workspace_dir, wip_checkpoint_sha)
+                    advisory_problems.append(
+                        f"Remediación interrumpida ({err_code}): {remediation_error.get('message') or ''}"
+                    )
+                    self._emit_and_record_event(
+                        task,
+                        event(
+                            "text",
+                            text=f"▲ Remediación detenida ({err_code}); se preserva el código válido de Pasada 0 con advertencias.",
+                        ),
+                    )
+                    break
+                unpublished = remediation_error.get("_unpublished_event")
+                if unpublished is not None:
+                    self._emit_and_record_event(task, unpublished)
+                return [], (err_code, remediation_error["message"])
+
+            write_deploy_files(task.workspace_dir, task)
+            write_base_scaffold(task.workspace_dir, task)
+            write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+            write_workspace_gitignore(task.workspace_dir)
+            post_remediation_non_e2e_fingerprint = (
+                workspace_git.workspace_non_e2e_fingerprint(
+                    task.workspace_dir,
+                    ignore_migrations_after=baseline_migrations,
+                )
+                if only_e2e_failed
+                else ""
+            )
+            post_remediation_backend_fingerprint = (
+                workspace_git.workspace_backend_fingerprint(
+                    task.workspace_dir,
+                    ignore_migrations_after=baseline_migrations,
+                )
+                if backend_passed_cleanly
+                else ""
+            )
+            next_only_e2e = bool(
+                only_e2e_failed
+                and pre_remediation_non_e2e_fingerprint
+                and pre_remediation_non_e2e_fingerprint == post_remediation_non_e2e_fingerprint
+                and (task.workspace_dir / "src" / "frontend" / "dist" / "index.html").exists()
+            )
+            next_skip_backend = bool(
+                not next_only_e2e
+                and backend_passed_cleanly
+                and pre_remediation_backend_fingerprint
+                and pre_remediation_backend_fingerprint == post_remediation_backend_fingerprint
+            )
+            if not next_only_e2e and not next_skip_backend:
+                workspace_git.prune_draft_migrations(task.workspace_dir, baseline_migrations)
+            attempt += 1
+
+        delivery_warnings = list(dict.fromkeys([*warnings, *advisory_problems, *fatal_problems]))
+        return delivery_warnings, None
+
+    async def _push_verified_workspace(
+        self, task: CodegenTask, artifacts: CodegenArtifacts
+    ) -> dict[str, Any] | None:
+        """Publica el commit verificado en GitHub; devuelve None si falla el push."""
+        self._emit_and_record_event(task, status_event("pushing", "subiendo commit a GitHub"))
+        message = workspace_git.commit_message(task)
+        try:
+            return await asyncio.to_thread(
+                GitHubService().commit_and_push_workspace,
+                task.access_token,
+                task.user_id,
+                task.repo_name,
+                task.branch,
+                str(task.workspace_dir),
+                message,
+                process_cb=lambda proc: self._set_git_proc(task.run_id, proc),
+            )
+        except HTTPException as exc:
+            safe_detail = redact_secrets(str(exc.detail), task.api_keys.values())
+            telemetry_and_persistence.persist_generation_state_safely(
+                task,
+                artifacts,
+                {},
+                status="push_failed",
+                generated=True,
+                error=f"GitHub: {safe_detail}",
+            )
+            self._emit_and_record_event(task, error_event("github_push_failed", f"GitHub: {safe_detail}"))
+            return None
+
+    async def _cleanup_after_pipeline(
+        self,
+        task: CodegenTask,
+        *,
+        strategy: CodegenStrategy,
+        handle: Any,
+        shared_postgres: DatabaseSandbox | None,
+        prior_git_head: str | None,
+        push_ok: bool,
+        outcome: str,
+        started_monotonic: float,
+        artifacts: CodegenArtifacts,
+        commit_info: dict[str, Any],
+        delivery_warnings: list[str],
+    ) -> None:
+        """Limpia sandbox, contenedores/efímeros y finaliza stream SSE."""
+        try:
+            active = self.get_active_generation(task.project_id)
+            owns_workspace = active is None or active.run_id == task.run_id
+            should_purge = task.cancel_requested and owns_workspace
+            preserve_prior_specs = bool(task.spec_id and task.implemented_spec_ids and task.retention == "keep")
+            retain = True
+            if handle is not None:
+                if (should_purge and not preserve_prior_specs) or (task.retention == "delete" and push_ok):
+                    retain = False
+                strategy.cleanup(handle, retain_files=retain)
+                if should_purge and not preserve_prior_specs:
+                    with contextlib.suppress(Exception):
+                        if handle.workspace_dir.exists():
+                            shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+            if shared_postgres is not None:
+                self._active_db_sandboxes.pop(task.run_id, None)
+                with contextlib.suppress(Exception):
+                    shared_postgres.close()
+            if (
+                handle is not None
+                and retain
+                and prior_git_head
+                and (should_purge or outcome not in ("completed", "push_failed"))
+            ):
+                await asyncio.to_thread(workspace_git.restore_git_baseline, handle.workspace_dir, prior_git_head)
+            if should_purge:
+                with contextlib.suppress(Exception):
+                    self.reset_project_code(
+                        task.user_id,
+                        task.project_id,
+                        spec_id=task.spec_id,
+                        _ignore_active_run_id=task.run_id,
+                    )
+                if preserve_prior_specs and handle is not None:
                     with contextlib.suppress(Exception):
                         _remove_symlinks(handle.workspace_dir)
                         workspace_git.cleanup_ephemeral_artifacts(handle.workspace_dir)
-                if task.cancel_requested:
-                    outcome = "cancelled"
-                duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
-                finish_extra: dict[str, Any] = {
-                    "files_count": len(artifacts.files),
-                    "commit_sha": commit_info.get("commit_sha"),
-                    "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
-                    "duration_minutes": duration_minutes,
-                }
-                if delivery_warnings:
-                    finish_extra["warnings"] = delivery_warnings
-                self._finalize_generation_stream(task, outcome, finish_extra)
-                # Gracia post-fin: el run sigue consultable 10 min para reconexiones.
-                self._schedule_task_expiration(task)
-            finally:
-                task._cleanup_pending = False
+            elif handle is not None and retain:
+                with contextlib.suppress(Exception):
+                    _remove_symlinks(handle.workspace_dir)
+                    workspace_git.cleanup_ephemeral_artifacts(handle.workspace_dir)
+            if task.cancel_requested:
+                outcome = "cancelled"
+            duration_minutes = round((time.monotonic() - started_monotonic) / 60, 2)
+            finish_extra: dict[str, Any] = {
+                "files_count": len(artifacts.files),
+                "commit_sha": commit_info.get("commit_sha"),
+                "repo_url": f"https://github.com/{task.repo_name}" if task.repo_name else None,
+                "duration_minutes": duration_minutes,
+            }
+            if delivery_warnings:
+                finish_extra["warnings"] = delivery_warnings
+            self._finalize_generation_stream(task, outcome, finish_extra)
+            self._schedule_task_expiration(task)
+        finally:
+            task._cleanup_pending = False
 
     async def _verify_and_push_existing_workspace(self, task: CodegenTask) -> None:
         """Publica el workspace verificado sin invocar IA ni borrar sus archivos/documentos."""

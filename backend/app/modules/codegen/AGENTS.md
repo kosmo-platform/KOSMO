@@ -51,16 +51,15 @@ classDiagram
 
     class CodegenService {
         +prepare_generation_task(current_user, project_id, payload)
-        +_validate_generation_prerequisites(task)
         +register_generation_task(task)
         +start_generation(task)  lanza _run_generation_pipeline en background
-        +_run_generation_pipeline(task)  flujo completo con entrega no-bloqueante
         +subscribe_generation_events(user_id, run_id, after) AsyncIterator~CodegenEvent~
         +get_generation_status(user_id, run_id)
         +list_active_generations(user_id, project_id=None)
         +cancel_generation(run_id)
         +cleanup_orphaned_generation_processes()
-        +_save_code_generation_document()
+        +find_persisted_spec_id_for_generation()
+        +reset_project_code()
     }
     class PostgresSandbox {
         +kosmo_verify (Alembic + E2E)
@@ -109,7 +108,7 @@ sequenceDiagram
     participant DB as PostgreSQL (SQLAlchemy ORM)
 
     R->>S: prepare_generation_task (keys + slot code + artefactos + specs implementadas)
-    Note over S: Síntesis Headless JIT: _ensure_technical_requirements + _ensure_headless_tasks + project_context
+    Note over S: Síntesis Headless JIT: synthesis.ensure_technical_requirements + synthesis.ensure_headless_tasks + project_context
     R->>S: start_generation() → register_generation_task en _active_generation_tasks + _check_concurrency_and_lock_guards → create_task(_run_generation_pipeline)
     Note over S: el pipeline NUNCA se cancela por desconexión del cliente
     S->>S: _validate_generation_prerequisites: binary → llm_key_missing → agent_code → github_*
@@ -123,7 +122,7 @@ sequenceDiagram
     S->>E: execute (1 contenedor persistente) → OpenCode + .kosmo/check.py (schemas|backend|frontend|smoke|all)
     S->>S: write_deploy_files + write_base_scaffold
     loop Hasta CODEGEN_MAX_REMEDIATION_ATTEMPTS=2 (+1 pasada final)
-        S->>S: _run_verification_and_collect_issues (reset kosmo_verify + SandboxVerifier persistente + E2E)
+        S->>S: verification_orchestrator.run_verification_and_collect_issues (reset kosmo_verify + SandboxVerifier + E2E)
         opt Fallo y attempt < max_remediation_attempts
             S->>E: execute(..., prompt_override) en MISMO contenedor (--session) + resellar deploy/scaffold
         end
@@ -176,17 +175,17 @@ sequenceDiagram
   para exigir únicamente las capacidades aplicables a cada spec.
 - **Contrato técnico oculto**: `technical_requirements.py` genera un JSON interno por spec con
   contratos API, criterios de aceptación, `ui_obligations`, invariantes, seguridad, errores y tests
-  obligatorios. Cuando la spec supera 4 requisitos (`split_requirement_sections`),
-  `_generate_chunked_technical_contract` sintetiza primero la cabecera global (`module`, `quality`, `ui`,
+  obligatorios (`synthesis.py`). Cuando la spec supera 4 requisitos (`split_requirement_sections`),
+  `generate_chunked_technical_contract` sintetiza primero la cabecera global (`module`, `quality`, `ui`,
   `cross_cutting`) y luego lotes paralelos de 4 `REQ-XX` (`max_workers` hasta 4, `validate_requirements_batch` + recuperación
   individual por requisito, ensamblados en Python mediante `merge_technical_contract_parts`), evitando
   truncamientos JSON en cualquier proveedor/modelo; para `<= 4` requisitos o `tasks.md`,
-  `_invoke_with_continuation` reanuda automáticamente si el modelo corta por `max_tokens`. Se persiste en
+  `invoke_with_continuation` reanuda automáticamente si el modelo corta por `max_tokens`. Se persiste en
   el doc `technical_requirements`, nunca se expone en los endpoints de documentos ni en la UI, y se
   inyecta en el planificador de tareas y en el prompt de codegen (`prepare_generation_task(..., defer_synthesis=True)`
   difiere la síntesis y pre-clonado a `_run_generation_pipeline()` tras abrir el stream SSE para evitar timeouts de proxy).
   Además, cada workspace genera una copia legible en `specs/<spec_id>/technical_requirements.md` para
-  revisión y respaldo en GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Errores fatales de proveedor (`401` `invalid_api_key` / `402` `insufficient_balance`) en síntesis de `ContratoTecnico` o `Tareas` abortan de inmediato vía `_raise_if_fatal_provider_error` sin persistir contratos degradados; ante fallos transitorios de formato JSON o validación del modelo primario, `_candidate_synthesis_models` reintenta en cadena sobre modelos de respaldo configurados por el usuario (slots SDD `requirements`/`roadmap`/`overview`/`discovery` y proveedores alternativos con API key activa), y `sanitize_e2e_ui_flows(..., autofix_emails=True)` sanea flujos E2E (reparando únicamente la cabecera global `ui`/`quality.e2e` en specs chunked `>4` requisitos). Si aun así se recurre al fallback determinista, este marca `fallback=True` (también en `merge_technical_contract_parts`) y `is_fallback_contract` impide reutilizarlo como contrato válido en corridas posteriores.
+  revisión y respaldo en GitHub; la fuente de verdad sigue siendo el documento en PostgreSQL. Errores fatales de proveedor (`401` `invalid_api_key` / `402` `insufficient_balance`) en síntesis de `ContratoTecnico` o `Tareas` abortan de inmediato vía `raise_if_fatal_provider_error` sin persistir contratos degradados; ante fallos transitorios de formato JSON o validación del modelo primario, `candidate_synthesis_models` reintenta en cadena sobre modelos de respaldo configurados por el usuario (slots SDD `requirements`/`roadmap`/`overview`/`discovery` y proveedores alternativos con API key activa), y `sanitize_e2e_ui_flows(..., autofix_emails=True)` sanea flujos E2E (reparando únicamente la cabecera global `ui`/`quality.e2e` en specs chunked `>4` requisitos). Si aun así se recurre al fallback determinista, este marca `fallback=True` (también en `merge_technical_contract_parts`) y `is_fallback_contract` impide reutilizarlo como contrato válido en corridas posteriores.
 - **Contexto incremental de proyecto**: `project_context.py` resume los contratos de specs ya
   implementadas (APIs, datos, seguridad solo si `has_auth` y UI, omitiendo líneas `- Tests:` upstream para mantener el prompt compacto) y prioriza `_code_summary(workspace, priority_slugs=...)` sobre los archivos reales del repositorio (resolviendo prefijos reales desde `src/backend/backend/main.py`, ordenando primero dependencias directas y módulos de auth/compartidos con hasta 28 rutas por módulo). Asimismo, `workspace_file_summary` (`contracts.py`) lista hasta 260 archivos priorizando núcleo backend/frontend (`main.py`, `models.py`, `routes.py`, `security.py`, `App.tsx`, `client.ts`) sobre tests. Ese resumen se inyecta en el prompt de
   codegen y en la planificación de tareas. No reemplaza el contrato completo de la spec actual y
@@ -198,8 +197,8 @@ sequenceDiagram
   diseño, dependencias, árbol actual y este contrato; el código no debe crear wrappers paralelos.
 - **Tareas Técnicas Ocultas (Headless Tasks JIT con Trazabilidad EARS)**:
   Para reconciliar el paradigma *Citizen Developer* (cero exposición de jerga técnica o UML en la interfaz)
-  con el rigor formal de la ingeniería de software guiada por especificaciones (SDD), `prepare_generation_task()` ejecuta
-  `_ensure_headless_tasks()`. Si `specs/{spec_id}/tasks.md` no existe en la BD, se sintetiza de forma automatizada
+  con el rigor formal de la ingeniería de software guiada por especificaciones (SDD), `prepare_generation_task()` / `_run_pending_synthesis_if_needed()` ejecuta
+  `synthesis.ensure_headless_tasks()`. Si `specs/{spec_id}/tasks.md` no existe en la BD, se sintetiza de forma automatizada
   utilizando el mismo proveedor, modelo (`temperature=0.0`) y credenciales configurados para codegen.
   El modelo (`TASKS_CREATOR_SYSTEM`) actúa como *Principal Software Architect*, traduciendo los requisitos EARS
   a 4 fases prescriptivas (Modelos, Endpoints/Routers, UI React y Tests) con mapeo estricto `[Satisface REQ-XX]`.
@@ -230,20 +229,20 @@ sequenceDiagram
   explícita de NO modificarlos. SQLite queda solo para pruebas locales aisladas; la verificación usa PostgreSQL efímero.
 - **Verificación determinista, remediación y entrega no-bloqueante**: tras `collect()`, el
   pipeline reescribe `render.yaml`/`Dockerfile` (`write_deploy_files`) y `write_base_scaffold`, y
-  ejecuta `_run_verification_and_collect_issues` dentro de **1 único `PostgresSandbox` dual**
+  ejecuta `verification_orchestrator.run_verification_and_collect_issues` dentro de **1 único `PostgresSandbox` dual**
   (`kosmo_verify` para Alembic/E2E — reseteada en cada pasada con `reset_verify_database()` — y
   `kosmo_dev` compartida con OpenCode vía `KOSMO_POSTGRES_DEV_URL`/`TEST_DATABASE_URL`) más
   **1 `SandboxVerifier` persistente** (`exec_run` por etapas con `fail_fast`, `cap_drop=ALL`,
   `no-new-privileges`, `pids_limit`, `read_only`):
   - Si hay fallos y `attempt < CODEGEN_MAX_REMEDIATION_ATTEMPTS` (default **`2`**), re-ejecuta
     OpenCode dentro del **mismo contenedor persistente** (`--session` + caches `/tmp` y `/kosmo-cache` intactos, pasando `--variant low` vía `remediation_variant_args` en modelos `deepseek/` y razonadores `openai/` cuando `prompt_override` está activo)
-    y vuelve a sellar `write_deploy_files` + `write_base_scaffold`. Antes del primer intento de remediación (`attempt == 0`), `_create_git_checkpoint` guarda un snapshot git de `src/` en `refs/kosmo/wip-{spec_id}` (sin mover `HEAD`) para restaurar el código base con `_restore_git_checkpoint` si una remediación es interrumpida por timeout o saldo insuficiente (`402`). Además, `_workspace_backend_fingerprint` y `_workspace_non_e2e_fingerprint` activan reverificación selectiva: si el backend ya pasó limpio y no cambió `src/backend`, la siguiente pasada corre con `skip_backend=True` (conservando la migración borrador verificada); si solo falló E2E y únicamente cambió `.kosmo/e2e/manifest.json`, corre con `only_e2e=True`. Los fallos puros de entorno
+    y vuelve a sellar `write_deploy_files` + `write_base_scaffold`. Antes del primer intento de remediación (`attempt == 0`), `workspace_git.create_git_checkpoint` guarda un snapshot git de `src/` en `refs/kosmo/wip-{spec_id}` (sin mover `HEAD`) para restaurar el código base con `workspace_git.restore_git_checkpoint` si una remediación es interrumpida por timeout o saldo insuficiente (`402`). Además, `workspace_backend_fingerprint` y `workspace_non_e2e_fingerprint` activan reverificación selectiva: si el backend ya pasó limpio y no cambió `src/backend`, la siguiente pasada corre con `skip_backend=True` (conservando la migración borrador verificada); si solo falló E2E y únicamente cambió `.kosmo/e2e/manifest.json`, corre con `only_e2e=True`. Los fallos puros de entorno
     (Docker/Playwright/DooD) reintentan la verificación 1 vez sin consumir intento de IA.
   - **Entrega no-bloqueante en `_run_generation_pipeline`:** al llegar a la pasada final (`is_final_pass`),
     cualquier observación restante (heurísticas de `static_gates`/`advisory_problems` o fallos
     remanentes de checks/entorno) se registra en `delivery_warnings` (`▲ Advertencia ...`) y se
     ejecuta igualmente `write_manifest` + `commit_and_push_workspace` + `status="completed"`.
-    Únicamente `_verify_artifact_contract` (usado por `publish_only=true`) sigue bloqueando con
+    Únicamente `verification_orchestrator.verify_artifact_contract` (usado por `publish_only=true`) sigue bloqueando con
     `CodegenError("deploy_check_failed")` si el contrato no pasa.
   - Toolchain: `ruff`, `import app`, `smoke backend` (`static_gates.backend_smoke_script`),
     migraciones PostgreSQL (`alembic upgrade head` en `kosmo_verify` y en `TEST_DATABASE_URL` si difiere, `revision --autogenerate`, `alembic check`, pasando `KOSMO_E2E_RESET_DB="0"` a E2E cuando el esquema ya migró en la misma pasada),
@@ -251,8 +250,8 @@ sequenceDiagram
     (`prepare frontend`, omitido y auto-sellado en `.kosmo/.fe-deps.sha256` si ya existen `node_modules/.bin/tsc`, `vite` y `bun.lock`),
     `bunx tsc` (`tsc frontend`), `eslint`, `vitest`/`test frontend` (`--maxWorkers=2 --outputFile=../../.kosmo/vitest-report.json`), `bun run build`, `smoke frontend (playwright)` (omitido en `stage1_checks` cuando correrá `e2e frontend (real)`),
     `e2e frontend (real)` (`.kosmo/e2e/run-real.sh` con `ALLOW_DEV_SESSION=1`, `playwright-core` + `chromium-headless-shell`, soporte de `expect_text` sin selector sobre `body`, `expect_url`/`expect_path`, `expect_not_text` y `.first()` en `pickLocator`), verificación de ejecución real de `required_tests`
-    (`verify_executed_tests`) y 1 pasada de auditoría adversarial independiente de requisitos EARS
-    (`_run_adversarial_requirements_audit`, stage `AuditoriaRequisitos`) ejecutada **en paralelo** con las ramas backend/frontend de `SandboxVerifier` inmediatamente después de `prefix_checks` (usando `ThreadPoolExecutor` de hasta 4 workers; si fallan los checks base de backend/infra la tarea se cancela con `audit_task.cancel()` y sus hallazgos se descartan), con lotes dinámicos por `context_window` real
+    (`verify_executed_tests`) y 1 pasada de auditoría independiente de cobertura de requisitos EARS
+    (`requirements_audit.audit_requirements_coverage`, stage `AuditoriaRequisitos`) ejecutada **en paralelo** con las ramas backend/frontend de `SandboxVerifier` inmediatamente después de `prefix_checks` (usando `ThreadPoolExecutor` de hasta 4 workers; si fallan los checks base de backend/infra la tarea se cancela con `audit_task.cancel()` y sus hallazgos se descartan), con lotes dinámicos por `context_window` real
     (`PricingCatalogService`/`ProviderModel`), índice global de símbolos, partición AST sin corte `[:9000]`
     y halving automático ante `context_length`/`413`/`TPM`, reiniciando `--session` si `input_tokens + cached_input_tokens + cache_creation_tokens > 10M`. Timeout por check de 10 min; pasos Playwright acotados a `5s`/`8s` con polling reactivo en `expect_text` y drenado de red en vuelo al cerrar.
     Además, `static_gates.py` valida selectores `data-testid` y `[name=...]` del manifiesto también en
@@ -341,13 +340,13 @@ sequenceDiagram
     "command still running" para opencode; sin el timeout por defecto, nunca retornaba). Por eso
     `verification_rules` ahora PROHIBE levantar servidores incluso como smoke test: se valida con
     el TestClient de FastAPI/httpx dentro de pytest (sin puertos).
-- **Telemetría de codegen**: cada evento `step_finish` emitido por OpenCode se acumula y se tarifica **paso a paso** en `_resolve_step_usage_cost` / `_accumulate_usage` sumando `input + cache_read + cache_write` (evitando recorte de caché), evaluando `context_tiers` sobre ese único turno (sin falsos positivos de contexto largo al sumar sesiones completas) y usando `step_finish.cost` (`reported_cost`) como respaldo prorrateado si un modelo experimental no existe en el catálogo dinámico (`allow_miss_refresh=False` para no introducir latencia en streaming). Se persiste una sola vez en `token_usage_logs` con `feature="code_generation"`; las llamadas LLM previas de `Tareas` y `ContratoTecnico` se registran vía `TokenUsageLoggerCallback`.
+- **Telemetría de codegen** (`telemetry_and_persistence.py`): cada evento `step_finish` emitido por OpenCode se acumula y se tarifica **paso a paso** en `resolve_step_usage_cost` / `accumulate_usage` sumando `input + cache_read + cache_write` (evitando recorte de caché), evaluando `context_tiers` sobre ese único turno (sin falsos positivos de contexto largo al sumar sesiones completas) y usando `step_finish.cost` (`reported_cost`) como respaldo prorrateado si un modelo experimental no existe en el catálogo dinámico (`allow_miss_refresh=False` para no introducir latencia en streaming). Se persiste una sola vez en `token_usage_logs` con `feature="code_generation"`; las llamadas LLM previas de `Tareas` y `ContratoTecnico` se registran vía `TokenUsageLoggerCallback`.
 - **Sin porcentaje de progreso** (opencode no lo reporta): el frontend usa barra indeterminada.
 - **Modelos/proveedores**: el slot `code` se resuelve con el catálogo único
   (`app/core/provider_catalog.py`: `opencode_models_for`, `opencode_default_model_for`, `is_opencode_model_supported`, `LLM_PROVIDERS`), filtrando dinámicamente los modelos compatibles con OpenCode según el feed vivo de `models.dev` (`PricingCatalogService`) y sembrando `{workspace}/.kosmo/opencode-home/.cache/opencode/models.json`. Modelo
   inválido para opencode → cae a `opencode_default_model_for(provider)` o se omite `--model`.
 - **Verificación dentro de OpenCode (`.kosmo/check.py`) y sin servidores sueltos** (`templates.py::verification_rules`): el prompt instruye al agente a validar por capas con `uv run python -c "import ..."`, `compileall`, `ruff`, `pytest` (usando `KOSMO_POSTGRES_DEV_URL`/`TEST_DATABASE_URL` si existe), `tsc --noEmit`, `eslint`, `bun run build`, y **`python3 .kosmo/check.py --stage schemas|backend|frontend|all`**. Se prohíbe explícitamente leer `.kosmo/check.py`/`.kosmo/e2e/runner.mjs`, ejecutar `--stage smoke` o levantar servidores manuales en segundo plano (`uvicorn &`, `vite dev`): `--stage smoke` (`uvicorn /health + CORS` y `Bun.serve() + Chromium`) y el E2E real los ejecuta únicamente `SandboxVerifier` al finalizar el turno. El workspace incluye `README.md` y `AGENTS.md` autogenerados con esos comandos.
-- **Incrementalidad, prompts y limpieza**: `prepare_generation_task` calcula `implemented_spec_ids` (`doc_key="code"` generados) e invalida contratos/tareas vía `spec_inputs_hash` (`requirements + overview + design`); bajo `retention="delete"`, pre-clona el repositorio antes de sintetizar contrato/tareas para leer el código existente (y `_run_generation_pipeline` reutiliza ese clon `synth_repo_synced` sin clonar dos veces). `project_context.py` prioriza `_code_summary(workspace)` antes de contratos previos, `materialize_cli_prompt` escribe prompts >4000 caracteres en `.kosmo/prompt.txt` para evitar límites `ARG_MAX`/`cmd.exe`, y `write_kosmo_verification_assets(..., overwrite_manifest=False)` preserva ajustes a `.kosmo/e2e/manifest.json` durante remediaciones. En Spec 2+ con `retention="keep"`, errores o cancelaciones restauran el commit base limpio (`_restore_git_baseline`, limpiando también `__pycache__` y directorios fantasma vacíos en `src/`).
+- **Incrementalidad, prompts y limpieza**: `prepare_generation_task` calcula `implemented_spec_ids` (`doc_key="code"` generados) e invalida contratos/tareas vía `spec_inputs_hash` (`requirements + overview + design`); bajo `retention="delete"`, pre-clona el repositorio antes de sintetizar contrato/tareas para leer el código existente (y `_run_generation_pipeline` reutiliza ese clon `synth_repo_synced` sin clonar dos veces). `project_context.py` prioriza `_code_summary(workspace)` antes de contratos previos, `materialize_cli_prompt` escribe prompts >4000 caracteres en `.kosmo/prompt.txt` para evitar límites `ARG_MAX`/`cmd.exe`, y `write_kosmo_verification_assets(..., overwrite_manifest=False)` preserva ajustes a `.kosmo/e2e/manifest.json` durante remediaciones. En Spec 2+ con `retention="keep"`, errores o cancelaciones restauran el commit base limpio (`workspace_git.restore_git_baseline`, limpiando también `__pycache__` y directorios fantasma vacíos en `src/`).
 - **Cancelación y concurrencia**: cancelar ejecuta el kill de `task.process` / contenedor (fuera del event loop cuando aplica), cierra `SandboxVerifier` y `PostgresSandbox` activos (`_active_db_sandboxes`) y termina subprocesos Git (`_active_git_subprocesses`). La cancelación de un `run_id` expirado en RAM se acota únicamente al `spec_id` asociado (`find_persisted_spec_id_for_generation`) sin borrar otras specs ni el workspace completo. Si ya existe otro run activo o limpieza pendiente (`_cleanup_pending`), bloquea inicios concurrentes sobre el proyecto.
 - **Estrategia seleccionable**: `settings.codegen_strategy` (`local` | `container` | `docker` | `cloud`) → `strategy_for()`. En modo contenedor (`CODEGEN_STRATEGY=container` o `docker`), OpenCode corre dentro de la imagen `kosmo-codegen-runner:latest`, aislando el sistema de archivos del host y garantizando compatibilidad multiplataforma (Linux, Windows, macOS y entornos Docker-out-of-Docker).
 - **Multiplataforma**: psutil (kill), `pathlib` (rutas), subprocess con decode `utf-8/errors=replace`.
@@ -388,9 +387,13 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
 ## Estructura de archivos
 
 - `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía `subscribe_generation_events`), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `POST .../reset`, `GET /settings` (política pública; sin lógica de negocio).
-- `schemas.py` — `CodegenRequest` (campos opcionales → se resuelven contra settings), `CodegenTask` (con `implemented_spec_ids`), `RuntimeHandle`, `CodegenArtifacts`.
-- `service.py` — `CodegenService` (Façade): `_validate_generation_prerequisites`, resolución de credenciales/slot, `start_generation()`/
-  `_run_generation_pipeline()` en background, broadcast/replay (`_emit_and_record_event`/`subscribe_generation_events`), `cleanup_orphaned_generation_processes()`, pipeline GitHub git-native, `doc_key="code"`.
+- `schemas.py` — `CodegenRequest` (campos opcionales → se resuelven contra settings), `CodegenTask` (con `implemented_spec_ids`), `CodegenError`, `RuntimeHandle`, `CodegenArtifacts`.
+- `service.py` — `CodegenService` (Façade + registro RAM/SSE): `_validate_generation_prerequisites`, `start_generation()`/`_run_generation_pipeline()` (coordinación macro en 4 sub-fases: `_run_pending_synthesis_if_needed`, `_prepare_workspace_and_sandbox`, `_run_remediation_loop`, `_push_verified_workspace`, `_cleanup_after_pipeline`), broadcast/replay (`_emit_and_record_event`/`subscribe_generation_events`), y delegación Façade a colaboradores cohesivos (`workspace_git`, `requirements_audit`, `telemetry_and_persistence`, `synthesis`, `verification_orchestrator`).
+- `workspace_git.py` — Huellas selectivas (`workspace_backend_fingerprint`, `workspace_non_e2e_fingerprint`), baseline/poda de migraciones borrador, checkpoints/restore Git en `refs/kosmo/wip-*`, limpieza de efímeros y plantilla de commit.
+- `requirements_audit.py` — Auditoría multi-lote de cobertura de requisitos EARS (`audit_requirements_coverage`) dimensionada por `context_window`, con índice global de símbolos y halving automático.
+- `telemetry_and_persistence.py` — Tarificación paso a paso (`accumulate_usage`, `record_codegen_usage`), persistencia de `doc_key="code"`/trazabilidad, búsqueda de `spec_id` expirado, `reset_project_code` y limpieza de huérfanos.
+- `synthesis.py` — Resolución del slot `code` (`resolve_slot`), continuación automática (`invoke_with_continuation`), síntesis de `technical_requirements` (monolítica o chunked) y planificación de `tasks` (`ensure_headless_tasks`) con respaldo multi-modelo.
+- `verification_orchestrator.py` — Orquestación determinista de verificación post-agente (`run_verification_and_collect_issues`, `verify_artifact_contract`), prechecks (`collect_precheck_problems`), catálogo `verification_checks`, ejecución en `DatabaseSandbox` + `SandboxVerifier` y `build_remediation_prompt`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
   (`Popen`+`readline`, drenado de stderr, `remediation_variant_args` y `classify_provider_error`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
