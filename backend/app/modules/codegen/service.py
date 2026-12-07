@@ -1424,41 +1424,41 @@ class CodegenService:
 
     # ── Publicación / broadcast ──────────────────────────────────────────
 
-    def _publish(self, task: CodegenTask, ev: CodegenEvent) -> CodegenEvent:
-        if ev.kind == "session":
-            session_id = str(ev.payload.get("session_id") or "").strip()
+    def _publish(self, task: CodegenTask, codegen_event: CodegenEvent) -> CodegenEvent:
+        if codegen_event.kind == "session":
+            session_id = str(codegen_event.payload.get("session_id") or "").strip()
             if session_id and not task.session_id:
                 task.session_id = session_id
-            return ev
+            return codegen_event
         if task.api_keys:
             from app.core.crypto import redact_secrets
 
             secrets_vals = task.api_keys.values()
 
-            def _redact_nested(val: Any) -> Any:
-                if isinstance(val, str):
-                    return redact_secrets(val, secrets_vals)
-                if isinstance(val, dict):
-                    return {nested_key: _redact_nested(nested_value) for nested_key, nested_value in val.items()}
-                if isinstance(val, list):
-                    return [_redact_nested(item) for item in val]
-                return val
+            def _redact_nested(nested_value: Any) -> Any:
+                if isinstance(nested_value, str):
+                    return redact_secrets(nested_value, secrets_vals)
+                if isinstance(nested_value, dict):
+                    return {nested_key: _redact_nested(nested_item) for nested_key, nested_item in nested_value.items()}
+                if isinstance(nested_value, list):
+                    return [_redact_nested(item) for item in nested_value]
+                return nested_value
 
             for key in ("message", "text", "output"):
-                if key in ev.payload and isinstance(ev.payload[key], str):
-                    ev.payload[key] = redact_secrets(ev.payload[key], secrets_vals)
-            if "args" in ev.payload and ev.payload["args"] is not None:
-                ev.payload["args"] = _redact_nested(ev.payload["args"])
+                if key in codegen_event.payload and isinstance(codegen_event.payload[key], str):
+                    codegen_event.payload[key] = redact_secrets(codegen_event.payload[key], secrets_vals)
+            if "args" in codegen_event.payload and codegen_event.payload["args"] is not None:
+                codegen_event.payload["args"] = _redact_nested(codegen_event.payload["args"])
         task.seq_counter += 1
-        ev.seq = task.seq_counter
-        task.event_log.append({"kind": ev.kind, "payload": dict(ev.payload), "seq": ev.seq})
+        codegen_event.seq = task.seq_counter
+        task.event_log.append({"kind": codegen_event.kind, "payload": dict(codegen_event.payload), "seq": codegen_event.seq})
         if len(task.event_log) > EVENT_LOG_MAX:
             task.event_log.pop(0)
 
         def _fanout() -> None:
             for queue in list(task.subscribers):
                 try:
-                    queue.put_nowait(ev)
+                    queue.put_nowait(codegen_event)
                 except asyncio.QueueFull:
                     task.subscribers.discard(queue)  # consumidor lento: se reconecta con after=seq
 
@@ -1471,7 +1471,7 @@ class CodegenService:
             loop.call_soon_threadsafe(_fanout)
         else:
             _fanout()
-        return ev
+        return codegen_event
 
     @staticmethod
     def _resolve_step_usage_cost(task: CodegenTask, payload: dict[str, Any]) -> dict[str, float]:
@@ -1880,11 +1880,11 @@ class CodegenService:
                     path.unlink(missing_ok=True)
 
     @classmethod
-    def _set_git_proc(cls, run_id: str, proc: Any) -> None:
-        if proc is None:
+    def _set_git_proc(cls, run_id: str, git_process: Any) -> None:
+        if git_process is None:
             cls._active_git_procs.pop(run_id, None)
         else:
-            cls._active_git_procs[run_id] = proc
+            cls._active_git_procs[run_id] = git_process
 
     @staticmethod
     def _git_head_sha(workspace: Path) -> str | None:
@@ -3312,60 +3312,60 @@ class CodegenService:
         return min(90_000, max(12_000, safe_input_tokens * 3))
 
     @staticmethod
-    def _audit_symbol_index(ws: Path, files: list[Path]) -> str:
+    def _audit_symbol_index(workspace_dir: Path, files: list[Path]) -> str:
         """Índice compacto de archivos y símbolos/rutas para evitar falsos positivos entre lotes."""
         lines: list[str] = []
-        for path in files:
-            rel = path.relative_to(ws).as_posix()
-            text = _read_generated_text(path)
-            if not text:
+        for file_path in files:
+            relative_path = file_path.relative_to(workspace_dir).as_posix()
+            source_text = _read_generated_text(file_path)
+            if not source_text:
                 continue
             symbols: list[str] = []
-            if path.suffix == ".py":
+            if file_path.suffix == ".py":
                 try:
-                    tree = ast.parse(text)
+                    tree = ast.parse(source_text)
                     for stmt in tree.body:
                         if isinstance(stmt, ast.ClassDef):
                             symbols.append(f"class {stmt.name}")
                         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                             symbols.append(stmt.name)
                 except SyntaxError:
-                    symbols = re.findall(r"^(?:def|async def|class)\s+([a-zA-Z_]\w*)", text, re.MULTILINE)
+                    symbols = re.findall(r"^(?:def|async def|class)\s+([a-zA-Z_]\w*)", source_text, re.MULTILINE)
             else:
                 symbols = [
                     export_match.group(1) or export_match.group(2)
                     for export_match in re.finditer(
                         r"export\s+(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z_]\w*)|export\s+const\s+([a-zA-Z_]\w*)",
-                        text,
+                        source_text,
                     )
                 ]
-            lines.append(f"- {rel}: {', '.join(symbols) if symbols else '(módulo)'}")
+            lines.append(f"- {relative_path}: {', '.join(symbols) if symbols else '(módulo)'}")
         return "\n".join(lines)
 
     @staticmethod
-    def _split_code_for_audit(rel: str, text: str, max_block_chars: int) -> list[tuple[str, str]]:
+    def _split_code_for_audit(relative_path: str, source_text: str, max_block_chars: int) -> list[tuple[str, str]]:
         """Divide un archivo grande por unidades sintácticas (AST en Python o bloques de líneas) sin perder contenido."""
-        if len(text) <= max_block_chars:
-            return [(rel, text)]
+        if len(source_text) <= max_block_chars:
+            return [(relative_path, source_text)]
 
         parts: list[str] = []
-        if rel.endswith(".py"):
+        if relative_path.endswith(".py"):
             try:
-                tree = ast.parse(text)
-                lines = text.splitlines(keepends=True)
+                tree = ast.parse(source_text)
+                lines = source_text.splitlines(keepends=True)
                 chunk_buffer: list[str] = []
-                buf_len = 0
+                buffer_length = 0
                 for stmt in tree.body:
                     start = max(0, getattr(stmt, "lineno", 1) - 1)
                     end = getattr(stmt, "end_lineno", len(lines)) or len(lines)
                     segment = "".join(lines[start:end])
-                    if chunk_buffer and buf_len + len(segment) > max_block_chars:
+                    if chunk_buffer and buffer_length + len(segment) > max_block_chars:
                         parts.append("".join(chunk_buffer))
                         chunk_buffer = [segment]
-                        buf_len = len(segment)
+                        buffer_length = len(segment)
                     else:
                         chunk_buffer.append(segment)
-                        buf_len += len(segment)
+                        buffer_length += len(segment)
                 if chunk_buffer:
                     parts.append("".join(chunk_buffer))
             except SyntaxError:
@@ -3373,31 +3373,31 @@ class CodegenService:
 
         if not parts:
             chunk_buffer = []
-            buf_len = 0
-            for line in text.splitlines(keepends=True):
-                if chunk_buffer and buf_len + len(line) > max_block_chars:
+            buffer_length = 0
+            for line in source_text.splitlines(keepends=True):
+                if chunk_buffer and buffer_length + len(line) > max_block_chars:
                     parts.append("".join(chunk_buffer))
                     chunk_buffer = [line]
-                    buf_len = len(line)
+                    buffer_length = len(line)
                 else:
                     chunk_buffer.append(line)
-                    buf_len += len(line)
+                    buffer_length += len(line)
             if chunk_buffer:
                 parts.append("".join(chunk_buffer))
 
         total_parts = len(parts)
-        return [(f"{rel} [parte {part_index}/{total_parts}]", chunk) for part_index, chunk in enumerate(parts, start=1)]
+        return [(f"{relative_path} [parte {part_index}/{total_parts}]", chunk) for part_index, chunk in enumerate(parts, start=1)]
 
     @classmethod
     def _build_audit_batches(
         cls,
-        ws: Path,
+        workspace_dir: Path,
         contract: ArchitectureContract,
         budget_chars: int,
     ) -> tuple[str, list[tuple[str, list[tuple[str, str]]]]]:
         """Arma lotes completos Backend y Frontend respetando el presupuesto del modelo sin descartar archivos."""
         backend_files: list[Path] = []
-        backend_module_dir = ws / contract.backend_dir
+        backend_module_dir = workspace_dir / contract.backend_dir
         if backend_module_dir.is_dir():
             backend_files.extend(
                 sorted(
@@ -3406,14 +3406,14 @@ class CodegenService:
                     if "__pycache__" not in backend_file.parts and backend_file.name != "__init__.py"
                 )
             )
-        fe_files: list[Path] = []
-        frontend_src_dir = ws / "src" / "frontend" / "src"
+        frontend_files: list[Path] = []
+        frontend_src_dir = workspace_dir / "src" / "frontend" / "src"
         if (frontend_src_dir / "App.tsx").is_file():
-            fe_files.append(frontend_src_dir / "App.tsx")
+            frontend_files.append(frontend_src_dir / "App.tsx")
         frontend_api_dir = frontend_src_dir / "api"
         if frontend_api_dir.is_dir():
             slug_tokens = [slug_token for slug_token in contract.module_slug.split("_") if len(slug_token) >= 4]
-            fe_files.extend(
+            frontend_files.extend(
                 sorted(
                     api_file
                     for api_file in frontend_api_dir.glob("*.ts*")
@@ -3424,9 +3424,9 @@ class CodegenService:
                     )
                 )
             )
-        frontend_module_dir = ws / contract.frontend_dir
+        frontend_module_dir = workspace_dir / contract.frontend_dir
         if frontend_module_dir.is_dir():
-            fe_files.extend(
+            frontend_files.extend(
                 sorted(
                     frontend_file
                     for frontend_file in frontend_module_dir.rglob("*.ts*")
@@ -3434,21 +3434,21 @@ class CodegenService:
                 )
             )
 
-        symbol_index = cls._audit_symbol_index(ws, backend_files + fe_files)
+        symbol_index = cls._audit_symbol_index(workspace_dir, backend_files + frontend_files)
         max_single = max(6_000, int(budget_chars * 0.75))
         batches: list[tuple[str, list[tuple[str, str]]]] = []
 
-        for scope_name, file_list in (("backend", backend_files), ("frontend", fe_files)):
+        for scope_name, file_list in (("backend", backend_files), ("frontend", frontend_files)):
             if not file_list:
                 continue
             current: list[tuple[str, str]] = []
             current_chars = 0
-            for path in file_list:
-                rel = path.relative_to(ws).as_posix()
-                text = _read_generated_text(path)
-                if not text:
+            for source_path in file_list:
+                relative_path = source_path.relative_to(workspace_dir).as_posix()
+                source_text = _read_generated_text(source_path)
+                if not source_text:
                     continue
-                for label, chunk in cls._split_code_for_audit(rel, text, max_single):
+                for label, chunk in cls._split_code_for_audit(relative_path, source_text, max_single):
                     block = f"\n--- {label} ---\n{chunk}"
                     if current and current_chars + len(block) > budget_chars:
                         batches.append((scope_name, current))
