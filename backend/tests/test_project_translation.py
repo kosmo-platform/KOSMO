@@ -441,7 +441,7 @@ def test_parallel_translation_is_atomic_preserves_technical_identity_and_invalid
     model, events = FakeModel(), []
     monkeypatch.setattr(service, "translator_config", lambda *_: ("deepseek", "fake", "fake"))
     monkeypatch.setattr(service, "get_chat_model", lambda *_args, **_kw: model)
-    monkeypatch.setattr(CodegenService, "active_run", lambda _: None)
+    monkeypatch.setattr(CodegenService, "get_active_generation", lambda _: None)
     asyncio.run(
         service.translate_project(
             pid, owner, "en", version, lambda kind, data: events.append((kind, data))
@@ -492,7 +492,7 @@ def test_failed_translation_does_not_change_any_document_or_project_language(
 
     monkeypatch.setattr(service, "translator_config", lambda *_: ("deepseek", "fake", "fake"))
     monkeypatch.setattr(service, "get_chat_model", lambda *_args, **_kw: Broken())
-    monkeypatch.setattr(CodegenService, "active_run", lambda _: None)
+    monkeypatch.setattr(CodegenService, "get_active_generation", lambda _: None)
     events = []
     with pytest.raises(TranslationFailureError) as failure:
         asyncio.run(
@@ -543,7 +543,7 @@ def test_http_preview_authorization_stream_and_stale_version(stored_project, mon
         translation_router, "translator_config", lambda *_: ("deepseek", "fake", "fake")
     )
     monkeypatch.setattr(service, "get_chat_model", lambda *_args, **_kw: FakeModel())
-    monkeypatch.setattr(CodegenService, "active_run", lambda _: None)
+    monkeypatch.setattr(CodegenService, "get_active_generation", lambda _: None)
     with TestClient(app) as client:
         path = f"/api/v1/projects/{pid}/translation"
         current[0] = SimpleNamespace(id=str(uuid.uuid4()), access_token="fake")
@@ -593,7 +593,7 @@ def test_http_translation_error_identifies_document_without_partial_writes_or_se
     )
     monkeypatch.setattr(translation_router, "translator_config", service.translator_config)
     monkeypatch.setattr(service, "get_chat_model", lambda *_args, **_kw: FakeModel())
-    monkeypatch.setattr(CodegenService, "active_run", lambda _: None)
+    monkeypatch.setattr(CodegenService, "get_active_generation", lambda _: None)
 
     async def fail(*_args, **_kwargs):
         raise provider_error

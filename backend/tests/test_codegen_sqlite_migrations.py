@@ -321,7 +321,7 @@ def test_sqlite_sandbox_and_verification_pipeline_skip_postgres(tmp_path, monkey
     (tmp_path / "src" / "backend" / "migrations" / "versions" / "0001_init.py").write_text(
         "def upgrade(): pass\n", encoding="utf-8"
     )
-    fatal, _warnings = asyncio.run(CodegenService()._evaluate_verification_problems(task, run_prechecks=False))
+    fatal, _warnings = asyncio.run(CodegenService()._run_verification_and_collect_issues(task, run_prechecks=False))
     assert fatal == []
     check_names = [name for name, _ in seen]
     assert "migrations sqlite" in check_names

@@ -1,22 +1,22 @@
 """CodegenService — orquestador (Façade) del módulo de generación de código.
 
 Responsabilidades (en orden):
-  1. build_task: credenciales (ApiKeysService), slot "code" (AgentConfigService) con
+  1. prepare_generation_task: credenciales (ApiKeysService), slot "code" (AgentConfigService) con
       fallback del catálogo único, artefactos (documents/specs) y contexto del proyecto.
-  2. preflight: lock → binario opencode → keys LLM → slot code → GitHub (si aplica).
-  3. pipeline (background task): cola + semáforo global + lock por proyecto →
+  2. _validate_generation_prerequisites: lock → binario opencode → keys LLM → slot code → GitHub (si aplica).
+  3. _run_generation_pipeline (background task): cola + semáforo global + lock por proyecto →
      provision → (clone restore si retention=delete) → ejecución → collect →
      commit/push (backend) → doc_key="code" → cleanup(retain_files según retention).
 
 Broadcast/reconexión (estándar SSE):
-  - `start()` registra el run y lanza `_run_generation_pipeline()` como tarea de background: la
+  - `start_generation()` registra el run y lanza `_run_generation_pipeline()` como tarea de background: la
     desconexión del cliente NUNCA cancela la generación. El streaming (inicial y
-    reconexiones) lee de `attach()`, que hace replay del `event_log` (últimos 500,
+    reconexiones) lee de `subscribe_generation_events()`, que hace replay del `event_log` (últimos 500,
     con `seq` monótono) y luego transmite en vivo vía colas de suscriptores.
   - El resultado final SIEMPRE se persiste en BD (doc_key="code") con su `status`
     (completed|error|timeout|cancelled|internal) y `duration_minutes`.
   - Gracia post-fin: el run permanece consultable 10 min tras terminar.
-  - `reap_orphans()` (al arrancar la app) mata procesos opencode huérfanos de
+  - `cleanup_orphaned_generation_processes()` (al arrancar la app) mata procesos opencode huérfanos de
     reinicios previos del backend vía los archivos `.run.pid` del workspace.
 """
 from __future__ import annotations
@@ -167,7 +167,7 @@ class CodegenService:
 
     # ── Construcción del task ────────────────────────────────────────────
 
-    def build_task(
+    def prepare_generation_task(
         self,
         current_user: CurrentUser,
         project_id: str,
@@ -297,7 +297,7 @@ class CodegenService:
         if should_synthesize_tasks:
             from app.modules.codegen.lock import CodegenLock, LockedError
 
-            busy = self.active_run(project_id) is not None
+            busy = self.get_active_generation(project_id) is not None
             try:
                 CodegenLock(token, project_id).assert_codegen_allowed(spec_id, busy)
             except LockedError as exc:
@@ -1618,8 +1618,8 @@ class CodegenService:
 
     # ── Run ──────────────────────────────────────────────────────────────
 
-    def register(self, task: CodegenTask) -> None:
-        """Registra el run ANTES de emitir el primer frame: cierra la carrera del attach."""
+    def register_generation_task(self, task: CodegenTask) -> None:
+        """Registra el run ANTES de emitir el primer frame: cierra la carrera de la suscripción SSE."""
         self._active_generation_tasks[task.run_id] = task
 
     @classmethod
@@ -1628,7 +1628,7 @@ class CodegenService:
         return cls._active_generation_tasks.get(run_id)
 
     @classmethod
-    def active_run(cls, project_id: str) -> CodegenTask | None:
+    def get_active_generation(cls, project_id: str) -> CodegenTask | None:
         """Run de codegen activo del proyecto (o None). Fuente única para guards/locks."""
         try:
             normalized = str(uuid.UUID(str(project_id).strip()))
@@ -1642,7 +1642,7 @@ class CodegenService:
         return None
 
     @classmethod
-    def evict_project(cls, project_id: str) -> None:
+    def release_project_concurrency_lock(cls, project_id: str) -> None:
         """Remueve locks y recursos en memoria asociados a un proyecto eliminado."""
         try:
             normalized = str(uuid.UUID(str(project_id).strip()))
@@ -1655,7 +1655,7 @@ class CodegenService:
         """(code, message) si el run viola orden de specs o hay otro run activo en el proyecto."""
         from app.modules.codegen.lock import CodegenLock, LockedError
 
-        other = CodegenService.active_run(task.project_id)
+        other = CodegenService.get_active_generation(task.project_id)
         busy = other is not None and other.run_id != task.run_id
         if task.publish_only:
             return ("project_busy", "Hay otra ejecución activa en este proyecto") if busy else None
@@ -1671,13 +1671,13 @@ class CodegenService:
         loop = asyncio.get_running_loop()
         loop.call_later(FINISH_GRACE_SECONDS, lambda: cls._active_generation_tasks.pop(task.run_id, None))
 
-    def start(self, task: CodegenTask) -> None:
+    def start_generation(self, task: CodegenTask) -> None:
         """Lanza el pipeline en background: la desconexión del cliente nunca lo cancela.
 
-        El streaming (inicial y reconexiones) lee de `attach()`, que hace replay del
+        El streaming (inicial y reconexiones) lee de `subscribe_generation_events()`, que hace replay del
         `event_log` y luego transmite en vivo — el pipeline no conoce al consumidor.
         """
-        existing = self.active_run(task.project_id)
+        existing = self.get_active_generation(task.project_id)
         if existing is not None and existing.run_id != task.run_id:
             raise CodegenError(
                 "project_busy",
@@ -1699,7 +1699,7 @@ class CodegenService:
                     429,
                 )
         task._cleanup_pending = True
-        self.register(task)
+        self.register_generation_task(task)
         pipeline_task = asyncio.create_task(self._run_generation_pipeline(task))
         self._background_pipeline_tasks.add(pipeline_task)
         pipeline_task.add_done_callback(self._background_pipeline_tasks.discard)
@@ -2615,7 +2615,7 @@ class CodegenService:
             try:
                 # No borrar el workspace si el usuario ya relanzó otro run sobre el mismo
                 # proyecto: ambos comparten ruta y el run nuevo es ahora el dueño.
-                active = self.active_run(task.project_id)
+                active = self.get_active_generation(task.project_id)
                 owns_workspace = active is None or active.run_id == task.run_id
                 should_purge = task.cancel_requested and owns_workspace
                 preserve_prior_specs = bool(task.spec_id and task.implemented_spec_ids and task.retention == "keep")
@@ -2731,7 +2731,7 @@ class CodegenService:
             finally:
                 task._cleanup_pending = False
 
-    def cancel(self, run_id: str) -> None:
+    def cancel_generation(self, run_id: str) -> None:
         task = self._active_generation_tasks.get(run_id)
         if task is None or getattr(task, "finished", False) is True:
             return
@@ -4065,7 +4065,7 @@ class CodegenService:
 
     # ── Reconexión (estándar SSE) ────────────────────────────────────────
 
-    async def attach(self, user_id: str, run_id: str, after: int = 0) -> AsyncIterator[CodegenEvent]:
+    async def subscribe_generation_events(self, user_id: str, run_id: str, after: int = 0) -> AsyncIterator[CodegenEvent]:
         """Replay de eventos faltantes (seq > after) + transmisión en vivo."""
         task = self._active_generation_tasks.get(run_id)
         if task is None or task.user_id != user_id:
@@ -4107,7 +4107,7 @@ class CodegenService:
         finally:
             task.subscribers.discard(queue)
 
-    def get_run_status(self, user_id: str, run_id: str) -> dict[str, Any] | None:
+    def get_generation_status(self, user_id: str, run_id: str) -> dict[str, Any] | None:
         task = self._active_generation_tasks.get(run_id)
         if task is None or task.user_id != user_id:
             return None
@@ -4130,20 +4130,20 @@ class CodegenService:
             "warnings": final_summary.get("warnings"),
         }
 
-    def list_runs(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
+    def list_active_generations(self, user_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
         generation_runs = []
         for task in list(self._active_generation_tasks.values()):
             if task.user_id != user_id:
                 continue
             if project_id and task.project_id != project_id:
                 continue
-            generation_runs.append(self.get_run_status(user_id, task.run_id) or {})
+            generation_runs.append(self.get_generation_status(user_id, task.run_id) or {})
         return generation_runs
 
     # ── Huérfanos ────────────────────────────────────────────────────────
 
     @staticmethod
-    def reap_orphans() -> None:
+    def cleanup_orphaned_generation_processes() -> None:
         """Mata procesos huérfanos de reinicios previos del backend.
 
         1. opencode vía `{GENERATED_CODE_ROOT}/{user_id}/{project_id}/.run.pid` (árbol completo).
@@ -4343,7 +4343,7 @@ class CodegenService:
             raise
 
     @staticmethod
-    def find_spec_id_for_run(user_id: str, project_id: str, run_id: str) -> str | None:
+    def find_persisted_spec_id_for_generation(user_id: str, project_id: str, run_id: str) -> str | None:
         """Busca el `spec_id` asociado a un `run_id` persistido en BD si expiró en RAM."""
         try:
             project_uuid = uuid.UUID(str(project_id).strip())
@@ -4385,7 +4385,7 @@ class CodegenService:
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404) from None
         project_id = str(project_uuid)
         user_id = str(user_uuid)
-        active = self.active_run(project_id)
+        active = self.get_active_generation(project_id)
         if active and active.run_id != _ignore_active_run_id:
             raise CodegenError("project_busy", "Hay una generación de código en curso en este proyecto", 409)
         docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code"]

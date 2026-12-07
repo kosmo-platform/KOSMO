@@ -298,7 +298,7 @@ def invalidate_pending_reviews(session, project_id):
 async def translate_project(project_id: str, user, target: str, expected: str, emit):
     from app.modules.codegen.service import CodegenService
 
-    if CodegenService.active_run(project_id):
+    if CodegenService.get_active_generation(project_id):
         raise HTTPException(409, detail="translation_project_busy")
     items, version, language, names = await asyncio.to_thread(manifest, project_id, user.id)
     items = pending_items(items, language, names, target)
@@ -359,7 +359,7 @@ async def translate_project(project_id: str, user, target: str, expected: str, e
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-    if CodegenService.active_run(project_id):
+    if CodegenService.get_active_generation(project_id):
         raise HTTPException(409, detail="translation_project_busy")
     emit("saving", {})
     await asyncio.to_thread(apply_batch, project_id, user.id, target, version, translations)

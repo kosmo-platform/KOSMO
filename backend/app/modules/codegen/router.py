@@ -7,8 +7,8 @@ GET  /codegen/runs/{run_id}                      — estado/final del run (graci
 GET  /codegen/runs?project_id=                   — runs del usuario (recuperación).
 POST /codegen/projects/{project_id}/cancel       — cancelación por run_id.
 
-El pipeline corre en background (`CodegenService.start`): el POST solo emite el frame
-`run` y luego streamea igual que una reconexión (`attach` desde seq 0). La desconexión
+El pipeline corre en background (`CodegenService.start_generation`): el POST solo emite el frame
+`run` y luego streamea igual que una reconexión (`subscribe_generation_events` desde seq 0). La desconexión
 del cliente nunca cancela la generación.
 """
 import asyncio
@@ -63,11 +63,11 @@ async def generate_code_stream(
     service = CodegenService()
     try:
         task = await asyncio.to_thread(
-            service.build_task, current_user, project_id, payload, defer_synthesis=True
+            service.prepare_generation_task, current_user, project_id, payload, defer_synthesis=True
         )
-        # Registrar ANTES de emitir el primer frame: el attach inmediato del cliente
+        # Registrar ANTES de emitir el primer frame: la suscripción inmediata del cliente
         # (o una reconexión temprana) ya encuentra el run.
-        service.start(task)
+        service.start_generation(task)
     except CodegenError as exc:
         raise HTTPException(
             status_code=exc.status_code,
@@ -79,7 +79,7 @@ async def generate_code_stream(
         # El cliente conoce el run_id desde el primer frame: clave para la reconexión.
         yield to_sse(event("run", run_id=task.run_id))
         try:
-            async for ev in service.attach(current_user.id, task.run_id, after=0):
+            async for ev in service.subscribe_generation_events(current_user.id, task.run_id, after=0):
                 yield to_sse(ev)
         except CodegenError as exc:
             yield to_sse(error_event(exc.code, exc.message))
@@ -99,12 +99,12 @@ async def attach_codegen_stream(
     service = CodegenService()
     # 404 HTTP real (no frame SSE): el frontend así distingue "run expirado"
     # y cae al documento durable doc_key="code".
-    if service.get_run_status(current_user.id, run_id) is None:
+    if service.get_generation_status(current_user.id, run_id) is None:
         raise http_error("La generación no existe o ya expiró", status_code=404)
 
     async def generator():
         try:
-            async for ev in service.attach(current_user.id, run_id, after=after):
+            async for ev in service.subscribe_generation_events(current_user.id, run_id, after=after):
                 yield to_sse(ev)
         except CodegenError as exc:
             yield to_sse(error_event(exc.code, exc.message))
@@ -120,7 +120,7 @@ def get_codegen_run(
     run_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> dict:
-    status = CodegenService().get_run_status(current_user.id, run_id)
+    status = CodegenService().get_generation_status(current_user.id, run_id)
     if status is None:
         raise http_error("La generación no existe o ya expiró", status_code=404)
     return status
@@ -131,7 +131,7 @@ def list_codegen_runs(
     project_id: str | None = None,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> list[dict]:
-    return CodegenService().list_runs(current_user.id, project_id=project_id)
+    return CodegenService().list_active_generations(current_user.id, project_id=project_id)
 
 
 @router.post("/projects/{project_id}/cancel")
@@ -143,9 +143,9 @@ def cancel_codegen(
 ) -> dict:
     service = CodegenService()
     task = service.get_generation_task(payload.run_id)
-    active = CodegenService.active_run(project.id)
+    active = CodegenService.get_active_generation(project.id)
     if task is not None and task.user_id == current_user.id and task.project_id == str(project.id):
-        service.cancel(payload.run_id)
+        service.cancel_generation(payload.run_id)
     elif active is not None:
         raise http_error(
             "Hay otra generación activa en este proyecto; no se purgó su workspace",
@@ -154,7 +154,7 @@ def cancel_codegen(
     else:
         # Sin run activo: cancelar solo limpia la spec afectada (si está identificada);
         # nunca purgar el workspace ni todas las specs completadas del proyecto si el run_id expiró.
-        target_spec_id = service.find_spec_id_for_run(
+        target_spec_id = service.find_persisted_spec_id_for_generation(
             current_user.id, project.id, payload.run_id
         ) or payload.spec_id
         if target_spec_id:

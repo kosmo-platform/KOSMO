@@ -280,7 +280,10 @@ def test_expired_cancel_scopes_only_matching_spec(tmp_path: Path) -> None:
     app.dependency_overrides[get_authorized_project] = lambda: mock_project
     try:
         with (
-            patch("app.modules.codegen.router.CodegenService.find_spec_id_for_run", return_value=spec_id),
+            patch(
+                "app.modules.codegen.router.CodegenService.find_persisted_spec_id_for_generation",
+                return_value=spec_id,
+            ),
             patch("app.modules.codegen.router.CodegenService.reset_project_code") as reset,
         ):
             resp = TestClient(app).post(
@@ -633,7 +636,7 @@ def test_build_task_defer_synthesis_executes_in_pipeline(tmp_path: Path) -> None
         ctx.return_value.__enter__.return_value = session
         keys_cls.return_value.get_keys.return_value = {"deepseek": "sk-test"}
         svc = CodegenService()
-        task = svc.build_task(
+        task = svc.prepare_generation_task(
             CurrentUser(id=user_id, email="u@example.com", access_token="tok"),
             project_id,
             CodegenRequest(spec_id=spec_id),

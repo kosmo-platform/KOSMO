@@ -58,7 +58,7 @@ def _assert_apply_writable(
 
     try:
         lock = CodegenLock(access_token, project_id)
-        lock.assert_doc_writable(doc_key, spec_id, CodegenService.active_run(project_id))
+        lock.assert_doc_writable(doc_key, spec_id, CodegenService.get_active_generation(project_id))
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:

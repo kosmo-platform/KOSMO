@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
     # Reaper de huérfanos: mata procesos opencode de reinicios previos (`.run.pid`).
     from app.modules.codegen.service import CodegenService
 
-    CodegenService.reap_orphans()
+    CodegenService.cleanup_orphaned_generation_processes()
 
     # Calienta catálogo dinámico de tarifas en background sin bloquear el arranque HTTP.
     import os

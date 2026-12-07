@@ -103,9 +103,9 @@ async def _run(task: CodegenTask, user_id: str) -> None:
     from app.modules.codegen.service import CodegenService
 
     service = CodegenService()
-    service.start(task)
+    service.start_generation(task)
     print(f"[run] {task.run_id}", flush=True)
-    async for ev in service.attach(user_id, task.run_id, after=0):
+    async for ev in service.subscribe_generation_events(user_id, task.run_id, after=0):
         color = COLORS.get(ev.kind, COLORS["reset"])
         suffix = ""
         if ev.kind == "tool_call":

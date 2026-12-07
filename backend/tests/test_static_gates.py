@@ -446,7 +446,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
                 return_value=mock_client,
             ),
         ):
-            CodegenService.reap_orphans()
+            CodegenService.cleanup_orphaned_generation_processes()
 
         mock_container.remove.assert_called_once_with(force=True)
         mock_network.remove.assert_called_once()
@@ -531,7 +531,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
             patch.object(CodegenService, "_active_verifiers", {task.run_id: mock_verifier}),
             patch.object(CodegenService, "_persist_generation_state_safely"),
         ):
-            service.cancel(task.run_id)
+            service.cancel_generation(task.run_id)
         mock_proc.kill.assert_called_once()
         mock_verifier.close.assert_called_once()
 
@@ -797,7 +797,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
             patch.object(CodegenService, "_active_generation_tasks", {task.run_id: task}),
             patch.object(CodegenService, "_persist_generation_state_safely") as persist,
         ):
-            service.cancel(task.run_id)
+            service.cancel_generation(task.run_id)
         persist.assert_not_called()
         ev = queue.get_nowait()
         self.assertIsNotNone(ev)
@@ -936,7 +936,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         task = _make_task(self.workspace, spec_id=None)
         task.user_id = "00000000-0000-0000-0000-000000000001"
         task.project_id = "00000000-0000-0000-0000-000000000002"
-        with patch.object(service, "active_run", return_value=task):
+        with patch.object(service, "get_active_generation", return_value=task):
             with self.assertRaises(CodegenError) as ctx:
                 service.reset_project_code(task.user_id, task.project_id)
             self.assertEqual(ctx.exception.status_code, 409)

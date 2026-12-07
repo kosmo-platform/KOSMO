@@ -76,7 +76,7 @@ def test_existing_english_project_translates_only_missing_names_and_preserves_co
 
     monkeypatch.setattr(service, "translator_config", lambda *_: ("google", "fake", "fake"))
     monkeypatch.setattr(service, "get_chat_model", lambda *_a, **_k: NamesOnly())
-    monkeypatch.setattr(CodegenService, "active_run", lambda _: None)
+    monkeypatch.setattr(CodegenService, "get_active_generation", lambda _: None)
     preview = service.preview(pid, owner, "en")
     assert preview["needs_translation"]
     assert {i["doc_key"] for i in preview["items"]} == {"spec_name"}
@@ -159,7 +159,7 @@ def test_name_failure_keeps_original_names_documents_and_language(stored_project
     monkeypatch.setattr(service, "translate_markdown", translate)
     monkeypatch.setattr(service, "translator_config", lambda *_: ("google", "fake", "fake"))
     monkeypatch.setattr(service, "get_chat_model", lambda *_a, **_k: FakeModel())
-    monkeypatch.setattr(CodegenService, "active_run", lambda _: None)
+    monkeypatch.setattr(CodegenService, "get_active_generation", lambda _: None)
     with pytest.raises(ValueError, match="translation_empty_response"):
         asyncio.run(service.translate_project(pid, owner, "en", version, lambda *_: None))
     assert service.manifest(pid, owner.id)[:3] == (before, version, language)

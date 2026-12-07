@@ -48,7 +48,7 @@ class PublicationContractTests(unittest.TestCase):
         ):
             context.return_value.__enter__.return_value = session
             keys.return_value.get_keys.return_value = {"github": "test-token"}
-            task = CodegenService().build_task(
+            task = CodegenService().prepare_generation_task(
                 CurrentUser(id=USER, email=None, access_token="session"),
                 PROJECT,
                 CodegenRequest(
@@ -162,7 +162,7 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_busy_project_does_not_publish(self):
         with (
-            patch.object(CodegenService, "active_run", return_value=MagicMock(run_id="other")),
+            patch.object(CodegenService, "get_active_generation", return_value=MagicMock(run_id="other")),
             patch("app.modules.codegen.service.GitHubService") as github,
         ):
             await self.service._run_generation_pipeline(self.task)
@@ -255,7 +255,7 @@ class CodegenCancelTests(unittest.TestCase):
             patch.object(CodegenService, "_active_generation_tasks", {"run-cancel": task}),
             patch.object(CodegenService, "_persist_generation_state_safely") as persist,
         ):
-            service.cancel("run-cancel")
+            service.cancel_generation("run-cancel")
         persist.assert_called_once()
         args, kwargs = persist.call_args
         self.assertIs(args[0], task)

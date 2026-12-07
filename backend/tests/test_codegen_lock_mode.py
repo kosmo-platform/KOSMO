@@ -50,7 +50,7 @@ def test_router_assert_project_accessible_raises_http_423():
 
     with (
         patch.object(settings, "codegen_lock_mode", "blocking"),
-        patch("app.modules.codegen.service.CodegenService.active_run", return_value=active_task),
+        patch("app.modules.codegen.service.CodegenService.get_active_generation", return_value=active_task),
     ):
         with pytest.raises(HTTPException) as exc_info:
             _assert_project_accessible("proj-123")
@@ -59,7 +59,7 @@ def test_router_assert_project_accessible_raises_http_423():
 
     with (
         patch.object(settings, "codegen_lock_mode", "read-only"),
-        patch("app.modules.codegen.service.CodegenService.active_run", return_value=active_task),
+        patch("app.modules.codegen.service.CodegenService.get_active_generation", return_value=active_task),
     ):
         # In read-only mode, assert_project_accessible does not block
         _assert_project_accessible("proj-123")
@@ -71,7 +71,7 @@ def test_router_assert_doc_writable_raises_http_423_when_blocking():
 
     with (
         patch.object(settings, "codegen_lock_mode", "blocking"),
-        patch("app.modules.codegen.service.CodegenService.active_run", return_value=active_task),
+        patch("app.modules.codegen.service.CodegenService.get_active_generation", return_value=active_task),
     ):
         with pytest.raises(HTTPException) as exc_info:
             _assert_doc_writable("token", "proj-123", "brief", None)
@@ -90,7 +90,7 @@ def test_strict_spec_order_blocks_overview_and_chat_of_later_specs():
 
     with (
         patch.object(settings, "codegen_strict_spec_order", True),
-        patch("app.modules.codegen.service.CodegenService.active_run", return_value=None),
+        patch("app.modules.codegen.service.CodegenService.get_active_generation", return_value=None),
         patch.object(CodegenLock, "specs", return_value=specs),
         patch.object(CodegenLock, "implemented", return_value={"spec-1"}),
     ):

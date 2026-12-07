@@ -265,7 +265,7 @@ def test_codegen_redacts_tool_call_args_and_api_keys(tmp_path):
         kind="tool_call",
         payload={"tool": "bash", "args": {"env": secret}, "output": f"leaked {secret}"},
     )
-    published = service._publish(task, ev)
+    published = service._emit_and_record_event(task, ev)
     assert secret not in str(published.payload["args"])
     assert secret not in published.payload["output"]
 

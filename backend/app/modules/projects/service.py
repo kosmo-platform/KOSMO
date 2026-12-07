@@ -258,13 +258,13 @@ class ProjectService:
         from app.modules.codegen.service import CodegenService
 
         # 1. Run de codegen activo → cancelar; el pipeline limpia su workspace.
-        run = CodegenService.active_run(project_id)
+        run = CodegenService.get_active_generation(project_id)
         if run is not None:
             with contextlib.suppress(Exception):
-                CodegenService().cancel(run.run_id)
-            CodegenService.evict_project(project_id)
+                CodegenService().cancel_generation(run.run_id)
+            CodegenService.release_project_concurrency_lock(project_id)
             return
-        CodegenService.evict_project(project_id)
+        CodegenService.release_project_concurrency_lock(project_id)
 
         # 2. Sin run activo, purgar el workspace validado.
         workspace = project_workspace(current_user.id, project_id)

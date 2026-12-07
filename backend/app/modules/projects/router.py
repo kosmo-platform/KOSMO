@@ -42,7 +42,7 @@ def _assert_project_accessible(project_id: str) -> None:
 
     try:
         lock = CodegenLock("", project_id)
-        lock.assert_project_accessible(CodegenService.active_run(project_id))
+        lock.assert_project_accessible(CodegenService.get_active_generation(project_id))
     except LockedError as exc:
         raise HTTPException(status_code=423, detail=exc.message) from exc
 
@@ -54,7 +54,7 @@ def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_
 
     try:
         lock = CodegenLock(access_token, project_id)
-        lock.assert_doc_writable(doc_key, spec_id, CodegenService.active_run(project_id))
+        lock.assert_doc_writable(doc_key, spec_id, CodegenService.get_active_generation(project_id))
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
@@ -69,7 +69,7 @@ def _assert_specs_writable(access_token: str, project_id: str) -> None:
 
     try:
         CodegenLock(access_token, project_id).assert_specs_table_writable(
-            CodegenService.active_run(project_id)
+            CodegenService.get_active_generation(project_id)
         )
     except LockedError as exc:
         status_code = 423 if exc.code == "project_blocked_generating" else 409
