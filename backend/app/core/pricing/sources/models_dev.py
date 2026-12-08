@@ -96,6 +96,47 @@ def sanitize_opencode_provider_blocks(blocks: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+_OPENCODE_MIN_OUTPUT_TOKENS = 16384
+_OPENCODE_NICHE_ID_MARKERS = (
+    "-nano",
+    "nano-banana",
+    "-image",
+    "live-preview",
+    "deep-research",
+    "healthcare",
+    "-daybreak-",
+)
+_OPENCODE_NICHE_FAMILIES = frozenset({"gemini-live", "nano", "image", "deep-research", "healthcare", "daybreak"})
+
+
+def _is_opencode_codegen_candidate(clean_id: str, model_obj: dict[str, Any]) -> bool:
+    """Descarta modelos sin tool-calling/texto o de nicho inadecuados para build completo."""
+    if not clean_id or model_obj.get("tool_call") is not True:
+        return False
+    modalities = model_obj.get("modalities")
+    if isinstance(modalities, dict) and isinstance(modalities.get("output"), list):
+        outputs = {str(item).strip().lower() for item in modalities["output"]}
+        if "text" not in outputs:
+            return False
+
+    limit = model_obj.get("limit")
+    if isinstance(limit, dict):
+        raw_out = limit.get("output")
+        if isinstance(raw_out, (int, float)) and 0 < int(raw_out) < _OPENCODE_MIN_OUTPUT_TOKENS:
+            return False
+
+    if clean_id.startswith("daybreak-") or clean_id.endswith(("nano", "-image")):
+        return False
+    if any(marker in clean_id for marker in _OPENCODE_NICHE_ID_MARKERS):
+        return False
+
+    family = str(model_obj.get("family") or "").strip().lower()
+    if family in _OPENCODE_NICHE_FAMILIES:
+        return False
+    family_tokens = set(family.split("-")) if family else set()
+    return not (family_tokens & {"nano", "image", "healthcare", "daybreak"})
+
+
 class ModelsDevPricingSource(BasePricingSource):
     """Descarga y normaliza tarifas por millón de tokens desde models.dev (`ETag`-aware)."""
 
@@ -198,13 +239,8 @@ class ModelsDevPricingSource(BasePricingSource):
                 if not isinstance(model_id, str) or not isinstance(model_obj, dict):
                     continue
                 clean_id = model_id.strip().lower()
-                if not clean_id or model_obj.get("tool_call") is not True:
+                if not _is_opencode_codegen_candidate(clean_id, model_obj):
                     continue
-                modalities = model_obj.get("modalities")
-                if isinstance(modalities, dict) and isinstance(modalities.get("output"), list):
-                    outputs = {str(item).strip().lower() for item in modalities["output"]}
-                    if "text" not in outputs:
-                        continue
                 supported.add(clean_id)
             parsed[provider] = frozenset(supported)
 

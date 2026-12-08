@@ -75,6 +75,23 @@ export function AgentConfigCard({
     activeEntry?.models?.length &&
     !activeEntry.models.includes(spec.model),
   );
+  const rawModelKey = (spec?.model || "").trim().toLowerCase();
+  const bareModelKey = rawModelKey.includes("/")
+    ? rawModelKey.split("/").slice(1).join("/")
+    : rawModelKey;
+  const isCodeLimitedModel = Boolean(
+    !isDeprecatedModel &&
+    !isUnsupportedOpenCodeModel &&
+    filterOpenCode &&
+    hasKey &&
+    spec?.model &&
+    (fullEntry?.modelDetails?.[spec.model]?.code_limited ||
+      fullEntry?.modelDetails?.[bareModelKey]?.code_limited),
+  );
+  const recommendedCodeModel =
+    activeEntry?.defaultModel && activeEntry.defaultModel !== spec?.model
+      ? activeEntry.defaultModel
+      : "";
 
   return (
     <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-card p-4 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all">
@@ -158,6 +175,22 @@ export function AgentConfigCard({
                 {t("agentCard.opencodeUnsupportedNotice", {
                   model: spec.model,
                 })}
+              </span>
+            </div>
+          )}
+
+          {isCodeLimitedModel && (
+            <div className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/40 p-2 text-[11px] text-amber-800 dark:text-amber-200">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                {recommendedCodeModel
+                  ? t("agentCard.codeLimitedNoticeWithRecommendation", {
+                      model: spec.model,
+                      recommended: recommendedCodeModel,
+                    })
+                  : t("agentCard.codeLimitedNotice", {
+                      model: spec.model,
+                    })}
               </span>
             </div>
           )}

@@ -1443,6 +1443,8 @@
     "missingKeyNotice": "Requires {{provider}} API Key to be activated.",
     "addKey": "Add Key",
     "opencodeUnsupportedNotice": "Model \"{{model}}\" is not compatible with code generation; choose a supported model from the list.",
+    "codeLimitedNotice": "Model \"{{model}}\" tends to refuse or pause on full-module specs; you can still use it or switch to a coding-optimized model.",
+    "codeLimitedNoticeWithRecommendation": "Model \"{{model}}\" tends to refuse or pause on full-module specs; \"{{recommended}}\" is recommended for full code generation.",
     "deprecatedModelNotice": "Model \"{{model}}\" has been retired or is no longer available on {{provider}}; choose another model from the list."
   },
   "agentModal": {

@@ -843,6 +843,7 @@ export type ModelDetails = {
   is_reasoning?: boolean;
   display_name?: string;
   opencode_supported?: boolean;
+  code_limited?: boolean;
   input_price?: number;
   output_price?: number;
   cached_input_price?: number;

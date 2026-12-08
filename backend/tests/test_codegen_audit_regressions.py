@@ -1464,12 +1464,12 @@ def test_remediation_variant_and_no_smoke_contradiction_in_agents_md(tmp_path: P
     assert "--variant" not in pass0_cmd
 
     rem_cmd = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
-    assert "--variant" in rem_cmd and "low" in rem_cmd
+    assert "--variant" not in rem_cmd
 
     task.provider = "openai"
     task.model = "gpt-6.1-terra"
     openai_reasoning_rem = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")
-    assert "--variant" in openai_reasoning_rem and "low" in openai_reasoning_rem
+    assert "--variant" not in openai_reasoning_rem
 
     task.model = "gpt-4o"
     openai_non_reasoning = build_opencode_command(task, "/workspace", prompt_override="Fix REQ-06")

@@ -933,6 +933,35 @@ class CodegenService:
 
         return prior_git_head, shared_db_sandbox
 
+    @staticmethod
+    def _turn_had_model_refusal(task: CodegenTask, since_seq: int) -> bool:
+        """Detecta si el agente emitió un rechazo explícito por carga tras `since_seq`."""
+        markers = (
+            "too extensive",
+            "can't complete that",
+            "i'm sorry, but",
+            "cannot complete this request",
+            "unable to complete",
+        )
+        for entry in task.event_log:
+            if int(entry.get("seq") or 0) <= since_seq:
+                continue
+            if entry.get("kind") != "text":
+                continue
+            raw_text = str((entry.get("payload") or {}).get("text") or "")
+            normalized = raw_text.replace("\u2019", "'").replace("\u2018", "'").lower()
+            if any(marker in normalized for marker in markers):
+                return True
+        return False
+
+    @staticmethod
+    def _mark_model_code_limited(task: CodegenTask) -> None:
+        if not task.provider or not task.model:
+            return
+        from app.core.pricing import PricingCatalogService
+
+        PricingCatalogService.mark_code_limited(task.provider, task.model)
+
     async def _continue_incomplete_tasks_if_needed(
         self,
         task: CodegenTask,
@@ -941,91 +970,123 @@ class CodegenService:
         engine: OpenCodeEngine,
         strategy: CodegenStrategy,
         baseline_migrations: set[str],
-        max_continuations: int = 3,
+        max_continuations: int | None = None,
     ) -> tuple[str, str] | None:
-        """Reanuda la misma sesión de OpenCode si el agente pausó prometiendo seguir con tareas pendientes."""
+        """Reanuda en micro-lotes acotados y reinicia sesión si el modelo rechaza el alcance."""
         pending_tasks = verification_orchestrator.missing_spec_tasks(task)
         if not pending_tasks or task.cancel_requested:
             return None
 
+        effective_max_turns = (
+            max_continuations
+            if max_continuations is not None
+            else max(6, min(len(pending_tasks) + 2, 20))
+        )
         stalled_turns = 0
-        try:
-            for turn in range(1, max_continuations + 1):
-                if task.cancel_requested or not pending_tasks:
-                    break
+        batch_size = 3
+        refusal_before_turn = self._turn_had_model_refusal(task, 0)
+        if refusal_before_turn:
+            task.session_id = None
+            batch_size = 2
+            self._mark_model_code_limited(task)
+        for turn in range(1, effective_max_turns + 1):
+            if task.cancel_requested or not pending_tasks:
+                break
 
-                before_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
-                    task.workspace_dir,
-                    ignore_migrations_after=baseline_migrations,
+            before_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
+                task.workspace_dir,
+                ignore_migrations_after=baseline_migrations,
+            )
+            effective_batch = min(batch_size, len(pending_tasks))
+            self._emit_and_record_event(
+                task,
+                status_event(
+                    "running",
+                    f"El agente pausó con {len(pending_tasks)} tarea(s) pendiente(s); continuando lote de {effective_batch} tarea(s) (turno {turn}/{effective_max_turns})...",
+                ),
+            )
+            continuation_prompt = verification_orchestrator.build_task_continuation_prompt(
+                task,
+                pending_tasks,
+                turn=turn,
+                max_turns=effective_max_turns,
+                batch_size=batch_size,
+            )
+            total_input_tokens = (
+                task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
+            )
+            if total_input_tokens > 10_000_000:
+                task.session_id = None
+
+            continuation_started_ms = int(time.time() * 1000)
+            turn_start_seq = task.seq_counter
+            had_session = bool(task.session_id)
+            cont_error = await self._consume_execution_stream(
+                handle,
+                engine,
+                task,
+                strategy,
+                prompt_override=continuation_prompt,
+                allow_session_fallback=had_session,
+            )
+            if (
+                not task.cancel_requested
+                and cont_error
+                and had_session
+                and cont_error.get("code") == "agent_error"
+            ):
+                task.session_id = None
+                continuation_started_ms = int(time.time() * 1000)
+                turn_start_seq = task.seq_counter
+                cont_error = await self._consume_execution_stream(
+                    handle, engine, task, strategy, prompt_override=continuation_prompt
                 )
+            if task.cancel_requested:
+                return None
+            if not task.session_id:
+                task.session_id = resolve_workspace_session_id(
+                    task.workspace_dir, since_ms=continuation_started_ms
+                )
+            if cont_error:
+                unpublished = cont_error.get("_unpublished_event")
+                if unpublished is not None:
+                    self._emit_and_record_event(task, unpublished)
+                return cont_error.get("code") or "error", cont_error.get("message") or ""
+
+            write_deploy_files(task.workspace_dir, task)
+            write_base_scaffold(task.workspace_dir, task)
+            write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+            write_workspace_gitignore(task.workspace_dir)
+
+            after_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
+                task.workspace_dir,
+                ignore_migrations_after=baseline_migrations,
+            )
+            pending_tasks = verification_orchestrator.missing_spec_tasks(task)
+            turn_refused = self._turn_had_model_refusal(task, turn_start_seq)
+            if turn_refused:
+                task.session_id = None
+                previous_batch = batch_size
+                batch_size = max(1, batch_size - 1)
+                self._mark_model_code_limited(task)
                 self._emit_and_record_event(
                     task,
                     status_event(
                         "running",
-                        f"El agente pausó con {len(pending_tasks)} tarea(s) pendiente(s); continuando implementación (turno {turn}/{max_continuations})...",
+                        f"El modelo rechazó la carga del turno; reiniciando sesión limpia con micro-lote de {batch_size} tarea(s)...",
                     ),
                 )
-                continuation_prompt = verification_orchestrator.build_task_continuation_prompt(
-                    task, pending_tasks, turn=turn, max_turns=max_continuations
-                )
-                total_input_tokens = (
-                    task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
-                )
-                if total_input_tokens > 10_000_000:
-                    task.session_id = None
+            else:
+                previous_batch = batch_size
 
-                continuation_started_ms = int(time.time() * 1000)
-                had_session = bool(task.session_id)
-                task._remediation_use_low_variant = False
-                cont_error = await self._consume_execution_stream(
-                    handle,
-                    engine,
-                    task,
-                    strategy,
-                    prompt_override=continuation_prompt,
-                    allow_session_fallback=had_session,
-                )
-                if (
-                    not task.cancel_requested
-                    and cont_error
-                    and had_session
-                    and cont_error.get("code") == "agent_error"
-                ):
-                    task.session_id = None
-                    continuation_started_ms = int(time.time() * 1000)
-                    cont_error = await self._consume_execution_stream(
-                        handle, engine, task, strategy, prompt_override=continuation_prompt
-                    )
-                if task.cancel_requested:
-                    return None
-                if not task.session_id:
-                    task.session_id = resolve_workspace_session_id(
-                        task.workspace_dir, since_ms=continuation_started_ms
-                    )
-                if cont_error:
-                    unpublished = cont_error.get("_unpublished_event")
-                    if unpublished is not None:
-                        self._emit_and_record_event(task, unpublished)
-                    return cont_error.get("code") or "error", cont_error.get("message") or ""
-
-                write_deploy_files(task.workspace_dir, task)
-                write_base_scaffold(task.workspace_dir, task)
-                write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
-                write_workspace_gitignore(task.workspace_dir)
-
-                after_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
-                    task.workspace_dir,
-                    ignore_migrations_after=baseline_migrations,
-                )
-                pending_tasks = verification_orchestrator.missing_spec_tasks(task)
-                if after_fingerprint == before_fingerprint:
-                    stalled_turns += 1
-                    if stalled_turns >= 2:
-                        break
-                else:
-                    stalled_turns = 0
-        finally:
-            task._remediation_use_low_variant = True
+            if after_fingerprint == before_fingerprint:
+                stalled_turns += 1
+                # Cuando un rechazo acaba de reducir el lote (3->2->1), damos oportunidad al lote más chico antes de abortar.
+                max_stalls = 3 if (turn_refused and previous_batch > 1) else 2
+                if stalled_turns >= max_stalls:
+                    break
+            else:
+                stalled_turns = 0
         return None
 
     async def _run_remediation_loop(
@@ -1112,6 +1173,8 @@ class CodegenService:
                     fatal_problems, non_blocking_problems
                 )
                 if hard_blockers:
+                    if any(issue.startswith("Tarea incumplida:") for issue in hard_blockers):
+                        self._mark_model_code_limited(task)
                     for non_blocking_issue in non_blocking_problems:
                         self._emit_and_record_event(
                             task,
@@ -1237,39 +1300,66 @@ class CodegenService:
                     workspace_git.create_git_checkpoint, task.workspace_dir, task.spec_id
                 )
             had_session = bool(task.session_id)
-            has_unimplemented_tasks = any(
-                issue.startswith("Tarea incumplida:") for issue in fatal_problems
-            ) or bool(verification_orchestrator.missing_spec_tasks(task))
-            task._remediation_use_low_variant = not has_unimplemented_tasks
-            try:
-                remediation_error = await self._consume_execution_stream(
-                    handle,
-                    engine,
+            pre_attempt_workspace_fingerprint = workspace_git.workspace_subtree_fingerprint(
+                task.workspace_dir,
+                ("src",),
+                top_files=("Dockerfile", "render.yaml", ".kosmo/e2e/manifest.json"),
+                ignore_migrations_after=baseline_migrations,
+            )
+            remediation_start_seq = task.seq_counter
+            remediation_error = await self._consume_execution_stream(
+                handle,
+                engine,
+                task,
+                strategy,
+                prompt_override=remediation_prompt,
+                allow_session_fallback=had_session,
+            )
+            if (
+                not task.cancel_requested
+                and remediation_error
+                and had_session
+                and remediation_error.get("code") == "agent_error"
+            ):
+                task.session_id = None
+                self._emit_and_record_event(
                     task,
-                    strategy,
-                    prompt_override=remediation_prompt,
-                    allow_session_fallback=had_session,
+                    event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
                 )
-                if (
-                    not task.cancel_requested
-                    and remediation_error
-                    and had_session
-                    and remediation_error.get("code") == "agent_error"
-                ):
-                    task.session_id = None
-                    self._emit_and_record_event(
-                        task,
-                        event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
-                    )
-                    remediation_started_ms = int(time.time() * 1000)
-                    remediation_error = await self._consume_execution_stream(
-                        handle, engine, task, strategy, prompt_override=remediation_prompt
-                    )
-            finally:
-                task._remediation_use_low_variant = True
+                remediation_started_ms = int(time.time() * 1000)
+                remediation_start_seq = task.seq_counter
+                remediation_error = await self._consume_execution_stream(
+                    handle, engine, task, strategy, prompt_override=remediation_prompt
+                )
             if task.cancel_requested:
                 break
-            if not task.session_id:
+            post_attempt_workspace_fingerprint = workspace_git.workspace_subtree_fingerprint(
+                task.workspace_dir,
+                ("src",),
+                top_files=("Dockerfile", "render.yaml", ".kosmo/e2e/manifest.json"),
+                ignore_migrations_after=baseline_migrations,
+            )
+            turn_refused = self._turn_had_model_refusal(task, remediation_start_seq)
+            turn_stalled = (
+                not remediation_error
+                and post_attempt_workspace_fingerprint == pre_attempt_workspace_fingerprint
+            )
+            if turn_refused or turn_stalled:
+                task.session_id = None
+                self._mark_model_code_limited(task)
+                stall_reason = (
+                    "El modelo rechazó la carga de remediación"
+                    if turn_refused
+                    else "El agente respondió sin aplicar cambios en disco"
+                )
+                self._emit_and_record_event(
+                    task,
+                    event(
+                        "text",
+                        text=f"▲ {stall_reason}; el siguiente intento iniciará sesión limpia.",
+                    ),
+                )
+            elif not task.session_id:
                 task.session_id = resolve_workspace_session_id(task.workspace_dir, since_ms=remediation_started_ms)
             if remediation_error:
                 err_code = remediation_error.get("code") or "error"

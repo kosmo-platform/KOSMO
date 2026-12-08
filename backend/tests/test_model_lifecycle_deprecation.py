@@ -1,7 +1,7 @@
+import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
-import uuid
 
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine
@@ -13,9 +13,13 @@ from app.core.catalog.schemas import DiscoveredModel
 from app.core.crypto import encrypt_keys
 from app.modules.agents.llm_errors import normalize_llm_error
 from app.modules.api_keys.models import ApiKey
-from app.modules.api_keys.service import ApiKeysService, _provider_sync_status, _validate_provider_api_key
-from app.modules.codegen.engine import classify_provider_error
+from app.modules.api_keys.service import (
+    ApiKeysService,
+    _provider_sync_status,
+    _validate_provider_api_key,
+)
 from app.modules.codegen import technical_planning
+from app.modules.codegen.engine import classify_provider_error
 
 
 def _make_sqlite_db():
@@ -190,10 +194,11 @@ def test_candidate_planning_models_skips_inactive_catalog_models(monkeypatch):
 
 
 def test_opencode_cache_strips_deprecated_status_and_extracts_model_not_found_logs(tmp_path):
+    import json
+
     from app.core.pricing import PricingCatalogService
     from app.core.pricing.sources.models_dev import sanitize_opencode_provider_blocks
     from app.modules.codegen.engine import OpenCodeEngine
-    import json
 
     cleaned = sanitize_opencode_provider_blocks(
         {

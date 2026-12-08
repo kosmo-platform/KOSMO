@@ -175,20 +175,10 @@ def remediation_variant_args(
     model_flag: str,
     prompt_override: str | None,
     *,
-    allow_low: bool = True,
+    allow_low: bool = False,
 ) -> list[str]:
-    """Devuelve `--variant low` en remediaciones acotadas cuando `allow_low` está habilitado."""
-    import re
-
-    if not prompt_override or not model_flag or not allow_low:
-        return []
-    lower = model_flag.strip().lower()
-    if lower.startswith("deepseek/"):
-        return ["--variant", "low"]
-    if lower.startswith("openai/"):
-        model_id = lower.split("/", 1)[1]
-        if re.match(r"^(?:o[1-9]\d*|gpt-(?:[5-9]|\d{2,}))(?:$|[.-])", model_id) and "chat-latest" not in model_id:
-            return ["--variant", "low"]
+    """Reservado por compatibilidad: mantiene siempre esfuerzo completo sin `--variant low`."""
+    _ = (model_flag, prompt_override, allow_low)
     return []
 
 
@@ -431,13 +421,6 @@ class OpenCodeEngine:
         if prompt_override and task.session_id:
             args[1:1] = ["--session", task.session_id]
         model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
-        variant_args = remediation_variant_args(
-            model_flag,
-            prompt_override,
-            allow_low=getattr(task, "_remediation_use_low_variant", True),
-        )
-        if variant_args:
-            args[1:1] = variant_args
         if model_flag:
             args = ["--model", model_flag, *args]
         raw_prompt = prompt_override or build_prompt(task)

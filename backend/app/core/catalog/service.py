@@ -135,6 +135,7 @@ class ProviderCatalogService:
                     "is_reasoning": is_reasoning,
                     "display_name": (disc.display_name if disc and disc.display_name else m_id),
                     "opencode_supported": opencode_supported,
+                    "code_limited": PricingCatalogService.is_code_limited(provider, m_id),
                 }
                 rate = PricingCatalogService.get_rate(provider, m_id, allow_miss_refresh=False)
                 if rate is not None:
@@ -147,10 +148,13 @@ class ProviderCatalogService:
             if entry["is_llm"]:
                 entry["opencode_models"] = opencode_models
                 if opencode_models:
+                    preferred_opencode = [
+                        m for m in opencode_models if not details.get(m, {}).get("code_limited")
+                    ] or opencode_models
                     opencode_candidates = insignia_map.get(provider, [])
                     entry["opencode_default_model"] = next(
-                        (c for c in opencode_candidates if c in opencode_models),
-                        opencode_models[0],
+                        (c for c in opencode_candidates if c in preferred_opencode),
+                        preferred_opencode[0],
                     )
                 else:
                     entry["opencode_default_model"] = ""

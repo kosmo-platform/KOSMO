@@ -19,7 +19,6 @@ from app.modules.codegen.engine import (
     OPENCODE_BASH_TIMEOUT_MS,
     build_prompt,
     normalize_opencode_model,
-    remediation_variant_args,
 )
 from app.modules.codegen.schemas import CodegenTask
 
@@ -203,14 +202,6 @@ def build_opencode_command(
     if prompt_override and task.session_id:
         command[1:1] = ["--session", task.session_id]
     model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
-    variant_args = remediation_variant_args(
-        model_flag,
-        prompt_override,
-        allow_low=getattr(task, "_remediation_use_low_variant", True),
-    )
-    if variant_args:
-        # En remediaciones puntuales el diagnóstico ya viene acotado: esfuerzo bajo acelera la corrección.
-        command[1:1] = variant_args
     if task.provider and task.model:
         if model_flag:
             command = ["--model", model_flag, *command]

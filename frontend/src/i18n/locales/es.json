@@ -1443,6 +1443,8 @@
     "missingKeyNotice": "Requiere API Key de {{provider}} para activarse.",
     "addKey": "Agregar",
     "opencodeUnsupportedNotice": "El modelo \"{{model}}\" no es compatible con el motor de código; elige un modelo compatible de la lista.",
+    "codeLimitedNotice": "El modelo \"{{model}}\" suele rechazar o pausar especificaciones grandes; puedes usarlo bajo tu criterio o elegir un modelo recomendado para código.",
+    "codeLimitedNoticeWithRecommendation": "El modelo \"{{model}}\" suele rechazar o pausar especificaciones grandes; se recomienda \"{{recommended}}\" para generación completa.",
     "deprecatedModelNotice": "El modelo \"{{model}}\" fue retirado o ya no está disponible en {{provider}}; elige otro modelo de la lista."
   },
   "agentModal": {

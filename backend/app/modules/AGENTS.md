@@ -44,7 +44,7 @@ app/modules/
   - `strategies/`: Local (desarrollo), `ContainerStrategy` persistente (`sleep` + `docker exec` conectado al sandbox BD activo y caché `/kosmo-cache`) y cloud placeholder.
   - `db_profiles.py`: Patrón Strategy (`DatabaseTarget` para `sqlite` por defecto y `postgres` opt-in) que gobierna `render.yaml`, `Dockerfile`, `database.py`, `conftest.py`, CI y prompts.
   - `static_gates.py`: Reglas estáticas compartidas entre KOSMO y `.kosmo/check.py` (incluye `--stage smoke` cerrado, navegación transversal e higiene compartida).
-  - `verification.py`: `create_db_sandbox()` (`SqliteSandbox` por defecto o `PostgresSandbox` dual `kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente con reverificación selectiva por huellas separadas BE/FE/E2E y checkpoint Git WIP; `_run_generation_pipeline` entrega con `delivery_warnings` tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` (solo `publish_only` valida estricto).
+  - `verification.py`: `create_db_sandbox()` (`SqliteSandbox` por defecto o `PostgresSandbox` dual `kosmo_verify` + `kosmo_dev`) y `SandboxVerifier` persistente con reverificación selectiva por huellas separadas BE/FE/E2E y checkpoint Git WIP; `_run_generation_pipeline` bloquea entrega (`verification_failed` sin push) ante `hard_verification_blockers` (`Tarea incumplida:` o fallos críticos de compilación/lint/arranque) tras agotar `CODEGEN_MAX_REMEDIATION_ATTEMPTS=2` y entrega con `delivery_warnings` si solo restan advertencias menores (`publish_only` mantiene bloqueo estricto).
   - `lock.py`: `CodegenLock` para integridad durante runs y orden spec-por-spec.
 
 ### 4. `quality_gates/` — Puertas de Calidad y Validación Cruzada

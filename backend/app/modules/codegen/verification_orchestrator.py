@@ -357,7 +357,22 @@ def build_remediation_prompt(
     task: CodegenTask, problems: list[str], attempt: int = 1, max_attempts: int = 3
 ) -> str:
     """Generates a targeted remediation prompt for OpenCode to fix verification failures."""
-    formatted_problems = "\n".join(f"• {verification_issue}" for verification_issue in problems)
+    if len(problems) > 15:
+        priority = [
+            p for p in problems if not p.startswith(("Tarea incumplida:", "Trazabilidad:"))
+        ]
+        missing_tasks = [p for p in problems if p.startswith("Tarea incumplida:")]
+        missing_trace = [p for p in problems if p.startswith("Trazabilidad:")]
+        selected = priority[:12] + missing_tasks[:3] + missing_trace[:6]
+        omitted = max(0, len(problems) - len(selected))
+        problem_lines = [f"• {verification_issue}" for verification_issue in selected]
+        if omitted > 0:
+            problem_lines.append(
+                f"• ... (+{omitted} additional unimplemented task/traceability items omitted to keep scope focused; resolve the concrete errors, UI parity, and sample tests above first)"
+            )
+    else:
+        problem_lines = [f"• {verification_issue}" for verification_issue in problems]
+    formatted_problems = "\n".join(problem_lines)
     module_slug = ArchitectureContract.for_spec(task.spec_name, task.spec_id).module_slug
     lang_policy = ui_language_policy(getattr(task, "content_language", "es"))
     return (
@@ -445,25 +460,33 @@ def build_task_continuation_prompt(
     task: CodegenTask,
     pending_tasks: list[str],
     turn: int = 1,
-    max_turns: int = 3,
+    max_turns: int = 6,
+    batch_size: int = 3,
 ) -> str:
-    """Construye una orden directa para reanudar en la misma sesión cuando el agente pausó a medias."""
+    """Construye una orden acotada por micro-lote para continuar cuando el agente pausó."""
     lang_policy = ui_language_policy(getattr(task, "content_language", "es"))
-    pending_bullets = "\n".join(f"- {issue}" for issue in pending_tasks[:30])
+    effective_batch = pending_tasks[: max(1, batch_size)]
+    remaining_after_batch = max(0, len(pending_tasks) - len(effective_batch))
+    pending_bullets = "\n".join(f"- {issue}" for issue in effective_batch)
     contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+    deferred_note = (
+        f"\n({remaining_after_batch} additional pending task(s) are intentionally deferred to the next turn — focus ONLY on this batch.)\n"
+        if remaining_after_batch > 0
+        else "\n"
+    )
     return (
         f"{lang_policy}\n\n"
-        f"INCOMPLETE IMPLEMENTATION — AUTO-CONTINUATION ({turn}/{max_turns}):\n"
-        "Your previous response ended early BEFORE implementing all required tasks on disk.\n"
-        "Do NOT write progress updates, plans, or 'I will proceed step-by-step' text-only replies—the CLI exits whenever you emit final text without tool calls.\n\n"
-        "PENDING TASKS STILL MISSING FROM DISK:\n"
-        f"{pending_bullets}\n\n"
+        f"INCOMPLETE IMPLEMENTATION — MICRO-BATCH CONTINUATION ({turn}/{max_turns}):\n"
+        "Your previous response stopped BEFORE implementing all required tasks on disk.\n"
+        "Do NOT repeat existing files and do NOT write plans, refusals, or text-only progress updates—the CLI exits whenever you emit final text without tool calls.\n\n"
+        f"IMPLEMENT ONLY THIS FOCUSED BATCH ({len(effective_batch)} of {len(pending_tasks)} remaining):\n"
+        f"{pending_bullets}"
+        f"{deferred_note}\n"
         "MANDATORY ACTIONS RIGHT NOW:\n"
-        "1. Read `.kosmo/prompt.txt` and `specs/"
-        f"{task.spec_id}/tasks.md` only if needed to confirm exact file paths/contracts.\n"
-        "2. Immediately use `write` / `edit` tools to implement ALL remaining backend routers/services (`main.py` wiring), "
-        f"frontend views under `{contract.frontend_dir}/` (`App.tsx` routes + navigation), and backend/frontend tests.\n"
-        "3. Do NOT stop until every pending task above is physically written on disk and passing.\n"
+        "1. Inspect existing files under `src/` so you build directly on what is already on disk.\n"
+        f"2. Immediately use `write` / `edit` tools to implement ONLY the {len(effective_batch)} task(s) in this batch "
+        f"(wire routers in `main.py` or views under `{contract.frontend_dir}/` + `App.tsx` when included in this batch; never leave dummy `assert True`/placeholder stubs).\n"
+        "3. Run a quick syntax/import check on the files you modified and finish once this batch is physically saved on disk.\n"
     )
 
 

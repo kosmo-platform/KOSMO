@@ -81,6 +81,7 @@ class PricingCatalogService:
     _opencode_models: ClassVar[dict[str, frozenset[str]]] = {}
     _opencode_provider_blocks: ClassVar[dict[str, Any]] = {}
     _temperature_unsupported: ClassVar[dict[str, set[str]]] = {}
+    _code_limited_models: ClassVar[dict[str, set[str]]] = {}
     _opencode_synced: bool = False
     _static_cache: dict[str, dict[str, ModelRate]] | None = None
     _etag: str | None = None
@@ -104,7 +105,8 @@ class PricingCatalogService:
             data = json.loads(cache_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return
-            raw_models = data.get("opencode_models")
+            is_current_cache_version = data.get("cache_version") == 2
+            raw_models = data.get("opencode_models") if is_current_cache_version else None
             parsed_models: dict[str, frozenset[str]] = {}
             if isinstance(raw_models, dict):
                 for prov, items in raw_models.items():
@@ -122,7 +124,15 @@ class PricingCatalogService:
                         parsed_temp_off[prov.lower()] = {
                             str(x).strip().lower() for x in items if str(x).strip()
                         }
-            if parsed_models or parsed_temp_off:
+            raw_code_limited = data.get("code_limited")
+            parsed_code_limited: dict[str, set[str]] = {}
+            if isinstance(raw_code_limited, dict):
+                for prov, items in raw_code_limited.items():
+                    if isinstance(prov, str) and isinstance(items, list):
+                        parsed_code_limited[prov.lower()] = {
+                            str(x).strip().lower() for x in items if str(x).strip()
+                        }
+            if parsed_models or parsed_temp_off or parsed_code_limited:
                 with cls._lock:
                     if parsed_models and not cls._opencode_models:
                         cls._opencode_models = parsed_models
@@ -130,6 +140,8 @@ class PricingCatalogService:
                         cls._opencode_provider_blocks = parsed_blocks
                     for prov, items in parsed_temp_off.items():
                         cls._temperature_unsupported.setdefault(prov, set()).update(items)
+                    for prov, items in parsed_code_limited.items():
+                        cls._code_limited_models.setdefault(prov, set()).update(items)
         except Exception as exc:
             logger.debug("[pricing] Lectura caché disco OpenCode omitida: %s", exc)
 
@@ -139,16 +151,24 @@ class PricingCatalogService:
         opencode_models: dict[str, frozenset[str]],
         provider_blocks: dict[str, Any] | None,
         temperature_unsupported: dict[str, set[str]] | None = None,
+        code_limited: dict[str, set[str]] | None = None,
     ) -> None:
-        if _is_test_environment() or (not opencode_models and not temperature_unsupported):
+        if (
+            _is_test_environment()
+            or (not opencode_models and not temperature_unsupported and not code_limited)
+        ):
             return
         cache_path = cls._opencode_disk_cache_path()
         try:
             payload = {
+                "cache_version": 2,
                 "opencode_models": {p: sorted(ids) for p, ids in opencode_models.items()},
                 "provider_blocks": provider_blocks or {},
                 "temperature_unsupported": {
                     p: sorted(ids) for p, ids in (temperature_unsupported or {}).items()
+                },
+                "code_limited": {
+                    p: sorted(ids) for p, ids in (code_limited or {}).items()
                 },
             }
             tmp_path = cache_path.with_suffix(".tmp")
@@ -172,6 +192,7 @@ class PricingCatalogService:
             cls._opencode_models = {}
             cls._opencode_provider_blocks = {}
             cls._temperature_unsupported = {}
+            cls._code_limited_models = {}
             cls._opencode_synced = False
             cls._static_cache = None
             cls._etag = None
@@ -475,7 +496,44 @@ class PricingCatalogService:
             snapshot_models = dict(cls._opencode_models)
             snapshot_blocks = dict(cls._opencode_provider_blocks)
             snapshot_temp = {k: set(v) for k, v in cls._temperature_unsupported.items()}
-        cls._persist_opencode_disk_cache(snapshot_models, snapshot_blocks, snapshot_temp)
+            snapshot_limited = {k: set(v) for k, v in cls._code_limited_models.items()}
+        cls._persist_opencode_disk_cache(snapshot_models, snapshot_blocks, snapshot_temp, snapshot_limited)
+
+    @classmethod
+    def is_code_limited(cls, provider: str, model: str) -> bool:
+        """Indica si el modelo acumuló rechazos o bloqueos de implementación en OpenCode."""
+        p = _canonical_provider(provider)
+        requested = (model or "").strip().lower()
+        if "/" in requested:
+            requested = requested.split("/", 1)[-1].strip()
+        if not p or not requested:
+            return False
+        cls._load_l2_once()
+        with cls._lock:
+            limited = cls._code_limited_models.get(p)
+            if not limited:
+                return False
+            if requested in limited:
+                return True
+            canonical_target = _CANONICAL_ALIASES.get(p, {}).get(requested)
+            return bool(canonical_target and canonical_target in limited)
+
+    @classmethod
+    def mark_code_limited(cls, provider: str, model: str) -> None:
+        """Marca un modelo en L1/disco como limitado para codegen tras rechazos en vivo."""
+        p = _canonical_provider(provider)
+        requested = (model or "").strip().lower()
+        if "/" in requested:
+            requested = requested.split("/", 1)[-1].strip()
+        if not p or not requested:
+            return
+        with cls._lock:
+            cls._code_limited_models.setdefault(p, set()).add(requested)
+            snapshot_models = dict(cls._opencode_models)
+            snapshot_blocks = dict(cls._opencode_provider_blocks)
+            snapshot_temp = {k: set(v) for k, v in cls._temperature_unsupported.items()}
+            snapshot_limited = {k: set(v) for k, v in cls._code_limited_models.items()}
+        cls._persist_opencode_disk_cache(snapshot_models, snapshot_blocks, snapshot_temp, snapshot_limited)
 
     @classmethod
     def refresh_if_needed(
@@ -569,13 +627,15 @@ class PricingCatalogService:
                     cls._last_error_mono = None
                     cls._opencode_synced = True
                     temp_snapshot = {k: set(v) for k, v in cls._temperature_unsupported.items()}
+                    limited_snapshot = {k: set(v) for k, v in cls._code_limited_models.items()}
                 if total > 0:
                     cls._persist_l2(result.rates, result.etag, now_dt)
-                if result.opencode_models or result.temperature_unsupported:
+                if result.opencode_models or result.temperature_unsupported or limited_snapshot:
                     cls._persist_opencode_disk_cache(
                         result.opencode_models or cls._opencode_models,
                         result.opencode_provider_blocks or cls._opencode_provider_blocks,
                         temp_snapshot,
+                        limited_snapshot,
                     )
                 logger.info("[pricing] Tarifas sincronizadas (%d modelos desde %s)", total, active_source.source_name)
                 return True
