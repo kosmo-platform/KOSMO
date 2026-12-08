@@ -54,7 +54,7 @@ def resolve(directory: Path, requested=None):
         channel = requested
     if channel == "pinned":
         return values["KOSMO_VERSION"]
-    registry = values.get("KOSMO_REGISTRY", "ghcr.io/cesarpantoja1")
+    registry = values["KOSMO_REGISTRY"]
     if not re.fullmatch(r"ghcr\.io/[a-z0-9][a-z0-9-]*", registry):
         raise ValueError("El canal automático requiere un registro ghcr.io/PROPIETARIO")
     revision = None

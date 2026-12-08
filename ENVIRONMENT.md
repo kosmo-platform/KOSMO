@@ -85,7 +85,7 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Int | No | `60` | Duración del token de acceso (en minutos). |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | Int | No | `7` | Duración del token de refresco (en días). |
 | `ENCRYPTION_KEY` | Secret | Sí | `""` | Llave Fernet de 32 bytes en base64 para cifrar las API Keys de LLM (BYOK). |
-| `GITHUB_CLIENT_ID` | String | Opcional | ID público compartido | Client ID público de la OAuth App de KOSMO para Device Flow. |
+| `GITHUB_CLIENT_ID` | String | Opcional | Vacío | Client ID público de la OAuth App de KOSMO para Device Flow. Es necesario para conectar nuevas cuentas de GitHub. |
 | `CODEGEN_STRATEGY` | String | No | `docker` | Estrategia de aislamiento: `'docker'`/`'container'` (Docker), `'local'` o `'cloud'`. |
 | `CODEGEN_CONTAINER_IMAGE` | String | No | `kosmo-codegen-runner:latest` | Imagen Docker con Python, Node, Bun, uv y OpenCode CLI. |
 | `CODEGEN_DB_ENGINE` | String | No | `sqlite` | Motor de BD para el código generado (`sqlite` por defecto para Render Free multi-proyecto; `postgres` opt-in). |
@@ -129,6 +129,7 @@ Tanto PostgreSQL como el backend, el frontend y `codegen-daemon` (`docker:29-din
 | Variable | Tipo | Requerida | Propósito y Reglas |
 | :--- | :---: | :---: | :--- |
 | **`VITE_BACKEND_URL`** | URL | **Sí** | URL base del backend FastAPI (ej. `http://localhost:8000`). |
+| `VITE_KOSMO_REPOSITORY` | String | Opcional | Repositorio en formato `PROPIETARIO/KOSMO` para el enlace de «Acerca de». GitHub Actions lo define al construir la imagen de entrega. |
 
 ---
 

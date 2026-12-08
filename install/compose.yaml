@@ -42,7 +42,7 @@ services:
     image: docker:29-cli
     environment:
       DOCKER_HOST: unix:///run/docker.sock
-      RUNNER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION:?Falta KOSMO_VERSION}
+      RUNNER_IMAGE: ${KOSMO_REGISTRY:?Falta KOSMO_REGISTRY}/kosmo-codegen-runner:${KOSMO_VERSION:?Falta KOSMO_VERSION}
     command:
       - sh
       - -ec
@@ -55,7 +55,7 @@ services:
     networks: [codegen]
 
   backend:
-    image: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-backend:${KOSMO_VERSION:?Falta KOSMO_VERSION}
+    image: ${KOSMO_REGISTRY:?Falta KOSMO_REGISTRY}/kosmo-backend:${KOSMO_VERSION:?Falta KOSMO_VERSION}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${KOSMO_API_PORT:-8000}:8000"
@@ -74,7 +74,7 @@ services:
       DOCKER_HOST: unix:///run/docker.sock
       CODEGEN_HOST_WORKSPACE_ROOT: ${CODEGEN_HOST_WORKSPACE_ROOT:-/workspaces}
       CODEGEN_STRATEGY: container
-      CODEGEN_CONTAINER_IMAGE: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-codegen-runner:${KOSMO_VERSION}
+      CODEGEN_CONTAINER_IMAGE: ${KOSMO_REGISTRY:?Falta KOSMO_REGISTRY}/kosmo-codegen-runner:${KOSMO_VERSION}
       CODEGEN_POSTGRES_IMAGE: ${CODEGEN_POSTGRES_IMAGE:-postgres:16-alpine}
       CODEGEN_CONTAINER_CPUS: ${CODEGEN_CONTAINER_CPUS:-2.5}
       CODEGEN_CONTAINER_MEMORY: ${CODEGEN_CONTAINER_MEMORY:-2.5g}
@@ -94,7 +94,7 @@ services:
       PRICING_SYNC_ENABLED: ${PRICING_SYNC_ENABLED:-true}
       PRICING_CACHE_TTL_SECONDS: ${PRICING_CACHE_TTL_SECONDS:-43200}
       PRICING_REQUEST_TIMEOUT_SECONDS: ${PRICING_REQUEST_TIMEOUT_SECONDS:-10}
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-Ov23liVKBmHHgKKF9vld}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
     volumes:
       - workspaces:/workspaces
       - docker_socket:/run
@@ -112,7 +112,7 @@ services:
     networks: [app, codegen]
 
   frontend:
-    image: ${KOSMO_REGISTRY:-ghcr.io/cesarpantoja1}/kosmo-frontend:${KOSMO_VERSION}
+    image: ${KOSMO_REGISTRY:?Falta KOSMO_REGISTRY}/kosmo-frontend:${KOSMO_VERSION}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${KOSMO_PORT:-3000}:3000"

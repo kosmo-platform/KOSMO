@@ -6,10 +6,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DbEngine = Literal["sqlite", "postgres"]
 
-# Public identifier for the shared KOSMO OAuth App; this is not a credential.
-DEFAULT_GITHUB_CLIENT_ID = "Ov23liVKBmHHgKKF9vld"
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -29,13 +25,7 @@ class Settings(BaseSettings):
 
     encryption_key: str = ""
 
-    github_client_id: str = DEFAULT_GITHUB_CLIENT_ID
-
-    @field_validator("github_client_id", mode="before")
-    @classmethod
-    def default_github_app(cls, value):
-        # Older installers send an empty environment variable; use the shared app.
-        return value.strip() if isinstance(value, str) and value.strip() else DEFAULT_GITHUB_CLIENT_ID
+    github_client_id: str = ""
 
     # Code generation (opencode)
     generated_code_root: str = "generated_projects"

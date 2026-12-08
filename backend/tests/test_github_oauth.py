@@ -8,7 +8,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from app.core.config import DEFAULT_GITHUB_CLIENT_ID, Settings, settings
+from app.core.config import Settings, settings
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.device_flow import DEVICE_URL, SCOPES, TOKEN_URL, GitHubDeviceFlow
 from app.modules.github.router import router
@@ -70,15 +70,11 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         self.assertNotIn("test-device-code", device.model_dump_json())
         self.assertNotIn("redirect_uri", payload)
 
-    def test_shared_client_id_works_with_missing_or_empty_environment(self):
-        for value in [None, "", "  "]:
-            self.assertEqual(
-                Settings(_env_file=None, github_client_id=value).github_client_id,
-                DEFAULT_GITHUB_CLIENT_ID,
-            )
-        self.assertEqual(
-            Settings(_env_file=None, github_client_id="custom-app").github_client_id, "custom-app"
-        )
+    def test_client_id_is_read_from_environment_without_a_shared_default(self):
+        with patch.dict("os.environ", {"GITHUB_CLIENT_ID": ""}):
+            self.assertEqual(Settings(_env_file=None).github_client_id, "")
+        with patch.dict("os.environ", {"GITHUB_CLIENT_ID": "custom-app"}):
+            self.assertEqual(Settings(_env_file=None).github_client_id, "custom-app")
 
     def test_missing_client_id_and_disabled_device_flow_have_safe_errors(self):
         with (

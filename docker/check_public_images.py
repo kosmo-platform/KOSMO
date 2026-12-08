@@ -66,7 +66,7 @@ def check_image(registry: str, service: str, version: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--registry", default="ghcr.io/cesarpantoja1")
+    parser.add_argument("--registry", required=True)
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     failed = False

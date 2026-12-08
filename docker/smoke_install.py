@@ -19,7 +19,7 @@ def run(*args: str, capture: bool = False) -> str:
     return result.stdout.strip() if capture else ""
 
 
-def smoke(version: str, registry: str) -> None:
+def smoke(version: str, registry: str, github_client_id: str) -> None:
     project = f"kosmo-smoke-{os.urandom(4).hex()}"
     staging = ROOT / "dist-install"
     staging.mkdir(exist_ok=True)
@@ -28,7 +28,7 @@ def smoke(version: str, registry: str) -> None:
         directory = Path(temporary).resolve()
         if not directory.is_relative_to(staging.resolve()):
             raise RuntimeError("Directorio de prueba fuera de dist-install")
-        archive = package_install(version, directory)
+        archive = package_install(version, directory, registry=registry, github_client_id=github_client_id)
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(directory)
         install = directory / "kosmo"
@@ -39,7 +39,6 @@ def smoke(version: str, registry: str) -> None:
             with socket.socket() as api_listener:
                 api_listener.bind(("127.0.0.1", 0))
                 api_port = api_listener.getsockname()[1]
-        config = config.replace("KOSMO_REGISTRY=ghcr.io/cesarpantoja1", f"KOSMO_REGISTRY={registry}")
         config = config.replace("KOSMO_PORT=3000", f"KOSMO_PORT={port}")
         config = config.replace("KOSMO_API_PORT=8000", f"KOSMO_API_PORT={api_port}")
         config = re.sub(r"^KOSMO_PROJECT=.*$", f"KOSMO_PROJECT={project}", config, flags=re.MULTILINE)
@@ -159,6 +158,7 @@ def smoke(version: str, registry: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
-    parser.add_argument("--registry", default="ghcr.io/cesarpantoja1")
+    parser.add_argument("--registry", required=True)
+    parser.add_argument("--github-client-id", required=True)
     args = parser.parse_args()
-    smoke(args.version, args.registry)
+    smoke(args.version, args.registry, args.github_client_id)
