@@ -158,15 +158,29 @@ _BALANCE_ERROR_PHRASES = (
     "credit balance is too low",
     "billing hard limit",
 )
+_MODEL_UNAVAILABLE_PHRASES = (
+    "has been deprecated",
+    "is deprecated",
+    "decommissioned",
+    "has been retired",
+    "model_not_found",
+    "model not found",
+    "is not found for api version",
+)
 # Tope soportado por OpenCode (`MAX_TIMEOUT_MS = 600000`, 10 min) y alineado con SandboxVerifier.
 OPENCODE_BASH_TIMEOUT_MS = "600000"
 
 
-def remediation_variant_args(model_flag: str, prompt_override: str | None) -> list[str]:
-    """Devuelve `--variant low` en remediaciones acotadas para modelos que soportan esfuerzo bajo."""
+def remediation_variant_args(
+    model_flag: str,
+    prompt_override: str | None,
+    *,
+    allow_low: bool = True,
+) -> list[str]:
+    """Devuelve `--variant low` en remediaciones acotadas cuando `allow_low` está habilitado."""
     import re
 
-    if not prompt_override or not model_flag:
+    if not prompt_override or not model_flag or not allow_low:
         return []
     lower = model_flag.strip().lower()
     if lower.startswith("deepseek/"):
@@ -210,6 +224,16 @@ def classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str,
         return (
             "invalid_api_key",
             "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
+        )
+    if (
+        status_code in (404, 410)
+        or any(phrase in msg_lower for phrase in _MODEL_UNAVAILABLE_PHRASES)
+        or ("deprecated" in msg_lower and "model" in msg_lower)
+        or ("does not exist" in msg_lower and "model" in msg_lower and "access" not in msg_lower)
+    ):
+        return (
+            "model_not_found",
+            "El modelo seleccionado no está disponible o fue deprecado por el proveedor. Verifica la configuración del agente o selecciona otro modelo.",
         )
     return None
 
@@ -294,10 +318,14 @@ class OpenCodeEngine:
         """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
         tail_lines = stderr_tail[-25:]
         err_text = redact_secrets("; ".join(tail_lines[-20:]).strip(), extra_secrets)
+        generic_provider_msg = ""
         for raw_line in reversed(tail_lines):
             try:
                 parsed = json.loads(raw_line)
             except Exception:
+                classified = _classify_provider_error(raw_line, None)
+                if classified:
+                    return classified
                 continue
             if not isinstance(parsed, dict):
                 continue
@@ -315,8 +343,8 @@ class OpenCodeEngine:
                 classified = _classify_provider_error(raw_msg, status_code)
                 if classified:
                     return classified
-                if raw_msg:
-                    return ("provider_error", redact_secrets(f"Proveedor de IA: {raw_msg}", extra_secrets))
+                if raw_msg and not generic_provider_msg:
+                    generic_provider_msg = redact_secrets(f"Proveedor de IA: {raw_msg}", extra_secrets)
 
         home = workspace / ".kosmo" / "opencode-home"
         db_paths = (
@@ -374,8 +402,10 @@ class OpenCodeEngine:
                                 classified = _classify_provider_error(raw_msg, status_code)
                                 if classified:
                                     return classified
-                                if raw_msg:
-                                    return ("provider_error", redact_secrets(f"Proveedor de IA: {raw_msg}", extra_secrets))
+                                if raw_msg and not generic_provider_msg:
+                                    generic_provider_msg = redact_secrets(
+                                        f"Proveedor de IA: {raw_msg}", extra_secrets
+                                    )
             except Exception:
                 continue
 
@@ -385,6 +415,8 @@ class OpenCodeEngine:
         )
         if classified:
             return classified
+        if generic_provider_msg:
+            return ("provider_error", generic_provider_msg)
         fallback_msg = f"opencode terminó con código {returncode}." + (f" {err_text}" if err_text else "")
         return ("agent_error", redact_secrets(fallback_msg, extra_secrets))
 
@@ -399,7 +431,11 @@ class OpenCodeEngine:
         if prompt_override and task.session_id:
             args[1:1] = ["--session", task.session_id]
         model_flag = normalize_opencode_model(task.provider, task.model) if (task.provider and task.model) else ""
-        variant_args = remediation_variant_args(model_flag, prompt_override)
+        variant_args = remediation_variant_args(
+            model_flag,
+            prompt_override,
+            allow_low=getattr(task, "_remediation_use_low_variant", True),
+        )
         if variant_args:
             args[1:1] = variant_args
         if model_flag:

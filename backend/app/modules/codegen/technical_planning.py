@@ -518,6 +518,9 @@ def candidate_planning_models(
         key = api_keys.get(provider_name, "")
         if not provider_name or not model_name or not key or (provider_name, model_name) in seen:
             return
+        active_catalog = models_for(provider_name)
+        if active_catalog and model_name not in active_catalog:
+            return
         seen.add((provider_name, model_name))
         candidates.append((provider_name, model_name, key))
 

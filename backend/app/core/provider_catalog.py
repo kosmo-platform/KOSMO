@@ -39,6 +39,10 @@ def is_opencode_model_supported(provider: str, model: str) -> bool:
     return ProviderCatalogService.is_opencode_model_supported(provider, model)
 
 
+def deactivate_model(provider: str, model_id: str) -> bool:
+    return ProviderCatalogService.deactivate_model(provider, model_id)
+
+
 def catalog_public() -> dict[str, dict[str, Any]]:
     """Public catalog payload exposed via GET /providers/catalog."""
     return ProviderCatalogService.get_catalog()

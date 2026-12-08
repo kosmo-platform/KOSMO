@@ -70,6 +70,32 @@ def _parse_context_tiers(provider: str, cost: dict[str, Any], base_input: float)
     return tuple(tiers)
 
 
+def sanitize_opencode_provider_blocks(blocks: dict[str, Any]) -> dict[str, Any]:
+    """Elimina `"status": "deprecated"` para que OpenCode CLI no oculte modelos vivos en APIs oficiales."""
+    if not isinstance(blocks, dict):
+        return {}
+    cleaned: dict[str, Any] = {}
+    for provider_key, provider_block in blocks.items():
+        if not isinstance(provider_block, dict):
+            continue
+        raw_models = provider_block.get("models")
+        if not isinstance(raw_models, dict):
+            cleaned[provider_key] = dict(provider_block)
+            continue
+        sanitized_models: dict[str, Any] = {}
+        for model_id, model_obj in raw_models.items():
+            if isinstance(model_obj, dict) and model_obj.get("status") == "deprecated":
+                model_copy = dict(model_obj)
+                model_copy.pop("status", None)
+                sanitized_models[model_id] = model_copy
+            else:
+                sanitized_models[model_id] = model_obj
+        block_copy = dict(provider_block)
+        block_copy["models"] = sanitized_models
+        cleaned[provider_key] = block_copy
+    return cleaned
+
+
 class ModelsDevPricingSource(BasePricingSource):
     """Descarga y normaliza tarifas por millón de tokens desde models.dev (`ETag`-aware)."""
 
@@ -190,11 +216,12 @@ class ModelsDevPricingSource(BasePricingSource):
         if not isinstance(payload, dict):
             return {}
         kept_keys = (*ALLOWED_PROVIDERS, "opencode")
-        return {
+        raw_blocks = {
             key: payload[key]
             for key in kept_keys
             if isinstance(payload.get(key), dict)
         }
+        return sanitize_opencode_provider_blocks(raw_blocks)
 
     @staticmethod
     def parse_temperature_unsupported(payload: dict[str, Any]) -> dict[str, frozenset[str]]:

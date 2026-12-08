@@ -493,21 +493,29 @@ export function AnalyzeReportModal({
                 <CheckCircle2 className="h-7 w-7" />
               </div>
               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                ¡No se encontraron hallazgos pendientes!
+                {t("qualityGates.analyze.noFindings", "¡No se encontraron hallazgos pendientes!")}
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-md">
-                La especificación en esta fase se encuentra consistente y alineada con la
-                Constitución técnica.
+                {t(
+                  "qualityGates.analyze.noFindingsDesc",
+                  "La especificación en esta fase se encuentra consistente y alineada con la Constitución técnica.",
+                )}
               </p>
             </div>
           ) : filteredFindings.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500 mb-2" />
               <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                ¡No se encontraron hallazgos con el filtro seleccionado!
+                {t(
+                  "qualityGates.analyze.noFindings",
+                  "¡No se encontraron hallazgos con el filtro seleccionado!",
+                )}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                La especificación presenta un excelente nivel de consistencia y alineación.
+                {t(
+                  "qualityGates.analyze.noFindingsDesc",
+                  "La especificación presenta un excelente nivel de consistencia y alineación.",
+                )}
               </p>
             </div>
           ) : (
@@ -537,10 +545,13 @@ export function AnalyzeReportModal({
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${sevConfig.badge}`}
                         >
                           <Icon className="h-3 w-3" />
-                          {sevConfig.label}
+                          {t(`qualityGates.analyze.severities.${f.severity}`, sevConfig.label)}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          {CATEGORY_LABELS[f.category] || f.category}
+                          {t(
+                            `qualityGates.analyze.categories.${f.category}`,
+                            CATEGORY_LABELS[f.category] || f.category,
+                          )}
                         </span>
                         <span className="font-mono text-[10px] font-bold text-slate-400">
                           {f.id}

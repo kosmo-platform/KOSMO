@@ -16,7 +16,7 @@ flowchart LR
 1. **`schemas.py` (`RequestConfig`, `DiscoveredModel`)**:
    DTOs comunes independientes de proveedor para construir peticiones y normalizar modelos descubiertos.
 2. **`base_adapter.py` (`BaseModelAdapter`)**:
-   Interfaz abstracta que define `build_request(api_key) -> RequestConfig` y `parse_models(payload) -> list[DiscoveredModel]`.
+   Interfaz abstracta que define `build_request(api_key) -> RequestConfig`, `parse_models(payload) -> list[DiscoveredModel]` y el hook opcional `next_page_params(payload)` para paginación (`GoogleModelAdapter` sigue `nextPageToken`).
 3. **`adapters/`**:
    Implementaciones concretas que consumen los endpoints oficiales:
    - `openai.py`: Consulta `https://api.openai.com/v1/models` y filtra familias de inferencia activa (`gpt-4*`, `gpt-5*`, `gpt-6*`, `o1*`, `o3*`, `o4*`, `chatgpt-*`), descartando embeddings, audio (`transcribe`, `diarize`), imagen (`image`), búsquedas en vista previa (`preview-search`) y snapshots cerrados (`0314`); marca `o1`/`o3`/`o4` y `gpt-5`/`gpt-6` (salvo `chat-latest`) como razonadores.
@@ -34,8 +34,8 @@ flowchart LR
    Servicio unificado que actúa como **Sola Fuente de Verdad (Single Source of Truth)**:
    - `default_catalog.json`: Contiene la estructura base de proveedores (`openai`, `google`, `anthropic`, `deepseek`, más `github`) con `models: []` (cero modelos quemados).
    - Carga y sirve exclusivamente los modelos persistidos en PostgreSQL (`provider_models`) descubiertos de llamadas reales (`get_catalog`, `default_model_for`, `small_model_for`, `models_for`, `opencode_models_for`, `opencode_default_model_for`, `is_opencode_model_supported`), disparando `PricingCatalogService.refresh_if_needed(force=False)` si L1 dinámica está vacía en arranque en frío y enriqueciendo `model_details` desde memoria con las tarifas y soporte OpenCode (`opencode_supported`) de `PricingCatalogService` (`app/core/pricing/`). Además calcula la intersección dinámica `opencode_models` y `opencode_default_model` (`tool_call: true` + salida `"text"` en `models.dev`) para el slot `code` sin restringir el catálogo completo de LangChain.
-   - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models(..., deactivate_missing=...)` (truncando `model_id[:120]` / `display_name[:150]`). En uso multi-tenant desde `_validate_provider_api_key`, `deactivate_missing=False` evita que la clave restringida de un usuario desactive modelos de otro usuario; las pruebas de claves no guardadas (`test_key`) usan `sync_catalog=False` para no mutar la BD global.
-   - Provee resolución resiliente (`resolve_model`) para evitar fallos de ejecución ante modelos deprecados o selecciones personalizadas.
+   - Sincroniza modelos obtenidos de las respuestas HTTP de validación de claves en `sync_provider_models(..., deactivate_missing=...)` (truncando `model_id[:120]` / `display_name[:150]`). En uso multi-tenant desde `_validate_provider_api_key`, `deactivate_missing=False` evita que la clave restringida de un usuario desactive modelos de otro usuario; las pruebas de claves no guardadas (`test_key`) usan `sync_catalog=False` para no mutar la BD global. Cuando finaliza un barrido multi-key (`ApiKeysService.sync_provider_catalog_from_saved_keys`), `deactivate_stale_models(provider, seen_since)` apaga los modelos que ninguna clave activa volvió a recibir, y `deactivate_model(provider, model_id)` permite desactivar en caliente un modelo confirmado como retirado/deprecado globalmente.
+   - Provee resolución resiliente (`resolve_model`) y selección de defecto sin IDs retirados en `insignia_map`.
 
 ## Invariante de Seguridad y Gating de API Keys
 

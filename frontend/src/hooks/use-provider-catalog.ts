@@ -96,3 +96,19 @@ export function catalogEntryForSlot(
     defaultModel: entry.opencodeDefaultModel ?? entry.opencodeModels[0] ?? "",
   };
 }
+
+/**
+ * Checks whether a persisted model is missing from a loaded provider catalog (deprecated/retired).
+ */
+export function isCatalogModelUnavailable(
+  catalog: Record<string, CatalogEntry>,
+  provider: string,
+  model?: string,
+): boolean {
+  const trimmedModel = (model || "").trim();
+  const entry = catalog[provider];
+  if (!trimmedModel || !entry?.models?.length) {
+    return false;
+  }
+  return !entry.models.includes(trimmedModel);
+}

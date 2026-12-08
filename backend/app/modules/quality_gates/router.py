@@ -84,7 +84,7 @@ def _resolve_llm_credentials(
     slot_config = reviewer_config if reviewer_config.get("provider") else creator_config
 
     provider = req_provider or slot_config.get("provider", "openai")
-    model_name = req_model or slot_config.get("model", "gpt-4o")
+    model_name = req_model or (slot_config.get("model") or default_model_for(provider))
 
     api_key = keys.get(provider)
     if not api_key:

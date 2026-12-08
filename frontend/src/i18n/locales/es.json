@@ -1442,7 +1442,8 @@
     "codeDesc": "Genera el código de la solución completa, ejecuta comprobaciones automáticas y publica en el repositorio.",
     "missingKeyNotice": "Requiere API Key de {{provider}} para activarse.",
     "addKey": "Agregar",
-    "opencodeUnsupportedNotice": "El modelo \"{{model}}\" no es compatible con el motor de código; elige un modelo compatible de la lista."
+    "opencodeUnsupportedNotice": "El modelo \"{{model}}\" no es compatible con el motor de código; elige un modelo compatible de la lista.",
+    "deprecatedModelNotice": "El modelo \"{{model}}\" fue retirado o ya no está disponible en {{provider}}; elige otro modelo de la lista."
   },
   "agentModal": {
     "title": "¿Cómo funciona la arquitectura de agentes en KOSMO?",

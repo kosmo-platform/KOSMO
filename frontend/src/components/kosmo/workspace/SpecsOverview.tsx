@@ -315,7 +315,7 @@ export function SpecsOverview({
                       return (
                         <div
                           key={key}
-                          title={`${DOCS[key].label}: ${isGen ? t("workspace.generated", "Generado") : t("workspace.pending", "Pendiente")}`}
+                          title={`${t(`workspace.${key}`, DOCS[key].label)}: ${isGen ? t("workspace.generated", "Generado") : t("workspace.pending", "Pendiente")}`}
                           className={`grid h-7 w-7 place-items-center rounded-lg text-xs font-bold transition ${
                             isGen
                               ? activeClass

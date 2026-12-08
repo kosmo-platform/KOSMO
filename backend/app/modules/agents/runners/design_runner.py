@@ -76,7 +76,9 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
         raise
     except Exception as e:
         logger.error(DesignPhaseMessages.LLM_INVOCATION_ERROR, e)
-        raise LLMProviderError(normalize_llm_error(e, provider=context.provider)) from e
+        raise LLMProviderError(
+            normalize_llm_error(e, provider=context.provider, model_name=context.model_name)
+        ) from e
 
     metadata = getattr(res, "response_metadata", {})
     if metadata.get("finish_reason") in ("length", "max_tokens") or metadata.get("stop_reason") == "max_tokens":

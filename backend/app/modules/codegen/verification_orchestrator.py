@@ -428,6 +428,71 @@ def is_environment_problem(message: str) -> bool:
     return any(marker in text for marker in markers)
 
 
+def missing_spec_tasks(task: CodegenTask) -> list[str]:
+    """Devuelve las tareas de `tasks.md` cuyos archivos declarados faltan o están vacíos."""
+    if not task.spec_id:
+        return []
+    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
+    tasks_valid = spec_docs.get("tasks_valid") is not False
+    tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""
+    if not tasks_text.strip() or not tasks_valid:
+        return []
+    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+    return verify_task_files(task.workspace_dir, tasks_text, contract)
+
+
+def build_task_continuation_prompt(
+    task: CodegenTask,
+    pending_tasks: list[str],
+    turn: int = 1,
+    max_turns: int = 3,
+) -> str:
+    """Construye una orden directa para reanudar en la misma sesión cuando el agente pausó a medias."""
+    lang_policy = ui_language_policy(getattr(task, "content_language", "es"))
+    pending_bullets = "\n".join(f"- {issue}" for issue in pending_tasks[:30])
+    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+    return (
+        f"{lang_policy}\n\n"
+        f"INCOMPLETE IMPLEMENTATION — AUTO-CONTINUATION ({turn}/{max_turns}):\n"
+        "Your previous response ended early BEFORE implementing all required tasks on disk.\n"
+        "Do NOT write progress updates, plans, or 'I will proceed step-by-step' text-only replies—the CLI exits whenever you emit final text without tool calls.\n\n"
+        "PENDING TASKS STILL MISSING FROM DISK:\n"
+        f"{pending_bullets}\n\n"
+        "MANDATORY ACTIONS RIGHT NOW:\n"
+        "1. Read `.kosmo/prompt.txt` and `specs/"
+        f"{task.spec_id}/tasks.md` only if needed to confirm exact file paths/contracts.\n"
+        "2. Immediately use `write` / `edit` tools to implement ALL remaining backend routers/services (`main.py` wiring), "
+        f"frontend views under `{contract.frontend_dir}/` (`App.tsx` routes + navigation), and backend/frontend tests.\n"
+        "3. Do NOT stop until every pending task above is physically written on disk and passing.\n"
+    )
+
+
+def hard_verification_blockers(
+    fatal_problems: list[str],
+    non_blocking_problems: list[str],
+) -> list[str]:
+    """Filtra fallos estructurales/de compilación o tareas incumplidas que impiden entregar como `Completed`."""
+    blockers: list[str] = [
+        issue for issue in non_blocking_problems if issue.startswith("Tarea incumplida:")
+    ]
+    hard_prefixes = (
+        "ruff backend",
+        "import app",
+        "migrations postgres",
+        "migrations sqlite",
+        "smoke backend",
+        "tsc frontend",
+        "eslint frontend",
+        "vite build",
+        "build frontend",
+        "El contrato técnico",
+    )
+    for issue in fatal_problems:
+        if issue.startswith(hard_prefixes) or "no se encontraron archivos" in issue.lower():
+            blockers.append(issue)
+    return blockers
+
+
 def collect_static_and_contract_issues(
     task: CodegenTask,
     emit_event: Callable[[CodegenTask, CodegenEvent], CodegenEvent | None] | None = None,

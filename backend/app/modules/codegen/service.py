@@ -551,8 +551,17 @@ class CodegenService:
                     transient_message = str(codegen_event.payload.get("message") or "").strip()
                     status_code = codegen_event.payload.get("status_code")
                     classified = _classify_provider_error(transient_message, status_code)
-                    if classified is not None and classified[0] in ("insufficient_balance", "invalid_api_key"):
+                    if classified is not None and classified[0] in (
+                        "insufficient_balance",
+                        "invalid_api_key",
+                        "model_not_found",
+                    ):
                         err_code, err_msg = classified
+                        if err_code == "model_not_found" and task.provider and task.model:
+                            with contextlib.suppress(Exception):
+                                from app.core.provider_catalog import deactivate_model
+
+                                deactivate_model(task.provider, task.model)
                         self._emit_and_record_event(task, error_event(err_code, err_msg))
                         terminal_error = {"code": err_code, "message": err_msg}
                         last_transient = None
@@ -575,6 +584,11 @@ class CodegenService:
                     last_transient = None
                     continue
                 self._emit_and_record_event(task, codegen_event)
+                if code == "model_not_found" and task.provider and task.model:
+                    with contextlib.suppress(Exception):
+                        from app.core.provider_catalog import deactivate_model
+
+                        deactivate_model(task.provider, task.model)
                 terminal_error = {
                     "code": code,
                     "message": codegen_event.payload.get("message", ""),
@@ -598,6 +612,11 @@ class CodegenService:
             classified = _classify_provider_error(raw_msg, status_code)
             if classified is not None or not progress_after_transient:
                 err_code, err_msg = classified or ("agent_error", raw_msg or "Error durante la ejecución del agente")
+                if err_code == "model_not_found" and task.provider and task.model:
+                    with contextlib.suppress(Exception):
+                        from app.core.provider_catalog import deactivate_model
+
+                        deactivate_model(task.provider, task.model)
                 codegen_event = error_event(err_code, err_msg)
                 if allow_session_fallback and err_code == "agent_error":
                     terminal_error = {"code": err_code, "message": err_msg, "_unpublished_event": codegen_event}
@@ -701,6 +720,24 @@ class CodegenService:
                 write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
                 write_workspace_gitignore(task.workspace_dir)
                 baseline_migrations = workspace_git.baseline_migration_files(task.workspace_dir)
+
+                terminal_continuation_error = await self._continue_incomplete_tasks_if_needed(
+                    task,
+                    handle=handle,
+                    engine=engine,
+                    strategy=strategy,
+                    baseline_migrations=baseline_migrations,
+                )
+                if terminal_continuation_error is not None:
+                    outcome, error_message = terminal_continuation_error
+                    telemetry_and_persistence.persist_generation_state_safely(
+                        task, artifacts, {}, status=outcome, generated=False, error=error_message
+                    )
+                    return
+
+                if task.cancel_requested:
+                    outcome = _abort_cancelled()
+                    return
 
                 delivery_warnings, terminal_remediation_error = await self._run_remediation_loop(
                     task,
@@ -896,6 +933,101 @@ class CodegenService:
 
         return prior_git_head, shared_db_sandbox
 
+    async def _continue_incomplete_tasks_if_needed(
+        self,
+        task: CodegenTask,
+        *,
+        handle: Any,
+        engine: OpenCodeEngine,
+        strategy: CodegenStrategy,
+        baseline_migrations: set[str],
+        max_continuations: int = 3,
+    ) -> tuple[str, str] | None:
+        """Reanuda la misma sesión de OpenCode si el agente pausó prometiendo seguir con tareas pendientes."""
+        pending_tasks = verification_orchestrator.missing_spec_tasks(task)
+        if not pending_tasks or task.cancel_requested:
+            return None
+
+        stalled_turns = 0
+        try:
+            for turn in range(1, max_continuations + 1):
+                if task.cancel_requested or not pending_tasks:
+                    break
+
+                before_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
+                    task.workspace_dir,
+                    ignore_migrations_after=baseline_migrations,
+                )
+                self._emit_and_record_event(
+                    task,
+                    status_event(
+                        "running",
+                        f"El agente pausó con {len(pending_tasks)} tarea(s) pendiente(s); continuando implementación (turno {turn}/{max_continuations})...",
+                    ),
+                )
+                continuation_prompt = verification_orchestrator.build_task_continuation_prompt(
+                    task, pending_tasks, turn=turn, max_turns=max_continuations
+                )
+                total_input_tokens = (
+                    task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
+                )
+                if total_input_tokens > 10_000_000:
+                    task.session_id = None
+
+                continuation_started_ms = int(time.time() * 1000)
+                had_session = bool(task.session_id)
+                task._remediation_use_low_variant = False
+                cont_error = await self._consume_execution_stream(
+                    handle,
+                    engine,
+                    task,
+                    strategy,
+                    prompt_override=continuation_prompt,
+                    allow_session_fallback=had_session,
+                )
+                if (
+                    not task.cancel_requested
+                    and cont_error
+                    and had_session
+                    and cont_error.get("code") == "agent_error"
+                ):
+                    task.session_id = None
+                    continuation_started_ms = int(time.time() * 1000)
+                    cont_error = await self._consume_execution_stream(
+                        handle, engine, task, strategy, prompt_override=continuation_prompt
+                    )
+                if task.cancel_requested:
+                    return None
+                if not task.session_id:
+                    task.session_id = resolve_workspace_session_id(
+                        task.workspace_dir, since_ms=continuation_started_ms
+                    )
+                if cont_error:
+                    unpublished = cont_error.get("_unpublished_event")
+                    if unpublished is not None:
+                        self._emit_and_record_event(task, unpublished)
+                    return cont_error.get("code") or "error", cont_error.get("message") or ""
+
+                write_deploy_files(task.workspace_dir, task)
+                write_base_scaffold(task.workspace_dir, task)
+                write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+                write_workspace_gitignore(task.workspace_dir)
+
+                after_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
+                    task.workspace_dir,
+                    ignore_migrations_after=baseline_migrations,
+                )
+                pending_tasks = verification_orchestrator.missing_spec_tasks(task)
+                if after_fingerprint == before_fingerprint:
+                    stalled_turns += 1
+                    if stalled_turns >= 2:
+                        break
+                else:
+                    stalled_turns = 0
+        finally:
+            task._remediation_use_low_variant = True
+        return None
+
     async def _run_remediation_loop(
         self,
         task: CodegenTask,
@@ -974,6 +1106,29 @@ class CodegenService:
                         fatal_problems.extend(audit_gaps)
                     else:
                         non_blocking_problems.extend(audit_gaps)
+
+            if is_final_pass:
+                hard_blockers = verification_orchestrator.hard_verification_blockers(
+                    fatal_problems, non_blocking_problems
+                )
+                if hard_blockers:
+                    for non_blocking_issue in non_blocking_problems:
+                        self._emit_and_record_event(
+                            task,
+                            event("text", text=f"✗ Verificación incompleta/fallida: {non_blocking_issue}"),
+                        )
+                    for blocking_issue in fatal_problems:
+                        if blocking_issue not in non_blocking_problems:
+                            self._emit_and_record_event(
+                                task,
+                                event("text", text=f"✗ Fallo bloqueante final: {blocking_issue}"),
+                            )
+                    summary = (
+                        "La generación no completó los requisitos mínimos verificables "
+                        f"({len(hard_blockers)} fallo(s) crítico(s): {hard_blockers[0][:240]})."
+                    )
+                    self._emit_and_record_event(task, error_event("verification_failed", summary))
+                    return [], ("verification_failed", summary)
 
             if not fatal_problems:
                 for non_blocking_issue in non_blocking_problems:
@@ -1082,29 +1237,36 @@ class CodegenService:
                     workspace_git.create_git_checkpoint, task.workspace_dir, task.spec_id
                 )
             had_session = bool(task.session_id)
-            remediation_error = await self._consume_execution_stream(
-                handle,
-                engine,
-                task,
-                strategy,
-                prompt_override=remediation_prompt,
-                allow_session_fallback=had_session,
-            )
-            if (
-                not task.cancel_requested
-                and remediation_error
-                and had_session
-                and remediation_error.get("code") == "agent_error"
-            ):
-                task.session_id = None
-                self._emit_and_record_event(
-                    task,
-                    event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
-                )
-                remediation_started_ms = int(time.time() * 1000)
+            has_unimplemented_tasks = any(
+                issue.startswith("Tarea incumplida:") for issue in fatal_problems
+            ) or bool(verification_orchestrator.missing_spec_tasks(task))
+            task._remediation_use_low_variant = not has_unimplemented_tasks
+            try:
                 remediation_error = await self._consume_execution_stream(
-                    handle, engine, task, strategy, prompt_override=remediation_prompt
+                    handle,
+                    engine,
+                    task,
+                    strategy,
+                    prompt_override=remediation_prompt,
+                    allow_session_fallback=had_session,
                 )
+                if (
+                    not task.cancel_requested
+                    and remediation_error
+                    and had_session
+                    and remediation_error.get("code") == "agent_error"
+                ):
+                    task.session_id = None
+                    self._emit_and_record_event(
+                        task,
+                        event("text", text="▲ Sesión previa de OpenCode inválida; reintentando remediación en sesión limpia."),
+                    )
+                    remediation_started_ms = int(time.time() * 1000)
+                    remediation_error = await self._consume_execution_stream(
+                        handle, engine, task, strategy, prompt_override=remediation_prompt
+                    )
+            finally:
+                task._remediation_use_low_variant = True
             if task.cancel_requested:
                 break
             if not task.session_id:

@@ -980,9 +980,9 @@ export function Workspace({
       specId: null,
       doc: "brief",
       mode: "generate",
-      toLabel: `${DOCS["brief"].sub}`,
+      toLabel: t("workspace.brief_sub", DOCS["brief"].sub),
     });
-  }, [projectId, autoStartBrief, generated, generatedLoaded, working, doc, specId]);
+  }, [projectId, autoStartBrief, generated, generatedLoaded, working, doc, specId, t]);
 
   const seq = buildSequence(specs);
   const idx = seq.findIndex((x) => x.specId === specId && x.doc === doc);
@@ -1174,7 +1174,8 @@ export function Workspace({
       }
     }
 
-    const label = `${DOCS[target.doc].sub}${target.specName ? ` · ${target.specName}` : ""}`;
+    const phaseSubtitle = t(`workspace.${target.doc}_sub`, DOCS[target.doc].sub);
+    const label = `${phaseSubtitle}${target.specName ? ` · ${target.specName}` : ""}`;
     setWorking({ specId: target.specId, doc: target.doc, mode, toLabel: label, navigateOnDone });
   };
 

@@ -21,7 +21,10 @@ from app.core.config import settings
 from app.core.pricing.base_source import BasePricingSource
 from app.core.pricing.models import ModelPricingRate
 from app.core.pricing.schemas import CostTier, ModelRate
-from app.core.pricing.sources.models_dev import ModelsDevPricingSource
+from app.core.pricing.sources.models_dev import (
+    ModelsDevPricingSource,
+    sanitize_opencode_provider_blocks,
+)
 from app.core.pricing.sources.static_fallback import StaticFallbackSource
 from app.db.session import get_sync_session
 
@@ -434,7 +437,10 @@ class PricingCatalogService:
         with cls._lock:
             if not cls._opencode_provider_blocks:
                 return None
-            return json.dumps(cls._opencode_provider_blocks, ensure_ascii=False)
+            return json.dumps(
+                sanitize_opencode_provider_blocks(cls._opencode_provider_blocks),
+                ensure_ascii=False,
+            )
 
     @classmethod
     def supports_temperature(cls, provider: str, model: str) -> bool:

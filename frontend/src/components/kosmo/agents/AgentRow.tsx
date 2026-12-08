@@ -3,8 +3,13 @@ import type { AgentSpec, ApiKeys, ProviderKey } from "@/lib/types";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { MissingKeyHint } from "@/components/kosmo/common";
-import { useProviderCatalog, getModelProviderKeys } from "@/hooks/use-provider-catalog";
+import {
+  useProviderCatalog,
+  getModelProviderKeys,
+  isCatalogModelUnavailable,
+} from "@/hooks/use-provider-catalog";
 import type { CatalogEntry } from "@/hooks/use-provider-catalog";
+import { DeprecatedModelNotice } from "./AgentConfigCard";
 import { ModelSelector } from "./ModelSelector";
 
 function buildProviderOptions(
@@ -75,6 +80,9 @@ export function AgentRow({
   const catalog = useProviderCatalog();
   const isLlm = spec.provider && spec.provider !== "github";
   const hasKey = isLlm ? !!keys[spec.provider]?.trim() : false;
+  const isDeprecatedModel = Boolean(
+    hasKey && spec.model && isCatalogModelUnavailable(catalog, spec.provider, spec.model),
+  );
   return (
     <div className="rounded-lg border border-border p-4">
       <div className="flex items-center gap-3">
@@ -112,6 +120,12 @@ export function AgentRow({
           onChange={(model) => onChange({ model })}
         />
       </div>
+      {isDeprecatedModel && spec.model && (
+        <DeprecatedModelNotice
+          providerLabel={catalog[spec.provider]?.label ?? spec.provider}
+          model={spec.model}
+        />
+      )}
       {!hasKey && Boolean(spec.provider) && (
         <MissingKeyHint provider={spec.provider} onOpenApiKeys={onOpenApiKeys} />
       )}

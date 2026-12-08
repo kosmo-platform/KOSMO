@@ -1442,7 +1442,8 @@
     "codeDesc": "Generates full-stack solution code, runs verification checks, and commits to repository.",
     "missingKeyNotice": "Requires {{provider}} API Key to be activated.",
     "addKey": "Add Key",
-    "opencodeUnsupportedNotice": "Model \"{{model}}\" is not compatible with code generation; choose a supported model from the list."
+    "opencodeUnsupportedNotice": "Model \"{{model}}\" is not compatible with code generation; choose a supported model from the list.",
+    "deprecatedModelNotice": "Model \"{{model}}\" has been retired or is no longer available on {{provider}}; choose another model from the list."
   },
   "agentModal": {
     "title": "How does the agent architecture in KOSMO work?",

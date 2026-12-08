@@ -167,9 +167,9 @@ def execute_phase_creator_reviewer_graph(
             context.api_key,
             timeout=remaining,
         )
+    rev_provider = context.reviewer_provider or context.provider
+    rev_model = context.reviewer_model or context.model_name
     if reviewer_model is None:
-        rev_provider = context.reviewer_provider or context.provider
-        rev_model = context.reviewer_model or context.model_name
         rev_api_key = context.reviewer_api_key or context.api_key
         try:
             reviewer_model = get_chat_model(
@@ -234,7 +234,9 @@ def execute_phase_creator_reviewer_graph(
             raw_text = extract_response_text(model_response)
         except Exception as error:
             logger.error("[PHASE-GRAPH] Error en invocación del Creador: %s", error)
-            raise LLMProviderError(normalize_llm_error(error, provider=context.provider)) from error
+            raise LLMProviderError(
+                normalize_llm_error(error, provider=context.provider, model_name=context.model_name)
+            ) from error
 
         is_truncated, _ = is_model_output_truncated(model_response)
         return {
@@ -275,7 +277,9 @@ def execute_phase_creator_reviewer_graph(
             new_chunk = extract_response_text(model_response)
         except Exception as error:
             logger.error("[PHASE-GRAPH] Error en invocación de extensión del Creador: %s", error)
-            raise LLMProviderError(normalize_llm_error(error, provider=context.provider)) from error
+            raise LLMProviderError(
+                normalize_llm_error(error, provider=context.provider, model_name=context.model_name)
+            ) from error
 
         is_truncated, _ = is_model_output_truncated(model_response)
         stitched_content = f"{current_text.rstrip()}\n{new_chunk.lstrip()}" if current_text else new_chunk
@@ -362,6 +366,9 @@ def execute_phase_creator_reviewer_graph(
                 review_result = _parse_reviewer_json(extract_response_text(raw_rev))
             except Exception as exc:
                 logger.warning("[PHASE-GRAPH] Error en invocación directa del Revisor: %s", exc)
+                norm = normalize_llm_error(exc, provider=rev_provider, model_name=rev_model)
+                if norm.get("code") == "model_not_found":
+                    raise LLMProviderError(norm) from exc
 
         if not review_result:
             # Never auto-approve when reviewer output is missing or unparseable; force revision/warning.

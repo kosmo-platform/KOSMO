@@ -157,7 +157,9 @@ async def generate_discovery_stream(
     provider = (body.provider if body and body.provider else None) or slot_config.get(
         "provider", "openai"
     )
-    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
+    model_name = (body.model if body and body.model else None) or (
+        slot_config.get("model") or default_model_for(provider)
+    )
 
     api_key = keys.get(provider)
     if not api_key:
@@ -283,7 +285,7 @@ async def generate_discovery_stream(
             yield f"event: error\ndata: {json.dumps({'error': exc.payload})}\n\n"
         except (ValueError, TimeoutError) as exc:
             logger.warning("[generate_phase_stream] Invalid or timed out generation: %s", exc)
-            norm = normalize_llm_error(exc, provider=provider)
+            norm = normalize_llm_error(exc, provider=provider, model_name=model_name)
             if doc_key == "design":
                 norm.update({
                     "code": "design_timeout" if isinstance(exc, TimeoutError) else "invalid_design",
@@ -295,7 +297,7 @@ async def generate_discovery_stream(
             yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         except Exception as exc:
             logger.error("[generate_phase_stream] Generator error: %s", exc, exc_info=True)
-            norm = normalize_llm_error(exc, provider=provider)
+            norm = normalize_llm_error(exc, provider=provider, model_name=model_name)
             yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         finally:
             cancelled.set()
@@ -422,7 +424,9 @@ def project_phase_chat(
     provider = (body.provider if body and body.provider else None) or slot_config.get(
         "provider", "openai"
     )
-    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
+    model_name = (body.model if body and body.model else None) or (
+        slot_config.get("model") or default_model_for(provider)
+    )
 
     api_key = keys.get(provider)
     if not api_key:
@@ -606,7 +610,9 @@ async def project_phase_chat_stream(
     provider = (body.provider if body and body.provider else None) or slot_config.get(
         "provider", "openai"
     )
-    model_name = (body.model if body and body.model else None) or slot_config.get("model", "gpt-4o")
+    model_name = (body.model if body and body.model else None) or (
+        slot_config.get("model") or default_model_for(provider)
+    )
 
     api_key = keys.get(provider)
     if not api_key:
@@ -658,7 +664,7 @@ async def project_phase_chat_stream(
             yield f"event: error\ndata: {json.dumps({'error': exc.payload})}\n\n"
         except Exception as exc:
             logger.error(f"Error in stream_chat_agent: {exc}", exc_info=True)
-            norm = normalize_llm_error(exc, provider=provider)
+            norm = normalize_llm_error(exc, provider=provider, model_name=model_name)
             yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
 
     return StreamingResponse(

@@ -7,6 +7,7 @@ clasificadas y amigables tanto en español como en inglés.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import logging
 import re
@@ -143,7 +144,28 @@ def _extract_clean_text(raw_text: str) -> tuple[str, dict[str, Any] | None]:
     return extracted_msg, parsed_dict
 
 
-def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, Any]:
+def _extract_deprecated_model_id(raw_text: str) -> str:
+    """Extrae el identificador del modelo cuando el proveedor lo incluye en el error."""
+    if not raw_text:
+        return ""
+    patterns = (
+        r"(?:the\s+)?model\s+[`'\"]([^`'\"\s]+)[`'\"]\s+(?:has been deprecated|is deprecated|does not exist|is not found|has been retired)",
+        r"models/([a-z0-9._-]+)\s+is\s+not\s+found",
+        r"model:\s*([a-z0-9._-]+)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, raw_text, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def normalize_llm_error(
+    exc: Exception | str,
+    provider: str = "",
+    *,
+    model_name: str = "",
+) -> dict[str, Any]:
     """
     Normaliza una excepción o texto de error de un LLM en un diccionario estructurado
     con mensajes amigables y bilingües, sin cadenas crudas de diccionarios.
@@ -211,13 +233,42 @@ def normalize_llm_error(exc: Exception | str, provider: str = "") -> dict[str, A
 
     # 4. Modelo no encontrado o deprecado
     elif (
-        status_code == 404
+        status_code in (404, 410)
         or "model_not_found" in searchable
+        or "has been deprecated" in searchable
+        or "is deprecated" in searchable
+        or ("deprecated" in searchable and "model" in searchable)
+        or "decommissioned" in searchable
+        or "has been retired" in searchable
         or "does not exist" in searchable
         or "is not found for api version" in searchable
         or "model not found" in searchable
     ):
         code = "model_not_found"
+        is_access_issue = any(
+            token in searchable
+            for token in ("does not have access", "permission", "not authorized", "for your tier")
+        )
+        is_global_deprecation = not is_access_issue and (
+            "has been deprecated" in searchable
+            or "is deprecated" in searchable
+            or ("deprecated" in searchable and "model" in searchable)
+            or "decommissioned" in searchable
+            or "has been retired" in searchable
+            or "is not found for api version" in searchable
+            or "model_not_found" in searchable
+            or "does not exist" in searchable
+        )
+        resolved_model_name = (model_name or _extract_deprecated_model_id(raw_str)).strip()
+        if (
+            is_global_deprecation
+            and resolved_model_name
+            and canonical_provider in ("openai", "google", "anthropic", "deepseek")
+        ):
+            with contextlib.suppress(Exception):
+                from app.core.provider_catalog import deactivate_model
+
+                deactivate_model(canonical_provider, resolved_model_name)
 
     # 5. Ventana de contexto excedida
     elif (

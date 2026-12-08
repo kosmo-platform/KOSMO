@@ -56,3 +56,9 @@ class GoogleModelAdapter(BaseModelAdapter):
             )
 
         return sorted(models, key=lambda m: m.id)
+
+    def next_page_params(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        token = str(payload.get("nextPageToken") or "").strip() if isinstance(payload, dict) else ""
+        if not token:
+            return None
+        return {"pageSize": 100, "pageToken": token}

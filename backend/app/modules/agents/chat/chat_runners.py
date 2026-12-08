@@ -957,7 +957,7 @@ async def stream_chat_agent(
 
     except Exception as e:
         logger.error("[stream_chat_agent] Error during streaming: %s", e)
-        norm = normalize_llm_error(e, provider=provider)
+        norm = normalize_llm_error(e, provider=provider, model_name=model_name)
         yield {"event": "error", "data": norm}
         return
 

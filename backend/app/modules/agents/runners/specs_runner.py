@@ -48,7 +48,9 @@ def run_specs_agent(context: PhaseExecutionContext) -> dict:
         raw_specs_text = extract_response_text(model_response)
     except Exception as error:
         logger.error(SpecsPhaseMessages.LLM_INVOCATION_ERROR, error)
-        raise LLMProviderError(normalize_llm_error(error, provider=context.provider)) from error
+        raise LLMProviderError(
+            normalize_llm_error(error, provider=context.provider, model_name=context.model_name)
+        ) from error
 
     parsed_specs = parse_specs_json(raw_specs_text)
     if not parsed_specs:

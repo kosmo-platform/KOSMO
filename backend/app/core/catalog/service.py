@@ -99,16 +99,13 @@ class ProviderCatalogService:
             models = entry.get("models", [])
             if models:
                 insignia_map = {
-                    "openai": ["gpt-4o", "o3-mini", "gpt-4-turbo"],
+                    "openai": ["gpt-4o", "gpt-4.1", "gpt-5"],
                     "anthropic": [
                         "claude-sonnet-4-5",
                         "claude-sonnet-4-0",
-                        "claude-3-7-sonnet-20250219",
-                        "claude-3-5-sonnet-20241022",
-                        "claude-3-7-sonnet-latest",
                     ],
-                    "google": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"],
-                    "deepseek": ["deepseek-chat", "deepseek-reasoner"],
+                    "google": ["gemini-2.5-flash", "gemini-2.0-flash"],
+                    "deepseek": ["deepseek-flash", "deepseek-chat", "deepseek-v4-pro", "deepseek-reasoner"],
                 }
                 candidates = insignia_map.get(provider, [])
                 entry["default_model"] = next((c for c in candidates if c in models), models[0])
@@ -263,6 +260,71 @@ class ProviderCatalogService:
             pass
 
         return upserted_count
+
+    @classmethod
+    def deactivate_stale_models(cls, provider: str, seen_since: datetime) -> int:
+        """Marks active models for `provider` inactive when unseen since `seen_since`."""
+        p = (provider or "").strip().lower()
+        if not p:
+            return 0
+        cutoff_utc = seen_since if seen_since.tzinfo is not None else seen_since.replace(tzinfo=UTC)
+        try:
+            with get_sync_session() as session:
+                dialect_name = session.bind.dialect.name if session.bind else "postgresql"
+                cutoff = cutoff_utc.replace(tzinfo=None) if dialect_name == "sqlite" else cutoff_utc
+                res = session.execute(
+                    update(ProviderModel)
+                    .where(
+                        ProviderModel.provider == p,
+                        ProviderModel.is_active.is_(True),
+                        ProviderModel.last_synced_at < cutoff,
+                    )
+                    .values(is_active=False)
+                )
+                session.commit()
+                deactivated = int(res.rowcount or 0)
+                if deactivated:
+                    logger.info(
+                        "[catalog] Deactivated %d stale models for provider '%s' (unseen since %s)",
+                        deactivated,
+                        p,
+                        cutoff.isoformat(),
+                    )
+                return deactivated
+        except Exception as exc:
+            logger.error("[catalog] Failed to deactivate stale models for '%s': %s", p, exc)
+            return 0
+
+    @classmethod
+    def deactivate_model(cls, provider: str, model_id: str) -> bool:
+        """Marks a specific `(provider, model_id)` inactive after confirmed provider deprecation/removal."""
+        p = (provider or "").strip().lower()
+        mid = (model_id or "").strip()[:120]
+        if not p or not mid:
+            return False
+        try:
+            with get_sync_session() as session:
+                res = session.execute(
+                    update(ProviderModel)
+                    .where(
+                        ProviderModel.provider == p,
+                        ProviderModel.model_id == mid,
+                        ProviderModel.is_active.is_(True),
+                    )
+                    .values(is_active=False)
+                )
+                session.commit()
+                deactivated = bool(res.rowcount and res.rowcount > 0)
+                if deactivated:
+                    logger.warning(
+                        "[catalog] Marked model '%s/%s' inactive after provider deprecation/removal",
+                        p,
+                        mid,
+                    )
+                return deactivated
+        except Exception as exc:
+            logger.debug("[catalog] Could not deactivate model '%s/%s': %s", p, mid, exc)
+            return False
 
     @classmethod
     def default_model_for(cls, provider: str) -> str:

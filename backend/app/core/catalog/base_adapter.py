@@ -20,3 +20,7 @@ class BaseModelAdapter(ABC):
     def parse_models(self, payload: dict[str, Any]) -> list[DiscoveredModel]:
         """Parses the raw JSON response and returns sanitized conversational models."""
         pass
+
+    def next_page_params(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Optional pagination hook for providers whose model list endpoint is paginated."""
+        return None

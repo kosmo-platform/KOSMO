@@ -84,12 +84,17 @@ function formatToLabel(toLabel: string, isEn: boolean): string {
   return toLabel
     .replace(/Especificaciones del Producto/gi, "Product Specifications")
     .replace(/Brief de Descubrimiento/gi, "Discovery Brief")
+    .replace(/Brief inicial y contexto del proyecto\.?/gi, "Initial brief and project context.")
     .replace(/Descubrimiento/gi, "Discovery")
     .replace(/Hoja de Ruta/gi, "Roadmap")
+    .replace(/Historias de usuario y funcionalidades\.?/gi, "User stories and features.")
+    .replace(/Objetivo y alcance\.?/gi, "Scope and goals.")
     .replace(/Visión General/gi, "Overview")
     .replace(/Visión/gi, "Vision")
     .replace(/Requerimientos/gi, "Requirements")
     .replace(/Requisitos/gi, "Requirements")
+    .replace(/Árbol de Directorios/gi, "Directory Tree")
+    .replace(/Documento de Arquitectura/gi, "Architecture Document")
     .replace(/Generación de Código|Construir Solución/gi, "Code Generation")
     .replace(/Código/gi, "Code");
 }

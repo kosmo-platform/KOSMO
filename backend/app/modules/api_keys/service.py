@@ -8,11 +8,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.catalog import ProviderCatalogService, get_model_adapter
+from app.core.catalog.models import ProviderModel
+from app.core.config import settings
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
 from app.core.provider_catalog import (
@@ -60,8 +62,68 @@ _EXPIRED_MODEL_SYNC_LOCK = threading.Lock()
 _ACTIVE_MODEL_SYNC_PROVIDERS: set[str] = set()
 
 
+_MAX_CATALOG_PAGES = 10
+
+
+def _normalize_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _provider_sync_status(
+    session,
+    provider_name: str,
+    refresh_interval: timedelta,
+) -> tuple[int, bool]:
+    """Devuelve `(active_count, needs_sync)` detectando expiración por TTL o filas zombi rezagadas."""
+    active_count = (
+        session.query(ProviderModel)
+        .filter(
+            ProviderModel.provider == provider_name,
+            ProviderModel.is_active.is_(True),
+        )
+        .count()
+    )
+    if not isinstance(active_count, int):
+        return 0, False
+    if active_count == 0:
+        return 0, True
+
+    latest_synced_at = (
+        session.query(func.max(ProviderModel.last_synced_at))
+        .filter(
+            ProviderModel.provider == provider_name,
+            ProviderModel.is_active.is_(True),
+        )
+        .scalar()
+    )
+    latest_utc = _normalize_utc(latest_synced_at) if isinstance(latest_synced_at, datetime) else None
+    if latest_utc is None:
+        return active_count, True
+
+    cutoff = datetime.now(UTC) - refresh_interval
+    if latest_utc < cutoff:
+        return active_count, True
+
+    earliest_synced_at = (
+        session.query(func.min(ProviderModel.last_synced_at))
+        .filter(
+            ProviderModel.provider == provider_name,
+            ProviderModel.is_active.is_(True),
+        )
+        .scalar()
+    )
+    earliest_utc = (
+        _normalize_utc(earliest_synced_at) if isinstance(earliest_synced_at, datetime) else None
+    )
+    if earliest_utc is not None and earliest_utc < (latest_utc - refresh_interval):
+        return active_count, True
+    return active_count, False
+
+
 def _refresh_expired_provider_models(provider: str, api_key: str) -> None:
-    """Actualiza el catálogo de modelos del proveedor cuando supera el intervalo de caché."""
+    """Actualiza el catálogo de modelos del proveedor usando las keys guardadas y podando obsoletos."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
     with _EXPIRED_MODEL_SYNC_LOCK:
@@ -71,7 +133,9 @@ def _refresh_expired_provider_models(provider: str, api_key: str) -> None:
 
     def _sync_models() -> None:
         try:
-            _validate_provider_api_key(provider, api_key)
+            synced = ApiKeysService.sync_provider_catalog_from_saved_keys(target_provider=provider)
+            if synced == 0 and api_key:
+                _validate_provider_api_key(provider, api_key)
         except Exception:
             pass
         finally:
@@ -118,9 +182,39 @@ def _validate_provider_api_key(
             if model_adapter and sync_catalog:
                 try:
                     response_json = response.json()
-                    discovered_models = model_adapter.parse_models(response_json)
+                    discovered_models = list(model_adapter.parse_models(response_json))
+                    seen_ids = {model.id for model in discovered_models}
+                    next_fn = getattr(model_adapter, "next_page_params", None)
+                    seen_tokens: set[str] = set()
+                    page_count = 1
+                    current_payload = response_json
+                    while callable(next_fn) and page_count < _MAX_CATALOG_PAGES:
+                        next_params = next_fn(current_payload)
+                        if not next_params:
+                            break
+                        token_key = repr(sorted(next_params.items()))
+                        if token_key in seen_tokens:
+                            break
+                        seen_tokens.add(token_key)
+                        merged_params = dict(request_params or {})
+                        merged_params.update(next_params)
+                        next_response = httpx.get(
+                            request_url,
+                            headers=request_headers,
+                            params=merged_params,
+                            timeout=15.0,
+                        )
+                        if next_response.status_code != 200:
+                            break
+                        current_payload = next_response.json()
+                        for extra_model in model_adapter.parse_models(current_payload):
+                            if extra_model.id not in seen_ids:
+                                seen_ids.add(extra_model.id)
+                                discovered_models.append(extra_model)
+                        page_count += 1
                     if discovered_models:
-                        # Nunca desactivar modelos globalmente en un entorno multi-tenant desde una única API key.
+                        # Nunca desactivar modelos globalmente desde una única API key en un entorno multi-tenant;
+                        # la poda de obsoletos ocurre al finalizar el barrido completo multi-key.
                         ProviderCatalogService.sync_provider_models(
                             normalized_provider,
                             discovered_models,
@@ -198,47 +292,19 @@ class ApiKeysService:
                 return {}
             decrypted_keys = decrypt_keys(api_key_row.encrypted_keys, user_id=user_id)
 
-            from sqlalchemy import func
-
-            from app.core.catalog.models import ProviderModel
-            from app.core.config import settings
-
-            catalog_refresh_interval_seconds = max(300, int(settings.pricing_cache_ttl_seconds))
-            catalog_expiration_cutoff = datetime.now(UTC) - timedelta(
-                seconds=catalog_refresh_interval_seconds
+            catalog_refresh_interval = timedelta(
+                seconds=max(300, int(settings.pricing_cache_ttl_seconds))
             )
             for provider_name, provider_api_key in decrypted_keys.items():
                 if provider_name in LLM_PROVIDERS and provider_api_key and provider_api_key.strip():
-                    active_model_count = (
-                        session.query(ProviderModel)
-                        .filter(
-                            ProviderModel.provider == provider_name,
-                            ProviderModel.is_active.is_(True),
-                        )
-                        .count()
+                    active_model_count, needs_sync = _provider_sync_status(
+                        session, provider_name, catalog_refresh_interval
                     )
                     if active_model_count == 0:
                         with contextlib.suppress(Exception):
                             _validate_provider_api_key(provider_name, provider_api_key)
-                    else:
-                        latest_synced_at = (
-                            session.query(func.max(ProviderModel.last_synced_at))
-                            .filter(
-                                ProviderModel.provider == provider_name,
-                                ProviderModel.is_active.is_(True),
-                            )
-                            .scalar()
-                        )
-                        if isinstance(latest_synced_at, datetime):
-                            last_synced_utc = (
-                                latest_synced_at
-                                if latest_synced_at.tzinfo is not None
-                                else latest_synced_at.replace(tzinfo=UTC)
-                            )
-                            if last_synced_utc < catalog_expiration_cutoff:
-                                _refresh_expired_provider_models(
-                                    provider_name, provider_api_key
-                                )
+                    elif needs_sync:
+                        _refresh_expired_provider_models(provider_name, provider_api_key)
             return decrypted_keys
 
     def save_key(self, access_token: str, user_id: str, provider: str, api_key: str) -> dict[str, str]:
@@ -386,41 +452,28 @@ class ApiKeysService:
         return saved_api_key
 
     @staticmethod
-    def sync_provider_catalog_from_saved_keys() -> int:
-        """Sincroniza `provider_models` al arrancar usando claves ya guardadas en cuentas existentes."""
+    def sync_provider_catalog_from_saved_keys(*, target_provider: str | None = None) -> int:
+        """Sincroniza `provider_models` usando todas las keys guardadas y poda modelos retirados."""
         if os.environ.get("PYTEST_CURRENT_TEST"):
             return 0
-        from sqlalchemy import func
 
-        from app.core.catalog.models import ProviderModel
-        from app.core.config import settings
-
-        catalog_refresh_interval_seconds = max(300, int(settings.pricing_cache_ttl_seconds))
-        catalog_expiration_cutoff = datetime.now(UTC) - timedelta(
-            seconds=catalog_refresh_interval_seconds
+        catalog_refresh_interval = timedelta(
+            seconds=max(300, int(settings.pricing_cache_ttl_seconds))
+        )
+        candidate_providers = (
+            (target_provider.strip().lower(),)
+            if target_provider and target_provider.strip().lower() in LLM_PROVIDERS
+            else LLM_PROVIDERS
         )
         providers_needing_sync: set[str] = set()
         encrypted_user_key_rows: list[tuple[str, str]] = []
         with get_sync_session() as session:
-            for provider_name in LLM_PROVIDERS:
-                latest_synced_at = (
-                    session.query(func.max(ProviderModel.last_synced_at))
-                    .filter(
-                        ProviderModel.provider == provider_name,
-                        ProviderModel.is_active.is_(True),
-                    )
-                    .scalar()
+            for provider_name in candidate_providers:
+                _, needs_sync = _provider_sync_status(
+                    session, provider_name, catalog_refresh_interval
                 )
-                if latest_synced_at is None:
+                if needs_sync:
                     providers_needing_sync.add(provider_name)
-                else:
-                    last_synced_utc = (
-                        latest_synced_at
-                        if latest_synced_at.tzinfo is not None
-                        else latest_synced_at.replace(tzinfo=UTC)
-                    )
-                    if last_synced_utc < catalog_expiration_cutoff:
-                        providers_needing_sync.add(provider_name)
             if providers_needing_sync:
                 for api_key_row in session.scalars(select(ApiKey)).all():
                     if api_key_row.encrypted_keys:
@@ -428,18 +481,48 @@ class ApiKeysService:
                             (str(api_key_row.user_id), api_key_row.encrypted_keys)
                         )
 
-        synced_providers_count = 0
+        if not providers_needing_sync or not encrypted_user_key_rows:
+            return 0
+
+        sweep_started_at = datetime.now(UTC)
+        synced_providers: set[str] = set()
+        seen_provider_keys: set[tuple[str, str]] = set()
         for account_user_id, encrypted_keys_payload in encrypted_user_key_rows:
-            if not providers_needing_sync:
-                break
             with contextlib.suppress(Exception):
                 decrypted_user_keys = decrypt_keys(encrypted_keys_payload, user_id=account_user_id)
-                for provider_name in list(providers_needing_sync):
+                for provider_name in sorted(providers_needing_sync):
                     provider_api_key = (decrypted_user_keys.get(provider_name) or "").strip()
                     if not provider_api_key:
                         continue
-                    is_valid, _ = _validate_provider_api_key(provider_name, provider_api_key, sync_catalog=True)
+                    key_fingerprint = (provider_name, provider_api_key)
+                    if key_fingerprint in seen_provider_keys:
+                        continue
+                    seen_provider_keys.add(key_fingerprint)
+                    is_valid, _ = _validate_provider_api_key(
+                        provider_name, provider_api_key, sync_catalog=True
+                    )
                     if is_valid:
-                        providers_needing_sync.discard(provider_name)
-                        synced_providers_count += 1
-        return synced_providers_count
+                        synced_providers.add(provider_name)
+
+        # Podar modelos que ninguna key válida vio durante este barrido completo.
+        if synced_providers:
+            with get_sync_session() as session:
+                providers_to_prune: list[str] = []
+                for provider_name in sorted(synced_providers):
+                    latest_synced_at = (
+                        session.query(func.max(ProviderModel.last_synced_at))
+                        .filter(
+                            ProviderModel.provider == provider_name,
+                            ProviderModel.is_active.is_(True),
+                        )
+                        .scalar()
+                    )
+                    latest_utc = _normalize_utc(latest_synced_at)
+                    if latest_utc is not None and latest_utc >= sweep_started_at:
+                        providers_to_prune.append(provider_name)
+            for provider_name in providers_to_prune:
+                ProviderCatalogService.deactivate_stale_models(
+                    provider_name, seen_since=sweep_started_at
+                )
+
+        return len(synced_providers)

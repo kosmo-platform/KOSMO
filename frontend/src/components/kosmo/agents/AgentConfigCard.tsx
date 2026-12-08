@@ -5,10 +5,32 @@ import {
   useProviderCatalog,
   getModelProviderKeys,
   catalogEntryForSlot,
+  isCatalogModelUnavailable,
 } from "@/hooks/use-provider-catalog";
 import { ProviderIcon } from "./ProviderIcons";
 import { useTranslation } from "react-i18next";
 import { ModelSelector } from "./ModelSelector";
+
+export function DeprecatedModelNotice({
+  providerLabel,
+  model,
+}: {
+  providerLabel: string;
+  model: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/40 p-2 text-[11px] text-amber-800 dark:text-amber-200">
+      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      <span>
+        {t("agentCard.deprecatedModelNotice", {
+          model,
+          provider: providerLabel,
+        })}
+      </span>
+    </div>
+  );
+}
 
 interface AgentConfigCardProps {
   roleTitle: string;
@@ -40,8 +62,13 @@ export function AgentConfigCard({
   const isLlm = currentProvider && currentProvider !== "github";
   const hasKey = isLlm ? Boolean(keys[currentProvider]?.trim()) : false;
   const providerKeys = getModelProviderKeys(catalog);
+  const fullEntry = currentProvider ? catalog[currentProvider] : undefined;
   const activeEntry = catalogEntryForSlot(catalog, currentProvider, filterOpenCode);
+  const isDeprecatedModel = Boolean(
+    hasKey && spec?.model && isCatalogModelUnavailable(catalog, currentProvider, spec.model),
+  );
   const isUnsupportedOpenCodeModel = Boolean(
+    !isDeprecatedModel &&
     filterOpenCode &&
     hasKey &&
     spec?.model &&
@@ -116,6 +143,13 @@ export function AgentConfigCard({
               onChange={(model) => onChange({ model })}
             />
           </div>
+
+          {isDeprecatedModel && spec.model && (
+            <DeprecatedModelNotice
+              providerLabel={fullEntry?.label ?? currentProvider}
+              model={spec.model}
+            />
+          )}
 
           {isUnsupportedOpenCodeModel && (
             <div className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/40 p-2 text-[11px] text-amber-800 dark:text-amber-200">

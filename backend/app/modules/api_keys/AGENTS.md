@@ -23,8 +23,8 @@ Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `PO
 - Una clave LLM validada completa los slots globales ausentes de `DEFAULT_CONFIGS`,
   incluyendo `code`, `translator` y `chat`. GitHub no es proveedor LLM. Preserva elecciones existentes;
   los proyectos nuevos copian un snapshot de la configuración global al crearse, sin mutar proyectos existentes.
-- `sync_provider_catalog_from_saved_keys()` recorre al arrancar las cuentas existentes en `api_keys` (descifrando por `user_id`) para poblar/actualizar `provider_models` tras migraciones o caché vencida.
-- `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_validate_provider_api_key` usa `deactivate_missing=False` para aislar modelos entre tenants.
+- `sync_provider_catalog_from_saved_keys(target_provider=None)` recorre al arrancar (y al vencerse el TTL o detectarse desfase de fechas en `get_keys()`) **todas** las cuentas activas en `api_keys` para un proveedor, construye la unión multi-tenant en `provider_models` y poda mediante `ProviderCatalogService.deactivate_stale_models()` los modelos no vistos durante el barrido (si al menos una cuenta devolvió catálogo válido).
+- `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_validate_provider_api_key` sigue `nextPageToken` (hasta 10 páginas) y usa `deactivate_missing=False` para aislar modelos entre tenants individuales.
 - Serializa las escrituras de claves por usuario para evitar pérdidas en guardados concurrentes.
 
 ---

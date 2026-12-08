@@ -12,7 +12,7 @@ Los 17 hooks de este directorio (`use-auth`, `use-project`, `use-codegen`, `use-
 ## Fuentes de verdad backend
 
 - **Proveedores/modelos**: `useProviderCatalog` consume `GET /providers/catalog` (público) y es la
-  única fuente de listas/labels de proveedores (`models`, `defaultModel`, `opencodeModels`, `opencodeDefaultModel`, `modelDetails`); `constants.ts` PROVIDERS es solo fallback de carga. Expone `catalogEntryForSlot(catalog, provider, filterOpenCode)` para filtrar dinámicamente el slot `code` a modelos compatibles con OpenCode sin restringir los slots LangChain.
+  única fuente de listas/labels de proveedores (`models`, `defaultModel`, `opencodeModels`, `opencodeDefaultModel`, `modelDetails`); `constants.ts` PROVIDERS es solo fallback de carga. Expone `catalogEntryForSlot(catalog, provider, filterOpenCode)` para filtrar dinámicamente el slot `code` a modelos compatibles con OpenCode sin restringir los slots LangChain e `isCatalogModelUnavailable(catalog, provider, model)` para detectar modelos retirados/deprecados en slots persistidos.
 - **Política de codegen**: `useCodegenSettings` consume `GET /codegen/settings` (público:
   `retention`, `sync_github`, `level`, `stack`, `strict_spec_order`, `lock_mode`). El front la usa SOLO para UX (banner de GitHub y reglas de bloqueo); la autoridad real es el preflight del backend. No hardcodear la política en componentes.
 - **Despliegue**: `useDeployment(projectId, options?)` consume `GET /projects/{id}/deployment`

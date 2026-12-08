@@ -12,6 +12,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { AgentsConfig, ApiKeys } from "@/lib/types";
+import {
+  useProviderCatalog,
+  catalogEntryForSlot,
+  isCatalogModelUnavailable,
+} from "@/hooks/use-provider-catalog";
 import { PhaseNodeCard, type PhaseStatus, type PhaseTheme } from "./PhaseNodeCard";
 import { useTranslation } from "react-i18next";
 
@@ -126,6 +131,7 @@ interface FlowCanvasProps {
 
 export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowCanvasProps) {
   const { t } = useTranslation();
+  const catalog = useProviderCatalog();
 
   // Refs to measure exact pixel geometry of Specs card and Subflow container
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -188,7 +194,12 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
     if (phase === "code") {
       const p = agents.code?.provider;
       const m = agents.code?.model;
-      if (p && m && keys[p]?.trim()) return "configured";
+      const codeEntry = p ? catalogEntryForSlot(catalog, p, true) : undefined;
+      const validCodeModel =
+        Boolean(p && m && keys[p]?.trim()) &&
+        !isCatalogModelUnavailable(catalog, p!, m) &&
+        (!codeEntry?.models?.length || codeEntry.models.includes(m!));
+      if (validCodeModel) return "configured";
       if (p || m) return "partial";
       return "pending";
     }
@@ -198,11 +209,17 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
 
     const creatorConfigured =
       Boolean(stageAgents.creator?.provider && stageAgents.creator?.model) &&
-      Boolean(keys[stageAgents.creator.provider]);
+      Boolean(keys[stageAgents.creator.provider]) &&
+      !isCatalogModelUnavailable(catalog, stageAgents.creator.provider, stageAgents.creator.model);
 
     const reviewerConfigured =
       Boolean(stageAgents.reviewer?.provider && stageAgents.reviewer?.model) &&
-      Boolean(keys[stageAgents.reviewer.provider]);
+      Boolean(keys[stageAgents.reviewer.provider]) &&
+      !isCatalogModelUnavailable(
+        catalog,
+        stageAgents.reviewer.provider,
+        stageAgents.reviewer.model,
+      );
 
     if (creatorConfigured && reviewerConfigured) {
       return "configured";
