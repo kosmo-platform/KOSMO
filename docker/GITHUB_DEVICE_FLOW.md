@@ -4,25 +4,39 @@ La OAuth App la registra una sola vez el responsable de KOSMO. Los usuarios del
 instalador no crean apps ni introducen tokens: conectan su cuenta, copian el código,
 lo introducen en GitHub y autorizan KOSMO. La app detecta la aprobación automáticamente.
 
-## Registro de la app (solo el responsable)
+## Transferir la app existente
+
+En la cuenta actual, abre **Settings → Developer settings → OAuth Apps → KOSMO →
+Transfer ownership** y escribe el usuario u organización de destino. La cuenta de
+destino completa la transferencia desde **Pending transfer requests**. En la app
+transferida, confirma el Client ID público y **Enable Device Flow**. Actualiza el
+nombre de la app a `KOSMO` y la página de inicio al repositorio de destino si
+corresponde.
+
+En el repositorio de destino, registra ese Client ID como la variable de Actions
+`KOSMO_GITHUB_CLIENT_ID`. El workflow lo incluye en el ZIP como `GITHUB_CLIENT_ID`.
+Para desarrollo local o despliegues propios, configura `GITHUB_CLIENT_ID` en
+`.env.docker` o en `backend/.env`, según cómo inicies el backend.
+
+[Transferir una OAuth App en GitHub](https://docs.github.com/en/apps/oauth-apps/maintaining-oauth-apps/transferring-ownership-of-an-oauth-app)
+
+## Registrar una app de reemplazo
 
 En https://github.com/settings/applications/new completa:
 
 | Campo | Valor |
 | --- | --- |
 | Application name | KOSMO |
-| Homepage URL | https://github.com/CesarPantoja1 |
+| Homepage URL | URL del repositorio de KOSMO en la cuenta de destino |
 | Application description | KOSMO conecta tus repositorios de GitHub para sincronizar especificaciones y publicar el código generado. |
 | Redirect URI | http://localhost:8000/api/v1/github/oauth/callback |
 | Allow wildcard matching | Desmarcado |
 | Enable Device Flow | Marcado |
 | Expire user access tokens | Desmarcado |
 
-El Redirect URI completa el formulario, pero Device Flow no lo utiliza. No generes
-un Client Secret. El Client ID público actual es `Ov23liVKBmHHgKKF9vld`. Está en el
-backend, ambos Compose y las plantillas; `GITHUB_CLIENT_ID` permite usar otra app.
-No necesitas un secret de GitHub Actions para esta conexión. `GITHUB_TOKEN` del
-workflow solo publica imágenes y no sustituye la autorización de cada usuario.
+El formulario pide un Redirect URI. Device Flow usa únicamente el Client ID público.
+Configúralo en Actions y en tus entornos locales como se indica arriba. Al usar una
+app de reemplazo, cada usuario debe volver a conectar GitHub desde KOSMO.
 
 KOSMO conserva por ahora tokens sin caducidad programada, como el flujo anterior.
 Si activas la expiración en GitHub, KOSMO rechazará la conexión con un mensaje claro:

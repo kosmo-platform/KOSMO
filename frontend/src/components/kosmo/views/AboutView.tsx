@@ -18,6 +18,10 @@ import { useTranslation } from "react-i18next";
 
 export function AboutView() {
   const { t } = useTranslation();
+  const repository = import.meta.env.VITE_KOSMO_REPOSITORY?.trim() ?? "";
+  const repositoryUrl = /^[\w-]+\/[\w.-]+$/.test(repository)
+    ? `https://github.com/${repository}`
+    : undefined;
 
   return (
     <div className="h-full overflow-y-auto bg-slate-50/50 dark:bg-slate-950">
@@ -268,16 +272,18 @@ restriction…`}
               "Gracias al cuerpo docente que acompañó el proceso de investigación y dirección de la plataforma KOSMO.",
             )}
           </p>
-          <div className="mt-4 flex flex-wrap gap-2.5">
-            <a
-              href="https://github.com/CesarPantoja1/KOSMO"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <Github className="h-4 w-4" /> {t("about.repository", "Repositorio")}
-            </a>
-          </div>
+          {repositoryUrl && (
+            <div className="mt-4 flex flex-wrap gap-2.5">
+              <a
+                href={repositoryUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Github className="h-4 w-4" /> {t("about.repository", "Repositorio")}
+              </a>
+            </div>
+          )}
         </section>
 
         <p className="py-4 text-center text-xs font-medium text-slate-400 dark:text-slate-600">

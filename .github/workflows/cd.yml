@@ -47,8 +47,8 @@ jobs:
         working-directory: frontend
         run: |
           bun run lint
-          bun test
-          VITE_BACKEND_URL='' bun test
+          bun test --isolate
+          VITE_BACKEND_URL='' bun test --isolate
 
   verify_macos:
     name: Verify installer with macOS Bash
@@ -80,7 +80,9 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          OAUTH_CLIENT_ID: ${{ vars.KOSMO_GITHUB_CLIENT_ID }}
         run: |
+          [[ "$OAUTH_CLIENT_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || { echo '::error::Set the repository variable KOSMO_GITHUB_CLIENT_ID to the public OAuth App Client ID'; exit 1; }
           echo "registry=ghcr.io/${OWNER,,}" >> "$GITHUB_OUTPUT"
           echo "commit_tag=sha-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           version="sha-$GITHUB_SHA"
@@ -135,6 +137,7 @@ jobs:
           platforms: linux/${{ matrix.platform.arch }}
           push: true
           tags: ${{ needs.prepare.outputs.registry }}/kosmo-${{ matrix.service.name }}:${{ needs.prepare.outputs.commit_tag }}-${{ matrix.platform.arch }}
+          build-args: ${{ matrix.service.name == 'frontend' && format('VITE_KOSMO_REPOSITORY={0}', github.repository) || '' }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.service.cache_scope }}-${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service.cache_scope }}-${{ matrix.platform.arch }}
@@ -175,7 +178,8 @@ jobs:
         env:
           REGISTRY: ${{ needs.prepare.outputs.registry }}
           VERSION: ${{ needs.prepare.outputs.commit_tag }}-${{ matrix.arch }}
-        run: python docker/smoke_install.py --version "$VERSION" --registry "$REGISTRY"
+          OAUTH_CLIENT_ID: ${{ vars.KOSMO_GITHUB_CLIENT_ID }}
+        run: python docker/smoke_install.py --version "$VERSION" --registry "$REGISTRY" --github-client-id "$OAUTH_CLIENT_ID"
 
   publish:
     needs: [prepare, smoke]
@@ -226,8 +230,10 @@ jobs:
           python docker/check_public_images.py --registry "$REGISTRY" --version latest
       - name: Package the tested installation
         env:
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: python docker/package_install.py --version "$VERSION"
+          OAUTH_CLIENT_ID: ${{ vars.KOSMO_GITHUB_CLIENT_ID }}
+        run: python docker/package_install.py --version "$VERSION" --registry "$REGISTRY" --github-client-id "$OAUTH_CLIENT_ID"
       - uses: actions/upload-artifact@v7
         with:
           name: kosmo-installer-${{ needs.prepare.outputs.version }}

@@ -139,12 +139,24 @@ La interfaz usa `KOSMO_PORT=3000` y la API `KOSMO_API_PORT=8000`. Ambos puertos 
 publican solo en `127.0.0.1`. Puedes cambiarlos sin modificar la OAuth App de GitHub.
 La autorización Device Flow funciona igual en Docker y en instalaciones por consola.
 
-Para actualizar desde un instalador antiguo, descarga el ZIP nuevo, conserva tu
-`.env.docker` y datos, cambia únicamente `GITHUB_CLIENT_ID` a `Ov23liVKBmHHgKKF9vld`
-y elimina `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI`, `AUTH_PROVIDER`,
-`DB_PROVIDER`, `VITE_AUTH_PROVIDER`, `SUPABASE_*` y `VITE_SUPABASE_*` si existen.
-Usa los scripts y Compose nuevos, ejecuta `start` y vuelve a conectar GitHub. No cambies las claves JWT,
-ENCRYPTION_KEY ni la contraseña de PostgreSQL de una instalación existente.
+## Cambiar una instalación existente al nuevo registro
+
+1. Descarga y extrae el ZIP publicado por la cuenta de destino en una carpeta
+   aparte. En la instalación anterior, espera a que termine cualquier generación
+   y ejecuta `backup` mientras esté en marcha.
+2. Copia tu `.env.docker` actual a la carpeta del ZIP nuevo. Conserva
+   `KOSMO_PROJECT`, los puertos y los valores originales de `POSTGRES_PASSWORD`,
+   `JWT_SECRET_KEY` y `ENCRYPTION_KEY`.
+3. Si cambió el registro, copia `KOSMO_REGISTRY` de la nueva `.env.example` y
+   asigna a `KOSMO_VERSION` el valor literal que contiene el archivo `VERSION`
+   del ZIP nuevo. Así la instalación comienza con una versión publicada en
+   el nuevo registro, incluso si antes estaba fijada a una versión del anterior.
+   Usa también el `GITHUB_CLIENT_ID` del ZIP nuevo. Si conservas variables de
+   OAuth con callback o de Supabase de una instalación antigua, puedes retirarlas.
+4. Ejecuta `stop` desde la carpeta anterior y `start` desde la nueva, en el
+   mismo Docker. Comprueba que aparecen tus proyectos y que la conexión con GitHub
+   funciona. Si la OAuth App fue reemplazada, vuelve a conectar GitHub en
+   **Ajustes → Integraciones**.
 
 ## Operaciones habituales
 

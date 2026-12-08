@@ -25,6 +25,8 @@ def validate_config(config: str) -> None:
             ".env.docker contiene marcadores sin generar: " + ", ".join(unresolved)
             + ". No copies .env.example como .env.docker; el instalador genera la configuración."
         )
+    if not values.get("KOSMO_REGISTRY"):
+        raise ValueError("Configura KOSMO_REGISTRY con el valor de .env.example del ZIP publicado.")
     required = ("KOSMO_VERSION", "KOSMO_PROJECT", "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "ENCRYPTION_KEY")
     if any(not values.get(key) for key in required):
         raise ValueError(".env.docker está incompleto. Conserva la configuración original de instalaciones existentes.")

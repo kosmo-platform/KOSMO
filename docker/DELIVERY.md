@@ -13,12 +13,35 @@
    por arquitectura, manifiestos multiplataforma y paquete ZIP con checksum.
 5. Manual de instalación: `install/README.md`.
 
+## Transferir a otra cuenta de GitHub
+
+1. Desde el repositorio de origen, usa **Settings → General → Danger Zone →
+   Transfer ownership**. Usa una cuenta de destino sin un repositorio llamado
+   `KOSMO`. Completa la aceptación desde el destino si GitHub la solicita. La
+   transferencia conserva commits, ramas, tags, pull requests e issues. Conserva
+   la visibilidad del repositorio y revisa los permisos del equipo en el destino.
+2. [Transfiere la OAuth App existente](GITHUB_DEVICE_FLOW.md#transferir-la-app-existente).
+   La nueva cuenta acepta la app por separado. Confirma el ID público allí.
+3. En el repositorio transferido, abre **Settings → Secrets and variables →
+   Actions → Variables**. Crea o verifica `KOSMO_GITHUB_CLIENT_ID` con ese ID.
+4. Sube el cambio del instalador y ejecuta el workflow desde `main` del repositorio
+   transferido. Los paquetes de GHCR pertenecen a su cuenta de origen. Actions
+   generará los tres paquetes bajo la cuenta de destino con el procedimiento de
+   activación que sigue. Conserva el registro anterior para quienes todavía usan
+   el ZIP anterior.
+5. Tras publicar, compara las ramas y tags del destino con los del origen previo
+   a la transferencia. En los clones que deban seguir usando este repositorio,
+   configura el remoto con `git remote set-url origin https://github.com/PROPIETARIO/KOSMO.git`.
+
+[Transferencia de repositorios](https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository) · [Permisos de paquetes y transferencias](https://docs.github.com/en/packages/learn-github-packages/about-permissions-for-github-packages#about-repository-transfers)
+
 ## Activación en GitHub (una vez)
 
 1. Subir estos archivos al repositorio. El workflow está en `.github/workflows/cd.yml`.
 2. Habilitar GitHub Actions si está desactivado. Las políticas del repositorio/organización
    deben permitir `packages: write` y los runners `ubuntu-24.04`/`ubuntu-24.04-arm`.
-3. El workflow utiliza `GITHUB_TOKEN`; no necesita un PAT personal para publicar.
+3. Configurar `KOSMO_GITHUB_CLIENT_ID` como variable de Actions. El workflow publica
+   las imágenes con `GITHUB_TOKEN`.
 4. Esperar que el primer workflow haya creado las imágenes. En Packages, abrir `kosmo-frontend`,
    `kosmo-backend` y `kosmo-codegen-runner` y cambiar su visibilidad a **Public**.
    La visibilidad del repositorio no convierte automáticamente las imágenes en públicas.
@@ -77,16 +100,16 @@ y la disponibilidad de runners de la cuenta pueden dejar algunos jobs en cola.
 Las pruebas de instalación esperan a que terminen todos los builds y la publicación
 de manifiestos/ZIP espera a que pasen ambas arquitecturas.
 
-Para otro propietario de repositorio, el workflow calcula su registro automáticamente.
-Cambiar también `KOSMO_REGISTRY` en `install/.env.example` antes de distribuir; este
-proyecto está configurado para `ghcr.io/cesarpantoja1`.
+El workflow obtiene `KOSMO_REGISTRY` del propietario del repositorio e incluye el
+mismo registro en el ZIP. El enlace de «Acerca de» se configura con el repositorio
+donde se ejecuta Actions.
 
 ## Empaquetar manualmente
 
 Desde la raíz, en un equipo del responsable con Python:
 
 ```text
-python docker/package_install.py --version v1.0.0
+python docker/package_install.py --version v1.0.0 --registry ghcr.io/propietario --github-client-id CLIENT_ID_PUBLICO
 ```
 
 Genera `dist-install/kosmo-v1.0.0.zip` y `.zip.sha256`. No necesita ejecutar la
@@ -104,10 +127,10 @@ python -m unittest discover -s docker/tests -v
 Para probar una entrega ya publicada (con Python y Docker en el equipo del responsable):
 
 ```text
-docker pull ghcr.io/cesarpantoja1/kosmo-frontend:v1.0.0
-docker pull ghcr.io/cesarpantoja1/kosmo-backend:v1.0.0
-docker pull ghcr.io/cesarpantoja1/kosmo-codegen-runner:v1.0.0
-python docker/smoke_install.py --version v1.0.0
+docker pull ghcr.io/propietario/kosmo-frontend:v1.0.0
+docker pull ghcr.io/propietario/kosmo-backend:v1.0.0
+docker pull ghcr.io/propietario/kosmo-codegen-runner:v1.0.0
+python docker/smoke_install.py --version v1.0.0 --registry ghcr.io/propietario --github-client-id CLIENT_ID_PUBLICO
 ```
 
 La prueba crea una instalación temporal con nombre `kosmo-smoke-*` y puerto libre;
@@ -133,11 +156,9 @@ comparten una versión de publicación; PostgreSQL conserva su versión mayor 16
 
 La interfaz se publica en `127.0.0.1:3000` (`KOSMO_PORT`) y la API en
 `127.0.0.1:8000` (`KOSMO_API_PORT`). GitHub utiliza OAuth Device Flow, sin callback
-ni Client Secret, en Docker y consola. El Client ID público de KOSMO está incluido
-en el backend y las plantillas; se puede sobrescribir con `GITHUB_CLIENT_ID`.
-La configuración única de la OAuth App se documenta en `docker/GITHUB_DEVICE_FLOW.md`.
-Los cambios de nombre del repositorio no cambian el Client ID de la OAuth App; el
-workflow obtiene el nombre actual desde `github.repository` para etiquetar imágenes.
+ni Client Secret, en Docker y consola. El ZIP incluye el Client ID público
+configurado en Actions. El backend lo lee de `GITHUB_CLIENT_ID`.
+[Configuración de la OAuth App](GITHUB_DEVICE_FLOW.md).
 
 El daemon `docker:29-dind` guarda su cache en un volumen propio y comparte
 `/workspaces` con el backend. El runner recibe únicamente el subdirectorio del
