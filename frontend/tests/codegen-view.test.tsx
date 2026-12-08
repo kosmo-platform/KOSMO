@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as reactI18next from "react-i18next";
+import * as codegen from "../src/hooks/use-codegen";
 
 let state = {
   status: "idle",
@@ -12,6 +14,7 @@ let state = {
 };
 let result: { status: string; commit_sha?: string; repo_url?: string } | null = null;
 mock.module("../src/hooks/use-codegen", () => ({
+  ...codegen,
   useCodeGen: () => ({
     ...state,
     steps: [],
@@ -47,6 +50,7 @@ mock.module("../src/hooks/use-auth", () => ({
   useAuth: () => ({ user: { id: "user" }, session: { access_token: "session" } }),
 }));
 mock.module("react-i18next", () => ({
+  ...reactI18next,
   useTranslation: () => ({
     t: (key: string, options?: unknown) =>
       options && typeof options === "object"

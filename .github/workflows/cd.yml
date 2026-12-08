@@ -47,8 +47,8 @@ jobs:
         working-directory: frontend
         run: |
           bun run lint
-          bun test
-          VITE_BACKEND_URL='' bun test
+          bun test --isolate
+          VITE_BACKEND_URL='' bun test --isolate
 
   verify_macos:
     name: Verify installer with macOS Bash
