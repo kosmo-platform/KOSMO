@@ -80,9 +80,12 @@ class CodegenVerificationTests(unittest.TestCase):
             workspace_dir=self.workspace,
         )
 
+    def _build_verifier(self, task: CodegenTask | None = None) -> SandboxVerifier:
+        with patch("app.modules.codegen.verification.RuntimeEnvironment.is_inside_docker", return_value=False):
+            return SandboxVerifier(task or self._build_task(), [])
+
     def test_sandbox_ruff_uses_managed_binary_and_keeps_real_lint_failures(self):
-        task = self._build_task()
-        verifier = SandboxVerifier(task, [])
+        verifier = self._build_verifier()
         mock_container = MagicMock()
         mock_container.exec_run.side_effect = [
             MagicMock(exit_code=0, output=b"All checks passed!"),
@@ -104,8 +107,7 @@ class CodegenVerificationTests(unittest.TestCase):
                     self.assertNotIn("omitido", message)
 
     def test_missing_sandbox_or_tool_is_not_a_successful_check(self):
-        task = self._build_task()
-        verifier = SandboxVerifier(task, [])
+        verifier = self._build_verifier()
         with patch(
             "app.modules.codegen.verification.RuntimeEnvironment.get_docker_client",
             side_effect=RuntimeError("docker unavailable"),
@@ -142,7 +144,7 @@ class CodegenVerificationTests(unittest.TestCase):
         source = self.backend / "example.py"
         source.write_text("answer = 42\n", encoding="utf-8")
         _name, directory, command = verification_orchestrator.verification_checks(self.workspace, "full")[0]
-        self.assertEqual(SandboxVerifier(self._build_task(), [])._translate_command(command), ["ruff", "check", "."])
+        self.assertEqual(self._build_verifier()._translate_command(command), ["ruff", "check", "."])
         ok_proc = subprocess.run(command, cwd=str(self.workspace / directory), capture_output=True, text=True, env=environment)
         self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
         source.write_text("answer = unknown_name\n", encoding="utf-8")
