@@ -659,9 +659,8 @@ async def execute_checks_in_sandbox(
                         task,
                         event("text", text=f"▲ {name}: observaciones de verificación (no bloqueante)\n{check_output}"),
                     )
-        elif check_output and "omitido" in check_output:
-            if emit_event is not None:
-                emit_event(task, event("text", text=f"[INFO] {check_output}"))
+        elif check_output and "omitido" in check_output and emit_event is not None:
+            emit_event(task, event("text", text=f"[INFO] {check_output}"))
     return migration_guard_checked
 
 
