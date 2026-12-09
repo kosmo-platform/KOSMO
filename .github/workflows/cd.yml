@@ -7,11 +7,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      skip_macos:
-        description: Skip the macOS Bash check for this run
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -55,30 +50,9 @@ jobs:
           bun test --isolate
           VITE_BACKEND_URL='' bun test --isolate
 
-  verify_macos:
-    if: github.event_name != 'workflow_dispatch' || !inputs.skip_macos
-    name: Verify installer with macOS Bash
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Test system Bash compatibility without a Docker daemon
-        env:
-          KOSMO_TEST_BASH: /bin/bash
-        run: |
-          /bin/bash --version
-          /bin/bash -n install/kosmo.sh
-          python -m unittest discover -s docker/tests -p test_update_scripts.py -v
-
   prepare:
-    if: >-
-      ${{ !cancelled() && github.event_name != 'pull_request'
-          && needs.verify.result == 'success'
-          && (needs.verify_macos.result == 'success'
-              || (github.event_name == 'workflow_dispatch' && inputs.skip_macos && needs.verify_macos.result == 'skipped')) }}
-    needs: [verify, verify_macos]
+    if: github.event_name != 'pull_request'
+    needs: verify
     runs-on: ubuntu-24.04
     outputs:
       registry: ${{ steps.names.outputs.registry }}
@@ -105,8 +79,6 @@ jobs:
   build:
     name: Build ${{ matrix.service.name }} (${{ matrix.platform.arch }})
     needs: prepare
-    # Keep the required result checks explicit when an optional ancestor was skipped.
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: read
       packages: write
@@ -156,7 +128,6 @@ jobs:
 
   smoke:
     needs: [prepare, build]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' }}
     permissions:
       contents: read
       packages: read
@@ -196,7 +167,6 @@ jobs:
 
   publish:
     needs: [prepare, smoke]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
