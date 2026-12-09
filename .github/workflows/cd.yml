@@ -105,6 +105,8 @@ jobs:
   build:
     name: Build ${{ matrix.service.name }} (${{ matrix.platform.arch }})
     needs: prepare
+    # Keep the required result checks explicit when an optional ancestor was skipped.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: read
       packages: write
@@ -154,6 +156,7 @@ jobs:
 
   smoke:
     needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' }}
     permissions:
       contents: read
       packages: read
@@ -193,6 +196,7 @@ jobs:
 
   publish:
     needs: [prepare, smoke]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
