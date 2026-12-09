@@ -38,7 +38,6 @@ import {
   getGithubStatus,
   listGithubRepos,
   listGithubCommits,
-  createGithubRepo,
   pushToGithub,
   pullFromGithub,
 } from "@/lib/api/api";
@@ -245,7 +244,6 @@ export function GitPanelModal({
     projectName.toLowerCase().replace(/[^a-z0-9-_]/g, "-"),
   );
   const [newRepoDesc, setNewRepoDesc] = useState("");
-  const [newRepoPrivate, setNewRepoPrivate] = useState(true);
 
   const [activeTab, setActiveTab] = useState<TabKey>("changes");
   const [commitMessage, setCommitMessage] = useState("");
@@ -320,12 +318,10 @@ export function GitPanelModal({
     setLoading(true);
     setError(null);
     try {
-      const created = await createGithubRepo(session!.access_token, {
+      await createAndLinkRepo({
         name: newRepoName,
         description: newRepoDesc,
-        private: newRepoPrivate,
       });
-      await linkRepo(created.full_name);
       setView("dashboard");
     } catch (e: unknown) {
       setError((e as Error)?.message || t("projectSettings.errorCreatingRepo"));
@@ -643,15 +639,6 @@ export function GitPanelModal({
                     className={inputCls}
                   />
                 </div>
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={newRepoPrivate}
-                    onChange={(e) => setNewRepoPrivate(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span className="text-sm text-slate-700">{t("git.privateRepository")}</span>
-                </label>
                 {error && (
                   <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-md">
                     {error}
@@ -784,7 +771,7 @@ export function GitPanelModal({
                       >
                         {t("renderDeployment.dashboard")}
                       </a>
-                    ) : deployment?.status === "awaiting_blueprint" && !renderConnected ? (
+                    ) : deployment?.status === "awaiting_blueprint" ? (
                       <button
                         disabled
                         title={t("git.renderWizardPending")}

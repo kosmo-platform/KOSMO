@@ -73,6 +73,9 @@ def test_sqlite_render_blueprint_dockerfile_ci_and_gitignore(tmp_path, monkeypat
     assert "value: sqlite:///./app.db" in yaml
     assert "demo-app-api" in yaml
     assert "demo-app-web" in yaml
+    assert yaml.count("autoDeployTrigger: commit") == 2
+    assert "rootDir:" not in yaml
+    assert "staticPublishPath: ./src/frontend/dist" in yaml
     assert "ENVIRONMENT" in yaml
     assert "production" in yaml
 

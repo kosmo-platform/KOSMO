@@ -9,11 +9,17 @@ from app.modules.deployments.render_automation import RenderAutomation
 from app.modules.deployments.render_client import RenderError
 from app.modules.deployments.schemas import (
     DeploymentStateResponse,
+    DeploymentStatus,
     DeploymentUpdateRequest,
     DeploymentUpdateResponse,
 )
-from app.modules.deployments.service import DeploymentError, DeploymentService
+from app.modules.deployments.service import (
+    DeploymentError,
+    DeploymentService,
+    build_render_subdomain_prefix,
+)
 from app.modules.projects.guards import get_authorized_project
+from app.modules.projects.models import Project
 
 logger = logging.getLogger("deployments")
 
@@ -34,6 +40,7 @@ def get_project_deployment(
     project_id: str,
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
+    project: Project = Depends(get_authorized_project),
 ) -> DeploymentStateResponse:
     """Estado del despliegue Blueprint + enlace 1-Click de Render + URLs esperadas."""
     try:
@@ -44,8 +51,28 @@ def get_project_deployment(
         raise _deployment_error_to_http_exception(error) from error
     automation = RenderAutomation(current_user.id)
     render_key = automation.key()
+    repo = project.github_repo_name
+    branch = project.github_branch or "main"
     if deployment_status and deployment_status.render_binding:
-        deployment_status = automation.status(render_key, deployment_status.render_binding)
+        binding = deployment_status.render_binding
+        if binding.get("repo", "").lower() != f"https://github.com/{repo}".lower() or binding.get("branch") != branch:
+            deployment_status = DeploymentStatus(
+                provider=deployment_status.provider, status="failed", error="render_service_branch_mismatch",
+                dashboard_url=binding.get("dashboard_url"),
+            )
+        else:
+            github_key = automation.keys.get_key(current_user.id, "github") if render_key else None
+            deployment_status = automation.status(render_key, binding, github_key)
+    elif render_key and repo:
+        slug = build_render_subdomain_prefix(repo.split("/")[-1], project_id)
+        try:
+            github_key = automation.keys.get_key(current_user.id, "github")
+            detected = automation.track_existing(render_key, repo, branch, slug, github_key)
+            if detected:
+                deployment_status = detected
+        except RenderError as error:
+            if deployment_status and deployment_status.status in {"awaiting_blueprint", "live"}:
+                deployment_status = deployment_status.model_copy(update={"warning": error.code})
     return DeploymentStateResponse(
         project_id=project_id,
         deployment=deployment_status,

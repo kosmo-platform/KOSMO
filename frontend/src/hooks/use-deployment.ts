@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./use-auth";
 import {
@@ -20,21 +20,35 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
-  const queryKey = ["project_deployment", session?.user?.id, projectId];
+  const queryKey = ["project_deployment", projectId, session?.user?.id];
 
   const isEnabled = (options?.enabled ?? true) && !!token && !!projectId;
+  useEffect(() => {
+    if (!isEnabled) return;
+    function refreshDeployment(event: Event) {
+      if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId === projectId) {
+        void qc.invalidateQueries({ queryKey: ["project_deployment", projectId] });
+      }
+    }
+    window.addEventListener("kosmo:refresh-generated", refreshDeployment);
+    return () => window.removeEventListener("kosmo:refresh-generated", refreshDeployment);
+  }, [isEnabled, projectId, qc]);
 
   const { data } = useQuery({
     queryKey,
     enabled: isEnabled,
     staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: "always",
     refetchInterval: (query) => {
       const current = query.state.data;
-      if (!current?.render_connected || current.deployment?.provider !== "render_automatic") {
+      const deployment = current?.deployment;
+      if (!current?.render_connected || !deployment) {
         return false;
       }
-      return current.deployment.status === "deploying" ? 8_000 : 30_000;
+      if (deployment.status === "awaiting_blueprint" || deployment.status === "deploying") {
+        return 8_000;
+      }
+      return ["render_automatic", "render_tracked"].includes(deployment.provider) ? 30_000 : false;
     },
     retry: (failureCount, error: any) => {
       const status = error?.status ?? error?.statusCode ?? error?.response?.status;
@@ -71,6 +85,7 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
         deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
       }));
     },
+    onSettled: () => qc.invalidateQueries({ queryKey }),
   });
 
   const confirmMutation = useMutation({

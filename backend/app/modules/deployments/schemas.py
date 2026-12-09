@@ -21,6 +21,7 @@ class DeploymentStatus(BaseModel):
     dashboard_url: str | None = None
     commit_sha: str | None = None
     error: str | None = None
+    warning: str | None = None
     render_binding: dict[str, str] | None = Field(default=None, exclude=True)
 
 

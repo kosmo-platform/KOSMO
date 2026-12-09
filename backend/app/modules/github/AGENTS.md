@@ -47,6 +47,7 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
 ## Reglas
 
 - Obtén el token únicamente desde `ApiKeysService`; jamás del request, logs o variables no cifradas.
+- `POST /github/repos` crea repositorios públicos. El servicio fija `private: false` y verifica la respuesta de GitHub antes de devolver el repositorio. Vincular un repositorio existente solo guarda su nombre y rama.
 - `get_status` solo reporta `connected=true` con respuesta 200 real; errores tipados
   (`not_configured`, `unknown`; si GitHub responde 401 borra la clave y retorna `not_configured`).
 - `push_files`: sin auto-create de repos, branch URL-encoded, retry en conflicto de ref (409/422)

@@ -38,11 +38,11 @@ def create_github_repo(
     payload: GitRepoCreateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    """Create a public repository for the connected GitHub account."""
     return service.create_repo(
         current_user.access_token,
         current_user.id,
         payload.name,
-        payload.private,
         payload.description,
     )
 

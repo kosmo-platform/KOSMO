@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import re
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from sqlalchemy import select
@@ -27,9 +27,11 @@ from app.modules.deployments.service import (
 from app.modules.projects.models import Project
 
 PROVIDER = "render_automatic"
+TRACKED_PROVIDER = "render_tracked"
 _COMMIT = re.compile(r"[a-f0-9]{40}")
 _REPO = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
 _FAILED_DEPLOYS = {"build_failed", "pre_deploy_failed", "update_failed", "canceled"}
+_SERVICE_SUFFIXES = {"static_site": "web", "web_service": "api"}
 
 
 def _github_contents(repo: str, ref: str, path: str, github_token: str | None) -> str | None:
@@ -74,7 +76,10 @@ def _ensure_automatic_file(repo: str, branch: str, slug: str, project_id: str, g
     previous = _github_contents(repo, branch, "render.yaml", github_token)
     engine = next((
         engine for engine in ("sqlite", "postgres")
-        if previous == render_yaml_for("fastapi-react", slug, engine=engine).strip()
+        if previous in {
+            render_yaml_for("fastapi-react", slug, engine=engine, legacy=legacy).strip()
+            for legacy in (False, True)
+        }
     ), None)
     if not engine:
         raise RenderError("render_blueprint_file_missing", 409)
@@ -123,7 +128,82 @@ def _dashboard_url(binding: dict[str, str]) -> str:
     return binding.get("dashboard_url", "https://dashboard.render.com/")
 
 
-def _render_status(client: RenderClient, binding: dict[str, str]) -> DeploymentStatus:
+def _github_tip(repo: str, branch: str, token: str | None) -> str | None:
+    if not token or not repo.startswith("https://github.com/"):
+        return None
+    repo_name = repo.removeprefix("https://github.com/")
+    if not _REPO.fullmatch(repo_name) or repo_name.split("/")[-1] in {".", ".."}:
+        return None
+    try:
+        response = httpx.get(
+            f"https://api.github.com/repos/{repo_name}/commits/{quote(branch, safe='')}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github.sha"},
+            timeout=6.0, follow_redirects=False,
+        )
+        sha = response.text.strip()
+        if response.is_success and _COMMIT.fullmatch(sha):
+            return sha
+    except httpx.HTTPError:
+        pass
+    return None
+
+
+def _deployment_warning(services: dict[str, dict]) -> str | None:
+    if any(s.get("autoDeployTrigger") == "off" or s.get("autoDeploy") in (False, "no") for s in services.values()):
+        return "render_autodeploy_off"
+    for service in services.values():
+        filters = service.get("buildFilter") or {}
+        if (service.get("rootDir") or "").strip("./") or filters.get("paths") or filters.get("ignoredPaths"):
+            return "render_autodeploy_filtered"
+    if any(s.get("autoDeployTrigger") == "checksPass" for s in services.values()):
+        return "render_autodeploy_checks"
+    return None
+
+
+def _service_deployment_status(
+    client: RenderClient, state: DeploymentStatus, services: dict[str, dict],
+    expected_urls: dict[str, str], repo: str, branch: str, github_token: str | None,
+) -> DeploymentStatus:
+    if any(
+        (service.get("repo") or "").rstrip("/").removesuffix(".git").lower() != repo.lower()
+        or service.get("branch") != branch for service in services.values()
+    ):
+        state.status, state.error = "failed", "render_service_branch_mismatch"
+        return state
+    if any(s.get("suspended") == "suspended" for s in services.values()):
+        state.status, state.error = "failed", "render_service_suspended"
+        return state
+
+    state.warning = _deployment_warning(services)
+    builds = [client.deployment(service.get("id")) for service in services.values()]
+    if any(build.get("status") in _FAILED_DEPLOYS for build in builds):
+        state.status, state.error = "failed", "render_build_failed"
+        return state
+    if not all(build.get("status") == "live" for build in builds):
+        return state
+    commits = [(build.get("commit") or {}).get("id", "") for build in builds]
+    commit = commits[0]
+    if commit != commits[1] or not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
+        return state
+
+    urls = {
+        kind: _public_service_url((service.get("serviceDetails") or {}).get("url") or "")
+        for kind, service in services.items()
+    }
+    if None in urls.values():
+        return state
+    if urls != expected_urls:
+        state.status, state.error = "failed", "render_hostname_conflict"
+        return state
+    state.urls = expected_urls
+    state.commit_sha = commit
+    latest = _github_tip(repo, branch, github_token)
+    if not latest or latest == commit:
+        state.status = "live"
+    return state
+
+
+def _render_status(client: RenderClient, binding: dict[str, str], github_token: str | None = None) -> DeploymentStatus:
     blueprint_id = render_id(binding["id"], "exs")
     state = DeploymentStatus(
         provider=PROVIDER, status="deploying",
@@ -140,37 +220,20 @@ def _render_status(client: RenderClient, binding: dict[str, str]) -> DeploymentS
         }[blueprint["status"]]
         return state
 
-    service_ids = {
-        resource.get("type"): resource.get("id")
-        for resource in blueprint.get("resources", [])
-        if resource.get("type") in {"static_site", "web_service"}
+    service_refs = [
+        resource for resource in blueprint.get("resources", []) or []
+        if resource.get("type") in _SERVICE_SUFFIXES
+    ]
+    if sorted(resource["type"] for resource in service_refs) != sorted(_SERVICE_SUFFIXES):
+        return state
+    services = {
+        _SERVICE_SUFFIXES[resource["type"]]: client.service(resource.get("id"))
+        for resource in service_refs
     }
-    if len(service_ids) != 2:
-        return state
-    builds = {kind: client.deployment(service_id) for kind, service_id in service_ids.items()}
-    if any(build.get("status") in _FAILED_DEPLOYS for build in builds.values()):
-        state.status, state.error = "failed", "render_build_failed"
-        return state
-    commits = {(build.get("commit") or {}).get("id", "") for build in builds.values()}
-    if not all(build.get("status") == "live" for build in builds.values()) or len(commits) != 1:
-        return state
-    commit = commits.pop()
-    if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
-        return state
-
-    urls = {}
-    for kind, service_id in service_ids.items():
-        service = client.service(service_id)
-        url = _public_service_url((service.get("serviceDetails") or {}).get("url") or "")
-        if not url:
-            return state
-        urls["web" if kind == "static_site" else "api"] = url
-    if urls != build_expected_render_urls(binding["slug"]):
-        state.status, state.error = "failed", "render_hostname_conflict"
-        return state
-    state.urls = urls
-    state.status, state.commit_sha = "live", commit
-    return state
+    return _service_deployment_status(
+        client, state, services, build_expected_render_urls(binding["slug"]),
+        binding["repo"], binding["branch"], github_token,
+    )
 
 
 class RenderAutomation:
@@ -270,15 +333,48 @@ class RenderAutomation:
         client.approve(blueprint_id)
 
     @staticmethod
-    def status(key: str | None, binding: dict[str, str]) -> DeploymentStatus:
+    def status(key: str | None, binding: dict[str, str], github_token: str | None = None) -> DeploymentStatus:
         if not key:
             return DeploymentStatus(
                 provider=PROVIDER, status="failed", error="render_connect_required",
                 dashboard_url=_dashboard_url(binding),
             )
         try:
-            return _render_status(RenderClient(key), binding)
+            return _render_status(RenderClient(key), binding, github_token)
         except RenderError as exc:
             return DeploymentStatus(
                 provider=PROVIDER, status="failed", error=exc.code, dashboard_url=_dashboard_url(binding),
             )
+
+    @staticmethod
+    def track_existing(
+        key: str, repo_name: str, branch: str, slug: str, github_token: str | None,
+    ) -> DeploymentStatus | None:
+        """Read a pair created from render.yaml in the connected workspace."""
+        client = RenderClient(key)
+        names_by_type = {kind: f"{slug}-{suffix}" for kind, suffix in _SERVICE_SUFFIXES.items()}
+        matches = [
+            service
+            for service in client.services_by_name(*names_by_type.values())
+            if service.get("name") == names_by_type.get(service.get("type"))
+        ]
+        if not matches:
+            return None
+        services_by_type = {service["type"]: service for service in matches}
+        if len(matches) != len(services_by_type):
+            raise RenderError("render_conflict", 409)
+
+        dashboard = next((s.get("dashboardUrl") for s in services_by_type.values() if s.get("dashboardUrl")), None)
+        state = DeploymentStatus(
+            provider=TRACKED_PROVIDER, status="deploying",
+            dashboard_url=dashboard if isinstance(dashboard, str) and dashboard.startswith(
+                "https://dashboard.render.com/"
+            ) else "https://dashboard.render.com/",
+        )
+        if services_by_type.keys() != names_by_type.keys():
+            return state
+        services = {_SERVICE_SUFFIXES[kind]: service for kind, service in services_by_type.items()}
+        return _service_deployment_status(
+            client, state, services, build_expected_render_urls(slug),
+            f"https://github.com/{repo_name}", branch, github_token,
+        )

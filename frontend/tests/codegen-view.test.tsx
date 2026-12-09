@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as reactI18next from "react-i18next";
 import * as codegen from "../src/hooks/use-codegen";
+import type { DeploymentStatus } from "../src/lib/api/api";
 
 let state = {
   status: "idle",
@@ -13,6 +14,8 @@ let state = {
   repoUrl: null as string | null,
 };
 let result: { status: string; commit_sha?: string; repo_url?: string } | null = null;
+let deployment: DeploymentStatus | null = null;
+let renderConnected = false;
 mock.module("../src/hooks/use-codegen", () => ({
   ...codegen,
   useCodeGen: () => ({
@@ -40,7 +43,8 @@ mock.module("../src/hooks/use-project-github", () => ({
 }));
 mock.module("../src/hooks/use-deployment", () => ({
   useDeployment: () => ({
-    deployment: null,
+    deployment,
+    renderConnected,
     deployUrl: "https://render.com/deploy",
     expectedUrls: {},
     isOpening: false,
@@ -80,6 +84,8 @@ describe("Generation and deployment prerequisites", () => {
       repoUrl: null,
     };
     result = null;
+    deployment = null;
+    renderConnected = false;
   });
   test("completed local code offers publication instead of asking to generate again", () => {
     state.status = "completed";
@@ -98,6 +104,26 @@ describe("Generation and deployment prerequisites", () => {
     };
     expect(render()).toContain("codegen.deployOnRender");
     expect(render()).not.toContain('id="codegen-publish-existing"');
+  });
+  test("tracks a manual Render deploy and shows the app URL when both services are live", () => {
+    result = { status: "completed", commit_sha: "a".repeat(40) };
+    renderConnected = true;
+    deployment = { provider: "render_blueprint", status: "awaiting_blueprint" };
+    const pending = render();
+    expect(pending).toContain("renderDeployment.waitingForServices");
+    expect(pending).not.toContain("codegen.confirmDeployUrl");
+
+    deployment = {
+      provider: "render_tracked",
+      status: "live",
+      commit_sha: "a".repeat(40),
+      urls: { web: "https://app-web.onrender.com", api: "https://app-api.onrender.com" },
+    };
+    const live = render();
+    expect(live).toContain("renderDeployment.live");
+    expect(live).toContain('href="https://app-web.onrender.com"');
+    expect(live).toContain("codegen.openApp");
+    expect(live).not.toContain("codegen.confirmDeployUrl");
   });
   test("a completed run of another specification is not presented as this result", () => {
     state.status = "completed";

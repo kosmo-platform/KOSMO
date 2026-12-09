@@ -99,6 +99,14 @@ class RenderClient:
     def service(self, service_id: str) -> dict:
         return self._request("GET", f"/services/{render_id(service_id, 'srv')}")
 
+    def services_by_name(self, *names: str) -> list[dict]:
+        rows = self._request("GET", "/services", params={"name": names, "includePreviews": False, "limit": 100})
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("service"), dict) for row in rows
+        ):
+            raise RenderError("render_invalid_response")
+        return [row["service"] for row in rows if row["service"].get("name") in names]
+
     def deployment(self, service_id: str) -> dict:
         rows = self._request(
             "GET", f"/services/{render_id(service_id, 'srv')}/deploys", params={"limit": 1}

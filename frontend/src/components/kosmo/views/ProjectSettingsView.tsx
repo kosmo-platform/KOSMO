@@ -291,10 +291,7 @@ export function RepositoryTab({
       ) : (
         <>
           <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
-            {t(
-              "projectSettings.createRepoIntro",
-              "Tu cuenta de GitHub está conectada. Crea un repositorio privado nuevo para sincronizar el código y las especificaciones de este proyecto.",
-            )}
+            {t("git.createRepositoryDescription")}
           </p>
 
           <div className="mt-5 space-y-4">
@@ -332,9 +329,6 @@ export function RepositoryTab({
                 className={inputCls}
               />
             </div>
-            <p className="text-xs text-slate-400">
-              {t("projectSettings.privateRepository", "The repository will be created as private.")}
-            </p>
             <div className="flex justify-end">
               <button
                 onClick={handleCreate}
@@ -343,7 +337,7 @@ export function RepositoryTab({
               >
                 {creating
                   ? t("projectSettings.creatingRepository", "Creating...")
-                  : t("projectSettings.createRepoOnGithub", "Crear un nuevo repositorio en GitHub")}
+                  : t("projectSettings.repoCreate")}
               </button>
             </div>
           </div>

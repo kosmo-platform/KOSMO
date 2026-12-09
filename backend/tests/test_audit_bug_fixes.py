@@ -277,7 +277,7 @@ def test_render_reuses_legacy_generated_blueprint(render_deployment, monkeypatch
     automation, project_id, render, contents = render_deployment
     slug = f"app-{project_id.hex[:6]}"
     contents.side_effect = [
-        None, render_yaml_for("fastapi-react", slug, engine="sqlite").strip(),
+        None, render_yaml_for("fastapi-react", slug, engine="sqlite", legacy=True).strip(),
         automatic_render_yaml(slug, str(project_id), "sqlite").strip(),
     ]
     put = MagicMock(return_value=MagicMock(status_code=201))
@@ -299,19 +299,63 @@ def test_render_requires_both_services_live_at_same_commit(audit_db, render_depl
     render.blueprint.return_value.update(status="in_sync", resources=[
         {"type": "static_site", "id": "srv-web"}, {"type": "web_service", "id": "srv-api"},
     ])
+    render.service.side_effect = lambda service: {
+        "id": service, "repo": binding["repo"], "branch": binding["branch"],
+        "serviceDetails": {"url": f"https://{binding['slug']}-{service[4:]}.onrender.com"},
+    }
     render.deployment.side_effect = lambda service: {
         "status": "live", "commit": {"id": ("a" if service == "srv-web" else "b") * 40},
     }
     assert automation.status("key", binding).status == "deploying"
     render.deployment.side_effect = None
     render.deployment.return_value = {"status": "live", "commit": {"id": "b" * 40}}
-    render.service.side_effect = lambda service: {
-        "serviceDetails": {"url": f"https://{binding['slug']}-{service[4:]}.onrender.com"},
-    }
     state = automation.status("key", binding)
     assert state.status == "live"
     assert state.commit_sha == "b" * 40
     assert state.urls["web"] == f"https://{binding['slug']}-web.onrender.com"
+
+
+def test_render_detects_existing_services_and_tracks_the_next_push(monkeypatch):
+    render = MagicMock()
+    monkeypatch.setattr(render_automation, "RenderClient", lambda _key: render)
+    render.services_by_name.return_value = [
+        {
+            "id": f"srv-{suffix}", "name": f"app-{suffix}", "type": kind,
+            "repo": "https://github.com/example/app.git", "branch": "feat/app", "autoDeployTrigger": "commit",
+            "serviceDetails": {"url": f"https://app-{suffix}.onrender.com"},
+        }
+        for kind, suffix in (("static_site", "web"), ("web_service", "api"))
+    ]
+    tip = MagicMock(return_value="a" * 40)
+    monkeypatch.setattr(render_automation, "_github_tip", tip)
+    render.deployment.return_value = {"status": "live", "commit": {"id": "a" * 40}}
+    track = render_automation.RenderAutomation.track_existing
+    source = ("render-key", "example/app", "feat/app", "app", "github-key")
+
+    first = track(*source)
+    assert first.provider == "render_tracked"
+    assert first.status == "live"
+    assert first.urls["web"] == "https://app-web.onrender.com"
+
+    tip.return_value = "b" * 40
+    assert track(*source).status == "deploying"
+    render.deployment.side_effect = lambda service: {
+        "status": "live", "commit": {"id": ("b" if service == "srv-web" else "a") * 40},
+    }
+    assert track(*source).status == "deploying"
+    render.deployment.side_effect = None
+    render.deployment.return_value = {"status": "live", "commit": {"id": "b" * 40}}
+    assert track(*source).commit_sha == "b" * 40
+    assert track(*source).status == "live"
+
+    render.services_by_name.return_value[0]["rootDir"] = "src/frontend"
+    assert track(*source).warning == "render_autodeploy_filtered"
+    render.services_by_name.return_value[1]["branch"] = "main"
+    mismatch = track(*source)
+    assert mismatch.error == "render_service_branch_mismatch"
+    assert mismatch.urls == {}
+    render.blueprint.assert_not_called()
+    render.create.assert_not_called()
 
 
 def test_github_sanitize_removes_gitdir_file(tmp_path):

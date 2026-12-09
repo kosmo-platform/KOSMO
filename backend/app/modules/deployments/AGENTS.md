@@ -37,12 +37,12 @@ sequenceDiagram
 
 - **Persistencia normalizada**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService._save_deployment_status` guarda o actualiza el registro directamente con `get_sync_session`; `update_status` valida y persiste `status/urls/slug`.
 - **Validación de URLs**: `DeploymentUpdateRequest` solo acepta claves `web`/`api` y valores `http://`/`https://`.
-- **Sin secretos**: este flujo no guarda ninguna credencial de Render. El único requisito
-  previo es GitHub (PAT, ya usado por codegen) + repo vinculado.
+- El asistente se puede abrir sin clave de Render. Si el usuario conecta su workspace,
+  KOSMO puede detectar y consultar los servicios existentes con una clave de lectura.
 - **Render Blueprint**: con `CODEGEN_DB_ENGINE=sqlite` (default) despliega `sqlite:///./app.db` (`--workers 1` en Docker) sin bloque `databases:`, permitiendo múltiples proyectos en Render Free (nota: el disco del plan Free es efímero tras redeploys/reinicios). Con `CODEGEN_DB_ENGINE=postgres`, crea PostgreSQL Free (`databases:`) y conecta `DATABASE_URL` mediante `fromDatabase` (expira a los 30 días y Render Free limita a 1 BD gratuita). El contenedor ejecuta `alembic upgrade head` al arrancar; no hay `preDeployCommand` en Free. Para producción real se requiere plan pago o PostgreSQL externo.
-- **Errores tipados**: `project_not_found` (404), `deployment_storage_error` (500). El resto del manejo de errores de Render es del
-  usuario dentro del wizard (KOSMO no puede verlos sin API: por eso existe el estado
-  `awaiting_blueprint` y el campo para pegar la URL).
+- **Estados del asistente**: con una clave de Render, KOSMO busca los servicios de la web y la
+  API por sus nombres y comprueba el repositorio, la rama y el commit. La confirmación
+  manual de la URL está disponible cuando Render no está conectado.
 
 ## Endpoints
 
@@ -57,12 +57,13 @@ sequenceDiagram
 - `render_client.py` usa los endpoints de Blueprints del CLI oficial de Render, en acceso anticipado. `render_automation.py` guarda el vínculo al Blueprint en `deployments.render_blueprint` por proyecto y workspace. La clave de Render se gestiona con el almacenamiento cifrado de `api_keys`.
 - Codegen publica `render.automatic.yaml` con recursos Free. Un proyecto anterior puede añadirlo al desplegar si su `render.yaml` coincide con una plantilla de KOSMO. Se comprueba la plantilla exacta del commit planificado antes de aprobar.
 - Los servicios se reconstruyen con cada push si el repositorio está vinculado a Render como proveedor Git. Se desactiva la sincronización automática de infraestructura. Las URLs se muestran cuando Render informa que la web y la API están en vivo con el mismo commit y coinciden con el Blueprint que configura la regla `/api`.
+- Ambos Blueprints configuran `autoDeployTrigger: commit` sin filtrar rutas. El estado compara el commit de ambos servicios con la punta de la rama de GitHub cuando hay una credencial disponible. La vista se refresca al volver de Render y al publicar una especificación.
 
 ## Reglas
 
 - Mantén el cliente de Render separado y permite el despliegue automático solo con una clave aportada por el usuario y una acción explícita de despliegue.
 - `PUT /projects/{id}/deployment` usa `update_status` y devuelve estado, deploy_url y URLs esperadas; no existe `DeploymentService.update`.
-- Consulta Render solo para el despliegue automático. El estado del flujo manual cambia por acción del usuario.
+- Usa la API pública de servicios para seguir un despliegue creado en el asistente. La detección es de solo lectura y no necesita acceso anticipado a Blueprints.
 - Cualquier cambio en los nombres de servicio del render.yaml (templates.py) debe
   actualizar `build_expected_render_urls` (las URLs deterministas dependen de ese contrato).
 

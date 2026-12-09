@@ -773,10 +773,10 @@ export async function listGithubRepos(token: string): Promise<GitRepoInfo[]> {
   return apiClient.get<GitRepoInfo[]>("/github/repos", token);
 }
 
-/** POST /github/repos – create a repository */
+/** POST /github/repos – create a public repository */
 export async function createGithubRepo(
   token: string,
-  body: { name: string; description?: string; private: boolean },
+  body: { name: string; description?: string },
 ): Promise<GitRepoInfo> {
   return apiClient.post<GitRepoInfo>("/github/repos", body, token);
 }
@@ -906,6 +906,7 @@ export type DeploymentStatus = {
   dashboard_url?: string | null;
   commit_sha?: string | null;
   error?: string | null;
+  warning?: string | null;
 };
 
 export type DeploymentStateResponse = {

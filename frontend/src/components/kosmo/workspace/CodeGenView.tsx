@@ -419,7 +419,9 @@ export function CodeGenView({
                 </span>
                 {deployment?.status === "live" && (
                   <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                    Live
+                    {deployment.commit_sha
+                      ? t("renderDeployment.live")
+                      : t("renderDeployment.savedUrl")}
                   </span>
                 )}
                 {deployment?.status === "awaiting_blueprint" && (
@@ -438,7 +440,8 @@ export function CodeGenView({
                 )}
               </div>
 
-              {deployment?.status === "live" && (
+              {(deployment?.status === "live" ||
+                (deployment?.status === "deploying" && deployment.commit_sha)) && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-2">
                     {deployment.urls?.web && (
@@ -448,10 +451,13 @@ export function CodeGenView({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.openApp")}
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {deployment.status === "live"
+                          ? t("codegen.openApp")
+                          : t("renderDeployment.openPrevious")}
                       </a>
                     )}
-                    {deployment.urls?.api && deployment.provider === "render_automatic" && (
+                    {deployment.urls?.api && deployment.commit_sha && (
                       <a
                         href={deployment.urls.api}
                         target="_blank"
@@ -469,9 +475,11 @@ export function CodeGenView({
                       })}
                     </p>
                   )}
-                  <p className="text-[11px] text-muted-foreground">
-                    {t("codegen.autoDeployDescription")}
-                  </p>
+                  {!deployment.warning && deployment.commit_sha && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("codegen.autoDeployDescription")}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -490,7 +498,6 @@ export function CodeGenView({
                 commitSha &&
                 (!deployment ||
                   deployment.status === "created" ||
-                  deployment.status === "awaiting_blueprint" ||
                   deployment.error === "render_approval_pending") && (
                   <div className="flex flex-wrap items-center gap-3">
                     <button
@@ -527,6 +534,12 @@ export function CodeGenView({
                 </p>
               )}
 
+              {deployment?.warning && (
+                <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                  {t(`backendErrors.${deployment.warning}`)}
+                </p>
+              )}
+
               {(!renderConnected || deployment?.status === "awaiting_blueprint") &&
                 (!deployment ||
                   deployment.status === "created" ||
@@ -555,7 +568,9 @@ export function CodeGenView({
 
                     {deployment?.status === "awaiting_blueprint" && (
                       <p className="text-[11px] text-muted-foreground">
-                        {t("codegen.completeRenderWizard")}{" "}
+                        {renderConnected
+                          ? t("renderDeployment.waitingForServices")
+                          : t("codegen.completeRenderWizard")}{" "}
                         {deployUrl && (
                           <a
                             href={deployUrl}
@@ -569,37 +584,43 @@ export function CodeGenView({
                       </p>
                     )}
 
-                    {/* Confirmar URL (el usuario completó el wizard en Render) */}
-                    <div className="space-y-1.5 border-t border-border pt-2">
-                      <p className="text-[11px] text-muted-foreground">
-                        {t("codegen.confirmDeployUrl")}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <input
-                          value={deployUrlInput}
-                          onChange={(e) => setDeployUrlInput(e.target.value)}
-                          placeholder={expectedUrls.web || "https://tu-app.onrender.com"}
-                          className="flex-1 min-w-52 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-violet-500/40"
-                        />
-                        <button
-                          onClick={handleConfirmDeploy}
-                          disabled={isConfirming || !deployUrlInput.trim()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
-                        >
-                          {isConfirming ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                          )}
-                          {t("codegen.saveUrl")}
-                        </button>
-                      </div>
-                      {confirmError && (
-                        <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
-                          {String((confirmError as { message?: string })?.message || confirmError)}
+                    {!renderConnected && (
+                      <div className="space-y-1.5 border-t border-border pt-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("renderDeployment.connectToTrack")}
                         </p>
-                      )}
-                    </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("codegen.confirmDeployUrl")}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            value={deployUrlInput}
+                            onChange={(e) => setDeployUrlInput(e.target.value)}
+                            placeholder={expectedUrls.web || "https://tu-app.onrender.com"}
+                            className="flex-1 min-w-52 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+                          />
+                          <button
+                            onClick={handleConfirmDeploy}
+                            disabled={isConfirming || !deployUrlInput.trim()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
+                          >
+                            {isConfirming ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                            )}
+                            {t("codegen.saveUrl")}
+                          </button>
+                        </div>
+                        {confirmError && (
+                          <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
+                            {String(
+                              (confirmError as { message?: string })?.message || confirmError,
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

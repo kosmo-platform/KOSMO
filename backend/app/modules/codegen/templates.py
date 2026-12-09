@@ -173,16 +173,16 @@ def _dockerignore_fastapi_react() -> str:
 AUTOMATIC_RENDER_BLUEPRINT = "render.automatic.yaml"
 
 
-def _render_yaml_fastapi_react(slug: str, *, engine: str | None = None, automatic: bool = False) -> str:
+def _render_yaml_fastapi_react(slug: str, *, engine: str | None = None, legacy: bool = False) -> str:
     target = get_db_target(engine)
-    autodeploy = "    autoDeployTrigger: commit\n" if automatic else ""
+    autodeploy = "" if legacy else "    autoDeployTrigger: commit\n"
     frontend_build = (
-        "    buildCommand: cd src/frontend && bun install && bun run build\n"
-        "    staticPublishPath: ./src/frontend/dist\n"
-        if automatic else
         "    rootDir: src/frontend\n"
         "    buildCommand: bun install && bun run build\n"
         "    staticPublishPath: ./dist\n"
+        if legacy else
+        "    buildCommand: cd src/frontend && bun install && bun run build\n"
+        "    staticPublishPath: ./src/frontend/dist\n"
     )
     return (
         "# Blueprint de Render generado por KOSMO (NO modificar manualmente).\n"
@@ -245,9 +245,9 @@ def stack_config(stack: str) -> dict[str, Any]:
     return STACK_REGISTRY.get(stack) or STACK_REGISTRY["fastapi-react"]
 
 
-def render_yaml_for(stack: str, slug: str, *, engine: str | None = None) -> str:
+def render_yaml_for(stack: str, slug: str, *, engine: str | None = None, legacy: bool = False) -> str:
     fn: Callable[..., str] = stack_config(stack)["render_yaml"]
-    return fn(slug, engine=engine)
+    return fn(slug, engine=engine, legacy=legacy)
 
 
 def automatic_render_slug(slug: str, project_id: str) -> str:
@@ -256,7 +256,7 @@ def automatic_render_slug(slug: str, project_id: str) -> str:
 
 
 def automatic_render_yaml(slug: str, project_id: str, engine: str | None = None) -> str:
-    return _render_yaml_fastapi_react(automatic_render_slug(slug, project_id), engine=engine, automatic=True)
+    return _render_yaml_fastapi_react(automatic_render_slug(slug, project_id), engine=engine)
 
 
 def dockerfile_for(stack: str) -> str:

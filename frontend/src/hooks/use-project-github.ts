@@ -2,9 +2,13 @@ import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./use-auth";
 import { useApiKeys } from "./use-api-keys";
-import { apiClient } from "@/lib/api/client";
 import type { GitRepoInfo, ProjectGithubConfig } from "@/lib/api/api";
-import { getProjectGithub, saveProjectGithub, getGithubStatus } from "@/lib/api/api";
+import {
+  createGithubRepo,
+  getProjectGithub,
+  saveProjectGithub,
+  getGithubStatus,
+} from "@/lib/api/api";
 
 const LEGACY_REPO_KEY = (projectId: string) => `kosmo.project.${projectId}.git.repo`;
 const LEGACY_BRANCH_KEY = (projectId: string) => `kosmo.project.${projectId}.git.branch`;
@@ -91,17 +95,14 @@ export function useProjectGithub(projectId: string) {
     async (branch: string): Promise<void> => {
       await saveProjectGithub(token!, projectId, { branch });
       qc.invalidateQueries({ queryKey: key });
+      qc.invalidateQueries({ queryKey: ["project_deployment", projectId] });
     },
     [qc, token, projectId, key],
   );
 
   const createAndLinkRepo = useCallback(
     async (body: { name: string; description?: string }): Promise<GitRepoInfo> => {
-      const created = await apiClient.post<GitRepoInfo>(
-        "/github/repos",
-        { ...body, private: true },
-        token,
-      );
+      const created = await createGithubRepo(token!, body);
       await linkRepo(created.full_name);
       return created;
     },

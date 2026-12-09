@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _REPO_PATTERN = r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"
 _BRANCH_PATTERN = r"^[A-Za-z0-9._][A-Za-z0-9._/-]*$"
@@ -19,6 +19,8 @@ _REPO_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
 
 
 class GitRepoCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(
         ...,
         min_length=1,
@@ -27,7 +29,7 @@ class GitRepoCreateRequest(BaseModel):
         description="Name of the repository to create",
     )
     description: str = Field(default="", max_length=350, description="Repository description")
-    private: bool = Field(default=True, description="Whether the repository is private")
+    private: Literal[False] = Field(default=False, description="KOSMO creates public repositories only")
 
 
 class GitFile(BaseModel):

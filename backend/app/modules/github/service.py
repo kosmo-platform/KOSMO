@@ -83,7 +83,7 @@ class GitHubService:
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
 
     def create_repo(
-        self, access_token: str, user_id: str, name: str, private: bool, description: str
+        self, access_token: str, user_id: str, name: str, description: str
     ) -> GitRepoInfo:
         gh_token = self._get_gh_token(access_token, user_id)
 
@@ -93,20 +93,25 @@ class GitHubService:
                 headers={**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"},
                 json={
                     "name": name,
-                    "private": private,
+                    "private": False,
                     "description": description,
                     "auto_init": True,
                 },
                 timeout=15.0,
             )
             response.raise_for_status()
-            return GitRepoInfo(**response.json())
+            data = response.json()
+            repo = GitRepoInfo(**data)
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 422:
                 raise http_error("repo_name_taken: Ya existe un repo con ese nombre", status_code=409) from e
             raise http_error(f"GitHub Error: {e.response.text}", status_code=e.response.status_code) from e
         except Exception as e:
             raise http_error(f"Error creating repository: {e!s}", status_code=500) from e
+
+        if repo.private or data.get("visibility", "public") != "public":
+            raise http_error("github_repo_not_public", status_code=502)
+        return repo
 
     # ── Validation ────────────────────────────────────────────────────────
 
