@@ -296,11 +296,9 @@ def test_alembic_pricing_migration_and_ttl_cooldown():
         str(Path(__file__).resolve().parents[1] / "alembic"),
     )
     script = ScriptDirectory.from_config(cfg)
-    head_rev = script.get_current_head()
-    assert head_rev == "20261120_0001"
-
     mod = script.get_revision("20261119_2330").module
     mod_pm = script.get_revision("20261120_0001").module
+    assert mod_pm.down_revision == mod.revision
     engine = create_engine("sqlite://")
     try:
         with engine.begin() as conn:

@@ -196,6 +196,14 @@ No borres ni reemplaces `ENCRYPTION_KEY`: las API keys guardadas dependen de ell
 No uses `docker compose down -v` para detener normalmente: elimina los volúmenes.
 No compartas `.env.docker`, `.env.docker.previous` ni el directorio `backups`.
 
+## Probar el despliegue en Render
+
+1. En Render, vincula GitHub y crea una clave del workspace con permisos para trabajar con Blueprints y consultar los servicios y despliegues. Conserva la clave en **Ajustes → Integraciones → Render** de KOSMO.
+2. Publica el código de una especificación en la rama vinculada de GitHub. En **Código**, pulsa **Desplegar en Render**.
+3. KOSMO prepara y aprueba el Blueprint y muestra los enlaces de la web y la API cuando ambas estén en vivo con el mismo commit. Los siguientes pushes a la rama vinculada disparan otro despliegue en Render.
+
+La creación automática de Blueprints está en [acceso anticipado de Render](https://render.com/changelog/create-blueprints-using-the-render-cli-or-mcp-server). El asistente web de Render sigue disponible desde **Código**.
+
 ## Diagnóstico
 
 - **Docker no responde:** abre Docker Desktop o inicia Docker Engine y revisa permisos.
