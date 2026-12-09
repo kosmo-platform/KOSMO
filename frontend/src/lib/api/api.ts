@@ -895,14 +895,17 @@ export async function fetchCodegenSettings(): Promise<CodegenSettings> {
   return apiClient.get<CodegenSettings>("/codegen/settings");
 }
 
-// ─── Deployments (Blueprint de Render, sin API key) ─────────────────────
+// ─── Deployments (Render) ──────────────────────────────────────────────
 
 export type DeploymentStatus = {
   provider: string;
-  status: "created" | "awaiting_blueprint" | "live";
+  status: "created" | "awaiting_blueprint" | "deploying" | "live" | "failed";
   urls?: Record<string, string>;
   slug?: string | null;
   updated_at?: string | null;
+  dashboard_url?: string | null;
+  commit_sha?: string | null;
+  error?: string | null;
 };
 
 export type DeploymentStateResponse = {
@@ -910,6 +913,7 @@ export type DeploymentStateResponse = {
   deployment: DeploymentStatus | null;
   deploy_url?: string | null;
   expected_urls?: Record<string, string>;
+  render_connected?: boolean;
 };
 
 /** GET /projects/:id/deployment – estado + enlace 1-Click + URLs esperadas. */
@@ -927,6 +931,13 @@ export async function confirmProjectDeployment(
   body: { status: "created" | "awaiting_blueprint" | "live"; urls?: Record<string, string> },
 ): Promise<{ project_id: string; deployment: DeploymentStatus; deploy_url?: string | null }> {
   return apiClient.put(`/projects/${projectId}/deployment`, body, token);
+}
+
+export async function startRenderDeployment(
+  token: string,
+  projectId: string,
+): Promise<{ project_id: string; deployment: DeploymentStatus }> {
+  return apiClient.post(`/projects/${projectId}/deployment/render`, {}, token);
 }
 
 export type CodegenDonePayload = {

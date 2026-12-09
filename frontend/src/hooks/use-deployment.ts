@@ -4,6 +4,7 @@ import { useAuth } from "./use-auth";
 import {
   getProjectDeployment,
   confirmProjectDeployment,
+  startRenderDeployment,
   type DeploymentStatus,
   type DeploymentStateResponse,
 } from "@/lib/api/api";
@@ -15,24 +16,26 @@ const EMPTY_STATE: DeploymentStateResponse = {
   expected_urls: {},
 };
 
-/**
- * Estado del despliegue Blueprint de Render (sin API key):
- * - `openDeploy`: marca `awaiting_blueprint` (el usuario abrió el 1-Click).
- * - `confirmUrls`: guarda las URLs tras completar el wizard → estado `live`.
- * Los pushes siguientes a GitHub re-despliegan solos en Render: no hay polling.
- */
 export function useDeployment(projectId: string, options?: { enabled?: boolean }) {
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const queryKey = ["project_deployment", session?.user?.id, projectId];
 
   const isEnabled = (options?.enabled ?? true) && !!token && !!projectId;
 
   const { data } = useQuery({
-    queryKey: ["project_deployment", projectId],
+    queryKey,
     enabled: isEnabled,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
+    refetchInterval: (query) => {
+      const current = query.state.data;
+      if (!current?.render_connected || current.deployment?.provider !== "render_automatic") {
+        return false;
+      }
+      return current.deployment.status === "deploying" ? 8_000 : 30_000;
+    },
     retry: (failureCount, error: any) => {
       const status = error?.status ?? error?.statusCode ?? error?.response?.status;
       if (status === 404 || status === 401 || status === 403) return false;
@@ -46,19 +49,27 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
 
   const state = data ?? EMPTY_STATE;
 
+  const automaticMutation = useMutation({
+    mutationFn: () => startRenderDeployment(token!, projectId),
+    onSuccess: (res) => {
+      qc.setQueryData(queryKey, (previous: DeploymentStateResponse | undefined) => ({
+        ...(previous ?? EMPTY_STATE),
+        deployment: res.deployment,
+      }));
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey }),
+  });
+
   const openMutation = useMutation({
     mutationFn: async () => {
       return confirmProjectDeployment(token!, projectId, { status: "awaiting_blueprint" });
     },
     onSuccess: (res) => {
-      qc.setQueryData(
-        ["project_deployment", projectId],
-        (prev: DeploymentStateResponse | undefined) => ({
-          ...(prev ?? EMPTY_STATE),
-          deployment: res.deployment,
-          deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
-        }),
-      );
+      qc.setQueryData(queryKey, (prev: DeploymentStateResponse | undefined) => ({
+        ...(prev ?? EMPTY_STATE),
+        deployment: res.deployment,
+        deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
+      }));
     },
   });
 
@@ -67,14 +78,11 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
       return confirmProjectDeployment(token!, projectId, { status: "live", urls });
     },
     onSuccess: (res) => {
-      qc.setQueryData(
-        ["project_deployment", projectId],
-        (prev: DeploymentStateResponse | undefined) => ({
-          ...(prev ?? EMPTY_STATE),
-          deployment: res.deployment,
-          deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
-        }),
-      );
+      qc.setQueryData(queryKey, (prev: DeploymentStateResponse | undefined) => ({
+        ...(prev ?? EMPTY_STATE),
+        deployment: res.deployment,
+        deploy_url: res.deploy_url ?? prev?.deploy_url ?? null,
+      }));
     },
   });
 
@@ -88,8 +96,11 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
     deployment: state.deployment,
     deployUrl: state.deploy_url ?? null,
     expectedUrls: state.expected_urls ?? {},
-    isOpening: openMutation.isPending,
+    isOpening: openMutation.isPending || automaticMutation.isPending,
     isConfirming: confirmMutation.isPending,
+    renderConnected: state.render_connected === true,
+    startRender: automaticMutation.mutate,
+    renderError: automaticMutation.error,
     openDeploy,
     confirmUrls,
     confirmError: confirmMutation.error as Error | null,

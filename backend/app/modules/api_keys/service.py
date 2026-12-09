@@ -55,6 +55,11 @@ PROVIDER_VALIDATION_ENDPOINTS: dict[str, dict[str, Any]] = {
             "Accept": "application/vnd.github.v3+json",
         },
     },
+    "render": {
+        "url": "https://api.render.com/v1/owners",
+        "headers": lambda api_key: {"Authorization": f"Bearer {api_key}"},
+        "params": lambda _api_key: {"limit": 2},
+    },
 }
 
 VALID_PROVIDERS = frozenset(PROVIDER_VALIDATION_ENDPOINTS.keys())
@@ -179,6 +184,10 @@ def _validate_provider_api_key(
             timeout=15.0,
         )
         if response.status_code == 200:
+            if normalized_provider == "render":
+                workspaces = response.json()
+                if not isinstance(workspaces, list) or len(workspaces) != 1:
+                    return False, "render_workspace_required"
             if model_adapter and sync_catalog:
                 try:
                     response_json = response.json()
@@ -306,6 +315,14 @@ class ApiKeysService:
                     elif needs_sync:
                         _refresh_expired_provider_models(provider_name, provider_api_key)
             return decrypted_keys
+
+    def get_key(self, user_id: str, provider: str) -> str | None:
+        """Read one credential without refreshing LLM catalogs."""
+        with get_sync_session() as session:
+            row = session.get(ApiKey, uuid.UUID(user_id))
+            if not row or not row.encrypted_keys:
+                return None
+            return decrypt_keys(row.encrypted_keys, user_id=user_id).get(provider) or None
 
     def save_key(self, access_token: str, user_id: str, provider: str, api_key: str) -> dict[str, str]:
         del access_token

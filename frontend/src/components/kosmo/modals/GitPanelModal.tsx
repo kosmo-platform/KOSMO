@@ -216,7 +216,15 @@ export function GitPanelModal({
   const qc = useQueryClient();
   const { linked, repoName, branch, linkRepo, setBranch, unlinkRepo, createAndLinkRepo } =
     useProjectGithub(projectId);
-  const { deployment, deployUrl, openDeploy, isOpening } = useDeployment(projectId);
+  const {
+    deployment,
+    deployUrl,
+    openDeploy,
+    isOpening,
+    renderConnected,
+    startRender,
+    renderError,
+  } = useDeployment(projectId);
   const { projectLocked } = useProjectLock(projectId, []);
   const [view, setView] = useState<ViewState>("loading");
   const [githubUsername, setGithubUsername] = useState("");
@@ -762,7 +770,21 @@ export function GitPanelModal({
                         <Rocket className="h-3 w-3 text-emerald-600" />
                         App
                       </a>
-                    ) : deployment?.status === "awaiting_blueprint" ? (
+                    ) : deployment?.status === "deploying" ? (
+                      <span role="status" className="px-2 py-1 text-xs text-violet-600">
+                        {t("renderDeployment.deploying")}
+                      </span>
+                    ) : deployment?.dashboard_url &&
+                      deployment.error !== "render_approval_pending" ? (
+                      <a
+                        href={deployment.dashboard_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2 py-1 text-xs text-violet-600"
+                      >
+                        {t("renderDeployment.dashboard")}
+                      </a>
+                    ) : deployment?.status === "awaiting_blueprint" && !renderConnected ? (
                       <button
                         disabled
                         title={t("git.renderWizardPending")}
@@ -774,7 +796,11 @@ export function GitPanelModal({
                     ) : (
                       <button
                         onClick={() => {
-                          openDeploy();
+                          if (renderConnected) {
+                            startRender();
+                            return;
+                          }
+                          void openDeploy().catch(() => {});
                           if (deployUrl) {
                             window.open(deployUrl, "_blank", "noopener,noreferrer");
                           }
@@ -842,6 +868,11 @@ export function GitPanelModal({
                     )}
                   </p>
                 </div>
+              )}
+              {renderError instanceof Error && (
+                <p role="alert" className="px-5 py-2 text-xs text-destructive">
+                  {renderError.message}
+                </p>
               )}
 
               {/* Tab content — fills remaining space */}

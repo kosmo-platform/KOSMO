@@ -1,6 +1,7 @@
 """Regression tests for critical/high bugs fixed in the KOSMO full-repo audit."""
 from __future__ import annotations
 
+import base64
 import json
 import pathlib
 import uuid
@@ -30,7 +31,14 @@ from app.modules.codegen.events import CodegenEvent
 from app.modules.codegen.parsers import OpenCodeEventParser, _redact_args
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.service import CodegenService
+from app.modules.codegen.templates import (
+    AUTOMATIC_RENDER_BLUEPRINT,
+    automatic_render_yaml,
+    render_yaml_for,
+)
+from app.modules.deployments import render_automation
 from app.modules.deployments.models import Deployment
+from app.modules.deployments.render_client import RenderError
 from app.modules.deployments.schemas import DeploymentUpdateRequest
 from app.modules.deployments.service import DeploymentService
 from app.modules.github.service import _sanitize_git_workspace
@@ -74,6 +82,7 @@ def audit_db(monkeypatch):
         "app.modules.api_keys.service",
         "app.modules.agents.config_service",
         "app.modules.deployments.service",
+        "app.modules.deployments.render_automation",
         "app.modules.quality_gates.clarify_service",
         "app.modules.quality_gates.analyze_service",
         "app.modules.quality_gates.checklist_service",
@@ -209,6 +218,100 @@ def test_deployments_partial_urls_and_none_repo_name(audit_db):
         DeploymentUpdateRequest(status="awaiting_blueprint"),
     )
     assert updated.status == "awaiting_blueprint"
+
+
+@pytest.fixture()
+def render_deployment(audit_db, monkeypatch):
+    project_id, user_id = uuid.uuid4(), uuid.uuid4()
+    repo, branch = "example/app", "feat/app"
+    with audit_db() as db:
+        db.add(Project(id=project_id, owner_id=user_id, name="App", github_repo_name=repo, github_branch=branch))
+    automation = render_automation.RenderAutomation(str(user_id))
+    monkeypatch.setattr(automation.keys, "get_key", lambda _user, _provider: "example-key")
+    render = MagicMock()
+    render.workspace.return_value = "tea-123"
+    render.find_blueprint.return_value = None
+    render.blueprint.return_value = {
+        "id": "exs-123", "status": "created", "name": f"kosmo-{project_id.hex}",
+        "ownerId": "tea-123", "repo": f"https://github.com/{repo}",
+        "branch": branch, "path": AUTOMATIC_RENDER_BLUEPRINT,
+    }
+    render.create.return_value = {
+        "blueprint": render.blueprint.return_value, "planningOutcome": "planned",
+        "sync": {"state": "created", "commit": {"id": "a" * 40}},
+    }
+    render.plan.return_value = render.create.return_value
+    monkeypatch.setattr(render_automation, "RenderClient", lambda _key: render)
+    contents = MagicMock(side_effect=lambda _repo, _ref, _path, _token: automatic_render_yaml(
+        f"app-{project_id.hex[:6]}", str(project_id), "sqlite",
+    ).strip())
+    monkeypatch.setattr(render_automation, "_github_contents", contents)
+    return automation, project_id, render, contents
+
+
+def test_render_retries_approval_without_creating_duplicate_blueprints(audit_db, render_deployment):
+    automation, project_id, render, contents = render_deployment
+    render.approve.side_effect = [RenderError("render_unavailable"), {}]
+    with pytest.raises(RenderError, match="render_unavailable"):
+        automation.start(str(project_id))
+    with audit_db() as db:
+        row = db.query(Deployment).filter_by(project_id=project_id).one()
+        assert row.render_blueprint["id"] == "exs-123"
+
+    assert automation.start(str(project_id)).status == "deploying"
+    render.create.assert_called_once()
+    render.plan.assert_called_once_with("exs-123")
+    assert render.approve.call_count == 2
+    assert contents.call_args.args[1] == "a" * 40
+
+
+def test_render_never_approves_a_different_plan(render_deployment):
+    automation, project_id, render, contents = render_deployment
+    contents.side_effect = [contents("", "", "", ""), "services: []"]
+    with pytest.raises(RenderError, match="render_blueprint_modified"):
+        automation.start(str(project_id))
+    render.approve.assert_not_called()
+
+
+def test_render_reuses_legacy_generated_blueprint(render_deployment, monkeypatch):
+    automation, project_id, render, contents = render_deployment
+    slug = f"app-{project_id.hex[:6]}"
+    contents.side_effect = [
+        None, render_yaml_for("fastapi-react", slug, engine="sqlite").strip(),
+        automatic_render_yaml(slug, str(project_id), "sqlite").strip(),
+    ]
+    put = MagicMock(return_value=MagicMock(status_code=201))
+    monkeypatch.setattr(render_automation.httpx, "put", put)
+
+    assert automation.start(str(project_id)).status == "deploying"
+    payload = put.call_args.kwargs["json"]
+    assert payload["branch"] == "feat/app"
+    assert "sha" not in payload
+    assert base64.b64decode(payload["content"]).decode() == automatic_render_yaml(slug, str(project_id), "sqlite")
+    render.approve.assert_called_once_with("exs-123")
+
+
+def test_render_requires_both_services_live_at_same_commit(audit_db, render_deployment):
+    automation, project_id, render, _ = render_deployment
+    automation.start(str(project_id))
+    with audit_db() as db:
+        binding = db.query(Deployment).filter_by(project_id=project_id).one().render_blueprint
+    render.blueprint.return_value.update(status="in_sync", resources=[
+        {"type": "static_site", "id": "srv-web"}, {"type": "web_service", "id": "srv-api"},
+    ])
+    render.deployment.side_effect = lambda service: {
+        "status": "live", "commit": {"id": ("a" if service == "srv-web" else "b") * 40},
+    }
+    assert automation.status("key", binding).status == "deploying"
+    render.deployment.side_effect = None
+    render.deployment.return_value = {"status": "live", "commit": {"id": "b" * 40}}
+    render.service.side_effect = lambda service: {
+        "serviceDetails": {"url": f"https://{binding['slug']}-{service[4:]}.onrender.com"},
+    }
+    state = automation.status("key", binding)
+    assert state.status == "live"
+    assert state.commit_sha == "b" * 40
+    assert state.urls["web"] == f"https://{binding['slug']}-web.onrender.com"
 
 
 def test_github_sanitize_removes_gitdir_file(tmp_path):

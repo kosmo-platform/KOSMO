@@ -104,10 +104,10 @@ class DeploymentService:
                         "urls": service_urls,
                         "slug": deployment_row.slug,
                         "updated_at": deployment_row.updated_at.isoformat() if deployment_row.updated_at else None,
+                        "render_binding": deployment_row.render_blueprint,
                     }
                 return {
                     "github_repo_name": project.github_repo_name,
-                    "github_branch": project.github_branch,
                     "deployment": deployment_payload,
                 }
         except DeploymentError:
@@ -123,10 +123,13 @@ class DeploymentService:
         project_uuid = uuid.UUID(project_id)
         service_urls = deployment_status.urls or {}
         with get_sync_session() as session:
+            session.scalar(select(Project.id).where(Project.id == project_uuid).with_for_update())
             deployment_row = session.scalar(
                 select(Deployment).where(Deployment.project_id == project_uuid)
             )
             if deployment_row:
+                if deployment_row.render_blueprint:
+                    raise DeploymentError("render_already_managed", "Render administra este despliegue.")
                 deployment_row.status = deployment_status.status
                 deployment_row.provider = deployment_status.provider
                 deployment_row.web_url = service_urls.get("web")
@@ -177,7 +180,10 @@ class DeploymentService:
     ) -> tuple[DeploymentStatus | None, str | None, dict[str, str], str]:
         project_state = self._load_project_and_deployment_record(project_id, user_id=user_id)
         github_repo = (project_state.get("github_repo_name") or "").strip()
-        one_click_deploy_url = build_render_one_click_deploy_url(github_repo) if github_repo else None
+        one_click_deploy_url = (
+            build_render_one_click_deploy_url(github_repo)
+            if github_repo else None
+        )
         current_status = self._parse_deployment_status(project_state.get("deployment"))
         render_subdomain_prefix = self._resolve_render_subdomain_prefix(
             current_status, github_repo, project_id

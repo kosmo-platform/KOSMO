@@ -170,8 +170,20 @@ def _dockerignore_fastapi_react() -> str:
     )
 
 
-def _render_yaml_fastapi_react(slug: str) -> str:
-    target = get_db_target()
+AUTOMATIC_RENDER_BLUEPRINT = "render.automatic.yaml"
+
+
+def _render_yaml_fastapi_react(slug: str, *, engine: str | None = None, automatic: bool = False) -> str:
+    target = get_db_target(engine)
+    autodeploy = "    autoDeployTrigger: commit\n" if automatic else ""
+    frontend_build = (
+        "    buildCommand: cd src/frontend && bun install && bun run build\n"
+        "    staticPublishPath: ./src/frontend/dist\n"
+        if automatic else
+        "    rootDir: src/frontend\n"
+        "    buildCommand: bun install && bun run build\n"
+        "    staticPublishPath: ./dist\n"
+    )
     return (
         "# Blueprint de Render generado por KOSMO (NO modificar manualmente).\n"
         "# Los nombres de servicio son deterministas: {slug}-api / {slug}-web\n"
@@ -184,6 +196,7 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "    runtime: docker\n"
         "    dockerfilePath: ./Dockerfile\n"
         "    plan: free\n"
+        f"{autodeploy}"
         "    healthCheckPath: /health\n"
         "    envVars:\n"
         f"{target.render_yaml_database_env(slug)}"
@@ -198,9 +211,8 @@ def _render_yaml_fastapi_react(slug: str) -> str:
         "  - type: web\n"
         f"    name: {slug}-web\n"
         "    runtime: static\n"
-        "    rootDir: src/frontend\n"
-        "    buildCommand: bun install && bun run build\n"
-        "    staticPublishPath: ./dist\n"
+        f"{frontend_build}"
+        f"{autodeploy}"
         "    routes:\n"
         "      - type: rewrite\n"
         "        source: /api/*\n"
@@ -233,9 +245,18 @@ def stack_config(stack: str) -> dict[str, Any]:
     return STACK_REGISTRY.get(stack) or STACK_REGISTRY["fastapi-react"]
 
 
-def render_yaml_for(stack: str, slug: str) -> str:
-    fn: Callable[[str], str] = stack_config(stack)["render_yaml"]
-    return fn(slug)
+def render_yaml_for(stack: str, slug: str, *, engine: str | None = None) -> str:
+    fn: Callable[..., str] = stack_config(stack)["render_yaml"]
+    return fn(slug, engine=engine)
+
+
+def automatic_render_slug(slug: str, project_id: str) -> str:
+    # Render requires globally unique subdomains for the same-origin API rewrite.
+    return f"{slug[:18].rstrip('-')}-{project_id.replace('-', '')[:16]}"
+
+
+def automatic_render_yaml(slug: str, project_id: str, engine: str | None = None) -> str:
+    return _render_yaml_fastapi_react(automatic_render_slug(slug, project_id), engine=engine, automatic=True)
 
 
 def dockerfile_for(stack: str) -> str:
@@ -682,6 +703,9 @@ def write_deploy_files(workspace: Path, task: CodegenTask) -> None:
     )
     (workspace / "render.yaml").write_text(
         render_yaml_for(task.stack, render_subdomain_prefix), encoding="utf-8"
+    )
+    (workspace / AUTOMATIC_RENDER_BLUEPRINT).write_text(
+        automatic_render_yaml(render_subdomain_prefix, task.project_id), encoding="utf-8"
     )
     (workspace / "Dockerfile").write_text(dockerfile_for(task.stack), encoding="utf-8")
     (workspace / ".dockerignore").write_text(_dockerignore_fastapi_react(), encoding="utf-8")

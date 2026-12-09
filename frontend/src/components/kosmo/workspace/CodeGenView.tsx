@@ -167,6 +167,9 @@ export function CodeGenView({
     isOpening,
     isConfirming,
     confirmError,
+    renderConnected,
+    startRender,
+    renderError,
   } = useDeployment(projectId);
   const [deployUrlInput, setDeployUrlInput] = useState("");
 
@@ -408,7 +411,7 @@ export function CodeGenView({
               </button>
             </div>
 
-            {/* Despliegue (Render Blueprint — sin API key ni tarjeta) */}
+            {/* Despliegue en Render */}
             <div className="rounded-xl border border-border bg-card p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
@@ -422,6 +425,15 @@ export function CodeGenView({
                 {deployment?.status === "awaiting_blueprint" && (
                   <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                     {t("codegen.renderPendingShort")}
+                  </span>
+                )}
+                {deployment?.status === "deploying" && (
+                  <span
+                    role="status"
+                    className="inline-flex items-center gap-1 text-xs text-violet-600"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {t("renderDeployment.deploying")}
                   </span>
                 )}
               </div>
@@ -439,16 +451,86 @@ export function CodeGenView({
                         <ExternalLink className="h-3.5 w-3.5" /> {t("codegen.openApp")}
                       </a>
                     )}
+                    {deployment.urls?.api && deployment.provider === "render_automatic" && (
+                      <a
+                        href={deployment.urls.api}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> {t("renderDeployment.openApi")}
+                      </a>
+                    )}
                   </div>
+                  {deployment.commit_sha && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("renderDeployment.liveCommit", {
+                        commit: deployment.commit_sha.slice(0, 7),
+                      })}
+                    </p>
+                  )}
                   <p className="text-[11px] text-muted-foreground">
                     {t("codegen.autoDeployDescription")}
                   </p>
                 </div>
               )}
 
-              {(!deployment ||
-                deployment.status === "created" ||
-                deployment.status === "awaiting_blueprint") &&
+              {deployment?.dashboard_url && (
+                <a
+                  href={deployment.dashboard_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-violet-600"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> {t("renderDeployment.dashboard")}
+                </a>
+              )}
+
+              {renderConnected &&
+                commitSha &&
+                (!deployment ||
+                  deployment.status === "created" ||
+                  deployment.status === "awaiting_blueprint" ||
+                  deployment.error === "render_approval_pending") && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={() => startRender()}
+                      disabled={isOpening}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      {isOpening ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Rocket className="h-3.5 w-3.5" />
+                      )}
+                      {t("codegen.deployOnRender")}
+                    </button>
+                    {(!deployment || deployment.status === "created") && (
+                      <button
+                        onClick={handleOpenDeploy}
+                        disabled={isOpening}
+                        className="text-xs text-muted-foreground underline"
+                      >
+                        {t("renderDeployment.manual")}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              {(renderError || deployment?.error) && (
+                <p role="alert" className="text-xs text-destructive">
+                  {renderError instanceof Error
+                    ? renderError.message
+                    : t(`backendErrors.${deployment?.error}`, {
+                        defaultValue: t("renderDeployment.connectionError"),
+                      })}
+                </p>
+              )}
+
+              {(!renderConnected || deployment?.status === "awaiting_blueprint") &&
+                (!deployment ||
+                  deployment.status === "created" ||
+                  deployment.status === "awaiting_blueprint") &&
                 commitSha && (
                   <div className="space-y-2">
                     {(!deployment || deployment.status === "created") && (

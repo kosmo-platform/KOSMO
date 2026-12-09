@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -39,6 +40,7 @@ class Deployment(Base):
     web_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     api_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     slug: Mapped[str | None] = mapped_column(Text, nullable=True)
+    render_blueprint: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

@@ -58,7 +58,7 @@ export function useApiKeys() {
   });
 
   const saveKey = useCallback(
-    async (provider: ProviderKey, key: string): Promise<ApiKeys> => {
+    async (provider: ProviderKey | "render", key: string): Promise<ApiKeys> => {
       const res = await apiClient.put<{ keys: ApiKeys }>(
         "/auth/me/api-keys",
         { provider, key },
@@ -79,7 +79,7 @@ export function useApiKeys() {
   );
 
   const deleteKey = useCallback(
-    async (provider: ProviderKey): Promise<ApiKeys> => {
+    async (provider: ProviderKey | "render"): Promise<ApiKeys> => {
       const res = await apiClient.delete<{ keys: ApiKeys; provider: string }>(
         `/auth/me/api-keys/${provider}`,
         token,

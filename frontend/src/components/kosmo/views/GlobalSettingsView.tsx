@@ -136,6 +136,7 @@ import {
 import { GlobalMonitoringTab } from "@/components/kosmo/agents/GlobalMonitoringTab";
 import { ApiKeysTab } from "@/components/kosmo/settings/ApiKeysTab";
 import { GitHubOAuthCard } from "@/components/kosmo/settings/GitHubOAuthCard";
+import { RenderConnectionCard } from "@/components/kosmo/settings/RenderConnectionCard";
 import { WorkspaceGeneralTab } from "@/components/kosmo/settings/WorkspaceGeneralTab";
 
 export function GlobalSettings({
@@ -202,6 +203,7 @@ export function Integrations() {
   return (
     <div className="max-w-2xl space-y-4">
       <GitHubOAuthCard />
+      <RenderConnectionCard />
     </div>
   );
 }

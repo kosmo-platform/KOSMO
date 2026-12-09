@@ -1,10 +1,4 @@
-"""Schemas del módulo deployments (estado del despliegue Blueprint de Render).
-
-Enfoque sin API de Render: KOSMO genera el render.yaml/Dockerfile (codegen), el
-usuario crea el Blueprint UNA vez con el enlace 1-Click de Render
-(https://render.com/deploy?repo=…) y KOSMO guarda el estado (URL confirmada).
-Los pushes siguientes a GitHub re-despliegan solos en Render (autoDeployTrigger: commit).
-"""
+"""Estado de despliegue en Render y contrato de confirmación manual."""
 from __future__ import annotations
 
 from typing import Any
@@ -24,6 +18,10 @@ class DeploymentStatus(BaseModel):
     urls: dict[str, str] = Field(default_factory=dict)  # {web, api} confirmadas por el usuario
     slug: str | None = None
     updated_at: str | None = None
+    dashboard_url: str | None = None
+    commit_sha: str | None = None
+    error: str | None = None
+    render_binding: dict[str, str] | None = Field(default=None, exclude=True)
 
 
 class DeploymentStateResponse(BaseModel):
@@ -32,6 +30,7 @@ class DeploymentStateResponse(BaseModel):
     # Enlace 1-Click de Render (Blueprint) y URLs esperadas (deterministas por slug).
     deploy_url: str | None = None
     expected_urls: dict[str, str] = Field(default_factory=dict)
+    render_connected: bool = False
 
 
 class DeploymentUpdateRequest(BaseModel):

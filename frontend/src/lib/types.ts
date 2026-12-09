@@ -63,7 +63,7 @@ export type AgentsConfig = {
   configured: boolean;
 };
 
-export type ApiKeys = Record<ProviderKey, string>;
+export type ApiKeys = Record<ProviderKey, string> & { render?: string };
 
 export type AgentSlotKey =
   | "clarifier"

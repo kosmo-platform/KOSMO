@@ -1,16 +1,14 @@
-# `modules/deployments` — despliegue a Render vía Blueprint (SIN API key)
+# `modules/deployments` — despliegue a Render vía Blueprint
 
-Gestiona el estado del despliegue del código generado usando el **flujo Blueprint de
-Render (1-Click)**, igual que hace BESSER: KOSMO no llama a la API de Render.
+Gestiona el despliegue del código generado mediante el asistente de Render o la creación automática de Blueprints desde KOSMO.
 
-## Por qué sin API de Render
+## Asistente de Render
 
 La creación programática de servicios (`POST /v1/services`) exige tarjeta registrada
 (`402 PaymentRequired` documentado en el OpenAPI oficial), y además no permite crear
-Blueprints. El flujo del dashboard (New → Blueprint o el enlace 1-Click
+Blueprints. El flujo manual del dashboard (New → Blueprint o el enlace 1-Click
 `https://render.com/deploy?repo=…`) crea servicios Free sin API key ni tarjeta: Render
-lee el `render.yaml` del repo y provisiona los servicios. Por eso este módulo es SOLO
-**gestor de estado**: no hay cliente HTTP a Render.
+lee el `render.yaml` del repo y aprovisiona los servicios.
 
 ## Flujo
 
@@ -52,13 +50,19 @@ sequenceDiagram
   (deploy_url = enlace 1-Click; expected_urls = URLs deterministas).
 - `PUT /projects/{project_id}/deployment` — body `{status: created|awaiting_blueprint|live,
   urls?: {web?, api?}}`. Con `status=live` y sin urls se asumen las deterministas.
+- `POST /projects/{project_id}/deployment/render` — inicia el despliegue automático con la clave de Render guardada en Integraciones.
+
+## Despliegue automático
+
+- `render_client.py` usa los endpoints de Blueprints del CLI oficial de Render, en acceso anticipado. `render_automation.py` guarda el vínculo al Blueprint en `deployments.render_blueprint` por proyecto y workspace. La clave de Render se gestiona con el almacenamiento cifrado de `api_keys`.
+- Codegen publica `render.automatic.yaml` con recursos Free. Un proyecto anterior puede añadirlo al desplegar si su `render.yaml` coincide con una plantilla de KOSMO. Se comprueba la plantilla exacta del commit planificado antes de aprobar.
+- Los servicios se reconstruyen con cada push si el repositorio está vinculado a Render como proveedor Git. Se desactiva la sincronización automática de infraestructura. Las URLs se muestran cuando Render informa que la web y la API están en vivo con el mismo commit y coinciden con el Blueprint que configura la regla `/api`.
 
 ## Reglas
 
-- No reintroducir la API de Render en este módulo (requiere tarjeta + API key): si algún
-  día se automatiza, que sea un módulo/cliente aparte explícitamente opt-in.
+- Mantén el cliente de Render separado y permite el despliegue automático solo con una clave aportada por el usuario y una acción explícita de despliegue.
 - `PUT /projects/{id}/deployment` usa `update_status` y devuelve estado, deploy_url y URLs esperadas; no existe `DeploymentService.update`.
-- No inventar polling: con este flujo el estado solo cambia por acción del usuario.
+- Consulta Render solo para el despliegue automático. El estado del flujo manual cambia por acción del usuario.
 - Cualquier cambio en los nombres de servicio del render.yaml (templates.py) debe
   actualizar `build_expected_render_urls` (las URLs deterministas dependen de ese contrato).
 
@@ -72,6 +76,6 @@ sequenceDiagram
 2. **Control de Tasa en Cambios de Estado:**
    - *Amenaza:* Bombardeo de mutaciones falsas en el estado de despliegue.
    - *Prevención:* `PUT /projects/{project_id}/deployment` aplica un rate limit de **15 peticiones por minuto**, mientras que la lectura `GET` está acotada a **60 peticiones por minuto**.
-3. **Ausencia de Secretos Externos:**
+3. **Aislamiento de credenciales:**
    - *Amenaza:* Filtración de API keys o credenciales administrativas de plataformas de computación en la nube (Render).
-   - *Prevención:* Por diseño, KOSMO utiliza el flujo 1-Click Blueprint sin almacenar credenciales de infraestructura de terceros ni datos financieros en base de datos.
+   - *Prevención:* La clave del flujo automático se cifra por usuario, se utiliza en backend y se envía solo a la API oficial de Render. El flujo manual funciona sin clave de Render.
