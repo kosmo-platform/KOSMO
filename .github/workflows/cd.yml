@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skip_macos:
+        description: Skip the macOS Bash check for this run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +56,7 @@ jobs:
           VITE_BACKEND_URL='' bun test --isolate
 
   verify_macos:
+    if: github.event_name != 'workflow_dispatch' || !inputs.skip_macos
     name: Verify installer with macOS Bash
     runs-on: macos-26
     steps:
@@ -67,7 +73,11 @@ jobs:
           python -m unittest discover -s docker/tests -p test_update_scripts.py -v
 
   prepare:
-    if: github.event_name != 'pull_request'
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request'
+          && needs.verify.result == 'success'
+          && (needs.verify_macos.result == 'success'
+              || (github.event_name == 'workflow_dispatch' && inputs.skip_macos && needs.verify_macos.result == 'skipped')) }}
     needs: [verify, verify_macos]
     runs-on: ubuntu-24.04
     outputs:
