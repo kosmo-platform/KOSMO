@@ -52,7 +52,7 @@ jobs:
 
   verify_macos:
     name: Verify installer with macOS Bash
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
