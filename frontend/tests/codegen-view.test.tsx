@@ -125,6 +125,28 @@ describe("Generation and deployment prerequisites", () => {
     expect(live).toContain("codegen.openApp");
     expect(live).not.toContain("codegen.confirmDeployUrl");
   });
+  test("failed Render deployment offers retry and manual fallback, and deploying keeps previous live link", () => {
+    result = { status: "completed", commit_sha: "a".repeat(40) };
+    renderConnected = true;
+    deployment = {
+      provider: "render_automatic",
+      status: "failed",
+      error: "render_plan_failed",
+    };
+    const failedHtml = render();
+    expect(failedHtml).toContain("codegen.deployOnRender");
+    expect(failedHtml).toContain("renderDeployment.manual");
+    expect(failedHtml).toContain("backendErrors.render_plan_failed");
+
+    deployment = {
+      provider: "render_automatic",
+      status: "deploying",
+      urls: { web: "https://app-web.onrender.com", api: "https://app-api.onrender.com" },
+    };
+    const rebuildingHtml = render();
+    expect(rebuildingHtml).toContain('href="https://app-web.onrender.com"');
+    expect(rebuildingHtml).toContain("renderDeployment.openPrevious");
+  });
   test("a completed run of another specification is not presented as this result", () => {
     state.status = "completed";
     state.specId = "other-spec";

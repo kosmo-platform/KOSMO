@@ -51,32 +51,39 @@ class RenderClient:
 
     def workspace(self) -> str:
         rows = self._request("GET", "/owners", params={"limit": 2})
-        if not isinstance(rows, list) or len(rows) != 1:
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
             raise RenderError("render_workspace_required", 400)
-        return render_id(rows[0].get("owner", {}).get("id"), r"(?:tea|usr)")
+        owner = rows[0].get("owner")
+        if not isinstance(owner, dict):
+            raise RenderError("render_invalid_response")
+        return render_id(owner.get("id"), r"(?:tea|usr)")
 
     def find_blueprint(self, workspace: str, name: str, repo: str, branch: str) -> str | None:
         params = {"ownerId": workspace, "limit": 100}
-        matches = []
+        matches: list[dict[str, Any]] = []
         for _ in range(20):
             rows = self._request("GET", "/blueprints", params=params)
+            if not isinstance(rows, list):
+                raise RenderError("render_invalid_response")
             for row in rows:
-                blueprint = row["blueprint"]
-                if blueprint["name"] == name:
+                blueprint = row.get("blueprint") if isinstance(row, dict) else None
+                if not isinstance(blueprint, dict):
+                    raise RenderError("render_invalid_response")
+                if blueprint.get("name") == name:
                     matches.append(blueprint)
                 elif (
                     (blueprint.get("repo") or "").removesuffix(".git").lower() == repo.lower()
                     and blueprint.get("branch") == branch
                 ):
                     raise RenderError("render_existing_blueprint", 409)
-            if len(rows) < 100 or not rows[-1].get("cursor"):
+            if len(rows) < 100 or not isinstance(rows[-1], dict) or not rows[-1].get("cursor"):
                 break
             params["cursor"] = rows[-1]["cursor"]
         else:
             raise RenderError("render_conflict", 409)
         if len(matches) > 1:
             raise RenderError("render_conflict", 409)
-        return render_id(matches[0]["id"], "exs") if matches else None
+        return render_id(matches[0].get("id"), "exs") if matches else None
 
     def create(self, workspace: str, name: str, repo: str, branch: str, path: str) -> dict:
         return self._request("POST", "/blueprints", json={
@@ -111,4 +118,11 @@ class RenderClient:
         rows = self._request(
             "GET", f"/services/{render_id(service_id, 'srv')}/deploys", params={"limit": 1}
         )
-        return rows[0]["deploy"] if rows else {}
+        if not isinstance(rows, list):
+            raise RenderError("render_invalid_response")
+        if not rows:
+            return {}
+        first = rows[0]
+        if not isinstance(first, dict) or not isinstance(first.get("deploy"), dict):
+            raise RenderError("render_invalid_response")
+        return first["deploy"]

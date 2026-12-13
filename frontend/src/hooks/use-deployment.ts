@@ -45,10 +45,17 @@ export function useDeployment(projectId: string, options?: { enabled?: boolean }
       if (!current?.render_connected || !deployment) {
         return false;
       }
+      if (
+        deployment.status === "failed" ||
+        deployment.warning === "render_rate_limited" ||
+        deployment.error === "render_rate_limited"
+      ) {
+        return false;
+      }
       if (deployment.status === "awaiting_blueprint" || deployment.status === "deploying") {
         return 8_000;
       }
-      return ["render_automatic", "render_tracked"].includes(deployment.provider) ? 30_000 : false;
+      return ["render_automatic", "render_tracked"].includes(deployment.provider) ? 45_000 : false;
     },
     retry: (failureCount, error: any) => {
       const status = error?.status ?? error?.statusCode ?? error?.response?.status;

@@ -758,10 +758,25 @@ export function GitPanelModal({
                         App
                       </a>
                     ) : deployment?.status === "deploying" ? (
-                      <span role="status" className="px-2 py-1 text-xs text-violet-600">
-                        {t("renderDeployment.deploying")}
+                      <span className="inline-flex items-center gap-1.5">
+                        {deployment.urls?.web && (
+                          <a
+                            href={deployment.urls.web}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={t("renderDeployment.openPrevious")}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                          >
+                            <Rocket className="h-3 w-3 text-emerald-600" />
+                            App
+                          </a>
+                        )}
+                        <span role="status" className="px-2 py-1 text-xs text-violet-600">
+                          {t("renderDeployment.deploying")}
+                        </span>
                       </span>
                     ) : deployment?.dashboard_url &&
+                      deployment.status !== "failed" &&
                       deployment.error !== "render_approval_pending" ? (
                       <a
                         href={deployment.dashboard_url}

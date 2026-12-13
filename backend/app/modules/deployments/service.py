@@ -119,6 +119,39 @@ class DeploymentService:
             ) from exc
 
     @staticmethod
+    def sync_live_snapshot(project_id: str, live_status: DeploymentStatus, slug: str | None = None) -> None:
+        """Persiste en BD la transición `live` detectada vía Render para preservar URLs offline."""
+        if live_status.status != STATUS_LIVE or not live_status.urls:
+            return
+        project_uuid = uuid.UUID(project_id)
+        try:
+            with get_sync_session() as session:
+                deployment_row = session.scalar(
+                    select(Deployment).where(Deployment.project_id == project_uuid)
+                )
+                if deployment_row is None:
+                    deployment_row = Deployment(
+                        project_id=project_uuid,
+                        provider=live_status.provider,
+                        status=STATUS_LIVE,
+                        web_url=live_status.urls.get("web"),
+                        api_url=live_status.urls.get("api"),
+                        slug=slug or live_status.slug,
+                    )
+                    session.add(deployment_row)
+                else:
+                    deployment_row.provider = live_status.provider
+                    deployment_row.status = STATUS_LIVE
+                    deployment_row.web_url = live_status.urls.get("web") or deployment_row.web_url
+                    deployment_row.api_url = live_status.urls.get("api") or deployment_row.api_url
+                    if slug or live_status.slug:
+                        deployment_row.slug = slug or live_status.slug
+                    deployment_row.updated_at = datetime.now(UTC)
+                session.flush()
+        except Exception as exc:
+            logger.debug("No se pudo sincronizar snapshot live (project=%s): %s", project_id, exc)
+
+    @staticmethod
     def _save_deployment_status(project_id: str, deployment_status: DeploymentStatus) -> None:
         project_uuid = uuid.UUID(project_id)
         service_urls = deployment_status.urls or {}

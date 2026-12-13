@@ -358,6 +358,98 @@ def test_render_detects_existing_services_and_tracks_the_next_push(monkeypatch):
     render.create.assert_not_called()
 
 
+def test_render_recovers_missing_blueprint_and_preserves_live_on_transient_errors(
+    audit_db, render_deployment, monkeypatch
+):
+    from fastapi import Request
+
+    from app.modules.auth.dependencies import CurrentUser
+    from app.modules.deployments import router as deployments_router
+
+    automation, project_id, render, _ = render_deployment
+    user_id = str(automation.user_id)
+
+    # First run creates exs-123 and fails approval so id stays persisted.
+    render.approve.side_effect = [RenderError("render_unavailable"), {}]
+    with pytest.raises(RenderError, match="render_unavailable"):
+        automation.start(str(project_id))
+
+    # Simulate Blueprint deleted in Render (404 -> render_not_available), then re-created as exs-456.
+    new_bp = {
+        **render.blueprint.return_value,
+        "id": "exs-456",
+    }
+    render.blueprint.side_effect = [RenderError("render_not_available", 404), new_bp]
+    render.create.return_value = {
+        "blueprint": new_bp,
+        "planningOutcome": "planned",
+        "sync": {"state": "created", "commit": {"id": "a" * 40}},
+    }
+    started = automation.start(str(project_id))
+    assert started.status == "deploying"
+    with audit_db() as db:
+        row = db.query(Deployment).filter_by(project_id=project_id).one()
+        assert row.render_blueprint["id"] == "exs-456"
+        assert row.slug == row.render_blueprint["slug"]
+        owner_id = str(row.project.owner_id) if row.project else user_id
+
+    # Now router GET /deployment marks live AND syncs web_url/status into DB.
+    binding_slug = row.render_blueprint["slug"]
+    render.blueprint.side_effect = None
+    render.blueprint.return_value = {
+        **new_bp,
+        "status": "in_sync",
+        "resources": [
+            {"type": "static_site", "id": "srv-web"},
+            {"type": "web_service", "id": "srv-api"},
+        ],
+    }
+    render.service.side_effect = lambda service: {
+        "id": service,
+        "repo": "https://github.com/example/app",
+        "branch": "feat/app",
+        "serviceDetails": {"url": f"https://{binding_slug}-{service[4:]}.onrender.com"},
+    }
+    render.deployment.return_value = {"status": "live", "commit": {"id": "a" * 40}}
+
+    req = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+    user = CurrentUser(id=owner_id, email="u@example.com", access_token="tok")
+    with audit_db() as db:
+        project_obj = db.query(Project).filter_by(id=project_id).one()
+
+    monkeypatch.setattr(deployments_router, "RenderAutomation", lambda _uid: automation)
+    res_live = deployments_router.get_project_deployment(str(project_id), req, user, project_obj)
+    assert res_live.deployment.status == "live"
+    assert res_live.expected_urls["web"] == f"https://{binding_slug}-web.onrender.com"
+    with audit_db() as db:
+        persisted = db.query(Deployment).filter_by(project_id=project_id).one()
+        assert persisted.status == "live"
+        assert persisted.web_url == f"https://{binding_slug}-web.onrender.com"
+
+    # Transient rate limit keeps persisted live state with a warning instead of failing.
+    render.blueprint.side_effect = RenderError("render_rate_limited", 429)
+    res_warn = deployments_router.get_project_deployment(str(project_id), req, user, project_obj)
+    assert res_warn.deployment.status == "live"
+    assert res_warn.deployment.warning == "render_rate_limited"
+    assert res_warn.deployment.urls["web"] == f"https://{binding_slug}-web.onrender.com"
+
+    # During incremental spec rebuild (deploying), previous live URL stays available.
+    render.blueprint.side_effect = None
+    render.deployment.return_value = {"status": "build_in_progress", "commit": {"id": "b" * 40}}
+    res_rebuilding = deployments_router.get_project_deployment(str(project_id), req, user, project_obj)
+    assert res_rebuilding.deployment.status == "deploying"
+    assert res_rebuilding.deployment.urls["web"] == f"https://{binding_slug}-web.onrender.com"
+
+
+def test_render_client_handles_malformed_json_gracefully(monkeypatch):
+    client = render_automation.RenderClient("render-key")
+    monkeypatch.setattr(client, "_request", lambda *_a, **_kw: [{"unexpected": True}])
+    with pytest.raises(RenderError, match="render_invalid_response"):
+        client.find_blueprint("tea-123", "kosmo-1", "https://github.com/a/b", "main")
+    with pytest.raises(RenderError, match="render_invalid_response"):
+        client.deployment("srv-123")
+
+
 def test_github_sanitize_removes_gitdir_file(tmp_path):
     ws = tmp_path / "repo"
     ws.mkdir()

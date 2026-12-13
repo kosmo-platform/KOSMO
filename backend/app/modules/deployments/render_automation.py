@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -175,7 +176,11 @@ def _service_deployment_status(
         return state
 
     state.warning = _deployment_warning(services)
-    builds = [client.deployment(service.get("id")) for service in services.values()]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        build_futures = {kind: pool.submit(client.deployment, service.get("id")) for kind, service in services.items()}
+        tip_future = pool.submit(_github_tip, repo, branch, github_token)
+        builds = [future.result() for future in build_futures.values()]
+        latest = tip_future.result()
     if any(build.get("status") in _FAILED_DEPLOYS for build in builds):
         state.status, state.error = "failed", "render_build_failed"
         return state
@@ -197,7 +202,6 @@ def _service_deployment_status(
         return state
     state.urls = expected_urls
     state.commit_sha = commit
-    latest = _github_tip(repo, branch, github_token)
     if not latest or latest == commit:
         state.status = "live"
     return state
@@ -226,10 +230,12 @@ def _render_status(client: RenderClient, binding: dict[str, str], github_token: 
     ]
     if sorted(resource["type"] for resource in service_refs) != sorted(_SERVICE_SUFFIXES):
         return state
-    services = {
-        _SERVICE_SUFFIXES[resource["type"]]: client.service(resource.get("id"))
-        for resource in service_refs
-    }
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {
+            _SERVICE_SUFFIXES[resource["type"]]: pool.submit(client.service, resource.get("id"))
+            for resource in service_refs
+        }
+        services = {kind: future.result() for kind, future in futures.items()}
     return _service_deployment_status(
         client, state, services, build_expected_render_urls(binding["slug"]),
         binding["repo"], binding["branch"], github_token,
@@ -274,8 +280,21 @@ class RenderAutomation:
                 raise RenderError("render_manual_existing", 409)
             if row and row.render_blueprint:
                 if any(row.render_blueprint.get(k) != v for k, v in binding.items()):
-                    raise RenderError("render_blueprint_mismatch", 409)
-                binding = dict(row.render_blueprint)
+                    if row.status == "live":
+                        raise RenderError("render_blueprint_mismatch", 409)
+                else:
+                    binding = dict(row.render_blueprint)
+            if "id" in binding:
+                try:
+                    existing_bp = client.blueprint(render_id(binding["id"], "exs"))
+                    if not _matches_binding(existing_bp, binding):
+                        raise RenderError("render_blueprint_mismatch", 409)
+                except RenderError as exc:
+                    if exc.code == "render_not_available":
+                        binding.pop("id", None)
+                        binding.pop("dashboard_url", None)
+                    else:
+                        raise
             result = None
             if "id" not in binding:
                 blueprint_id = client.find_blueprint(workspace, binding["name"], binding["repo"], branch)
@@ -289,7 +308,7 @@ class RenderAutomation:
                     session.add(row)
                 row.provider = PROVIDER
                 row.status = STATUS_AWAITING_BLUEPRINT
-                row.slug = slug
+                row.slug = binding["slug"]
                 row.render_blueprint = binding
                 session.flush()
             try:

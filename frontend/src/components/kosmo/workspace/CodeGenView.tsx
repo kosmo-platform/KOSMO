@@ -441,7 +441,8 @@ export function CodeGenView({
               </div>
 
               {(deployment?.status === "live" ||
-                (deployment?.status === "deploying" && deployment.commit_sha)) && (
+                (deployment?.status === "deploying" &&
+                  (deployment.commit_sha || deployment.urls?.web))) && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-2">
                     {deployment.urls?.web && (
@@ -498,7 +499,7 @@ export function CodeGenView({
                 commitSha &&
                 (!deployment ||
                   deployment.status === "created" ||
-                  deployment.error === "render_approval_pending") && (
+                  deployment.status === "failed") && (
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       onClick={() => startRender()}
@@ -512,7 +513,9 @@ export function CodeGenView({
                       )}
                       {t("codegen.deployOnRender")}
                     </button>
-                    {(!deployment || deployment.status === "created") && (
+                    {(!deployment ||
+                      deployment.status === "created" ||
+                      deployment.status === "failed") && (
                       <button
                         onClick={handleOpenDeploy}
                         disabled={isOpening}
@@ -543,10 +546,13 @@ export function CodeGenView({
               {(!renderConnected || deployment?.status === "awaiting_blueprint") &&
                 (!deployment ||
                   deployment.status === "created" ||
-                  deployment.status === "awaiting_blueprint") &&
+                  deployment.status === "awaiting_blueprint" ||
+                  (!renderConnected && deployment.status === "failed")) &&
                 commitSha && (
                   <div className="space-y-2">
-                    {(!deployment || deployment.status === "created") && (
+                    {(!deployment ||
+                      deployment.status === "created" ||
+                      (!renderConnected && deployment.status === "failed")) && (
                       <>
                         <p className="text-[11px] text-muted-foreground">
                           {t("codegen.firstDeployDescription")}
