@@ -84,7 +84,7 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { DOCS, SPEC_DOCS } from "@/lib/constants";
+import { DOCS } from "@/lib/constants";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";

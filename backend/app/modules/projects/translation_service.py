@@ -14,6 +14,7 @@ from app.core.provider_catalog import LLM_PROVIDERS
 from app.db.session import get_sync_session
 from app.modules.agents.common.model_factory import get_chat_model
 from app.modules.agents.config_service import AgentConfigService
+from app.modules.agents.sdd_workflow_catalog import get_translatable_markdown_document_keys
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
 from app.modules.agents.translation_diagnostics import (
     TranslationFailureError,
@@ -25,7 +26,7 @@ from app.modules.api_keys.service import ApiKeysService
 from app.modules.projects.guards import assert_project_owner
 from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
 
-MARKDOWN_KEYS = {"brief", "roadmap", "overview", "requirements", "steering"}
+MARKDOWN_KEYS = get_translatable_markdown_document_keys()
 
 
 def digest(value: str) -> str:

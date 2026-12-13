@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
 import { useDeployment } from "@/hooks/use-deployment";
+import { RenderDeploymentStatusBadge } from "@/components/kosmo/deployments/RenderDeploymentStatusBadge";
 
 export function CodeGenerationWidget() {
   const { t } = useTranslation();
@@ -252,6 +253,7 @@ export function CodeGenerationWidget() {
                     : t("codegen.codeStoredOnServer")}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
+                  <RenderDeploymentStatusBadge deployment={deployment} />
                   {deployment?.status === "live" && deployment.urls?.web && (
                     <a
                       href={deployment.urls.web}

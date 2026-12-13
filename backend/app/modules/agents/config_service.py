@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 
-from app.core.crypto import decrypt_keys
 from app.core.provider_catalog import (
     LLM_PROVIDERS,
     default_model_for,
@@ -35,7 +34,6 @@ from app.modules.agents.prompts import (
     TASKS_CREATOR_TEMPLATE,
     TASKS_RUBRIC,
 )
-from app.modules.api_keys.models import ApiKey
 
 DEFAULT_CONFIGS: dict[str, dict] = {
     "translator": {"provider": "", "model": "", "system_prompt": "", "source": "none"},
@@ -135,6 +133,77 @@ DEFAULT_RUBRICS: dict[str, str] = {
 
 class AgentConfigService:
     @classmethod
+    def initialize_unassigned_agent_slots(
+        cls,
+        session,
+        user_uuid: uuid.UUID,
+        provider: str,
+    ) -> None:
+        """Completes missing or unassigned global agent slots when a validated LLM key is saved."""
+        default_model_id = default_model_for(provider)
+        if not default_model_id:
+            return
+        user_configs_query = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+        existing_agent_configs = {
+            config_entry.slot_key: config_entry
+            for config_entry in session.execute(user_configs_query).scalars().all()
+        }
+        code_default_model = opencode_default_model_for(provider) or default_model_id
+        for slot_key in DEFAULT_CONFIGS:
+            target_model_id = code_default_model if slot_key == "code" else default_model_id
+            if slot_key in existing_agent_configs:
+                agent_config = existing_agent_configs[slot_key]
+                if agent_config.provider and agent_config.model:
+                    continue
+                agent_config.provider = provider
+                agent_config.model = target_model_id
+                agent_config.updated_at = datetime.now(UTC)
+            else:
+                session.add(
+                    AgentConfig(
+                        user_id=user_uuid,
+                        slot_key=slot_key,
+                        provider=provider,
+                        model=target_model_id,
+                        system_prompt="",
+                    )
+                )
+
+    @classmethod
+    def reassign_agent_slots_after_key_removal(
+        cls,
+        session,
+        user_uuid: uuid.UUID,
+        removed_provider: str,
+        active_llm_providers: list[str],
+    ) -> None:
+        """Reassigns or clears agent slots that depended on a removed provider credential."""
+        replacement_provider = active_llm_providers[0] if active_llm_providers else None
+        replacement_model_id = (
+            default_model_for(replacement_provider) if replacement_provider else ""
+        )
+        configs_using_removed_provider_query = select(AgentConfig).where(
+            AgentConfig.user_id == user_uuid,
+            AgentConfig.provider == removed_provider,
+        )
+        configs_using_removed_provider = list(
+            session.execute(configs_using_removed_provider_query).scalars().all()
+        )
+        for agent_config in configs_using_removed_provider:
+            if replacement_provider:
+                slot_name = agent_config.slot_key.rsplit(".", 1)[-1]
+                agent_config.provider = replacement_provider
+                agent_config.model = (
+                    opencode_default_model_for(replacement_provider) or replacement_model_id
+                    if slot_name == "code"
+                    else replacement_model_id
+                )
+            else:
+                agent_config.provider = ""
+                agent_config.model = ""
+            agent_config.updated_at = datetime.now(UTC)
+
+    @classmethod
     def _build_global_defaults(cls, rows: list[AgentConfig], keys: dict[str, str]) -> dict:
         merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
         provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
@@ -170,9 +239,11 @@ class AgentConfigService:
         cls, session, user_uuid: uuid.UUID, project_id: str, rows: list[AgentConfig] | None = None
     ) -> list[AgentConfig]:
         """Materialize a per-project snapshot of global agent slots so later global edits do not mutate existing projects."""
+        from app.modules.api_keys.service import ApiKeysService
+
         inspector = inspect(session.connection())
-        if not inspector.has_table(AgentConfig.__tablename__) or not inspector.has_table(
-            ApiKey.__tablename__
+        if not inspector.has_table(AgentConfig.__tablename__) or not ApiKeysService.has_storage_table(
+            session
         ):
             return []
         prefix = f"project_{project_id}."
@@ -182,8 +253,7 @@ class AgentConfigService:
         existing_project_slots = {
             row.slot_key for row in rows if row.slot_key.startswith(prefix)
         }
-        record = session.get(ApiKey, user_uuid)
-        keys = decrypt_keys(record.encrypted_keys, user_id=str(user_uuid)) if record and record.encrypted_keys else {}
+        keys = ApiKeysService.read_user_keys_in_session(session, str(user_uuid))
         global_cfg = cls._build_global_defaults(rows, keys)
         pending_entries = [
             (f"{prefix}{slot}", cfg)
@@ -223,13 +293,14 @@ class AgentConfigService:
     def get_or_default(
         self, access_token: str, user_id: str, project_id: str | None = None
     ) -> dict:
+        from app.modules.api_keys.service import ApiKeysService
+
         user_uuid = uuid.UUID(user_id)
         local_overrides: list[AgentConfig] = []
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
             rows = list(session.execute(stmt).scalars().all())
-            record = session.get(ApiKey, user_uuid)
-            keys = decrypt_keys(record.encrypted_keys, user_id=user_id) if record and record.encrypted_keys else {}
+            keys = ApiKeysService.read_user_keys_in_session(session, user_id)
             merged = self._build_global_defaults(rows, keys)
             if project_id:
                 prefix = f"project_{project_id}."

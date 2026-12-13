@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import {
   streamCodegenEvents,
   attachCodegenStream,
@@ -7,6 +8,8 @@ import {
   listCodegenRuns,
 } from "@/lib/api/api";
 import { apiClient } from "@/lib/api/client";
+import type { CodegenSettings } from "@/lib/api/api";
+import { getLatestCodegenSettings } from "./use-codegen-settings";
 import i18n from "@/i18n";
 import { toast } from "sonner";
 
@@ -77,38 +80,74 @@ interface CodeGenRun extends CodeGenState {
   initialStreamOpen: boolean;
 }
 
-const DEFAULT_STEPS: Omit<CodeGenStep, "status">[] = [
-  {
+const EXECUTION_STEP_KEYS_BY_ID: Record<string, { labelKey: string; detailKey: string }> = {
+  step_1: { labelKey: "codegen.stepPreflight", detailKey: "codegen.stepPreflightDetail" },
+  step_2: {
+    labelKey: "codegen.stepPrepareWorkspace",
+    detailKey: "codegen.stepPrepareWorkspaceDetail",
+  },
+  step_3: { labelKey: "codegen.stepGenerate", detailKey: "codegen.stepGenerateDetail" },
+  step_4: { labelKey: "codegen.stepVerify", detailKey: "codegen.stepVerifyDetail" },
+  step_5: { labelKey: "codegen.stepSyncGithub", detailKey: "codegen.stepSyncGithubDetail" },
+};
+
+const EXECUTION_STEP_CATALOG_BY_ORDER: Record<number, Omit<CodeGenStep, "status">> = {
+  0: {
     id: "step_1",
     label: i18n.t("codegen.stepPreflight"),
     detail: i18n.t("codegen.stepPreflightDetail"),
   },
-  {
+  1: {
     id: "step_2",
     label: i18n.t("codegen.stepPrepareWorkspace"),
     detail: i18n.t("codegen.stepPrepareWorkspaceDetail"),
   },
-  {
+  2: {
     id: "step_3",
     label: i18n.t("codegen.stepGenerate"),
     detail: i18n.t("codegen.stepGenerateDetail"),
   },
-  {
+  3: {
     id: "step_4",
     label: i18n.t("codegen.stepVerify"),
     detail: i18n.t("codegen.stepVerifyDetail"),
   },
-  {
+  4: {
     id: "step_5",
     label: i18n.t("codegen.stepSyncGithub"),
     detail: i18n.t("codegen.stepSyncGithubDetail"),
   },
-  {
-    id: "step_6",
-    label: i18n.t("codegen.stepPersist"),
-    detail: i18n.t("codegen.stepPersistDetail"),
-  },
-];
+};
+
+function buildExecutionStepsFromSettings(settings: CodegenSettings): Omit<CodeGenStep, "status">[] {
+  const configuredPhases = settings.execution_phases ?? [];
+  if (!configuredPhases.length) {
+    return Object.values(EXECUTION_STEP_CATALOG_BY_ORDER);
+  }
+  const githubRequired = settings.sync_github || settings.retention === "delete";
+  const seenOrders = new Set<number>();
+  const resolvedSteps: Omit<CodeGenStep, "status">[] = [];
+  for (const phase of [...configuredPhases].sort((a, b) => a.order - b.order)) {
+    if (phase.requires_github_sync && !githubRequired) continue;
+    if (seenOrders.has(phase.order)) continue;
+    seenOrders.add(phase.order);
+    const descriptor = EXECUTION_STEP_CATALOG_BY_ORDER[phase.order];
+    if (descriptor) {
+      resolvedSteps.push(descriptor);
+    } else {
+      resolvedSteps.push({ id: phase.phase_id, label: phase.phase_id });
+    }
+  }
+  return resolvedSteps;
+}
+
+function resolveExecutionStepIndex(phaseId: string, stepsLength: number): number {
+  const configuredPhases = getLatestCodegenSettings().execution_phases ?? [];
+  const matched = configuredPhases.find((phase) => phase.phase_id === phaseId);
+  const rawIndex = matched ? matched.order : 2;
+  if (stepsLength <= 0) return 0;
+  return Math.min(rawIndex, stepsLength - 1);
+}
 
 const INITIAL_STATE: CodeGenState = {
   isGenerating: false,
@@ -117,7 +156,10 @@ const INITIAL_STATE: CodeGenState = {
   totalDurationSeconds: 0,
   currentStepIndex: 0,
   activeStepTitle: "",
-  steps: DEFAULT_STEPS.map((s) => ({ ...s, status: "pending" })),
+  steps: Object.values(EXECUTION_STEP_CATALOG_BY_ORDER).map((step) => ({
+    ...step,
+    status: "pending",
+  })),
   logs: [],
   specId: null,
   specName: null,
@@ -158,16 +200,6 @@ let selectedKey: string | null = null;
 let lastToken: string | null = null;
 let localRunCounter = 0;
 let resumeInFlight: Promise<boolean> | null = null;
-
-const STEP_MAP: Record<string, number> = {
-  queued: 0,
-  preparing: 1,
-  cloning: 1,
-  running: 2,
-  verifying: 3,
-  pushing: 4,
-  cleaning: 5,
-};
 
 function newKey(): string {
   localRunCounter += 1;
@@ -410,7 +442,7 @@ function applyEvent(key: string, kind: string, data: Record<string, unknown>) {
     case "status": {
       const phase = String(data.phase ?? "running");
       const detail = typeof data.detail === "string" && data.detail ? data.detail : null;
-      markStep(key, STEP_MAP[phase] ?? 2);
+      markStep(key, resolveExecutionStepIndex(phase, run.steps.length));
       pushLog(key, `• ${phase}${detail ? ` — ${detail}` : ""}`);
       return;
     }
@@ -948,6 +980,7 @@ function deselectRun() {
 }
 
 export function useCodeGen() {
+  const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<CodeGenSnapshot>(() => getSnapshot());
 
   useEffect(() => {
@@ -992,15 +1025,24 @@ export function useCodeGen() {
       durationSeconds?: number;
       onDone?: () => void;
     }) => {
-      if (activeRunCount() >= 2) {
-        toast.error(i18n.t("codegen.maxConcurrentRuns"));
+      const codegenSettings = getLatestCodegenSettings();
+      const maxConcurrentRuns = Math.max(1, codegenSettings.max_concurrent_runs_per_user ?? 2);
+      if (activeRunCount() >= maxConcurrentRuns) {
+        toast.error(i18n.t("codegen.maxConcurrentRuns", { max: maxConcurrentRuns }));
         return false;
       }
       const key = newKey();
-      const initialSteps: CodeGenStep[] = DEFAULT_STEPS.map((step, index) => ({
-        ...step,
-        status: index === 0 ? "running" : "pending",
-      }));
+      const effectiveSettings: CodegenSettings = {
+        ...codegenSettings,
+        retention: (opts.retention as CodegenSettings["retention"]) ?? codegenSettings.retention,
+        sync_github: opts.syncGithub ?? codegenSettings.sync_github,
+      };
+      const initialSteps: CodeGenStep[] = buildExecutionStepsFromSettings(effectiveSettings).map(
+        (step, index) => ({
+          ...step,
+          status: index === 0 ? "running" : "pending",
+        }),
+      );
       const baseState: CodeGenState = {
         ...INITIAL_STATE,
         isGenerating: Boolean(opts.token),
@@ -1149,8 +1191,26 @@ export function useCodeGen() {
     deselectRun();
   }, []);
 
+  const localizedSteps = useMemo(
+    () =>
+      snapshot.state.steps.map((step) => {
+        const template = EXECUTION_STEP_KEYS_BY_ID[step.id];
+        if (!template) return step;
+        return {
+          ...step,
+          label: t(template.labelKey),
+          detail: t(template.detailKey),
+        };
+      }),
+    [snapshot.state.steps, t],
+  );
+
+  const activeLocalizedStep = localizedSteps[snapshot.state.currentStepIndex];
+
   return {
     ...snapshot.state,
+    steps: localizedSteps,
+    activeStepTitle: activeLocalizedStep?.label ?? snapshot.state.activeStepTitle,
     runs: snapshot.runs,
     selectedKey: snapshot.selectedKey,
     activeCount: snapshot.activeCount,

@@ -90,6 +90,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   inconsistency: "Inconsistencia",
 };
 
+const ACTIVE_FINDING_STATUSES = new Set<FindingStatus>(["open", "acknowledged"]);
+
 export function AnalyzeReportModal({
   isOpen,
   onClose,
@@ -198,7 +200,7 @@ export function AnalyzeReportModal({
     if (!report?.findings) return;
     const next: Record<string, "accepted" | "dismissed"> = {};
     report.findings.forEach((f) => {
-      if (f.status === "open") {
+      if (ACTIVE_FINDING_STATUSES.has(f.status)) {
         next[f.id] = "accepted";
       }
     });
@@ -211,7 +213,7 @@ export function AnalyzeReportModal({
 
   const openFindings = useMemo(() => {
     if (!report?.findings) return [];
-    return report.findings.filter((f) => f.status === "open");
+    return report.findings.filter((f) => ACTIVE_FINDING_STATUSES.has(f.status));
   }, [report?.findings]);
 
   const acceptedFindingIds = useMemo(() => {

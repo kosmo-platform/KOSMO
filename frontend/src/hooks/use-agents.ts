@@ -5,6 +5,11 @@ import { apiClient } from "@/lib/api/client";
 import { DEFAULT_AGENTS } from "@/lib/constants";
 import type { AgentsConfig, AgentSlotKey, ProviderKey, ApiKeys } from "@/lib/types";
 import { useApiKeys } from "./use-api-keys";
+import {
+  getLatestSddWorkflowCatalog,
+  getRequiredReadinessSlotKeys,
+  useSddWorkflowCatalog,
+} from "./use-sdd-workflow-catalog";
 
 type BackendConfig = { provider: string; model: string; system_prompt: string };
 
@@ -48,6 +53,7 @@ export function useAgentPrefs() {
   const token = session?.access_token ?? null;
   const userId = session?.user?.id;
   const { keys } = useApiKeys();
+  const sddCatalog = useSddWorkflowCatalog();
 
   // Load agent configs from backend with instant cache hydration
   const { data: backendData, isLoading } = useQuery({
@@ -68,10 +74,11 @@ export function useAgentPrefs() {
     initialDataUpdatedAt: 0,
   });
 
-  // Derive AgentsConfig reactively from backend data
+  // Derive AgentsConfig reactively from backend data and canonical SDD readiness slots
   const agents = useMemo<AgentsConfig>(() => {
-    return mergeBackendToAgents(backendData?.configs ?? {}, keys);
-  }, [backendData, keys]);
+    const requiredSlots = getRequiredReadinessSlotKeys(sddCatalog);
+    return mergeBackendToAgents(backendData?.configs ?? {}, keys, requiredSlots);
+  }, [backendData, keys, sddCatalog]);
 
   const setPrefs = useCallback(
     async (next: AgentsConfig) => {
@@ -179,10 +186,13 @@ export function useProjectAgents(projectId: string) {
 export function mergeBackendToAgents(
   configs: Record<string, BackendConfig>,
   keys: ApiKeys,
+  requiredReadinessSlots?: string[],
 ): AgentsConfig {
   const result = structuredClone(DEFAULT_AGENTS);
   let hasAny = false;
   let allHaveKeys = true;
+  const requiredSlots =
+    requiredReadinessSlots ?? getRequiredReadinessSlotKeys(getLatestSddWorkflowCatalog());
 
   for (const [slotKey, cfg] of Object.entries(configs)) {
     // The optional translator does not determine whether SDD/code agents are ready.
@@ -190,7 +200,7 @@ export function mergeBackendToAgents(
     if (!cfg?.provider || cfg.provider === "github") continue;
     if (!cfg?.model && slotKey !== "code") continue;
     hasAny = true;
-    if (!keys[cfg.provider as keyof ApiKeys]) {
+    if (requiredSlots.includes(slotKey) && !keys[cfg.provider as keyof ApiKeys]) {
       allHaveKeys = false;
     }
 
@@ -217,11 +227,13 @@ export function mergeBackendToAgents(
     }
   }
 
-  const specs = Object.values(result)
-    .filter((value) => typeof value === "object")
-    .flatMap((value) => ("provider" in value ? [value] : Object.values(value)));
   result.configured =
-    hasAny && allHaveKeys && specs.every((spec) => Boolean(spec.provider && spec.model));
+    hasAny &&
+    allHaveKeys &&
+    requiredSlots.every((slotKey) => {
+      const spec = getSpecBySlotKey(result, slotKey as AgentSlotKey);
+      return Boolean(spec?.provider && spec?.model);
+    });
   return result;
 }
 

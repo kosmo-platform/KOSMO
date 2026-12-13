@@ -1,20 +1,38 @@
 """Estado de despliegue en Render y contrato de confirmación manual."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 STATUS_CREATED = "created"                     # repo vinculado, aún sin desplegar
 STATUS_AWAITING_BLUEPRINT = "awaiting_blueprint"  # el usuario abrió el 1-Click; falta confirmar
+STATUS_DEPLOYING = "deploying"                 # despliegue en curso detectado en Render
 STATUS_LIVE = "live"                           # URL confirmada; Render re-despliega en cada push
+STATUS_FAILED = "failed"                       # falla detectada en el servicio o blueprint de Render
 
-VALID_STATUSES = (STATUS_CREATED, STATUS_AWAITING_BLUEPRINT, STATUS_LIVE)
+PERSISTED_DEPLOYMENT_STATUSES = (STATUS_CREATED, STATUS_AWAITING_BLUEPRINT, STATUS_LIVE)
+EFFECTIVE_DEPLOYMENT_STATUSES = (
+    STATUS_CREATED,
+    STATUS_AWAITING_BLUEPRINT,
+    STATUS_DEPLOYING,
+    STATUS_LIVE,
+    STATUS_FAILED,
+)
+VALID_STATUSES = PERSISTED_DEPLOYMENT_STATUSES
+
+EffectiveDeploymentStatusLiteral = Literal[
+    "created",
+    "awaiting_blueprint",
+    "deploying",
+    "live",
+    "failed",
+]
 
 
 class DeploymentStatus(BaseModel):
     provider: str = "render_blueprint"
-    status: str = STATUS_CREATED
+    status: EffectiveDeploymentStatusLiteral = STATUS_CREATED
     urls: dict[str, str] = Field(default_factory=dict)  # {web, api} confirmadas por el usuario
     slug: str | None = None
     updated_at: str | None = None
@@ -37,7 +55,10 @@ class DeploymentStateResponse(BaseModel):
 class DeploymentUpdateRequest(BaseModel):
     """Confirmación manual del usuario tras completar el wizard de Render."""
 
-    status: str = Field(default=STATUS_LIVE, pattern=f"^({'|'.join(VALID_STATUSES)})$")
+    status: str = Field(
+        default=STATUS_LIVE,
+        pattern=f"^({'|'.join(PERSISTED_DEPLOYMENT_STATUSES)})$",
+    )
     urls: dict[str, str] = Field(default_factory=dict, max_length=2)  # {web?, api?}
 
     @field_validator("urls")

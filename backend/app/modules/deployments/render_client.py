@@ -6,7 +6,9 @@ from typing import Any
 
 import httpx
 
-RENDER_API = "https://api.render.com/v1"
+from app.core.external_services import RENDER_API_BASE_URL
+
+RENDER_API = RENDER_API_BASE_URL
 
 
 class RenderError(Exception):

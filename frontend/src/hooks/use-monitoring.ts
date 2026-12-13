@@ -15,6 +15,8 @@ export type TrendDay = {
 
 export type StageCostItem = {
   stage: string;
+  canonicalStageId?: string;
+  canonicalRoleId?: string;
   cost: number;
   color: string;
 };
@@ -22,6 +24,8 @@ export type StageCostItem = {
 export type AgentUsageItem = {
   role: string;
   stage: string;
+  canonicalStageId?: string;
+  canonicalRoleId?: string;
   provider: ProviderKey;
   model: string;
   inputTokens: number;

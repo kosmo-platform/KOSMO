@@ -143,6 +143,9 @@
     "goToSpecs": "Go to Specifications",
     "goToFirstModule": "Go to first module",
     "useAiChatForMods": "Use AI chat for modifications",
+    "finishPreviousSpecShort": "Finish the previous spec first",
+    "finishPreviousSpecOrderHint": "Specifications run in sequence: finish the previous spec first",
+    "invalidDesignResultError": "The design result does not contain valid classes.",
     "nextPhase": "Next:",
     "completePreviousPhaseFirst": "Generate all previous phases of this specification first.",
     "specsTitle": "Define the product specs",
@@ -218,6 +221,7 @@
     "reviewChangesDiff": "Review Changes (Diff)",
     "readOnly": "Read-only",
     "readOnlyDuringCodeGen": "Read-only during code generation",
+    "proposalChangesDefault": "Changes Proposal",
     "codeGenBannerRunning": "Code generation in progress{{spec}} — documents are read-only. You can create/edit documents of ungenerated specs.",
     "clarifyStepConsolidating": "Consolidating {{count}} selected decisions",
     "clarifyStepRefining": "AI Agent integrating decisions and refining {{phase}}",
@@ -325,7 +329,9 @@
     "dashboard": "View in Render",
     "openApi": "Open API",
     "liveCommit": "Live commit: {{commit}}",
-    "manual": "Open Render wizard"
+    "manual": "Open Render wizard",
+    "created": "Not deployed",
+    "failed": "Deployment failed"
   },
   "codegen": {
     "projectGeneratingLocked": "Generating code for {{name}} (locked)...",
@@ -366,7 +372,7 @@
     "failedTitle": "Code generation failed",
     "generatingTitle": "Generating code",
     "activeGenerations": "Generating {{count}}",
-    "maxConcurrentRuns": "You can have at most 2 active code generations at once.",
+    "maxConcurrentRuns": "You can have at most {{max}} active code generations at once.",
     "expandDetails": "Expand details",
     "minimize": "Minimize",
     "hideWidget": "Hide widget",
@@ -510,6 +516,8 @@
       "http": "Could not reach the server to start generation.",
       "error": "Code generation could not be completed. Please try again.",
       "unknown_error": "An unexpected error occurred during code generation.",
+      "codegen_strategy_invalid": "The configured code generation execution strategy on the server is invalid.",
+      "model_not_found": "The configured AI model for code generation is no longer available. Select another one in Agents.",
       "run_interrupted": "Generation was interrupted before completion.",
       "connection_lost": "Connection to the server was lost while tracking generation."
     },
@@ -546,6 +554,7 @@
     "apply": "Apply",
     "discard": "Discard",
     "readOnlyDuringCodeGen": "Read-only during code generation",
+    "proposalChangesDefault": "Changes Proposal",
     "greetingMessage": "Hello! 👋 I am your AI Co-pilot for **{{phase}}**. What changes or adjustments would you like to explore in this document?",
     "processedSuccessfully": "Processed successfully.",
     "proposalChangesForPhase": "Changes Proposal for {{phase}}",
@@ -818,6 +827,7 @@
     "autoSaved": "Changes apply immediately.",
     "errorSave": "Error saving",
     "errorTest": "Error testing connection",
+    "catalogLoadError": "Could not load the provider catalog.",
     "selectProvider": "Select Provider...",
     "selectModel": "Select Model...",
     "agentNotConfigured": "You don't have an agent configured for this stage. Please select one.",
@@ -1262,6 +1272,8 @@
       "passed": "Passed",
       "failed": "Failed",
       "pending": "Pending",
+      "deferred": "Deferred",
+      "defer": "Defer",
       "satisfied": "Satisfied",
       "remediate": "Fix with AI",
       "remediating": "Applying fixes...",
@@ -1275,6 +1287,7 @@
       "savedAuto": "Status changes are saved automatically.",
       "generateError": "The checklist could not be generated. Please try again.",
       "applyError": "The selected fixes could not be applied. Please try again.",
+      "remediateAppliedCount": "Successfully applied {{count}} fixes to the document.",
       "loadError": "Could not load the checklist.",
       "loading": "Loading checklist...",
       "focusAreas": {
@@ -1340,7 +1353,9 @@
     "colType": "Type",
     "colResponsibility": "Responsibility / Description",
     "typeFolder": "Directory / Folder",
-    "typeFile": "File"
+    "typeFile": "File",
+    "unknownExtension": "Unknown",
+    "visualizerTitle": "KOSMO Architecture Visualizer"
   },
   "agentFlow": {
     "canvasTitle": "Development Flow",

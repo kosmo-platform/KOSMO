@@ -14,7 +14,12 @@ import {
   MessageSquare,
 } from "lucide-react";
 import type { DocKey, SpecRef } from "@/lib/types";
-import { DOCS, SPEC_DOCS } from "@/lib/constants";
+import { DOCS } from "@/lib/constants";
+import {
+  getUserFacingSpecificationDocumentKeys,
+  getUserFacingSpecificationPhases,
+  useSddWorkflowCatalog,
+} from "@/hooks/use-sdd-workflow-catalog";
 import { docKey } from "@/lib/storage";
 import { Badge, isSpecOrderUnlocked } from "@/components/kosmo/common";
 
@@ -65,30 +70,13 @@ function getCleanDescription(description?: string): string {
     .trim();
 }
 
-const PHASE_INDICATORS: {
-  key: DocKey;
-  label: string;
-  activeClass: string;
-}[] = [
-  {
-    key: "overview",
-    label: "O",
-    activeClass:
-      "bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 ring-1 ring-orange-200 dark:ring-orange-800",
-  },
-  {
-    key: "requirements",
-    label: "R",
-    activeClass:
-      "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-200 dark:ring-indigo-800",
-  },
-  {
-    key: "code",
-    label: "C",
-    activeClass:
-      "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-200 dark:ring-emerald-800",
-  },
-];
+const INDICATOR_BADGE_CLASSES: Record<string, string> = {
+  overview:
+    "bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 ring-1 ring-orange-200 dark:ring-orange-800",
+  requirements:
+    "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-200 dark:ring-indigo-800",
+  code: "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-200 dark:ring-emerald-800",
+};
 
 /* ── Main Component ── */
 
@@ -116,6 +104,9 @@ export function SpecsOverview({
   onToggleChat?: () => void;
 }) {
   const { t } = useTranslation();
+  const sddCatalog = useSddWorkflowCatalog();
+  const userFacingSpecPhases = getUserFacingSpecificationPhases(sddCatalog);
+  const userFacingSpecDocKeys = getUserFacingSpecificationDocumentKeys(sddCatalog);
   const hasSpecs = specs.length > 0;
 
   /* ── Empty State ── */
@@ -196,10 +187,10 @@ export function SpecsOverview({
         {/* List Layout (Rows) */}
         <div className="flex flex-col space-y-4">
           {specs.map((spec) => {
-            const completedPhases = SPEC_DOCS.filter(
+            const completedPhases = userFacingSpecDocKeys.filter(
               (dk) => generatedLoaded && !!generated[docKey(spec.id, dk)],
             ).length;
-            const totalPhases = SPEC_DOCS.length;
+            const totalPhases = userFacingSpecDocKeys.length;
             const allDone = completedPhases === totalPhases;
             const progressPercent = Math.round((completedPhases / totalPhases) * 100);
             const deps = getDependencies(spec, specs);
@@ -310,7 +301,11 @@ export function SpecsOverview({
 
                   {/* Phase indicators */}
                   <div className="flex items-center gap-1.5 justify-end">
-                    {PHASE_INDICATORS.map(({ key, label, activeClass }) => {
+                    {userFacingSpecPhases.map((phase) => {
+                      const key = phase.document_key as DocKey;
+                      const label = phase.short_indicator || phase.phase_id[0]?.toUpperCase() || "";
+                      const activeClass =
+                        INDICATOR_BADGE_CLASSES[key] ?? INDICATOR_BADGE_CLASSES.overview;
                       const isGen = generatedLoaded && !!generated[docKey(spec.id, key)];
                       return (
                         <div

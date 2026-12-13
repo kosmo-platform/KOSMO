@@ -10,6 +10,15 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+CODEGEN_EXECUTION_PHASES: tuple[dict[str, Any], ...] = (
+    {"phase_id": "queued", "order": 0, "requires_github_sync": False},
+    {"phase_id": "preparing", "order": 1, "requires_github_sync": False},
+    {"phase_id": "cloning", "order": 1, "requires_github_sync": False},
+    {"phase_id": "running", "order": 2, "requires_github_sync": False},
+    {"phase_id": "verifying", "order": 3, "requires_github_sync": False},
+    {"phase_id": "pushing", "order": 4, "requires_github_sync": True},
+)
+
 
 @dataclass
 class CodegenEvent:

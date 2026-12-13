@@ -133,6 +133,8 @@ import {
 export type AgentUsage = {
   role: string;
   stage: string;
+  canonicalStageId?: string;
+  canonicalRoleId?: string;
   provider: ProviderKey;
   model: string;
   inputTokens: number;
@@ -141,272 +143,156 @@ export type AgentUsage = {
   outputCost: number;
 };
 
-const STAGE_RANK: Record<string, number> = {
-  Discovery: 1,
-  Brief: 1,
-  Descubrimiento: 1,
-  Roadmap: 2,
-  Specs: 3,
-  Especificaciones: 3,
-  Overview: 4,
-  Requirements: 5,
-  Requerimientos: 5,
-  Design: 6,
-  Diseño: 6,
-  Tasks: 7,
-  Tareas: 7,
-  Code: 8,
-  Código: 8,
-  Transversal: 9,
+const STAGE_ORDER_BY_CANONICAL_ID: Record<string, number> = {
+  discovery: 1,
+  roadmap: 2,
+  specs: 3,
+  overview: 4,
+  requirements: 5,
+  design: 6,
+  tasks: 7,
+  code: 8,
+  technical_requirements: 8,
+  transversal: 9,
 };
 
-const STAGE_COLOR_MAP_FRONTEND: Record<string, string> = {
-  Discovery: "#4f46e5", // Deep Indigo
-  Brief: "#4f46e5",
-  Descubrimiento: "#4f46e5",
-  Roadmap: "#0284c7", // Bright Electric Blue
-  Specs: "#9333ea", // Vivid Purple
-  Especificaciones: "#9333ea",
-  Overview: "#f97316", // Warm Orange
-  Requirements: "#06b6d4", // Turquoise Cyan
-  Requisitos: "#06b6d4",
-  Requerimientos: "#06b6d4",
-  Design: "#10b981", // Emerald Green
-  Diseño: "#10b981",
-  Tasks: "#f59e0b", // Amber Gold
-  Tareas: "#f59e0b",
-  Code: "#ec4899", // Hot Pink
-  Código: "#ec4899",
-  Transversal: "#8b5cf6", // Soft Violet
-  // Quality Gates & Skills specific palettes
-  Aclarar: "#8b5cf6",
-  "Aclarar (Preguntas)": "#8b5cf6",
-  "Aclarar (Aplicar)": "#7c3aed",
-  Auditar: "#f59e0b",
-  "Auditar (Análisis)": "#f59e0b",
-  "Auditar (Remediación)": "#d97706",
-  Checklist: "#10b981",
-  "Checklist (Evaluación)": "#10b981",
-  "Checklist (Remediación)": "#059669",
-  "Co-piloto Chat": "#6366f1",
+const STAGE_COLOR_BY_CANONICAL_ID: Record<string, string> = {
+  discovery: "#4f46e5",
+  roadmap: "#0284c7",
+  specs: "#9333ea",
+  overview: "#f97316",
+  requirements: "#06b6d4",
+  design: "#10b981",
+  tasks: "#f59e0b",
+  code: "#ec4899",
+  technical_requirements: "#6366f1",
+  transversal: "#8b5cf6",
 };
 
-const STAGE_BADGE_STYLE: Record<string, { bg: string; text: string; border: string; bar: string }> =
-  {
-    Discovery: {
-      bg: "bg-indigo-50",
-      text: "text-indigo-600",
-      border: "border-indigo-200",
-      bar: "bg-indigo-600",
-    },
-    Brief: {
-      bg: "bg-indigo-50",
-      text: "text-indigo-600",
-      border: "border-indigo-200",
-      bar: "bg-indigo-600",
-    },
-    Descubrimiento: {
-      bg: "bg-indigo-50",
-      text: "text-indigo-600",
-      border: "border-indigo-200",
-      bar: "bg-indigo-600",
-    },
-    Roadmap: { bg: "bg-sky-50", text: "text-sky-600", border: "border-sky-200", bar: "bg-sky-500" },
-    Specs: {
-      bg: "bg-purple-50",
-      text: "text-purple-600",
-      border: "border-purple-200",
-      bar: "bg-purple-600",
-    },
-    Especificaciones: {
-      bg: "bg-purple-50",
-      text: "text-purple-600",
-      border: "border-purple-200",
-      bar: "bg-purple-600",
-    },
-    Overview: {
-      bg: "bg-orange-50",
-      text: "text-orange-600",
-      border: "border-orange-200",
-      bar: "bg-orange-500",
-    },
-    Requirements: {
-      bg: "bg-cyan-50",
-      text: "text-cyan-600",
-      border: "border-cyan-200",
-      bar: "bg-cyan-500",
-    },
-    Requisitos: {
-      bg: "bg-cyan-50",
-      text: "text-cyan-600",
-      border: "border-cyan-200",
-      bar: "bg-cyan-500",
-    },
-    Requerimientos: {
-      bg: "bg-cyan-50",
-      text: "text-cyan-600",
-      border: "border-cyan-200",
-      bar: "bg-cyan-500",
-    },
-    Design: {
-      bg: "bg-emerald-50",
-      text: "text-emerald-600",
-      border: "border-emerald-200",
-      bar: "bg-emerald-500",
-    },
-    Diseño: {
-      bg: "bg-emerald-50",
-      text: "text-emerald-600",
-      border: "border-emerald-200",
-      bar: "bg-emerald-500",
-    },
-    Tasks: {
-      bg: "bg-amber-50",
-      text: "text-amber-600",
-      border: "border-amber-200",
-      bar: "bg-amber-500",
-    },
-    Tareas: {
-      bg: "bg-amber-50",
-      text: "text-amber-600",
-      border: "border-amber-200",
-      bar: "bg-amber-500",
-    },
-    Code: {
-      bg: "bg-pink-50",
-      text: "text-pink-600",
-      border: "border-pink-200",
-      bar: "bg-pink-500",
-    },
-    Código: {
-      bg: "bg-pink-50",
-      text: "text-pink-600",
-      border: "border-pink-200",
-      bar: "bg-pink-500",
-    },
-    Transversal: {
-      bg: "bg-violet-50",
-      text: "text-violet-600",
-      border: "border-violet-200",
-      bar: "bg-violet-500",
-    },
-    // Quality Gates & Skills specific palettes
-    Aclarar: {
-      bg: "bg-violet-50",
-      text: "text-violet-700",
-      border: "border-violet-200",
-      bar: "bg-violet-600",
-    },
-    "Aclarar (Preguntas)": {
-      bg: "bg-violet-50",
-      text: "text-violet-700",
-      border: "border-violet-200",
-      bar: "bg-violet-600",
-    },
-    "Aclarar (Aplicar)": {
-      bg: "bg-purple-50",
-      text: "text-purple-700",
-      border: "border-purple-200",
-      bar: "bg-purple-600",
-    },
-    Auditar: {
-      bg: "bg-amber-50",
-      text: "text-amber-700",
-      border: "border-amber-200",
-      bar: "bg-amber-500",
-    },
-    "Auditar (Análisis)": {
-      bg: "bg-amber-50",
-      text: "text-amber-700",
-      border: "border-amber-200",
-      bar: "bg-amber-500",
-    },
-    "Auditar (Remediación)": {
-      bg: "bg-orange-50",
-      text: "text-orange-700",
-      border: "border-orange-200",
-      bar: "bg-orange-600",
-    },
-    Checklist: {
-      bg: "bg-emerald-50",
-      text: "text-emerald-700",
-      border: "border-emerald-200",
-      bar: "bg-emerald-500",
-    },
-    "Checklist (Evaluación)": {
-      bg: "bg-emerald-50",
-      text: "text-emerald-700",
-      border: "border-emerald-200",
-      bar: "bg-emerald-500",
-    },
-    "Checklist (Remediación)": {
+const STAGE_BADGE_STYLE_BY_CANONICAL_ID: Record<
+  string,
+  { bg: string; text: string; border: string; bar: string }
+> = {
+  discovery: {
+    bg: "bg-indigo-50",
+    text: "text-indigo-600",
+    border: "border-indigo-200",
+    bar: "bg-indigo-600",
+  },
+  roadmap: { bg: "bg-sky-50", text: "text-sky-600", border: "border-sky-200", bar: "bg-sky-500" },
+  specs: {
+    bg: "bg-purple-50",
+    text: "text-purple-600",
+    border: "border-purple-200",
+    bar: "bg-purple-600",
+  },
+  overview: {
+    bg: "bg-orange-50",
+    text: "text-orange-600",
+    border: "border-orange-200",
+    bar: "bg-orange-500",
+  },
+  requirements: {
+    bg: "bg-cyan-50",
+    text: "text-cyan-600",
+    border: "border-cyan-200",
+    bar: "bg-cyan-500",
+  },
+  design: {
+    bg: "bg-emerald-50",
+    text: "text-emerald-600",
+    border: "border-emerald-200",
+    bar: "bg-emerald-500",
+  },
+  tasks: {
+    bg: "bg-amber-50",
+    text: "text-amber-600",
+    border: "border-amber-200",
+    bar: "bg-amber-500",
+  },
+  code: {
+    bg: "bg-pink-50",
+    text: "text-pink-600",
+    border: "border-pink-200",
+    bar: "bg-pink-500",
+  },
+  technical_requirements: {
+    bg: "bg-indigo-50",
+    text: "text-indigo-600",
+    border: "border-indigo-200",
+    bar: "bg-indigo-600",
+  },
+  transversal: {
+    bg: "bg-violet-50",
+    text: "text-violet-600",
+    border: "border-violet-200",
+    bar: "bg-violet-500",
+  },
+};
+
+function resolveMonitoringRoleBadge(canonicalRoleId: string, fallbackRole: string, t: TFunction) {
+  const roleId = canonicalRoleId || fallbackRole.toLowerCase();
+  if (roleId === "checklist_remediation" || roleId.includes("checklist_remed")) {
+    return {
+      icon: <ListChecks className="h-3.5 w-3.5 text-emerald-600" />,
       bg: "bg-teal-50",
       text: "text-teal-700",
       border: "border-teal-200",
       bar: "bg-teal-600",
-    },
-    "Co-piloto Chat": {
-      bg: "bg-indigo-50",
-      text: "text-indigo-700",
-      border: "border-indigo-200",
-      bar: "bg-indigo-500",
-    },
-    "Agente Creador": {
-      bg: "bg-blue-50",
-      text: "text-blue-700",
-      border: "border-blue-200",
-      bar: "bg-blue-600",
-    },
-    "Agente Revisor": {
-      bg: "bg-slate-100",
-      text: "text-slate-700",
-      border: "border-slate-300",
-      bar: "bg-slate-600",
-    },
-  };
-
-export function getRoleBadge(role: string, t: TFunction) {
-  const r = role.toLowerCase();
-  if (r.includes("checklist")) {
-    const isRemed = r.includes("remed");
+      category: t("projectMonitoring.correction", "Correction"),
+    };
+  }
+  if (roleId === "checklist_evaluation" || roleId.includes("checklist")) {
     return {
       icon: <ListChecks className="h-3.5 w-3.5 text-emerald-600" />,
-      bg: isRemed ? "bg-teal-50" : "bg-emerald-50",
-      text: isRemed ? "text-teal-700" : "text-emerald-700",
-      border: isRemed ? "border-teal-200" : "border-emerald-200",
-      bar: isRemed ? "bg-teal-600" : "bg-emerald-500",
-      category: isRemed
-        ? t("projectMonitoring.correction", "Correction")
-        : t("projectMonitoring.checklist", "Checklist"),
+      bg: "bg-emerald-50",
+      text: "text-emerald-700",
+      border: "border-emerald-200",
+      bar: "bg-emerald-500",
+      category: t("projectMonitoring.checklist", "Checklist"),
     };
   }
-  if (r.includes("audit") || r.includes("anal")) {
-    const isRemed = r.includes("remed");
+  if (roleId === "audit_remediation" || roleId.includes("audit_remed")) {
     return {
       icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
-      bg: isRemed ? "bg-orange-50" : "bg-amber-50",
-      text: isRemed ? "text-orange-700" : "text-amber-700",
-      border: isRemed ? "border-orange-200" : "border-amber-200",
-      bar: isRemed ? "bg-orange-600" : "bg-amber-500",
-      category: isRemed
-        ? t("projectMonitoring.remediation", "Remediation")
-        : t("projectMonitoring.audit", "Audit"),
+      bg: "bg-orange-50",
+      text: "text-orange-700",
+      border: "border-orange-200",
+      bar: "bg-orange-600",
+      category: t("projectMonitoring.remediation", "Remediation"),
     };
   }
-  if (r.includes("aclarar") || r.includes("clarif")) {
-    const isApply = r.includes("aplica") || r.includes("apply");
+  if (roleId === "audit_analysis" || roleId.includes("audit")) {
+    return {
+      icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
+      bg: "bg-amber-50",
+      text: "text-amber-700",
+      border: "border-amber-200",
+      bar: "bg-amber-500",
+      category: t("projectMonitoring.audit", "Audit"),
+    };
+  }
+  if (roleId === "clarify_apply" || roleId.includes("clarify_apply")) {
     return {
       icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
-      bg: isApply ? "bg-purple-50" : "bg-violet-50",
-      text: isApply ? "text-purple-700" : "text-violet-700",
-      border: isApply ? "border-purple-200" : "border-violet-200",
-      bar: isApply ? "bg-purple-600" : "bg-violet-500",
-      category: isApply
-        ? t("projectMonitoring.apply", "Apply")
-        : t("projectMonitoring.clarification", "Clarification"),
+      bg: "bg-purple-50",
+      text: "text-purple-700",
+      border: "border-purple-200",
+      bar: "bg-purple-600",
+      category: t("projectMonitoring.apply", "Apply"),
     };
   }
-  if (r.includes("co-piloto") || r.includes("chat")) {
+  if (roleId === "clarify_questions" || roleId.includes("clarif")) {
+    return {
+      icon: <Sparkles className="h-3.5 w-3.5 text-violet-600" />,
+      bg: "bg-violet-50",
+      text: "text-violet-700",
+      border: "border-violet-200",
+      bar: "bg-violet-500",
+      category: t("projectMonitoring.clarification", "Clarification"),
+    };
+  }
+  if (roleId === "copilot") {
     return {
       icon: <MessageSquare className="h-3.5 w-3.5 text-indigo-600" />,
       bg: "bg-indigo-50",
@@ -416,7 +302,7 @@ export function getRoleBadge(role: string, t: TFunction) {
       category: t("projectMonitoring.copilot", "Copilot"),
     };
   }
-  if (r.includes("revisor") || r.includes("reviewer")) {
+  if (roleId === "reviewer") {
     return {
       icon: <Eye className="h-3.5 w-3.5 text-slate-600" />,
       bg: "bg-slate-100",
@@ -436,101 +322,54 @@ export function getRoleBadge(role: string, t: TFunction) {
   };
 }
 
-const TELEMETRY_STAGE_KEYS: Record<string, string> = {
-  brief: "discovery",
-  discovery: "discovery",
-  descubrimiento: "discovery",
-  roadmap: "roadmap",
-  specs: "specs",
-  especificaciones: "specs",
-  overview: "overview",
-  requirements: "requirements",
-  requisitos: "requirements",
-  requerimientos: "requirements",
-  design: "design",
-  diseno: "design",
-  tasks: "tasks",
-  tareas: "tasks",
-  code: "code",
-  codigo: "code",
-  transversal: "transversal",
-  "cross-cutting": "transversal",
-};
-
-const STAGE_STYLE_KEYS: Record<string, string> = {
-  discovery: "Discovery",
-  roadmap: "Roadmap",
-  specs: "Specs",
-  overview: "Overview",
-  requirements: "Requirements",
-  design: "Design",
-  tasks: "Tasks",
-  code: "Code",
-  transversal: "Transversal",
-};
-
-function getTelemetryStageKey(stage: string) {
-  const normalized = stage
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-  const rawStage = normalized.includes(":")
-    ? (normalized.split(":").at(-1)?.trim() ?? normalized)
-    : normalized;
-  return TELEMETRY_STAGE_KEYS[rawStage] ?? TELEMETRY_STAGE_KEYS[normalized] ?? null;
+function resolveMonitoringStageLabel(
+  canonicalStageId: string,
+  fallbackStage: string,
+  t: TFunction,
+) {
+  if (canonicalStageId && canonicalStageId in STAGE_ORDER_BY_CANONICAL_ID) {
+    return t(`projectMonitoring.stages.${canonicalStageId}`, fallbackStage || canonicalStageId);
+  }
+  return fallbackStage || canonicalStageId;
 }
 
-function localizeStage(stage: string, t: TFunction) {
-  const key = getTelemetryStageKey(stage);
-  return key ? t(`projectMonitoring.stages.${key}`) : stage;
+function resolveMonitoringRoleLabel(canonicalRoleId: string, fallbackRole: string, t: TFunction) {
+  switch (canonicalRoleId) {
+    case "checklist_remediation":
+      return t("projectMonitoring.correction");
+    case "checklist_evaluation":
+      return t("projectMonitoring.checklist");
+    case "audit_remediation":
+      return t("projectMonitoring.remediation");
+    case "audit_analysis":
+      return t("projectMonitoring.audit");
+    case "clarify_apply":
+      return t("projectMonitoring.apply");
+    case "clarify_questions":
+      return t("projectMonitoring.clarification");
+    case "copilot":
+      return t("projectMonitoring.copilot");
+    case "reviewer":
+      return t("projectMonitoring.reviewer");
+    case "creator":
+      return t("projectMonitoring.creator");
+    default:
+      return fallbackRole || canonicalRoleId;
+  }
 }
 
-function localizeRole(role: string, t: TFunction) {
-  const value = role.toLowerCase();
-  if (value.includes("checklist")) {
-    return value.includes("remed")
-      ? t("projectMonitoring.correction")
-      : t("projectMonitoring.checklist");
+function resolveTelemetryDisplayLabel(
+  canonicalStageId: string,
+  canonicalRoleId: string,
+  fallbackCombinedLabel: string,
+  t: TFunction,
+) {
+  const stageLabel = resolveMonitoringStageLabel(canonicalStageId, fallbackCombinedLabel, t);
+  if (!canonicalRoleId || canonicalRoleId === "creator") {
+    return stageLabel;
   }
-  if (value.includes("audit") || value.includes("anal")) {
-    return value.includes("remed") || value.includes("apply")
-      ? t("projectMonitoring.remediation")
-      : t("projectMonitoring.audit");
-  }
-  if (value.includes("clarif") || value.includes("aclar")) {
-    return value.includes("apply") || value.includes("aplica")
-      ? t("projectMonitoring.apply")
-      : t("projectMonitoring.clarification");
-  }
-  if (value.includes("chat") || value.includes("copilot") || value.includes("co-piloto")) {
-    return t("projectMonitoring.copilot");
-  }
-  if (value.includes("review") || value.includes("revisor")) {
-    return t("projectMonitoring.reviewer");
-  }
-  if (value.includes("creator") || value.includes("creador") || value.includes("agente")) {
-    return t("projectMonitoring.creator");
-  }
-  return role;
-}
-
-function localizeTelemetryLabel(label: string, t: TFunction) {
-  const parts = label.split(/\s*·\s*/, 2);
-  if (parts.length === 2) {
-    return `${localizeRole(parts[0], t)} · ${localizeStage(parts[1], t)}`;
-  }
-  return localizeStage(label, t);
-}
-
-function getStageStyle(stage: string) {
-  const styleKey = getTelemetryStageKey(stage);
-  return STAGE_BADGE_STYLE[styleKey ? STAGE_STYLE_KEYS[styleKey] : ""];
-}
-
-function getStageColor(stage: string, fallback: string) {
-  const styleKey = getTelemetryStageKey(stage);
-  return STAGE_COLOR_MAP_FRONTEND[styleKey ? STAGE_STYLE_KEYS[styleKey] : ""] || fallback;
+  const roleLabel = resolveMonitoringRoleLabel(canonicalRoleId, "", t);
+  return roleLabel ? `${roleLabel} · ${stageLabel}` : stageLabel;
 }
 
 export function ProjectMonitoring({
@@ -595,34 +434,49 @@ export function ProjectMonitoring({
 
   const donutTotal = stageItems.reduce((a, b) => a + b.cost, 0);
   let cumulative = 0;
-  const segments = stageItems.map((s) => {
+  const segments = stageItems.map((stageCostItem) => {
     const start = donutTotal > 0 ? (cumulative / donutTotal) * 360 : 0;
-    cumulative += s.cost;
+    cumulative += stageCostItem.cost;
     const end = donutTotal > 0 ? (cumulative / donutTotal) * 360 : 0;
+    const canonicalStageId = stageCostItem.canonicalStageId || stageCostItem.stage.toLowerCase();
+    const canonicalRoleId = stageCostItem.canonicalRoleId || "";
     return {
       start,
       end,
-      color: getStageColor(s.stage, s.color || "#6366f1"),
-      label: localizeTelemetryLabel(s.stage, t),
-      key: s.stage,
-      cost: s.cost,
+      color: stageCostItem.color || STAGE_COLOR_BY_CANONICAL_ID[canonicalStageId] || "#6366f1",
+      label: resolveTelemetryDisplayLabel(
+        canonicalStageId,
+        canonicalRoleId,
+        stageCostItem.stage,
+        t,
+      ),
+      key: `${canonicalRoleId}:${canonicalStageId}:${stageCostItem.stage}`,
+      cost: stageCostItem.cost,
     };
   });
 
-  // Filter & Sort logic
-  const availableStages = Array.from(new Set(usage.map((u) => u.stage)));
+  // Filter & Sort logic keyed by canonical stage identifier
+  const availableStages = Array.from(
+    new Map(
+      usage.map((entry) => {
+        const canonicalId = entry.canonicalStageId || entry.stage;
+        return [canonicalId, { id: canonicalId, fallback: entry.stage }];
+      }),
+    ).values(),
+  );
   const availableModels = Array.from(new Set(usage.map((u) => u.model)));
 
-  const filteredUsage = usage.filter((u) => {
-    if (selectedStage !== "all" && u.stage !== selectedStage) return false;
-    if (selectedModel !== "all" && u.model !== selectedModel) return false;
+  const filteredUsage = usage.filter((entry) => {
+    const stageKey = entry.canonicalStageId || entry.stage;
+    if (selectedStage !== "all" && stageKey !== selectedStage) return false;
+    if (selectedModel !== "all" && entry.model !== selectedModel) return false;
     return true;
   });
 
   const sortedUsage = [...filteredUsage].sort((a, b) => {
     if (sortField === "stage") {
-      const rankA = STAGE_RANK[STAGE_STYLE_KEYS[getTelemetryStageKey(a.stage) || ""]] || 99;
-      const rankB = STAGE_RANK[STAGE_STYLE_KEYS[getTelemetryStageKey(b.stage) || ""]] || 99;
+      const rankA = STAGE_ORDER_BY_CANONICAL_ID[a.canonicalStageId || ""] || 99;
+      const rankB = STAGE_ORDER_BY_CANONICAL_ID[b.canonicalStageId || ""] || 99;
       return sortDir === "asc" ? rankA - rankB : rankB - rankA;
     }
 
@@ -830,9 +684,9 @@ export function ProjectMonitoring({
                   <option value="all">
                     {t("projectMonitoring.allStages", "All")} ({availableStages.length})
                   </option>
-                  {availableStages.map((stg) => (
-                    <option key={stg} value={stg}>
-                      {localizeStage(stg, t)}
+                  {availableStages.map((stageOption) => (
+                    <option key={stageOption.id} value={stageOption.id}>
+                      {resolveMonitoringStageLabel(stageOption.id, stageOption.fallback, t)}
                     </option>
                   ))}
                 </select>
@@ -918,12 +772,14 @@ export function ProjectMonitoring({
             </thead>
             <tbody>
               {sortedUsage.length > 0 ? (
-                sortedUsage.map((r, i) => {
-                  const total = r.inputCost + r.outputCost;
-                  const pct = (total / maxRowCost) * 100;
-                  const providerLabel = catalog[r.provider]?.label || r.provider;
-                  const roleBadge = getRoleBadge(r.role, t);
-                  const stgStyle = getStageStyle(r.stage) || {
+                sortedUsage.map((usageEntry, index) => {
+                  const total = usageEntry.inputCost + usageEntry.outputCost;
+                  const percentage = (total / maxRowCost) * 100;
+                  const providerLabel = catalog[usageEntry.provider]?.label || usageEntry.provider;
+                  const canonicalRoleId = usageEntry.canonicalRoleId || "";
+                  const canonicalStageId = usageEntry.canonicalStageId || "";
+                  const roleBadge = resolveMonitoringRoleBadge(canonicalRoleId, usageEntry.role, t);
+                  const stageStyle = STAGE_BADGE_STYLE_BY_CANONICAL_ID[canonicalStageId] || {
                     bg: "bg-indigo-50",
                     text: "text-indigo-600",
                     border: "border-indigo-200",
@@ -931,7 +787,7 @@ export function ProjectMonitoring({
                   };
                   return (
                     <tr
-                      key={i}
+                      key={index}
                       className="border-b border-slate-100 hover:bg-slate-50/60 transition-colors"
                     >
                       <td className="py-2.5 pr-3">
@@ -943,7 +799,7 @@ export function ProjectMonitoring({
                           </div>
                           <div className="flex flex-col min-w-0">
                             <span className="font-semibold text-slate-800 text-xs truncate">
-                              {localizeRole(r.role, t)}
+                              {resolveMonitoringRoleLabel(canonicalRoleId, usageEntry.role, t)}
                             </span>
                             <span className="text-[10px] text-slate-400 font-medium">
                               {roleBadge.category}
@@ -953,27 +809,27 @@ export function ProjectMonitoring({
                       </td>
                       <td className="py-2.5 pr-3">
                         <span
-                          className={`inline-flex items-center rounded-md ${stgStyle.bg} ${stgStyle.text} border ${stgStyle.border} px-2.5 py-0.5 text-xs font-semibold`}
+                          className={`inline-flex items-center rounded-md ${stageStyle.bg} ${stageStyle.text} border ${stageStyle.border} px-2.5 py-0.5 text-xs font-semibold`}
                         >
-                          {localizeStage(r.stage, t)}
+                          {resolveMonitoringStageLabel(canonicalStageId, usageEntry.stage, t)}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3">
                         <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                          {providerLabel} · {r.model}
+                          {providerLabel} · {usageEntry.model}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3 text-right tabular-nums text-slate-700">
-                        {fmtTokens(r.inputTokens)}
+                        {fmtTokens(usageEntry.inputTokens)}
                       </td>
                       <td className="py-2.5 pr-3 text-right tabular-nums text-slate-700">
-                        {fmtTokens(r.outputTokens)}
+                        {fmtTokens(usageEntry.outputTokens)}
                       </td>
                       <td className="py-2.5 pr-3 text-right tabular-nums text-muted-foreground">
-                        {fmtCost(r.inputCost)}
+                        {fmtCost(usageEntry.inputCost)}
                       </td>
                       <td className="py-2.5 pr-3 text-right tabular-nums text-muted-foreground">
-                        {fmtCost(r.outputCost)}
+                        {fmtCost(usageEntry.outputCost)}
                       </td>
                       <td className="py-2.5 pr-3 text-right tabular-nums font-semibold text-foreground">
                         {fmtCost(total)}
@@ -982,7 +838,7 @@ export function ProjectMonitoring({
                         <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                           <div
                             className={`h-full rounded-full ${roleBadge.bar}`}
-                            style={{ width: `${pct}%` }}
+                            style={{ width: `${percentage}%` }}
                           />
                         </div>
                       </td>

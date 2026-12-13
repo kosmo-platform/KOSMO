@@ -1,5 +1,5 @@
 import { persistProjectDocument } from "@/lib/project-documents";
-import { authenticatedFetch } from "@/lib/api/client";
+import { getProjectDocumentContent, updateAgentChatMessageStatus } from "@/lib/api/api";
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { specDisplayName } from "@/lib/spec-labels";
@@ -92,7 +92,14 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { DOCS, SPEC_DOCS, STAGE_COLORS } from "@/lib/constants";
+import { DOCS, STAGE_COLORS } from "@/lib/constants";
+import {
+  getLatestSddWorkflowCatalog,
+  getQualityGatesSupportForDocumentKey,
+  getUserFacingGlobalPhases,
+  getUserFacingSpecificationDocumentKeys,
+  useSddWorkflowCatalog,
+} from "@/hooks/use-sdd-workflow-catalog";
 import { docKey, generatedKey } from "@/lib/storage";
 import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
@@ -176,14 +183,20 @@ import { apiClient } from "@/lib/api/client";
 
 export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
 
-export function buildSequence(specs: SpecRef[]): DocSlot[] {
-  const seq: DocSlot[] = [
-    { specId: null, specName: null, doc: "brief" },
-    { specId: null, specName: null, doc: "roadmap" },
-    { specId: null, specName: null, doc: "specs" },
-  ];
-  for (const s of specs)
-    for (const d of SPEC_DOCS) seq.push({ specId: s.id, specName: s.name, doc: d });
+export function buildSequence(
+  specs: SpecRef[],
+  specificationDocumentKeys?: DocKey[],
+  globalDocumentKeys?: DocKey[],
+): DocSlot[] {
+  const catalog = getLatestSddWorkflowCatalog();
+  const globals =
+    globalDocumentKeys ??
+    getUserFacingGlobalPhases(catalog).map((phase) => phase.document_key as DocKey);
+  const specDocs = specificationDocumentKeys ?? getUserFacingSpecificationDocumentKeys(catalog);
+  const seq: DocSlot[] = globals.map((doc) => ({ specId: null, specName: null, doc }));
+  for (const s of specs) {
+    for (const d of specDocs) seq.push({ specId: s.id, specName: s.name, doc: d });
+  }
   return seq;
 }
 
@@ -541,17 +554,7 @@ export function Workspace({
     if (msgId) {
       setProposalStatusUpdate({ id: msgId, status: "applied" });
       if (token && !msgId.startsWith("prop_")) {
-        const backendUrl =
-          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-          "http://localhost:8000";
-        authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: "applied" }),
-        }).catch(() => {});
+        updateAgentChatMessageStatus(token, msgId, "applied").catch(() => {});
       }
     }
 
@@ -578,17 +581,7 @@ export function Workspace({
     if (msgId) {
       setProposalStatusUpdate({ id: msgId, status: "discarded" });
       if (token && !msgId.startsWith("prop_")) {
-        const backendUrl =
-          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-          "http://localhost:8000";
-        authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: "discarded" }),
-        }).catch(() => {});
+        updateAgentChatMessageStatus(token, msgId, "discarded").catch(() => {});
       }
     }
   };
@@ -984,7 +977,12 @@ export function Workspace({
     });
   }, [projectId, autoStartBrief, generated, generatedLoaded, working, doc, specId, t]);
 
-  const seq = buildSequence(specs);
+  const sddWorkflowCatalog = useSddWorkflowCatalog();
+  const userFacingGlobalDocs = getUserFacingGlobalPhases(sddWorkflowCatalog).map(
+    (phase) => phase.document_key as DocKey,
+  );
+  const userFacingSpecDocs = getUserFacingSpecificationDocumentKeys(sddWorkflowCatalog);
+  const seq = buildSequence(specs, userFacingSpecDocs, userFacingGlobalDocs);
   const idx = seq.findIndex((x) => x.specId === specId && x.doc === doc);
   const slot = seq[idx] ?? seq[0];
   const visibleSpecName = slot.specId
@@ -1002,12 +1000,12 @@ export function Workspace({
   // Overview es siempre el punto de entrada.
   const isSpecPhaseUnlocked = (targetSpecId: string | null, targetDoc: DocKey) => {
     if (!targetSpecId) return true;
-    const phaseIndex = SPEC_DOCS.indexOf(targetDoc);
+    const phaseIndex = userFacingSpecDocs.indexOf(targetDoc);
     if (phaseIndex <= 0) return true;
     if (!generatedLoaded) return false;
-    return SPEC_DOCS.slice(0, phaseIndex).every((phase) =>
-      Boolean(generated[docKey(targetSpecId, phase)]),
-    );
+    return userFacingSpecDocs
+      .slice(0, phaseIndex)
+      .every((phase) => Boolean(generated[docKey(targetSpecId, phase)]));
   };
 
   const navigateTo = async (targetSpecId: string | null, targetDoc: DocKey) => {
@@ -1190,8 +1188,8 @@ export function Workspace({
   const phaseOrderLocked =
     settings.strict_spec_order && !!slot.specId && !lock.specUnlocked(slot.specId);
 
-  // Stepper context: 3 spec-level steps (Visión → Requisitos → Construir Solución)
-  const specStepDocs: DocKey[] = SPEC_DOCS;
+  // Stepper context: specification-level phases driven by SddWorkflowCatalog
+  const specStepDocs: DocKey[] = userFacingSpecDocs;
   const contextSpec = slot.specId ? (specs.find((s) => s.id === slot.specId) ?? null) : null;
   const specStepActiveIdx = isSpecPhase ? specStepDocs.indexOf(slot.doc) : -1;
   const discoveryGenerated = generatedLoaded && !!generated["brief"];
@@ -1224,16 +1222,9 @@ export function Workspace({
     }
 
     if (token) {
-      const backendUrl =
-        (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-        "http://localhost:8000";
-      let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${slot.doc}`;
-      if (slot.specId) url += `?spec_id=${slot.specId}`;
-
-      authenticatedFetch(url, { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => r.json())
+      getProjectDocumentContent(token, projectId, slot.doc, slot.specId)
         .then((data) => {
-          const c = data.content || "";
+          const c = data?.content || "";
           if (c) {
             setCurrentDocContent(c);
             try {
@@ -1408,14 +1399,13 @@ export function Workspace({
                       ? specs.length > 0
                       : isGenerated;
 
-              const showClarify =
-                isCurrentPhaseGenerated &&
-                ["brief", "discovery", "roadmap", "requirements"].includes(slot.doc);
-              const showAnalyze =
-                isCurrentPhaseGenerated &&
-                ["roadmap", "overview", "requirements", "tasks"].includes(slot.doc);
-              const showChecklist =
-                isCurrentPhaseGenerated && ["overview", "requirements", "tasks"].includes(slot.doc);
+              const qualityGatesSupport = getQualityGatesSupportForDocumentKey(
+                sddWorkflowCatalog,
+                slot.doc,
+              );
+              const showClarify = isCurrentPhaseGenerated && qualityGatesSupport.clarify;
+              const showAnalyze = isCurrentPhaseGenerated && qualityGatesSupport.analyze;
+              const showChecklist = isCurrentPhaseGenerated && qualityGatesSupport.checklist;
 
               return (
                 <>
@@ -1861,16 +1851,14 @@ export function Workspace({
                   {phaseOrderLocked && (
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md">
                       <Lock className="h-3.5 w-3.5 text-amber-600" />
-                      Termina primero la spec anterior
+                      {t("workspace.finishPreviousSpecShort")}
                     </span>
                   )}
                   <button
                     onClick={() => startGenerate(slot, "generate")}
                     disabled={phaseOrderLocked}
                     title={
-                      phaseOrderLocked
-                        ? "Las specs se trabajan en orden: termina primero la spec anterior"
-                        : undefined
+                      phaseOrderLocked ? t("workspace.finishPreviousSpecOrderHint") : undefined
                     }
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >

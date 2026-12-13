@@ -1,4 +1,3 @@
-import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useMemo } from "react";
 import {
   Copy,
@@ -14,85 +13,45 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/kosmo/common";
 import { useAuth } from "@/hooks/use-auth";
+import { useCodegenSettings } from "@/hooks/use-codegen-settings";
+import { getProjectDocumentContent } from "@/lib/api/api";
 import { mdToHtml } from "@/lib/markdown";
 import { useTranslation } from "react-i18next";
-
-export const CANONICAL_CONSTITUTION = `# Constitución Técnica del Proyecto (Steering)
-
-## 1. Visión y Estrategia de Arquitectura
-- **Patrón Arquitectónico:** Monolito Modular (Modular Monolith) con descomposición por Rebanadas Verticales de Dominio (Vertical Slicing).
-- **Aislamiento Funcional:** Cada módulo encapsula su propia lógica de negocio, contratos de API, esquemas Pydantic y persistencia, comunicándose mediante interfaces bien definidas.
-- **Entorno de Ejecución:** Prototipo local (MVP) autónomo y ejecutable en máquina de desarrollo.
-
-## 2. Convenciones de Stack Tecnológico
-
-### Frontend
-- **Framework:** React 19 con Vite
-- **Lenguaje:** TypeScript estricto (Strict Mode)
-- **Estilos:** TailwindCSS v4
-- **Iconografía:** Lucide React (\`lucide-react\`)
-- **Ruteo:** TanStack / SPA moderno
-- **Estilo Visual:** \`rounded-2xl\`, sombras sutiles (\`shadow-sm\`), paleta pizarra (\`bg-slate-50\`), tipografía clara y transiciones fluidas.
-
-### Backend
-- **Framework:** FastAPI (Python 3.12+)
-- **Validación y DTOs:** Pydantic v2 (\`BaseModel\`, \`Field\`)
-- **ORM / Persistencia:** SQLAlchemy 2.0
-- **Base de Datos:** SQLite embebido configurado mediante \`DATABASE_URL\` con PRAGMA \`foreign_keys=ON\` y modo WAL
-- **Migraciones:** Alembic versionado; ejecutar \`alembic upgrade head\` antes de arrancar
-- **Prohibido:** \`Base.metadata.create_all\` como estrategia de producción o modificar migraciones publicadas
-- **Estructura de Capas:** Routers -> Services -> Repositories -> Models
-
-### API & Seguridad
-- **Estilo de API:** RESTful con respuestas JSON estructuradas y tipadas.
-- **Autenticación & Autorización:** JWT con control de acceso basado en roles (RBAC) multi-tenant básico.
-- **Documentación de API:** Swagger / OpenAPI interactivo en \`/docs\`.
-- **CORS:** Middleware \`CORSMiddleware\` leyendo \`BACKEND_CORS_ORIGINS\` y compatible con dominios \`*.onrender.com\`.
-
-### Entorno y Dependencias
-- **Tipo:** Aplicación ejecutable localmente y desplegable en Render.
-- **Regla:** SQLite es el motor de persistencia del prototipo desplegable en Render y de verificación automatizada. Las migraciones viven en \`src/backend/migrations/versions/\`.
-
-## 3. Principios y Reglas de Desarrollo
-1. **Completitud y Cero Mocks Incompletos:** Todo endpoint y servicio debe implementar lógica real de persistencia y validación.
-2. **Consistencia Cross-Artifact:** Los modelos y esquemas backend deben alinearse fielmente con los artefactos de Requisitos y Diseño.
-3. **Manejo Robusto de Errores:** Respuestas de error estandarizadas con códigos HTTP semánticos (400, 401, 403, 404, 422, 500).
-`;
 
 export function StandardsTab({ projectId }: { projectId?: string }) {
   const { t } = useTranslation();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
+  const codegenSettings = useCodegenSettings();
+  const defaultSteeringMarkdown = codegenSettings.default_steering_markdown ?? "";
+  const technologyStack = codegenSettings.technology_stack;
 
-  const [content, setContent] = useState<string>(CANONICAL_CONSTITUTION);
+  const [projectSteeringContent, setProjectSteeringContent] = useState<string | null>(null);
   const [rawMode, setRawMode] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
   useEffect(() => {
     if (!projectId || !token) {
-      setContent(CANONICAL_CONSTITUTION);
+      setProjectSteeringContent(null);
       return;
     }
-    let mounted = true;
-    const backendUrl =
-      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-      "http://localhost:8000";
-
-    authenticatedFetch(`${backendUrl}/api/v1/projects/${projectId}/documents/steering`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => (r.ok ? r.json() : null))
+    const controller = new AbortController();
+    getProjectDocumentContent(token, projectId, "steering", null, controller.signal)
       .then((data) => {
-        if (mounted && data?.content && data.content.trim().length > 10) {
-          setContent(data.content);
+        if (!controller.signal.aborted && data?.content && data.content.trim().length > 10) {
+          setProjectSteeringContent(data.content);
+        } else if (!controller.signal.aborted) {
+          setProjectSteeringContent(null);
         }
       })
       .catch(() => {});
 
     return () => {
-      mounted = false;
+      controller.abort();
     };
   }, [projectId, token]);
+
+  const content = projectSteeringContent ?? defaultSteeringMarkdown;
 
   const renderedHtml = useMemo(() => mdToHtml(content), [content]);
 
@@ -135,14 +94,14 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
           </span>
         </div>
 
-        {/* Quick Tech Stack Ribbon */}
+        {/* Quick Tech Stack Ribbon (from backend SSOT) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
           <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80">
             <Cpu className="h-4 w-4 text-sky-500 shrink-0" />
             <div className="min-w-0 truncate">
               <span className="text-[10px] text-slate-400 block font-medium">Frontend</span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                React 19 · Vite · Tailwind 4
+                {technologyStack?.frontend_runtime || "React · Vite · Tailwind"}
               </span>
             </div>
           </div>
@@ -152,7 +111,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
             <div className="min-w-0 truncate">
               <span className="text-[10px] text-slate-400 block font-medium">Backend</span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                FastAPI · Pydantic v2
+                {technologyStack?.backend_runtime || "FastAPI · Python"}
               </span>
             </div>
           </div>
@@ -164,7 +123,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 {t("constitution.database", "Database")}
               </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                SQLite · SQLAlchemy · Alembic
+                {technologyStack?.database_runtime || "SQLite · SQLAlchemy · Alembic"}
               </span>
             </div>
           </div>
@@ -176,7 +135,7 @@ export function StandardsTab({ projectId }: { projectId?: string }) {
                 {t("constitution.architecture", "Architecture")}
               </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                Monolito Modular · RBAC
+                {technologyStack?.display_name || "FastAPI + React"}
               </span>
             </div>
           </div>

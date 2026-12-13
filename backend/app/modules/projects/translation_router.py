@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.core.external_services import SSE_STREAM_HEADERS
 from app.core.limiter import rate_limit
 from app.modules.agents.translation_diagnostics import (
     TranslationFailureError,
@@ -94,5 +95,5 @@ async def translation_stream(
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=SSE_STREAM_HEADERS,
     )

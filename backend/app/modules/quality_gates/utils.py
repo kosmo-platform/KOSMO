@@ -3,10 +3,12 @@ import re
 
 import json_repair
 
+from app.core.external_services import to_persisted_document_key
+
 
 def normalize_qg_doc_key(doc_key: str) -> str:
     """Maps legacy 'discovery' doc_key alias to canonical DB 'brief'."""
-    return "brief" if doc_key == "discovery" else doc_key
+    return to_persisted_document_key(doc_key)
 
 
 def parse_quality_gates_json(content_text: str) -> dict | None:

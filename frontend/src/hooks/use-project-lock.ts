@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./use-auth";
 import { useCodeGen } from "./use-codegen";
+import { useCodegenSettings } from "./use-codegen-settings";
 import { apiClient } from "@/lib/api/client";
 
 type DocRow = { doc_key: string; spec_id: string | null; generated: boolean };
@@ -21,6 +22,8 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
   const token = session?.access_token ?? null;
   const qc = useQueryClient();
   const codeGen = useCodeGen();
+  const codegenSettings = useCodegenSettings();
+  const lockDisabled = codegenSettings.lock_mode === "free";
   const projectRun = codeGen.runs.find((run) => run.projectId === projectId && run.isGenerating);
   const wasGeneratingRef = useRef(false);
   useEffect(() => {
@@ -72,7 +75,7 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
       walk(runningSpecId);
     }
     return {
-      projectLocked: projectGenerating,
+      projectLocked: projectGenerating && !lockDisabled,
       runningSpecId,
       runningSpecName: specs.find((s) => s.id === runningSpecId)?.name ?? null,
       implementedSpecIds: implemented,
@@ -85,7 +88,7 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
         return specs.slice(0, idx).every((s) => implemented.has(s.id));
       },
       canWriteDoc: (specId: string | null) => {
-        if (!projectGenerating) return true;
+        if (lockDisabled || !projectGenerating) return true;
         if (specId === null) return false; // documentos globales
         if (specId === runningSpecId) return false;
         if (upstreams.has(specId)) return false;
@@ -93,5 +96,5 @@ export function useProjectLock(projectId: string, specs: ProjectSpecRef[]) {
         return true;
       },
     };
-  }, [data, specs, projectRun]);
+  }, [data, specs, projectRun, lockDisabled]);
 }

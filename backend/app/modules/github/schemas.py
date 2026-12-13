@@ -67,7 +67,29 @@ class GitHubStatusResponse(BaseModel):
     connected: bool
     username: str | None = None
     avatar_url: str | None = None
-    error: str | None = None
+    error: Literal["not_configured", "network_error", "unknown"] | None = None
+
+
+class ProjectSpecsPushRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+    selected_paths: list[str] | None = Field(default=None, max_length=500)
+
+
+class ProjectSpecsPushResponse(BaseModel):
+    success: bool
+    commit_sha: str
+    commit_url: str
+    files_count: int
+
+
+class UpdatedSpecificationDocument(BaseModel):
+    document_key: str
+    specification_id: str | None = None
+
+
+class ProjectSpecsPullResponse(BaseModel):
+    downloaded_files_count: int
+    updated_documents: list[UpdatedSpecificationDocument] = Field(default_factory=list)
 
 
 class GitHubDeviceStartResponse(BaseModel):

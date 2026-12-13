@@ -20,6 +20,11 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AgentsConfig, AgentSpec, ApiKeys, StageKey } from "@/lib/types";
+import {
+  getAssignedAgentCountForPhase,
+  getQualityGatesSupportForDocumentKey,
+  useSddWorkflowCatalog,
+} from "@/hooks/use-sdd-workflow-catalog";
 import { AgentConfigCard } from "./AgentConfigCard";
 import type { FlowPhaseKey } from "./FlowCanvas";
 
@@ -41,6 +46,9 @@ export function PhaseConfigModal({
   onClose,
 }: PhaseConfigModalProps) {
   const { t } = useTranslation();
+  const sddCatalog = useSddWorkflowCatalog();
+  const assignedCount = getAssignedAgentCountForPhase(sddCatalog, selectedPhase);
+  const qualityGatesSupport = getQualityGatesSupportForDocumentKey(sddCatalog, selectedPhase);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -76,56 +84,56 @@ export function PhaseConfigModal({
           title: t("workspace.discovery"),
           subtitle: t("agentFlow.discoveryModalSubtitle"),
           icon: Compass,
-          assignedCount: 3,
+          assignedCount,
         };
       case "roadmap":
         return {
           title: t("workspace.roadmap"),
           subtitle: t("agentFlow.roadmapModalSubtitle"),
           icon: Map,
-          assignedCount: 4,
+          assignedCount,
         };
       case "specs":
         return {
           title: t("workspace.specs"),
           subtitle: t("agentFlow.specsModalSubtitle"),
           icon: Layers,
-          assignedCount: 2,
+          assignedCount,
         };
       case "overview":
         return {
           title: t("workspace.overview"),
           subtitle: t("agentFlow.overviewModalSubtitle"),
           icon: Search,
-          assignedCount: 4,
+          assignedCount,
         };
       case "requirements":
         return {
           title: t("workspace.requirements"),
           subtitle: t("agentFlow.requirementsModalSubtitle"),
           icon: ListChecks,
-          assignedCount: 5,
+          assignedCount,
         };
       case "design":
         return {
           title: t("workspace.design"),
           subtitle: t("agentFlow.designModalSubtitle"),
           icon: Wrench,
-          assignedCount: 2,
+          assignedCount,
         };
       case "tasks":
         return {
           title: t("workspace.tasks"),
           subtitle: t("agentFlow.tasksModalSubtitle"),
           icon: CheckSquare,
-          assignedCount: 4,
+          assignedCount,
         };
       case "code":
         return {
           title: t("workspace.code"),
           subtitle: t("agentFlow.codeModalSubtitle"),
           icon: Code2,
-          assignedCount: 1,
+          assignedCount,
         };
     }
   };
@@ -259,7 +267,7 @@ export function PhaseConfigModal({
               />
 
               {/* Clarificador (Aclarar) para fases que lo soportan */}
-              {["discovery", "roadmap", "requirements"].includes(selectedPhase) && (
+              {qualityGatesSupport.clarify && (
                 <AgentConfigCard
                   roleTitle={t("globalSettings.clarifier")}
                   roleIcon={HelpCircle}
@@ -279,7 +287,7 @@ export function PhaseConfigModal({
               )}
 
               {/* Analizador de Coherencia y Trazabilidad */}
-              {["roadmap", "overview", "requirements", "tasks"].includes(selectedPhase) && (
+              {qualityGatesSupport.analyze && (
                 <AgentConfigCard
                   roleTitle={t("agentFlow.analyzer")}
                   roleIcon={BarChart3}
@@ -301,7 +309,7 @@ export function PhaseConfigModal({
               )}
 
               {/* Checklist de Calidad */}
-              {["overview", "requirements", "tasks"].includes(selectedPhase) && (
+              {qualityGatesSupport.checklist && (
                 <AgentConfigCard
                   roleTitle={t("agentFlow.checklist")}
                   roleIcon={ClipboardCheck}

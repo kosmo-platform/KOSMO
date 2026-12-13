@@ -254,7 +254,7 @@ export function HomeView({
                         {isGeneratingThis ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs">
                             <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
-                            Generando...
+                            {t("workspace.generating")}...
                           </span>
                         ) : (
                           <StatusBadge status={p.status} />
@@ -266,7 +266,7 @@ export function HomeView({
                       <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <FileText className="h-3 w-3" />
-                          {p.specsCount} specs
+                          {p.specsCount} {t("myWorkspace.specs").toLowerCase()}
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <Zap className="h-3 w-3" />${p.cost.toFixed(2)}

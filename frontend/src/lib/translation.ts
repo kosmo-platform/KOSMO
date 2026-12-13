@@ -1,6 +1,7 @@
 import { authenticatedFetch, apiClient } from "./api/client";
 import { BACKEND_URL } from "./api/transport";
 import { consumeGenerationStream } from "./api/generation-stream";
+import { getLatestSddWorkflowCatalog } from "@/hooks/use-sdd-workflow-catalog";
 import { mdToHtml } from "./markdown";
 import { docKey } from "./storage";
 import type { DocKey } from "./types";
@@ -120,12 +121,9 @@ export function publishTranslatedDocuments(projectId: string, documents: Documen
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(`kosmo.proposal.${projectId}.`)) localStorage.removeItem(key);
   }
+  const translatableKeys = new Set(getLatestSddWorkflowCatalog().translatable_document_keys);
   for (const item of documents) {
-    if (
-      !["brief", "roadmap", "overview", "requirements", "steering"].includes(item.doc_key) ||
-      !item.content
-    )
-      continue;
+    if (!translatableKeys.has(item.doc_key) || !item.content) continue;
     const key = `kosmo.phase.${projectId}.${docKey(item.spec_id ?? null, item.doc_key as DocKey)}`;
     const value = mdToHtml(item.content);
     localStorage.setItem(key, value);

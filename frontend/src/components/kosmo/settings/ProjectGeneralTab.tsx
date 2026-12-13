@@ -5,6 +5,12 @@ import { Wrench, AlertCircle, CheckCircle2, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useProjectById, useUpdateProject, useVisibleProjects } from "@/hooks/use-project";
 import { Card, PField, inputCls } from "@/components/kosmo/common";
+import {
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+  PROJECT_MAX_TAGS,
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_NAME_MIN_LENGTH,
+} from "@/lib/validation";
 
 function normalizeTag(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, "-");
@@ -18,7 +24,7 @@ function mergeTags(base: string[], rawDraft: string): string[] {
       next.push(clean);
     }
   }
-  return next.slice(0, 12);
+  return next.slice(0, PROJECT_MAX_TAGS);
 }
 
 export function ProjectGeneralTab({ projectId }: { projectId: string }) {
@@ -50,8 +56,11 @@ export function ProjectGeneralTab({ projectId }: { projectId: string }) {
     );
 
   const nameError =
-    !metadataLocked && (trimmedName.length < 2 || trimmedName.length > 120 || isDuplicateName);
-  const descError = !metadataLocked && trimmedDesc.length > 2000;
+    !metadataLocked &&
+    (trimmedName.length < PROJECT_NAME_MIN_LENGTH ||
+      trimmedName.length > PROJECT_NAME_MAX_LENGTH ||
+      isDuplicateName);
+  const descError = !metadataLocked && trimmedDesc.length > PROJECT_DESCRIPTION_MAX_LENGTH;
 
   const isDirty =
     (!metadataLocked &&

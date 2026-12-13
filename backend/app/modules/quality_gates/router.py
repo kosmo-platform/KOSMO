@@ -4,9 +4,10 @@ FastAPI Router for Quality Gates (Clarify, Checklist, Analyze).
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.core.external_services import to_agent_slot_stage_key
 from app.core.limiter import rate_limit
-from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.modules.agents.config_service import AgentConfigService
+from app.modules.agents.credential_resolver import resolve_slot_provider_model_and_key
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.projects.guards import get_authorized_project
@@ -77,31 +78,18 @@ def _resolve_llm_credentials(
     keys = ApiKeysService().get_keys(access_token, user_id)
     configs = AgentConfigService().get_or_default(access_token, user_id, project_id)
 
-    dk = "discovery" if doc_key == "brief" else doc_key
+    stage_key = to_agent_slot_stage_key(doc_key)
     # Prefer reviewer slot for quality gates validation/reasoning, fallback to creator slot
-    reviewer_config = configs.get(f"{dk}.reviewer", {})
-    creator_config = configs.get(f"{dk}.creator", {})
+    reviewer_config = configs.get(f"{stage_key}.reviewer", {})
+    creator_config = configs.get(f"{stage_key}.creator", {})
     slot_config = reviewer_config if reviewer_config.get("provider") else creator_config
 
-    provider = req_provider or slot_config.get("provider", "openai")
-    model_name = req_model or (slot_config.get("model") or default_model_for(provider))
-
-    api_key = keys.get(provider)
-    if not api_key:
-        for p, k in keys.items():
-            if k and p in LLM_PROVIDERS:
-                provider = p
-                api_key = k
-                model_name = default_model_for(p)
-                break
-
-    if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
-        )
-
-    return provider, model_name, api_key
+    return resolve_slot_provider_model_and_key(
+        keys=keys,
+        slot_config=slot_config,
+        requested_provider=req_provider,
+        requested_model=req_model,
+    )
 
 
 # ── CHECKLIST ENDPOINTS ──────────────────────────────────────────────────────

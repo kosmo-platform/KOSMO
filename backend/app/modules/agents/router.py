@@ -16,10 +16,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.core.external_services import SSE_STREAM_HEADERS, to_agent_slot_stage_key
 from app.core.limiter import rate_limit
-from app.core.provider_catalog import LLM_PROVIDERS, default_model_for
 from app.modules.agents.common.document_language import DOCUMENT_PHASES
 from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
+from app.modules.agents.credential_resolver import resolve_slot_provider_model_and_key
 from app.modules.agents.design_generation import DESIGN_TIMEOUT_SECONDS
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.schemas import (
@@ -27,7 +28,9 @@ from app.modules.agents.schemas import (
     AgentConfigsResponse,
     ChatRequest,
     GenerateRequest,
+    SddWorkflowCatalogResponse,
 )
+from app.modules.agents.sdd_workflow_catalog import get_sdd_workflow_catalog_payload
 from app.modules.agents.service import (
     PhaseExecutionContext,
     get_chat_history_from_db,
@@ -154,27 +157,12 @@ async def generate_discovery_stream(
         slot_config = configs.get("discovery.creator", {})
 
     # Override provider/model from request body if provided
-    provider = (body.provider if body and body.provider else None) or slot_config.get(
-        "provider", "openai"
+    provider, model_name, api_key = resolve_slot_provider_model_and_key(
+        keys=keys,
+        slot_config=slot_config,
+        requested_provider=body.provider if body and body.provider else None,
+        requested_model=body.model if body and body.model else None,
     )
-    model_name = (body.model if body and body.model else None) or (
-        slot_config.get("model") or default_model_for(provider)
-    )
-
-    api_key = keys.get(provider)
-    if not api_key:
-        for p, k in keys.items():
-            if k and p in LLM_PROVIDERS:
-                provider = p
-                api_key = k
-                model_name = default_model_for(p)
-                break
-
-    if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
-        )
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
@@ -308,11 +296,7 @@ async def generate_discovery_stream(
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=SSE_STREAM_HEADERS,
     )
 
 
@@ -361,7 +345,17 @@ def get_defaults():
     from app.modules.agents.config_service import DEFAULT_CONFIGS
 
     rubrics = dict(DEFAULT_RUBRICS)
-    return {"configs": DEFAULT_CONFIGS, "rubrics": rubrics}
+    return {
+        "configs": DEFAULT_CONFIGS,
+        "rubrics": rubrics,
+        "sdd_workflow": get_sdd_workflow_catalog_payload(),
+    }
+
+
+@router.get("/sdd-workflow", response_model=SddWorkflowCatalogResponse)
+def get_sdd_workflow_catalog() -> dict:
+    """Devuelve el catálogo canónico del flujo SDD (fases, visibilidad, calidad y slots)."""
+    return get_sdd_workflow_catalog_payload()
 
 
 @router.get("/projects/{project_id}/chat-history")
@@ -408,11 +402,9 @@ def project_phase_chat(
         project_id,
     )
 
-    dk = body.doc_key if body and body.doc_key else "discovery"
-    raw_doc_key = dk
-    if dk == "brief":
-        dk = "discovery"
-    slot_key = f"{dk}.creator"
+    raw_doc_key = body.doc_key if body and body.doc_key else "discovery"
+    stage_key = to_agent_slot_stage_key(raw_doc_key)
+    slot_key = f"{stage_key}.creator"
     chat_slot = configs.get("chat", {})
     creator_slot = configs.get(slot_key, {})
     slot_config = (
@@ -421,27 +413,12 @@ def project_phase_chat(
         else creator_slot
     )
 
-    provider = (body.provider if body and body.provider else None) or slot_config.get(
-        "provider", "openai"
+    provider, model_name, api_key = resolve_slot_provider_model_and_key(
+        keys=keys,
+        slot_config=slot_config,
+        requested_provider=body.provider if body and body.provider else None,
+        requested_model=body.model if body and body.model else None,
     )
-    model_name = (body.model if body and body.model else None) or (
-        slot_config.get("model") or default_model_for(provider)
-    )
-
-    api_key = keys.get(provider)
-    if not api_key:
-        for p, k in keys.items():
-            if k and p in LLM_PROVIDERS:
-                provider = p
-                api_key = k
-                model_name = default_model_for(p)
-                break
-
-    if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
-        )
 
     try:
         # 1. Save user message to DB
@@ -594,11 +571,9 @@ async def project_phase_chat_stream(
         project_id,
     )
 
-    dk = body.doc_key if body and body.doc_key else "discovery"
-    raw_doc_key = dk
-    if dk == "brief":
-        dk = "discovery"
-    slot_key = f"{dk}.creator"
+    raw_doc_key = body.doc_key if body and body.doc_key else "discovery"
+    stage_key = to_agent_slot_stage_key(raw_doc_key)
+    slot_key = f"{stage_key}.creator"
     chat_slot = configs.get("chat", {})
     creator_slot = configs.get(slot_key, {})
     slot_config = (
@@ -607,27 +582,12 @@ async def project_phase_chat_stream(
         else creator_slot
     )
 
-    provider = (body.provider if body and body.provider else None) or slot_config.get(
-        "provider", "openai"
+    provider, model_name, api_key = resolve_slot_provider_model_and_key(
+        keys=keys,
+        slot_config=slot_config,
+        requested_provider=body.provider if body and body.provider else None,
+        requested_model=body.model if body and body.model else None,
     )
-    model_name = (body.model if body and body.model else None) or (
-        slot_config.get("model") or default_model_for(provider)
-    )
-
-    api_key = keys.get(provider)
-    if not api_key:
-        for p, k in keys.items():
-            if k and p in LLM_PROVIDERS:
-                provider = p
-                api_key = k
-                model_name = default_model_for(p)
-                break
-
-    if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail=f"No API key configured for {provider}. Add it in Settings → API Keys.",
-        )
 
     # 1. Save user message to DB without blocking the event loop
     await asyncio.to_thread(
@@ -670,11 +630,7 @@ async def project_phase_chat_stream(
     return StreamingResponse(
         sse_generator(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=SSE_STREAM_HEADERS,
     )
 
 

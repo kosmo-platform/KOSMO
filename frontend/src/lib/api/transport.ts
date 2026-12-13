@@ -130,6 +130,7 @@ export async function authenticatedFetch(url: string, init: RequestInit = {}): P
     "/auth/refresh",
     "/providers/catalog",
     "/codegen/settings",
+    "/agents/sdd-workflow",
   ].includes(target.pathname.slice(api.pathname.length));
   const original = publicRequest ? null : readAuthSession();
   const headers = new Headers(init.headers);

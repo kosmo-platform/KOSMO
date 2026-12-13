@@ -16,6 +16,45 @@ type RequestOptions = {
   body?: unknown;
 };
 
+function translateErrorCode(code: string): string | null {
+  const backendKey = `backendErrors.${code}`;
+  const translatedBackend = i18n.t(backendKey);
+  if (translatedBackend !== backendKey) return translatedBackend;
+  const apiKey = `apiErrors.${code}`;
+  const translatedApi = i18n.t(apiKey);
+  return translatedApi !== apiKey ? translatedApi : null;
+}
+
+function translateErrorDetail(detailPayload: unknown, fallback: string): string {
+  if (!detailPayload) return fallback;
+  if (typeof detailPayload === "string") {
+    return translateErrorCode(detailPayload) ?? detailPayload;
+  }
+  if (Array.isArray(detailPayload)) {
+    return detailPayload
+      .map((err: { type?: string; ctx?: Record<string, unknown>; msg?: string }) => {
+        const key = `apiErrors.${err.type}`;
+        const translated = i18n.t(key, err.ctx || {});
+        if (translated !== key) return translated;
+        return err.msg || JSON.stringify(err);
+      })
+      .join(" \n");
+  }
+  if (typeof detailPayload === "object") {
+    const structured = detailPayload as { code?: unknown; message?: unknown };
+    if (typeof structured.code === "string" && structured.code) {
+      const translatedCode = translateErrorCode(structured.code);
+      if (translatedCode) return translatedCode;
+      if (typeof structured.message === "string" && structured.message) return structured.message;
+      return structured.code;
+    }
+    if (typeof structured.message === "string" && structured.message) {
+      return structured.message;
+    }
+  }
+  return JSON.stringify(detailPayload);
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -41,28 +80,7 @@ async function request<T>(
     try {
       const json = (await response.json()) as { detail?: unknown };
       if (json.detail) {
-        if (typeof json.detail === "string") {
-          const backendKey = `backendErrors.${json.detail}`;
-          const apiKey = `apiErrors.${json.detail}`;
-          const translatedBackend = i18n.t(backendKey);
-          if (translatedBackend !== backendKey) {
-            detail = translatedBackend;
-          } else {
-            const translatedApi = i18n.t(apiKey);
-            detail = translatedApi !== apiKey ? translatedApi : json.detail;
-          }
-        } else if (Array.isArray(json.detail)) {
-          detail = json.detail
-            .map((err: { type?: string; ctx?: Record<string, unknown>; msg?: string }) => {
-              const key = `apiErrors.${err.type}`;
-              const translated = i18n.t(key, err.ctx || {});
-              if (translated !== key) return translated;
-              return err.msg || JSON.stringify(err);
-            })
-            .join(" \n");
-        } else {
-          detail = JSON.stringify(json.detail);
-        }
+        detail = translateErrorDetail(json.detail, detail);
       }
     } catch {
       /* ignore parse errors */

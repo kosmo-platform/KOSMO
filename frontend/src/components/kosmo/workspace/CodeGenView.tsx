@@ -21,6 +21,7 @@ import { useDeployment } from "@/hooks/use-deployment";
 import { useCodegenResult } from "@/hooks/use-codegen-result";
 import { useAuth } from "@/hooks/use-auth";
 import { resetCodegen } from "@/lib/api/api";
+import { RenderDeploymentStatusBadge } from "@/components/kosmo/deployments/RenderDeploymentStatusBadge";
 
 function summarizeCitizenWarnings(warnings: string[], t: TFunction): string[] {
   const summaries: string[] = [];
@@ -417,27 +418,7 @@ export function CodeGenView({
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                   <Rocket className="h-3.5 w-3.5 text-violet-500" /> {t("codegen.deployment")}
                 </span>
-                {deployment?.status === "live" && (
-                  <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                    {deployment.commit_sha
-                      ? t("renderDeployment.live")
-                      : t("renderDeployment.savedUrl")}
-                  </span>
-                )}
-                {deployment?.status === "awaiting_blueprint" && (
-                  <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                    {t("codegen.renderPendingShort")}
-                  </span>
-                )}
-                {deployment?.status === "deploying" && (
-                  <span
-                    role="status"
-                    className="inline-flex items-center gap-1 text-xs text-violet-600"
-                  >
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    {t("renderDeployment.deploying")}
-                  </span>
-                )}
+                <RenderDeploymentStatusBadge deployment={deployment} />
               </div>
 
               {(deployment?.status === "live" ||
@@ -766,7 +747,8 @@ export function CodeGenView({
                       {t("codegen.stackFrontend")}
                     </div>
                     <div className="mt-1 text-xs font-semibold text-foreground">
-                      React 18 · Vite 5 · TypeScript · Tailwind 3
+                      {settings.technology_stack?.frontend_runtime ||
+                        "React 18 · Vite 5 · TypeScript · Tailwind 3"}
                     </div>
                   </div>
                   <div className="rounded-lg border border-border bg-muted/30 p-3">
@@ -774,7 +756,8 @@ export function CodeGenView({
                       {t("codegen.stackBackend")}
                     </div>
                     <div className="mt-1 text-xs font-semibold text-foreground">
-                      FastAPI · Python 3.12 · SQLAlchemy 2.x
+                      {settings.technology_stack?.backend_runtime ||
+                        "FastAPI · Python 3.12 · SQLAlchemy 2.x"}
                     </div>
                   </div>
                   <div className="rounded-lg border border-border bg-muted/30 p-3">
@@ -782,7 +765,8 @@ export function CodeGenView({
                       {t("codegen.stackDatabase")}
                     </div>
                     <div className="mt-1 text-xs font-semibold text-foreground">
-                      {t("codegen.stackDatabaseValue")}
+                      {settings.technology_stack?.database_runtime ||
+                        t("codegen.stackDatabaseValue")}
                     </div>
                   </div>
                 </div>

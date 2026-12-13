@@ -18,6 +18,7 @@ class DatabaseTarget:
 
     engine_id: DbEngine
     label: str
+    runtime_display_name: str
     migration_check_name: str
     include_psycopg: bool
     dockerfile_cmd: str
@@ -102,6 +103,7 @@ class DatabaseTarget:
 _SQLITE_TARGET = DatabaseTarget(
     engine_id="sqlite",
     label="SQLite",
+    runtime_display_name="SQLite · SQLAlchemy 2.0 · Alembic",
     migration_check_name="migrations sqlite",
     include_psycopg=False,
     dockerfile_cmd=(
@@ -174,6 +176,7 @@ _SQLITE_TARGET = DatabaseTarget(
 _POSTGRES_TARGET = DatabaseTarget(
     engine_id="postgres",
     label="PostgreSQL",
+    runtime_display_name="PostgreSQL 16 · SQLAlchemy 2.0 · Alembic",
     migration_check_name="migrations postgres",
     include_psycopg=True,
     dockerfile_cmd=(
@@ -256,6 +259,41 @@ def resolve_db_engine(engine: str | None = None) -> DbEngine:
 def get_db_target(engine: str | None = None) -> DatabaseTarget:
     """Fábrica simple: devuelve el ``DatabaseTarget`` para ``sqlite`` o ``postgres``."""
     return DB_TARGETS[resolve_db_engine(engine)]
+
+
+def build_default_steering_markdown(engine: str | None = None) -> str:
+    """Construye la constitución técnica por defecto acorde al motor de BD configurado."""
+    target = get_db_target(engine)
+    return f"""## Convenciones Tecnológicas del Proyecto
+
+### Frontend
+- Framework: React 19 con Vite
+- Lenguaje: TypeScript estricto
+- Estilos: TailwindCSS v4
+- Iconos: lucide-react
+- Ruteo: react-router-dom@6
+- Cliente API: Todo consumo de red debe realizarse mediante `apiRequest` en `src/api/client.ts` usando la variable de entorno `VITE_API_URL`. Prohibido terminantemente hardcodear URLs con `localhost` o `127.0.0.1`.
+- Estilo visual: rounded-2xl, shadow-sm, bg-slate-50, text-slate-900, transition-all
+
+### Backend
+- Framework: FastAPI
+{target.steering_orm_line}
+- Validación: Pydantic v2
+- Health Check: Endpoint GET `/health` obligatorio devolviendo {{"status": "ok"}}
+- CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
+
+### Base de Datos
+{target.steering_db_section}
+
+### API
+- Estilo: REST
+- Formato: JSON
+- Autenticación: La define el contrato de cada spec; si el diseño incluye auth, implementar el mecanismo indicado de forma local con endpoints seguros y documentar sus dependencias.
+
+### Entorno y Despliegue
+- Compatible con ejecución local y despliegue autónomo en la nube (Render Blueprint)
+- Sin dependencias de servicios externos obligatorios; totalmente autocontenido
+"""
 
 
 def ui_language_policy(content_language: str | None = "es") -> str:

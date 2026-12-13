@@ -1,4 +1,3 @@
-import { authenticatedFetch } from "@/lib/api/client";
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -14,8 +13,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useProviderCatalog } from "@/hooks/use-provider-catalog";
-import { apiClient } from "@/lib/api/client";
-import { streamChatMessage } from "@/lib/api/api";
+import {
+  fetchAgentChatHistory,
+  streamChatMessage,
+  updateAgentChatMessageStatus,
+} from "@/lib/api/api";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
 import { mdToHtml, escapeHtml } from "@/lib/markdown";
 import type { StageKey, DocKey } from "@/lib/types";
@@ -205,17 +207,8 @@ export function VibeChat({
     // 3. Fetch remote DB chat history
     if (!token) return;
     const ctrl = new AbortController();
-    const backendUrl =
-      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-      "http://localhost:8000";
-    let url = `${backendUrl}/api/v1/agents/projects/${projectId}/chat-history?doc_key=${docKey}`;
-    if (specId) url += `&spec_id=${specId}`;
 
-    authenticatedFetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: ctrl.signal,
-    })
-      .then((r) => (r.ok ? r.json() : []))
+    fetchAgentChatHistory(token, projectId, docKey, specId, ctrl.signal)
       .then((data) => {
         if (ctrl.signal.aborted) return;
         if (Array.isArray(data) && data.length > 0) {
@@ -238,7 +231,7 @@ export function VibeChat({
                   propObj = {
                     id: (propJson.id as string) || item.id,
                     messageId: item.id,
-                    summary: (propJson.summary as string) || `Propuesta de Cambios`,
+                    summary: (propJson.summary as string) || t("chat.proposalChangesDefault"),
                     doc_key: docKey || (propJson.doc_key as string) || "brief",
                     spec_id: (propJson.spec_id as string) || specId || null,
                     spec_name: (propJson.spec_name as string) || specName || undefined,
@@ -386,17 +379,7 @@ export function VibeChat({
     const msgId = prop.messageId || prop.id;
     if (msgId && token && !msgId.startsWith("prop_")) {
       try {
-        const backendUrl =
-          (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-          "http://localhost:8000";
-        await authenticatedFetch(`${backendUrl}/api/v1/agents/chat-messages/${msgId}/status`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: "discarded" }),
-        });
+        await updateAgentChatMessageStatus(token, msgId, "discarded");
       } catch (e) {
         console.error("Error updating proposal status to discarded:", e);
       }
@@ -525,7 +508,7 @@ export function VibeChat({
           ...prev,
           {
             from: "agent",
-            agent: `Asistente de ${docMeta.label}`,
+            agent: t("chat.assistantForPhase", { phase: currentPhaseLabel }),
             text: errMsg,
           },
         ]);

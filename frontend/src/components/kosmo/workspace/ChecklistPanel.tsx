@@ -95,9 +95,7 @@ export function ChecklistPanel({
   const [selectedForRemediation, setSelectedForRemediation] = useState<Record<string, boolean>>({});
   const [remediationToast, setRemediationToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeTabFilter, setActiveTabFilter] = useState<
-    "all" | "pending" | "satisfied" | "failed"
-  >("all");
+  const [activeTabFilter, setActiveTabFilter] = useState<"all" | ChecklistItemStatus>("all");
 
   // Load latest checklist on mount / open
   useEffect(() => {
@@ -223,7 +221,7 @@ export function ChecklistPanel({
       setChecklist(updatedChecklist);
       setSelectedForRemediation({});
       setRemediationToast(
-        `Se aplicaron exitosamente ${failedIds.length} correcciones al documento.`,
+        t("qualityGates.checklist.remediateAppliedCount", { count: failedIds.length }),
       );
       setTimeout(() => setRemediationToast(null), 4000);
 
@@ -260,7 +258,8 @@ export function ChecklistPanel({
   const totalItems = checklist?.items?.length || 0;
   const satisfiedItems = checklist?.items?.filter((it) => it.status === "satisfied").length || 0;
   const failedItems = checklist?.items?.filter((it) => it.status === "failed").length || 0;
-  const pendingItems = totalItems - satisfiedItems - failedItems;
+  const deferredItems = checklist?.items?.filter((it) => it.status === "deferred").length || 0;
+  const pendingItems = checklist?.items?.filter((it) => it.status === "pending").length || 0;
   const progressPercent = totalItems > 0 ? Math.round((satisfiedItems / totalItems) * 100) : 0;
 
   if (!isOpen) return null;
@@ -395,6 +394,18 @@ export function ChecklistPanel({
                 {t("qualityGates.checklist.failed", "Fallaron")} ({failedItems})
               </button>
             )}
+            {deferredItems > 0 && (
+              <button
+                onClick={() => setActiveTabFilter("deferred")}
+                className={`px-2.5 py-1 rounded-md font-medium transition ${
+                  activeTabFilter === "deferred"
+                    ? "bg-slate-600 text-white"
+                    : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                {t("qualityGates.checklist.deferred", "Diferidos")} ({deferredItems})
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -496,6 +507,8 @@ export function ChecklistPanel({
                     {items.map((item) => {
                       const isSatisfied = item.status === "satisfied";
                       const isFailed = item.status === "failed";
+                      const isDeferred = item.status === "deferred";
+                      const isPending = item.status === "pending";
 
                       return (
                         <div
@@ -505,7 +518,9 @@ export function ChecklistPanel({
                               ? "bg-emerald-50/20 dark:bg-emerald-950/10"
                               : isFailed
                                 ? "bg-rose-50/20 dark:bg-rose-950/10"
-                                : "hover:bg-slate-50/50 dark:hover:bg-slate-800/30"
+                                : isDeferred
+                                  ? "bg-slate-50/60 dark:bg-slate-800/20 opacity-80"
+                                  : "hover:bg-slate-50/50 dark:hover:bg-slate-800/30"
                           }`}
                         >
                           {/* Checkbox */}
@@ -581,12 +596,23 @@ export function ChecklistPanel({
                                 <button
                                   onClick={() => handleToggleItemStatus(item.id, "pending")}
                                   className={`text-[11px] font-medium transition ${
-                                    !isSatisfied && !isFailed
+                                    isPending
                                       ? "text-blue-600 font-bold"
                                       : "text-slate-400 hover:text-blue-600"
                                   }`}
                                 >
                                   ↺ {t("qualityGates.checklist.pending", "Pendiente")}
+                                </button>
+                                <span className="text-slate-300 dark:text-slate-700">·</span>
+                                <button
+                                  onClick={() => handleToggleItemStatus(item.id, "deferred")}
+                                  className={`text-[11px] font-medium transition ${
+                                    isDeferred
+                                      ? "text-slate-700 dark:text-slate-200 font-bold"
+                                      : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                                  }`}
+                                >
+                                  ↳ {t("qualityGates.checklist.defer", "Diferir")}
                                 </button>
                               </div>
 

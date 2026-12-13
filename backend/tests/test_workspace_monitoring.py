@@ -1,6 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
-from app.modules.projects.monitoring_router import build_workspace_monitoring_response
+from app.modules.projects.monitoring_router import (
+    build_project_monitoring_response,
+    build_workspace_monitoring_response,
+)
 
 
 def test_workspace_monitoring_aggregates_only_the_last_thirty_days() -> None:
@@ -72,3 +75,46 @@ def test_workspace_monitoring_returns_a_complete_empty_time_series() -> None:
     assert response.totalCost == 0
     assert len(response.trend30d) == 30
     assert all(day.cost == 0 and day.tokens == 0 for day in response.trend30d)
+
+
+def test_project_monitoring_emits_canonical_stage_and_role_identifiers() -> None:
+    now = datetime(2026, 9, 25, 15, 0, tzinfo=UTC)
+    response = build_project_monitoring_response(
+        [
+            {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "input_cost": 0.001,
+                "output_cost": 0.002,
+                "total_cost": 0.003,
+                "stage": "Checklist:Remediate:overview",
+                "agent_role": "checklist",
+                "provider": "openai",
+                "model": "gpt-4.1-mini",
+                "created_at": now,
+            },
+            {
+                "input_tokens": 200,
+                "output_tokens": 80,
+                "input_cost": 0.004,
+                "output_cost": 0.006,
+                "total_cost": 0.01,
+                "stage": "brief",
+                "agent_role": "Agente",
+                "provider": "anthropic",
+                "model": "claude-sonnet-4-5",
+                "created_at": now - timedelta(days=1),
+            },
+        ],
+        now=now,
+    )
+
+    assert response.hasRealData is True
+    assert {(item.canonicalStageId, item.canonicalRoleId) for item in response.stageCosts} == {
+        ("overview", "checklist_remediation"),
+        ("discovery", "creator"),
+    }
+    assert {(item.canonicalStageId, item.canonicalRoleId) for item in response.agentUsage} == {
+        ("overview", "checklist_remediation"),
+        ("discovery", "creator"),
+    }

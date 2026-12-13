@@ -180,6 +180,27 @@ class TestQualityGatesContext(unittest.TestCase):
         self.assertIn("Principios y Reglas Globales (Constitution)", clarify_req)
         self.assertIn("FastAPI + SQLAlchemy", clarify_req)
 
+    def test_recalculate_analysis_metrics_treats_only_open_and_acknowledged_as_active(self):
+        from app.modules.quality_gates.analyze_service import _recalculate_analysis_metrics
+
+        findings = [
+            {"id": "F-1", "severity": "critical", "category": "ambiguity", "status": "open"},
+            {"id": "F-2", "severity": "high", "category": "inconsistency", "status": "acknowledged"},
+            {"id": "F-3", "severity": "medium", "category": "ambiguity", "status": "resolved"},
+            {"id": "F-4", "severity": "low", "category": "inconsistency", "status": "wont_fix"},
+        ]
+        metrics = _recalculate_analysis_metrics(
+            findings,
+            {"requirements_count": 5, "tasks_count": 8, "coverage_percentage": 80.0, "unmapped_tasks": 1},
+        )
+        self.assertEqual(metrics.critical_issues, 1)
+        self.assertEqual(metrics.high_issues, 1)
+        self.assertEqual(metrics.medium_issues, 0)
+        self.assertEqual(metrics.low_issues, 0)
+        self.assertEqual(metrics.ambiguities, 1)
+        self.assertEqual(metrics.inconsistencies, 1)
+        self.assertEqual(metrics.coverage_percentage, 80.0)
+
 
 if __name__ == "__main__":
     unittest.main()

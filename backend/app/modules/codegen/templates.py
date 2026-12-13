@@ -20,6 +20,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app.core.render_naming import (
+    build_render_subdomain_prefix as _build_render_subdomain_prefix,
+)
 from app.modules.codegen.alembic_templates import (
     ALEMBIC_ENV,
     ALEMBIC_INI,
@@ -32,6 +35,11 @@ from app.modules.codegen.project_context import build_project_context
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
     render_markdown as render_technical_requirements,
+)
+from app.modules.projects.specs_repository_layout import (
+    PROJECT_ROOT_SPEC_FILES,
+    SPEC_DIRECTORY_FILES,
+    build_specs_manifest_payload,
 )
 
 _SYMLINK_SKIP_DIRS = frozenset({"node_modules", ".venv", ".git", "__pycache__"})
@@ -83,26 +91,6 @@ LINT_ALLOWLIST = [
 ]
 
 LEVELS = ("static-pure", "static-lint", "full")
-
-
-def _build_render_subdomain_prefix(
-    service_name: str, project_id_suffix: str | None = None
-) -> str:
-    """Construye el prefijo DNS seguro de Render ([a-z0-9-]) para servicios y URLs."""
-    subdomain_prefix = re.sub(r"[^a-z0-9]+", "-", service_name.strip().lower()).strip("-")
-    subdomain_prefix = re.sub(r"-{2,}", "-", subdomain_prefix)
-    if project_id_suffix:
-        alphanumeric_suffix = re.sub(
-            r"[^a-z0-9]+", "", str(project_id_suffix).strip().lower()
-        )[:6]
-        if alphanumeric_suffix and not subdomain_prefix.endswith(alphanumeric_suffix):
-            subdomain_prefix = (
-                f"{subdomain_prefix[:25]}-{alphanumeric_suffix}".strip("-")
-                if subdomain_prefix
-                else alphanumeric_suffix
-            )
-    subdomain_prefix = subdomain_prefix[:40].strip("-")
-    return subdomain_prefix or "app"
 
 
 def _deploy_rules_fastapi_react() -> str:
@@ -229,6 +217,9 @@ def _render_yaml_fastapi_react(slug: str, *, engine: str | None = None, legacy: 
 STACK_REGISTRY: dict[str, dict[str, Any]] = {
     "fastapi-react": {
         "label": "FastAPI + React (Vite)",
+        "display_name": "FastAPI + React (Vite)",
+        "frontend_runtime": "React 18 · Vite 5 · TypeScript · Tailwind 3",
+        "backend_runtime": "FastAPI · Python 3.12 · SQLAlchemy 2.x",
         "deploy_rules": _deploy_rules_fastapi_react,
         "render_yaml": _render_yaml_fastapi_react,
         "dockerfile": _dockerfile_fastapi_react,
@@ -300,19 +291,7 @@ def level_config(level: str) -> dict[str, Any]:
 
 
 def _manifest(specs: list[dict[str, Any]], implemented_spec_ids: set[str] | None = None) -> dict[str, Any]:
-    implemented = implemented_spec_ids or set()
-    return {
-        "specs": [
-            {
-                "id": spec_entry.get("id"),
-                "name": spec_entry.get("name"),
-                "position": spec_entry.get("position", spec_index),
-                "dependencies": spec_entry.get("dependencies") or [],
-                "implemented": (spec_entry.get("id") in implemented),
-            }
-            for spec_index, spec_entry in enumerate(specs)
-        ]
-    }
+    return build_specs_manifest_payload(specs, implemented_spec_ids)
 
 
 def write_manifest(
@@ -1499,10 +1478,10 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
 
     # specs/project/*
     project_docs = docs.get("project", {})
-    for key, filename in (("brief", "brief.md"), ("roadmap", "roadmap.md"), ("steering", "steering.md")):
+    for key, repo_path in PROJECT_ROOT_SPEC_FILES.items():
         content = project_docs.get(key)
         if content:
-            (specs_dir / "project" / filename).write_text(content, encoding="utf-8")
+            (workspace / repo_path).write_text(content, encoding="utf-8")
     write_manifest(workspace, task)
 
     # specs/{spec_id}/*
@@ -1512,18 +1491,7 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             continue
         spec_dir = specs_dir / str(spec["id"])
         spec_dir.mkdir(parents=True, exist_ok=True)
-        mapping = {
-            "overview": "overview.md",
-            "requirements": "requirements.md",
-            "design": "design.json",
-            "design_files": "design_files.md",
-            "tasks": "tasks.md",
-            "tasks_json": "tasks.json",
-            "design_doc": "design_doc.md",
-            "design_research": "design_research.md",
-            "design_review": "design_review.md",
-        }
-        for doc_key, filename in mapping.items():
+        for doc_key, filename in SPEC_DIRECTORY_FILES.items():
             if doc_key == "tasks" and spec_docs.get("tasks_valid") is False:
                 stale_tasks = spec_dir / filename
                 if stale_tasks.exists():

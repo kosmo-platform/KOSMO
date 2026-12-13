@@ -5,6 +5,7 @@ Provides endpoints to query real token consumption, cost metrics,
 14-day daily trend analysis, cost share per stage, and detailed agent breakdown.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -22,170 +23,273 @@ from app.modules.projects.models import Project
 
 router = APIRouter(tags=["monitoring"])
 
-STAGE_COLOR_MAP: dict[str, str] = {
-    "Discovery": "#4f46e5",        # Deep Indigo
-    "Brief": "#4f46e5",
-    "Descubrimiento": "#4f46e5",
-    "Roadmap": "#0284c7",          # Bright Electric Blue
-    "Specs": "#9333ea",            # Vivid Purple
-    "Especificaciones": "#9333ea",
-    "Overview": "#f97316",         # Warm Orange
-    "Requirements": "#06b6d4",     # Turquoise Cyan
-    "Requisitos": "#06b6d4",
-    "Requerimientos": "#06b6d4",
-    "Design": "#10b981",           # Emerald Green
-    "Diseño": "#10b981",
-    "Tasks": "#f59e0b",            # Amber Gold
-    "Tareas": "#f59e0b",
-    "Code": "#ec4899",             # Hot Pink
-    "Código": "#ec4899",
-    "ContratoTecnico": "#6366f1",
-    "Transversal": "#8b5cf6",      # Soft Violet
-    # Quality Gates & Skills specific palettes
-    "Aclarar": "#8b5cf6",             # Soft Violet
-    "Aclarar (Preguntas)": "#8b5cf6",
-    "Aclarar (Aplicar)": "#7c3aed",   # Deep Purple
-    "Auditar": "#f59e0b",             # Amber Gold
-    "Auditar (Análisis)": "#f59e0b",
-    "Auditar (Remediación)": "#d97706", # Warm Dark Amber
-    "Checklist": "#10b981",           # Emerald Green
-    "Checklist (Evaluación)": "#10b981",
-    "Checklist (Remediación)": "#059669", # Deep Emerald
-    "Co-piloto Chat": "#6366f1",      # Indigo Assistant
+CANONICAL_STAGE_COLOR_MAP: dict[str, str] = {
+    "discovery": "#4f46e5",
+    "roadmap": "#0284c7",
+    "specs": "#9333ea",
+    "overview": "#f97316",
+    "requirements": "#06b6d4",
+    "design": "#10b981",
+    "tasks": "#f59e0b",
+    "code": "#ec4899",
+    "technical_requirements": "#6366f1",
+    "transversal": "#8b5cf6",
 }
 
-DOC_KEY_TO_STAGE: dict[str, str] = {
-    "brief": "Discovery",
+CANONICAL_ROLE_COLOR_MAP: dict[str, str] = {
+    "clarify_questions": "#8b5cf6",
+    "clarify_apply": "#7c3aed",
+    "audit_analysis": "#f59e0b",
+    "audit_remediation": "#d97706",
+    "checklist_evaluation": "#10b981",
+    "checklist_remediation": "#059669",
+    "copilot": "#6366f1",
+}
+
+CANONICAL_STAGE_ID_BY_ALIAS: dict[str, str] = {
+    "brief": "discovery",
+    "discovery": "discovery",
+    "descubrimiento": "discovery",
+    "roadmap": "roadmap",
+    "specs": "specs",
+    "especificaciones": "specs",
+    "overview": "overview",
+    "requirements": "requirements",
+    "requisitos": "requirements",
+    "requerimientos": "requirements",
+    "design": "design",
+    "diseño": "design",
+    "diseno": "design",
+    "tasks": "tasks",
+    "tareas": "tasks",
+    "code": "code",
+    "código": "code",
+    "codigo": "code",
+    "contratotecnico": "technical_requirements",
+    "technical_requirements": "technical_requirements",
+    "transversal": "transversal",
+}
+
+CANONICAL_STAGE_DISPLAY_LABELS: dict[str, str] = {
     "discovery": "Discovery",
-    "descubrimiento": "Discovery",
     "roadmap": "Roadmap",
     "specs": "Especificaciones",
-    "especificaciones": "Especificaciones",
     "overview": "Overview",
     "requirements": "Requisitos",
-    "requerimientos": "Requisitos",
     "design": "Diseño",
-    "diseño": "Diseño",
     "tasks": "Tareas",
-    "tareas": "Tareas",
     "code": "Código",
-    "código": "Código",
+    "technical_requirements": "ContratoTecnico",
+    "transversal": "Transversal",
 }
+
+CANONICAL_ROLE_DISPLAY_LABELS: dict[str, str] = {
+    "creator": "Agente Creador",
+    "reviewer": "Agente Revisor",
+    "copilot": "Co-piloto Chat",
+    "checklist_evaluation": "Checklist (Evaluación)",
+    "checklist_remediation": "Checklist (Remediación)",
+    "audit_analysis": "Auditar (Análisis)",
+    "audit_remediation": "Auditar (Remediación)",
+    "clarify_questions": "Aclarar (Preguntas)",
+    "clarify_apply": "Aclarar (Aplicar)",
+}
+
+
+@dataclass(frozen=True)
+class TelemetryDescriptor:
+    canonical_stage_id: str
+    canonical_role_id: str
+    display_stage: str
+    display_role: str
+    combined_label: str
+    color_hex: str
+
+
+def _resolve_canonical_stage_id(raw_stage_token: str) -> str:
+    cleaned = (raw_stage_token or "transversal").strip().lower()
+    return CANONICAL_STAGE_ID_BY_ALIAS.get(cleaned, cleaned or "transversal")
+
+
+def resolve_telemetry_descriptors(raw_stage: str, raw_role: str) -> TelemetryDescriptor:
+    """Resolve raw telemetry stage/role into canonical IDs plus fallback display strings."""
+    raw_stage_text = (raw_stage or "Transversal").strip()
+    raw_role_text = (raw_role or "").strip()
+
+    if ":" in raw_stage_text:
+        parts = [part.strip() for part in raw_stage_text.split(":")]
+        skill = parts[0].lower()
+        subaction = parts[1].lower() if len(parts) > 2 else ""
+        stage_token = parts[-1].lower()
+        canonical_stage_id = _resolve_canonical_stage_id(stage_token)
+        display_stage = CANONICAL_STAGE_DISPLAY_LABELS.get(
+            canonical_stage_id, stage_token.capitalize()
+        )
+
+        if "checklist" in skill:
+            canonical_role_id = (
+                "checklist_remediation"
+                if "remediate" in subaction or "remediar" in subaction
+                else "checklist_evaluation"
+            )
+            prefix = (
+                "Checklist (Remediar)"
+                if canonical_role_id == "checklist_remediation"
+                else "Checklist"
+            )
+        elif "analyze" in skill or "auditar" in skill or "audit" in skill:
+            canonical_role_id = (
+                "audit_remediation"
+                if "apply" in subaction or "remediate" in subaction or "remediar" in subaction
+                else "audit_analysis"
+            )
+            prefix = (
+                "Auditar (Remediar)"
+                if canonical_role_id == "audit_remediation"
+                else "Auditar"
+            )
+        elif "clarify" in skill or "aclarar" in skill:
+            canonical_role_id = (
+                "clarify_apply"
+                if "apply" in subaction or "remediate" in subaction or "remediar" in subaction
+                else "clarify_questions"
+            )
+            prefix = (
+                "Aclarar (Aplicar)"
+                if canonical_role_id == "clarify_apply"
+                else "Aclarar"
+            )
+        else:
+            canonical_role_id = skill
+            prefix = (
+                f"{parts[0].title()} ({parts[1].title()})" if len(parts) > 2 else parts[0].title()
+            )
+
+        display_role = CANONICAL_ROLE_DISPLAY_LABELS.get(canonical_role_id, prefix)
+        color_hex = CANONICAL_ROLE_COLOR_MAP.get(canonical_role_id, "#6366f1")
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=display_role,
+            combined_label=f"{prefix} · {display_stage}",
+            color_hex=color_hex,
+        )
+
+    canonical_stage_id = _resolve_canonical_stage_id(raw_stage_text)
+    display_stage = CANONICAL_STAGE_DISPLAY_LABELS.get(canonical_stage_id, raw_stage_text)
+    base_color = CANONICAL_STAGE_COLOR_MAP.get(canonical_stage_id, "#4f46e5")
+    role_lower = raw_role_text.lower()
+
+    if "checklist" in role_lower:
+        canonical_role_id = (
+            "checklist_remediation" if "remed" in role_lower else "checklist_evaluation"
+        )
+        prefix = (
+            "Checklist (Remediar)"
+            if canonical_role_id == "checklist_remediation"
+            else "Checklist"
+        )
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=CANONICAL_ROLE_DISPLAY_LABELS[canonical_role_id],
+            combined_label=f"{prefix} · {display_stage}",
+            color_hex=CANONICAL_ROLE_COLOR_MAP[canonical_role_id],
+        )
+
+    if "audit" in role_lower or "anal" in role_lower:
+        canonical_role_id = (
+            "audit_remediation"
+            if "remed" in role_lower or "apply" in role_lower
+            else "audit_analysis"
+        )
+        prefix = "Auditar (Remediar)" if canonical_role_id == "audit_remediation" else "Auditar"
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=CANONICAL_ROLE_DISPLAY_LABELS[canonical_role_id],
+            combined_label=f"{prefix} · {display_stage}",
+            color_hex=CANONICAL_ROLE_COLOR_MAP[canonical_role_id],
+        )
+
+    if "aclarar" in role_lower or "clarif" in role_lower:
+        canonical_role_id = (
+            "clarify_apply"
+            if "aplica" in role_lower or "apply" in role_lower
+            else "clarify_questions"
+        )
+        prefix = "Aclarar (Aplicar)" if canonical_role_id == "clarify_apply" else "Aclarar"
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=CANONICAL_ROLE_DISPLAY_LABELS[canonical_role_id],
+            combined_label=f"{prefix} · {display_stage}",
+            color_hex=CANONICAL_ROLE_COLOR_MAP[canonical_role_id],
+        )
+
+    if role_lower in ("chat assistant", "chat_assistant", "assistant", "co-piloto chat"):
+        canonical_role_id = "copilot"
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=CANONICAL_ROLE_DISPLAY_LABELS[canonical_role_id],
+            combined_label=f"Co-piloto · {display_stage}",
+            color_hex=base_color,
+        )
+
+    if role_lower in ("revisor", "reviewer"):
+        canonical_role_id = "reviewer"
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=CANONICAL_ROLE_DISPLAY_LABELS[canonical_role_id],
+            combined_label=f"{display_stage} (Revisor)",
+            color_hex=base_color,
+        )
+
+    if not raw_role_text or role_lower in ("agente", "agent", "creador", "creator"):
+        canonical_role_id = "creator"
+        return TelemetryDescriptor(
+            canonical_stage_id=canonical_stage_id,
+            canonical_role_id=canonical_role_id,
+            display_stage=display_stage,
+            display_role=CANONICAL_ROLE_DISPLAY_LABELS[canonical_role_id],
+            combined_label=display_stage,
+            color_hex=base_color,
+        )
+
+    return TelemetryDescriptor(
+        canonical_stage_id=canonical_stage_id,
+        canonical_role_id=role_lower,
+        display_stage=display_stage,
+        display_role=raw_role_text,
+        combined_label=f"{raw_role_text} · {display_stage}",
+        color_hex=base_color,
+    )
 
 
 def normalize_telemetry_item(raw_stage: str, raw_role: str) -> tuple[str, str, str, str]:
-    """Normalizes raw stage & role into: (canonical_stage, display_role, display_label, color).
-
-    Handles colon-delimited formats like 'Checklist:Remediate:overview',
-    'Analyze:roadmap', 'Clarify:brief'.
-    """
-    raw_s = (raw_stage or "Transversal").strip()
-    raw_r = (raw_role or "").strip()
-
-    # Legacy colon-delimited format (e.g. Checklist:Remediate:overview)
-    if ":" in raw_s:
-        parts = [p.strip() for p in raw_s.split(":")]
-        skill = parts[0].lower()
-        subaction = parts[1].lower() if len(parts) > 2 else ""
-        doc_k = parts[-1].lower()
-
-        canonical_stage = DOC_KEY_TO_STAGE.get(doc_k, doc_k.capitalize())
-
-        if "checklist" in skill:
-            if "remediate" in subaction or "remediar" in subaction:
-                display_role = "Checklist (Remediación)"
-                display_label = f"Checklist (Remediar) · {canonical_stage}"
-                color = "#059669"
-            else:
-                display_role = "Checklist (Evaluación)"
-                display_label = f"Checklist · {canonical_stage}"
-                color = "#10b981"
-        elif "analyze" in skill or "auditar" in skill or "audit" in skill:
-            if "apply" in subaction or "remediate" in subaction or "remediar" in subaction:
-                display_role = "Auditar (Remediación)"
-                display_label = f"Auditar (Remediar) · {canonical_stage}"
-                color = "#d97706"
-            else:
-                display_role = "Auditar (Análisis)"
-                display_label = f"Auditar · {canonical_stage}"
-                color = "#f59e0b"
-        elif "clarify" in skill or "aclarar" in skill:
-            if "apply" in subaction or "remediate" in subaction or "remediar" in subaction:
-                display_role = "Aclarar (Aplicar)"
-                display_label = f"Aclarar (Aplicar) · {canonical_stage}"
-                color = "#7c3aed"
-            else:
-                display_role = "Aclarar (Preguntas)"
-                display_label = f"Aclarar · {canonical_stage}"
-                color = "#8b5cf6"
-        else:
-            display_role = (
-                f"{parts[0].title()} ({parts[1].title()})" if len(parts) > 2 else parts[0].title()
-            )
-            display_label = f"{display_role} · {canonical_stage}"
-            color = "#6366f1"
-
-        return canonical_stage, display_role, display_label, color
-
-    # Standard format
-    canonical_stage = DOC_KEY_TO_STAGE.get(raw_s.lower(), raw_s)
-    base_color = STAGE_COLOR_MAP.get(canonical_stage, "#4f46e5")
-
-    # If role contains quality gate indicators
-    if "checklist" in raw_r.lower():
-        if "remed" in raw_r.lower():
-            display_role = "Checklist (Remediación)"
-            display_label = f"Checklist (Remediar) · {canonical_stage}"
-            color = "#059669"
-        else:
-            display_role = "Checklist (Evaluación)"
-            display_label = f"Checklist · {canonical_stage}"
-            color = "#10b981"
-        return canonical_stage, display_role, display_label, color
-    elif "audit" in raw_r.lower() or "anal" in raw_r.lower():
-        if "remed" in raw_r.lower() or "apply" in raw_r.lower():
-            display_role = "Auditar (Remediación)"
-            display_label = f"Auditar (Remediar) · {canonical_stage}"
-            color = "#d97706"
-        else:
-            display_role = "Auditar (Análisis)"
-            display_label = f"Auditar · {canonical_stage}"
-            color = "#f59e0b"
-        return canonical_stage, display_role, display_label, color
-    elif "aclarar" in raw_r.lower() or "clarif" in raw_r.lower():
-        if "aplica" in raw_r.lower() or "apply" in raw_r.lower():
-            display_role = "Aclarar (Aplicar)"
-            display_label = f"Aclarar (Aplicar) · {canonical_stage}"
-            color = "#7c3aed"
-        else:
-            display_role = "Aclarar (Preguntas)"
-            display_label = f"Aclarar · {canonical_stage}"
-            color = "#8b5cf6"
-        return canonical_stage, display_role, display_label, color
-
-    # Default creator / reviewer / chat assistant roles
-    if not raw_r or raw_r.lower() in ("agente", "agent"):
-        display_role = "Agente Creador"
-        display_label = canonical_stage
-    elif raw_r.lower() in ("chat assistant", "chat_assistant", "assistant", "co-piloto chat"):
-        display_role = "Co-piloto Chat"
-        display_label = f"Co-piloto · {canonical_stage}"
-    elif raw_r.lower() in ("creador", "creator"):
-        display_role = "Agente Creador"
-        display_label = canonical_stage
-    elif raw_r.lower() in ("revisor", "reviewer"):
-        display_role = "Agente Revisor"
-        display_label = f"{canonical_stage} (Revisor)"
-    else:
-        display_role = raw_r
-        display_label = f"{raw_r} · {canonical_stage}"
-
-    return canonical_stage, display_role, display_label, base_color
+    """Compatibilidad con formato previo `(display_stage, display_role, combined_label, color)`."""
+    descriptor = resolve_telemetry_descriptors(raw_stage, raw_role)
+    return (
+        descriptor.display_stage,
+        descriptor.display_role,
+        descriptor.combined_label,
+        descriptor.color_hex,
+    )
 
 
 class AgentUsageItem(BaseModel):
     role: str
     stage: str
+    canonicalStageId: str = ""
+    canonicalRoleId: str = ""
     provider: str
     model: str
     inputTokens: int
@@ -203,6 +307,8 @@ class TrendDay(BaseModel):
 
 class StageCostItem(BaseModel):
     stage: str
+    canonicalStageId: str = ""
+    canonicalRoleId: str = ""
     cost: float
     color: str
 
@@ -519,16 +625,23 @@ def get_project_monitoring_metrics(
         for e in entities
     ]
 
+    return build_project_monitoring_response(logs)
+
+
+def build_project_monitoring_response(
+    logs: list[dict[str, Any]],
+    now: datetime | None = None,
+) -> ProjectMonitoringResponse:
+    """Aggregate project telemetry into KPI totals, 14-day trend, and canonical descriptors."""
+    now = now or datetime.now(UTC)
     if not logs:
-        # Return structured zero state if project has no LLM usage logs yet
-        today = datetime.now(UTC)
         trend_empty = []
-        for i in range(13, -1, -1):
-            dt = today - timedelta(days=i)
+        for offset in range(13, -1, -1):
+            day_dt = now - timedelta(days=offset)
             trend_empty.append(
                 TrendDay(
-                    date=dt.strftime("%Y-%m-%d"),
-                    label=dt.strftime("%d %b"),
+                    date=day_dt.strftime("%Y-%m-%d"),
+                    label=day_dt.strftime("%d %b"),
                     cost=0.0,
                 )
             )
@@ -547,7 +660,6 @@ def get_project_monitoring_metrics(
             hasRealData=False,
         )
 
-    # 2. Compute KPI Totals
     total_in = sum(int(log.get("input_tokens", 0)) for log in logs)
     total_out = sum(int(log.get("output_tokens", 0)) for log in logs)
     cost_in = sum(float(log.get("input_cost", 0.0)) for log in logs)
@@ -556,86 +668,94 @@ def get_project_monitoring_metrics(
 
     active_agents = len(
         {
-            normalize_telemetry_item(log.get("stage", "Transversal"), log.get("agent_role", ""))[0:2]
+            (descriptor.canonical_stage_id, descriptor.canonical_role_id)
             for log in logs
+            for descriptor in (
+                resolve_telemetry_descriptors(
+                    log.get("stage", "Transversal"), log.get("agent_role", "")
+                ),
+            )
         }
     )
     models_in_use = len({log.get("model") for log in logs if log.get("model")})
 
-    # 3. Compute 14-day Trend
-    now = datetime.now(UTC)
     fourteen_days_ago = now - timedelta(days=13)
     today_str = now.strftime("%Y-%m-%d")
     daily_buckets: dict[str, float] = {}
-
-    # Initialize last 14 calendar days
-    for i in range(14):
-        day_date = (fourteen_days_ago + timedelta(days=i)).strftime("%Y-%m-%d")
+    for offset in range(14):
+        day_date = (fourteen_days_ago + timedelta(days=offset)).strftime("%Y-%m-%d")
         daily_buckets[day_date] = 0.0
 
     for log in logs:
-        c_item = float(log.get("total_cost") or 0.0)
-        if c_item == 0.0:
-            c_item = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
+        cost_value = float(log.get("total_cost") or 0.0)
+        if cost_value == 0.0:
+            cost_value = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
 
         created_raw = log.get("created_at")
-        dt_str = str(created_raw)[:10] if created_raw else today_str
-
-        if dt_str in daily_buckets:
-            daily_buckets[dt_str] += c_item
+        date_str = str(created_raw)[:10] if created_raw else today_str
+        if date_str in daily_buckets:
+            daily_buckets[date_str] += cost_value
 
     trend_14d = [
         TrendDay(
-            date=d_str,
-            label=datetime.strptime(d_str, "%Y-%m-%d").strftime("%d %b"),
-            cost=round(c_val, 6),
+            date=day_str,
+            label=datetime.strptime(day_str, "%Y-%m-%d").strftime("%d %b"),
+            cost=round(cost_val, 6),
         )
-        for d_str, c_val in sorted(daily_buckets.items())
+        for day_str, cost_val in sorted(daily_buckets.items())
     ]
 
-    # 4. Compute Stage & Skill Costs (Donut Chart Data)
-    stage_totals: dict[str, float] = {}
-    stage_colors: dict[str, str] = {}
+    stage_buckets: dict[tuple[str, str], dict[str, Any]] = {}
     for log in logs:
-        stg_raw = log.get("stage", "Transversal")
-        role_raw = log.get("agent_role", "")
-        _, _, display_label, color = normalize_telemetry_item(stg_raw, role_raw)
-
-        c_val = float(log.get("total_cost") or 0.0)
-        if c_val == 0.0:
-            c_val = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
-        stage_totals[display_label] = stage_totals.get(display_label, 0.0) + c_val
-        stage_colors[display_label] = color
+        descriptor = resolve_telemetry_descriptors(
+            log.get("stage", "Transversal"), log.get("agent_role", "")
+        )
+        bucket_key = (descriptor.canonical_stage_id, descriptor.canonical_role_id)
+        cost_value = float(log.get("total_cost") or 0.0)
+        if cost_value == 0.0:
+            cost_value = float(log.get("input_cost", 0.0)) + float(log.get("output_cost", 0.0))
+        if bucket_key not in stage_buckets:
+            stage_buckets[bucket_key] = {
+                "stage": descriptor.combined_label,
+                "canonicalStageId": descriptor.canonical_stage_id,
+                "canonicalRoleId": descriptor.canonical_role_id,
+                "cost": 0.0,
+                "color": descriptor.color_hex,
+            }
+        stage_buckets[bucket_key]["cost"] += cost_value
 
     stage_costs = [
         StageCostItem(
-            stage=stg_name,
-            cost=round(stg_cost, 6),
-            color=stage_colors.get(stg_name, "#4f46e5"),
+            stage=bucket["stage"],
+            canonicalStageId=bucket["canonicalStageId"],
+            canonicalRoleId=bucket["canonicalRoleId"],
+            cost=round(float(bucket["cost"]), 6),
+            color=bucket["color"],
         )
-        for stg_name, stg_cost in sorted(stage_totals.items(), key=lambda x: x[1], reverse=True)
+        for bucket in sorted(stage_buckets.values(), key=lambda x: x["cost"], reverse=True)
     ]
 
-    # 5. Compute Detailed Agent Breakdown (Table Data)
-    # Group logs by (display_role, canonical_stage, provider, model)
-    agent_grouping: dict[tuple, dict[str, Any]] = {}
+    agent_grouping: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for log in logs:
-        stg_raw = log.get("stage", "Transversal")
-        role_raw = log.get("agent_role", "")
-        canonical_stage, display_role, _, _ = normalize_telemetry_item(stg_raw, role_raw)
-
-        key = (
-            display_role,
-            canonical_stage,
-            log.get("provider", "openai"),
-            log.get("model", "gpt-4o"),
+        descriptor = resolve_telemetry_descriptors(
+            log.get("stage", "Transversal"), log.get("agent_role", "")
         )
-        if key not in agent_grouping:
-            agent_grouping[key] = {
-                "role": key[0],
-                "stage": key[1],
-                "provider": key[2],
-                "model": key[3],
+        provider_id = str(log.get("provider", "openai"))
+        model_id = str(log.get("model", "gpt-4o"))
+        group_key = (
+            descriptor.canonical_role_id,
+            descriptor.canonical_stage_id,
+            provider_id,
+            model_id,
+        )
+        if group_key not in agent_grouping:
+            agent_grouping[group_key] = {
+                "role": descriptor.display_role,
+                "stage": descriptor.display_stage,
+                "canonicalStageId": descriptor.canonical_stage_id,
+                "canonicalRoleId": descriptor.canonical_role_id,
+                "provider": provider_id,
+                "model": model_id,
                 "inputTokens": 0,
                 "outputTokens": 0,
                 "inputCost": 0.0,
@@ -643,30 +763,30 @@ def get_project_monitoring_metrics(
                 "totalCost": 0.0,
             }
 
-        grp = agent_grouping[key]
-        grp["inputTokens"] += int(log.get("input_tokens", 0))
-        grp["outputTokens"] += int(log.get("output_tokens", 0))
-        grp["inputCost"] += float(log.get("input_cost", 0.0))
-        grp["outputCost"] += float(log.get("output_cost", 0.0))
-        grp["totalCost"] += float(log.get("total_cost", 0.0))
+        group = agent_grouping[group_key]
+        group["inputTokens"] += int(log.get("input_tokens", 0))
+        group["outputTokens"] += int(log.get("output_tokens", 0))
+        group["inputCost"] += float(log.get("input_cost", 0.0))
+        group["outputCost"] += float(log.get("output_cost", 0.0))
+        group["totalCost"] += float(log.get("total_cost", 0.0))
 
     agent_usage = [
         AgentUsageItem(
-            role=v["role"],
-            stage=v["stage"],
-            provider=v["provider"],
-            model=v["model"],
-            inputTokens=v["inputTokens"],
-            outputTokens=v["outputTokens"],
-            inputCost=round(v["inputCost"], 4),
-            outputCost=round(v["outputCost"], 4),
-            totalCost=round(v["totalCost"], 4),
+            role=entry["role"],
+            stage=entry["stage"],
+            canonicalStageId=entry["canonicalStageId"],
+            canonicalRoleId=entry["canonicalRoleId"],
+            provider=entry["provider"],
+            model=entry["model"],
+            inputTokens=entry["inputTokens"],
+            outputTokens=entry["outputTokens"],
+            inputCost=round(entry["inputCost"], 4),
+            outputCost=round(entry["outputCost"], 4),
+            totalCost=round(entry["totalCost"], 4),
         )
-        for v in agent_grouping.values()
+        for entry in agent_grouping.values()
     ]
-
-    # Sort agent breakdown by total cost descending
-    agent_usage.sort(key=lambda x: x.totalCost, reverse=True)
+    agent_usage.sort(key=lambda item: item.totalCost, reverse=True)
 
     return ProjectMonitoringResponse(
         totalInputTokens=total_in,

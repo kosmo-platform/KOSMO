@@ -17,6 +17,11 @@ import {
   catalogEntryForSlot,
   isCatalogModelUnavailable,
 } from "@/hooks/use-provider-catalog";
+import {
+  getUserFacingGlobalPhases,
+  getUserFacingSpecificationPhases,
+  useSddWorkflowCatalog,
+} from "@/hooks/use-sdd-workflow-catalog";
 import { PhaseNodeCard, type PhaseStatus, type PhaseTheme } from "./PhaseNodeCard";
 import { useTranslation } from "react-i18next";
 
@@ -132,6 +137,7 @@ interface FlowCanvasProps {
 export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowCanvasProps) {
   const { t } = useTranslation();
   const catalog = useProviderCatalog();
+  const sddCatalog = useSddWorkflowCatalog();
 
   // Refs to measure exact pixel geometry of Specs card and Subflow container
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -245,57 +251,73 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
     }
   };
 
-  const GLOBAL_PHASES: {
-    key: FlowPhaseKey;
-    title: string;
-    subtitle: string;
-    icon: LucideIcon;
-  }[] = [
-    {
-      key: "discovery",
+  const PHASE_PRESENTATION_BY_ID: Record<
+    string,
+    { title: string; subtitle: string; icon: LucideIcon }
+  > = {
+    discovery: {
       title: t("workspace.discovery"),
       subtitle: t("agentFlow.discoverySubtitle"),
       icon: Compass,
     },
-    {
-      key: "roadmap",
+    roadmap: {
       title: t("workspace.roadmap"),
       subtitle: t("agentFlow.roadmapSubtitle"),
       icon: Map,
     },
-    {
-      key: "specs",
+    specs: {
       title: t("workspace.specs"),
       subtitle: t("agentFlow.specsSubtitle"),
       icon: Layers,
     },
-  ];
-
-  const SPEC_PHASES: {
-    key: FlowPhaseKey;
-    title: string;
-    subtitle: string;
-    icon: LucideIcon;
-  }[] = [
-    {
-      key: "overview",
+    overview: {
       title: t("workspace.overview"),
       subtitle: t("agentFlow.overviewSubtitle"),
       icon: Search,
     },
-    {
-      key: "requirements",
+    requirements: {
       title: t("workspace.requirements"),
       subtitle: t("agentFlow.requirementsSubtitle"),
       icon: ListChecks,
     },
-    {
-      key: "code",
+    design: {
+      title: t("workspace.design"),
+      subtitle: t("agentFlow.designModalSubtitle"),
+      icon: Wrench,
+    },
+    tasks: {
+      title: t("workspace.tasks"),
+      subtitle: t("agentFlow.tasksModalSubtitle"),
+      icon: CheckSquare,
+    },
+    code: {
       title: t("workspace.code"),
       subtitle: t("agentFlow.codeSubtitle"),
       icon: Code2,
     },
-  ];
+  };
+
+  const GLOBAL_PHASES = getUserFacingGlobalPhases(sddCatalog).map((phase) => {
+    const presentation = PHASE_PRESENTATION_BY_ID[phase.phase_id];
+    return {
+      key: phase.phase_id as FlowPhaseKey,
+      title: presentation?.title ?? phase.phase_id,
+      subtitle: presentation?.subtitle ?? "",
+      icon: presentation?.icon ?? Layers,
+    };
+  });
+
+  const SPEC_PHASES = getUserFacingSpecificationPhases(sddCatalog).map((phase) => {
+    const presentation = PHASE_PRESENTATION_BY_ID[phase.phase_id];
+    return {
+      key: phase.phase_id as FlowPhaseKey,
+      title: presentation?.title ?? phase.phase_id,
+      subtitle: presentation?.subtitle ?? "",
+      icon: presentation?.icon ?? Code2,
+    };
+  });
+
+  const totalVisiblePhasesCount = GLOBAL_PHASES.length + SPEC_PHASES.length;
 
   return (
     <div
@@ -358,7 +380,7 @@ export function FlowCanvas({ selectedPhase, onSelectPhase, agents, keys }: FlowC
         </div>
 
         <span className="rounded-full bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shadow-2xs">
-          {t("agentFlow.phaseCount", { count: 8 })}
+          {t("agentFlow.phaseCount", { count: totalVisiblePhasesCount })}
         </span>
       </div>
 

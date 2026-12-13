@@ -6,6 +6,12 @@ import { useVisibleProjects, useCreateProject } from "@/hooks/use-project";
 
 import { Card } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
+import {
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+  PROJECT_DESCRIPTION_MIN_LENGTH,
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_NAME_MIN_LENGTH,
+} from "@/lib/validation";
 
 export function NewProjectView({ onCreated }: { onCreated: (projectId: string) => void }) {
   const { t, i18n } = useTranslation();
@@ -26,17 +32,18 @@ export function NewProjectView({ onCreated }: { onCreated: (projectId: string) =
     trimmedName.length > 0 &&
     PROJECTS.some((p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase());
 
-  const nameTooShort = trimmedName.length > 0 && trimmedName.length < 2;
-  const nameTooLong = trimmedName.length > 120;
-  const ideaTooShort = trimmedIdea.length > 0 && trimmedIdea.length < 6;
-  const ideaTooLong = trimmedIdea.length > 2000;
+  const nameTooShort = trimmedName.length > 0 && trimmedName.length < PROJECT_NAME_MIN_LENGTH;
+  const nameTooLong = trimmedName.length > PROJECT_NAME_MAX_LENGTH;
+  const ideaTooShort =
+    trimmedIdea.length > 0 && trimmedIdea.length < PROJECT_DESCRIPTION_MIN_LENGTH;
+  const ideaTooLong = trimmedIdea.length > PROJECT_DESCRIPTION_MAX_LENGTH;
 
   const canCreate =
     !isDuplicateName &&
-    trimmedName.length >= 2 &&
-    trimmedName.length <= 120 &&
-    trimmedIdea.length >= 6 &&
-    trimmedIdea.length <= 2000 &&
+    trimmedName.length >= PROJECT_NAME_MIN_LENGTH &&
+    trimmedName.length <= PROJECT_NAME_MAX_LENGTH &&
+    trimmedIdea.length >= PROJECT_DESCRIPTION_MIN_LENGTH &&
+    trimmedIdea.length <= PROJECT_DESCRIPTION_MAX_LENGTH &&
     !createProject.isPending;
 
   const handleCreate = async () => {

@@ -4,19 +4,37 @@ import contextvars
 import os
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.core.errors import http_error
+from app.core.external_services import GITHUB_API_BASE_URL
+from app.db.session import get_sync_session
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.github.device_flow import GitHubDeviceFlow
-from app.modules.github.schemas import GitHubStatusResponse, GitPushRequest, GitRepoInfo
+from app.modules.github.schemas import (
+    GitFile,
+    GitHubStatusResponse,
+    GitPushRequest,
+    GitRepoInfo,
+    ProjectSpecsPullResponse,
+    ProjectSpecsPushResponse,
+    UpdatedSpecificationDocument,
+)
+from app.modules.projects.models import INTERNAL_DOCUMENT_KEYS, Document, Project, Spec
+from app.modules.projects.specs_repository_layout import (
+    build_project_specs_files,
+    resolve_document_from_repo_path,
+)
 
-GITHUB_API = "https://api.github.com"
+GITHUB_API = GITHUB_API_BASE_URL
 GITHUB_HEADERS = {"Accept": "application/vnd.github.v3+json"}
 
 MAX_PUSH_RETRIES = 3
@@ -324,6 +342,159 @@ class GitHubService:
                 pass
 
         return results
+
+    def list_project_specs_files(self, project_id: str) -> list[dict[str, str]]:
+        """Construye la lista exportable de `specs/` usando el layout canónico del backend."""
+        try:
+            project_uuid = uuid.UUID(str(project_id).strip())
+        except (ValueError, AttributeError) as exc:
+            raise http_error("project_not_found", status_code=404) from exc
+        with get_sync_session() as session:
+            stmt = (
+                select(Project)
+                .where(Project.id == project_uuid)
+                .options(
+                    selectinload(Project.documents),
+                    selectinload(Project.specs).selectinload(Spec.dependencies),
+                )
+            )
+            project = session.execute(stmt).scalar_one_or_none()
+            if not project:
+                raise http_error("project_not_found", status_code=404)
+
+            ordered_specs = sorted(project.specs, key=lambda spec: spec.position)
+            documents_payload = [
+                {
+                    "doc_key": doc.doc_key,
+                    "spec_id": str(doc.spec_id) if doc.spec_id else None,
+                    "content": doc.content,
+                    "generated": doc.generated,
+                }
+                for doc in project.documents
+            ]
+            specs_payload = [
+                {
+                    "id": str(spec.id),
+                    "name": spec.name,
+                    "position": spec.position,
+                    "dependencies": [str(dep.id) for dep in spec.dependencies],
+                }
+                for spec in ordered_specs
+            ]
+            return build_project_specs_files(documents_payload, specs_payload)
+
+    def push_project_specs(
+        self,
+        access_token: str,
+        user_id: str,
+        project: Project,
+        message: str,
+        selected_paths: list[str] | None = None,
+    ) -> ProjectSpecsPushResponse:
+        if not project.github_repo_name:
+            raise http_error(
+                "repo_not_found: El repositorio no existe. Vincúlalo desde la configuración del proyecto",
+                status_code=404,
+            )
+        all_files = self.list_project_specs_files(str(project.id))
+        if selected_paths is not None:
+            allowed_paths = set(selected_paths)
+            export_files = [entry for entry in all_files if entry["path"] in allowed_paths]
+        else:
+            export_files = all_files
+        if not export_files:
+            raise http_error("No hay archivos seleccionados para publicar.", status_code=400)
+
+        push_result = self.push_files(
+            access_token,
+            user_id,
+            GitPushRequest(
+                repo_name=project.github_repo_name,
+                branch=project.github_branch or "main",
+                message=message,
+                files=[GitFile(path=entry["path"], content=entry["content"]) for entry in export_files],
+            ),
+        )
+        return ProjectSpecsPushResponse(
+            success=bool(push_result.get("success", True)),
+            commit_sha=str(push_result.get("commit_sha", "")),
+            commit_url=str(push_result.get("commit_url", "")),
+            files_count=len(export_files),
+        )
+
+    def pull_project_specs(
+        self,
+        access_token: str,
+        user_id: str,
+        project: Project,
+    ) -> ProjectSpecsPullResponse:
+        if not project.github_repo_name:
+            raise http_error(
+                "repo_not_found: El repositorio no existe. Vincúlalo desde la configuración del proyecto",
+                status_code=404,
+            )
+        pulled_files = self.pull_files(
+            access_token,
+            user_id,
+            project.github_repo_name,
+            project.github_branch or "main",
+        )
+        updated_documents: list[UpdatedSpecificationDocument] = []
+        with get_sync_session() as session:
+            valid_spec_ids = {
+                str(spec_id)
+                for spec_id in session.execute(
+                    select(Spec.id).where(Spec.project_id == project.id)
+                )
+                .scalars()
+                .all()
+            }
+            for entry in pulled_files:
+                target = resolve_document_from_repo_path(str(entry.get("path") or ""))
+                if not target or target.document_key in INTERNAL_DOCUMENT_KEYS:
+                    continue
+                if target.specification_id and target.specification_id not in valid_spec_ids:
+                    continue
+                content = str(entry.get("content") or "")
+                spec_uuid: uuid.UUID | None = None
+                if target.specification_id is not None:
+                    try:
+                        spec_uuid = uuid.UUID(target.specification_id)
+                    except ValueError:
+                        continue
+                stmt = select(Document).where(
+                    Document.project_id == project.id,
+                    Document.doc_key == target.document_key,
+                    Document.spec_id.is_(None)
+                    if spec_uuid is None
+                    else Document.spec_id == spec_uuid,
+                )
+                existing_doc = session.execute(stmt).scalar_one_or_none()
+                if existing_doc:
+                    existing_doc.content = content
+                    existing_doc.generated = bool(content.strip())
+                else:
+                    session.add(
+                        Document(
+                            project_id=project.id,
+                            spec_id=spec_uuid,
+                            doc_key=target.document_key,
+                            content=content,
+                            generated=bool(content.strip()),
+                        )
+                    )
+                updated_documents.append(
+                    UpdatedSpecificationDocument(
+                        document_key=target.document_key,
+                        specification_id=target.specification_id,
+                    )
+                )
+            session.commit()
+
+        return ProjectSpecsPullResponse(
+            downloaded_files_count=len(pulled_files),
+            updated_documents=updated_documents,
+        )
 
     # ── Codegen: workspace como repo git (push/commit/restore nativos) ─────
 

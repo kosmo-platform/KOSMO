@@ -130,7 +130,7 @@ export function DesignPhaseView({
             disabled={readOnly}
             title={
               readOnly
-                ? "Solo lectura durante la generación de código"
+                ? t("chat.readOnlyDuringCodeGen")
                 : t("design.regenerateTooltip", "Regenerate design diagram with AI")
             }
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 shadow-2xs hover:bg-indigo-100 dark:hover:bg-indigo-900 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -519,17 +519,17 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
                 </div>
                 {selectedNode.status === "existing" && (
                   <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-                    Existente
+                    {t("design.existing")}
                   </span>
                 )}
                 {selectedNode.status === "new" && (
                   <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    Nuevo
+                    {t("design.new")}
                   </span>
                 )}
                 {selectedNode.status === "modified" && (
                   <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    Modificado
+                    {t("design.modified")}
                   </span>
                 )}
               </div>
@@ -537,7 +537,7 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
               <div className="space-y-2 text-xs">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                    Ruta Relativa
+                    {t("design.colRelativePath")}
                   </span>
                   <code className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 break-all bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded block mt-0.5">
                     {selectedNode.path}
@@ -546,19 +546,19 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
 
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block mt-3">
-                    Tipo
+                    {t("design.colType")}
                   </span>
                   <span className="text-slate-700 dark:text-slate-300 font-medium">
                     {selectedNode.isFolder
-                      ? "Directorio / Carpeta"
-                      : `Archivo (${selectedNode.extension?.toUpperCase() || "Desconocido"})`}
+                      ? t("design.typeFolder")
+                      : `${t("design.typeFile")} (${selectedNode.extension?.toUpperCase() || t("design.unknownExtension")})`}
                   </span>
                 </div>
 
                 {selectedNode.comment && (
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block mt-3">
-                      Responsabilidad / Descripción
+                      {t("design.colResponsibility")}
                     </span>
                     <p className="text-slate-600 dark:text-slate-300 text-xs leading-relaxed italic bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 mt-1">
                       "{selectedNode.comment}"
@@ -569,7 +569,7 @@ export function DirectoryTreeTab({ content, loading }: { content: string; loadin
             </div>
 
             <div className="text-[10px] text-slate-400 border-t border-slate-200 dark:border-slate-800 pt-2 text-right">
-              KOSMO Architecture Visualizer
+              {t("design.visualizerTitle")}
             </div>
           </div>
         )}

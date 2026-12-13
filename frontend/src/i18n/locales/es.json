@@ -143,6 +143,9 @@
     "goToSpecs": "Ir a Especificaciones",
     "goToFirstModule": "Ir al primer módulo",
     "useAiChatForMods": "Usa el chat IA para modificaciones",
+    "finishPreviousSpecShort": "Termina primero la spec anterior",
+    "finishPreviousSpecOrderHint": "Las specs se trabajan en orden: termina primero la spec anterior",
+    "invalidDesignResultError": "El resultado de diseño no contiene clases válidas.",
     "nextPhase": "Siguiente:",
     "completePreviousPhaseFirst": "Genera primero todas las fases anteriores de esta especificación.",
     "specsTitle": "Define las especificaciones del producto",
@@ -218,6 +221,7 @@
     "reviewChangesDiff": "Revisar Cambios (Diff)",
     "readOnly": "Solo lectura",
     "readOnlyDuringCodeGen": "Solo lectura durante la generación de código",
+    "proposalChangesDefault": "Propuesta de Cambios",
     "codeGenBannerRunning": "Generación de código en curso{{spec}} — documentos en solo lectura. Puedes crear/editar documentos de specs no generadas.",
     "clarifyStepConsolidating": "Consolidando {{count}} decisiones seleccionadas",
     "clarifyStepRefining": "Agente IA integrando decisiones y refinando {{phase}}",
@@ -306,7 +310,9 @@
     "dashboard": "Ver en Render",
     "openApi": "Abrir API",
     "liveCommit": "Commit en vivo: {{commit}}",
-    "manual": "Abrir el asistente de Render"
+    "manual": "Abrir el asistente de Render",
+    "created": "Sin desplegar",
+    "failed": "Error de despliegue"
   },
   "codegen": {
     "projectGeneratingLocked": "Generando código para {{name}} (bloqueado)...",
@@ -347,7 +353,7 @@
     "failedTitle": "La generación de código falló",
     "generatingTitle": "Generando código",
     "activeGenerations": "Generando {{count}}",
-    "maxConcurrentRuns": "Solo puedes tener 2 generaciones de código activas a la vez.",
+    "maxConcurrentRuns": "Solo puedes tener {{max}} generaciones de código activas a la vez.",
     "expandDetails": "Expandir detalles",
     "minimize": "Minimizar",
     "hideWidget": "Ocultar widget",
@@ -491,6 +497,8 @@
       "http": "No se pudo comunicar con el servidor para iniciar la generación.",
       "error": "No se pudo completar la generación de código. Intenta nuevamente.",
       "unknown_error": "Ocurrió un error inesperado durante la generación de código.",
+      "codegen_strategy_invalid": "La estrategia de ejecución de código configurada en el servidor no es válida.",
+      "model_not_found": "El modelo de IA configurado para generación ya no está disponible. Selecciona otro en Agentes.",
       "run_interrupted": "La generación se interrumpió antes de finalizar.",
       "connection_lost": "Se perdió la conexión con el servidor durante el seguimiento de la generación."
     },
@@ -527,6 +535,7 @@
     "apply": "Aplicar",
     "discard": "Descartar",
     "readOnlyDuringCodeGen": "Solo lectura durante la generación de código",
+    "proposalChangesDefault": "Propuesta de Cambios",
     "greetingMessage": "¡Hola! 👋 Soy tu Co-piloto de Inteligencia Artificial para **{{phase}}**. ¿Qué cambios o ajustes deseas explorar en este documento?",
     "processedSuccessfully": "Procesado correctamente.",
     "proposalChangesForPhase": "Propuesta de Cambios en {{phase}}",
@@ -827,6 +836,7 @@
     "autoSaved": "Los cambios se aplican de inmediato.",
     "errorSave": "Error al guardar",
     "errorTest": "Error al probar conexión",
+    "catalogLoadError": "No se pudo cargar el catálogo de proveedores.",
     "selectProvider": "Seleccionar Proveedor...",
     "selectModel": "Seleccionar Modelo...",
     "agentNotConfigured": "No tienes un agente configurado para esta etapa. Por favor, selecciona uno.",
@@ -1262,6 +1272,8 @@
       "passed": "Pasaron",
       "failed": "Fallaron",
       "pending": "Pendientes",
+      "deferred": "Diferidos",
+      "defer": "Diferir",
       "satisfied": "Satisfecho",
       "remediate": "Corregir con IA",
       "remediating": "Aplicando correcciones...",
@@ -1275,6 +1287,7 @@
       "savedAuto": "Los cambios de estado se guardan automáticamente.",
       "generateError": "No se pudo generar la verificación. Inténtalo de nuevo.",
       "applyError": "No se pudieron aplicar las correcciones seleccionadas. Inténtalo de nuevo.",
+      "remediateAppliedCount": "Se aplicaron exitosamente {{count}} correcciones al documento.",
       "loadError": "No se pudo cargar la verificación.",
       "loading": "Cargando verificación...",
       "focusAreas": {
@@ -1340,7 +1353,9 @@
     "colType": "Tipo",
     "colResponsibility": "Responsabilidad / Descripción",
     "typeFolder": "Directorio / Carpeta",
-    "typeFile": "Archivo"
+    "typeFile": "Archivo",
+    "unknownExtension": "Desconocido",
+    "visualizerTitle": "KOSMO Architecture Visualizer"
   },
   "agentFlow": {
     "canvasTitle": "Flujo de desarrollo",

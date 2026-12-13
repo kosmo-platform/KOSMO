@@ -17,6 +17,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 import type { AuthSessionResponse } from "@/lib/api/api";
 import { saveAuthSession, type Session } from "@/lib/api/session";
+import { LanguageFlag } from "@/components/kosmo/common/LanguageFlag";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({ meta: [{ title: "KOSMO — Acceso" }] }),
@@ -201,13 +202,7 @@ function AuthPage() {
                   }}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-100 ${i18n.language === "es" ? "bg-slate-50 font-medium text-slate-900" : "text-slate-600"}`}
                 >
-                  <img
-                    src="https://flagcdn.com/w20/es.png"
-                    srcSet="https://flagcdn.com/w40/es.png 2x"
-                    width="20"
-                    alt="ES"
-                    className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
-                  />
+                  <LanguageFlag language="es" className="h-3.5 w-5 rounded-[2px]" />
                   <span>{t("common.spanish")}</span>
                 </button>
                 <button
@@ -218,13 +213,7 @@ function AuthPage() {
                   }}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-100 ${i18n.language === "en" ? "bg-slate-50 font-medium text-slate-900" : "text-slate-600"}`}
                 >
-                  <img
-                    src="https://flagcdn.com/w20/us.png"
-                    srcSet="https://flagcdn.com/w40/us.png 2x"
-                    width="20"
-                    alt="US"
-                    className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
-                  />
+                  <LanguageFlag language="en" className="h-3.5 w-5 rounded-[2px]" />
                   <span>{t("common.english")}</span>
                 </button>
               </div>
@@ -234,20 +223,9 @@ function AuthPage() {
             onClick={() => setLangOpen((v) => !v)}
             className={`flex items-center justify-center gap-1 h-8 px-2 rounded-md border border-border text-xs shadow-sm transition ${langOpen ? "bg-slate-100 text-slate-900" : "bg-card text-slate-700 hover:bg-slate-50"}`}
           >
-            <img
-              src={
-                i18n.language === "es"
-                  ? "https://flagcdn.com/w20/es.png"
-                  : "https://flagcdn.com/w20/us.png"
-              }
-              srcSet={
-                i18n.language === "es"
-                  ? "https://flagcdn.com/w40/es.png 2x"
-                  : "https://flagcdn.com/w40/us.png 2x"
-              }
-              width="20"
-              alt={i18n.language?.toUpperCase() || "EN"}
-              className="rounded-[2px] shadow-[0_0_2px_rgba(0,0,0,0.2)]"
+            <LanguageFlag
+              language={i18n.language === "es" ? "es" : "en"}
+              className="h-3.5 w-5 rounded-[2px]"
             />
             <ChevronDown className="h-3 w-3 text-slate-400" />
           </button>

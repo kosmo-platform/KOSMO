@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -17,14 +17,8 @@ from app.core.catalog.models import ProviderModel
 from app.core.config import settings
 from app.core.crypto import decrypt_keys, encrypt_keys, mask_key
 from app.core.errors import http_error
-from app.core.provider_catalog import (
-    LLM_PROVIDERS,
-    default_model_for,
-    opencode_default_model_for,
-)
+from app.core.provider_catalog import LLM_PROVIDERS
 from app.db.session import get_sync_session
-from app.modules.agents.config_service import DEFAULT_CONFIGS
-from app.modules.agents.models import AgentConfig
 from app.modules.api_keys.models import ApiKey
 
 PROVIDER_VALIDATION_ENDPOINTS: dict[str, dict[str, Any]] = {
@@ -265,7 +259,18 @@ def _validate_provider_api_key(
 
 
 class ApiKeysService:
-    AGENT_CONFIG_SLOTS = tuple(DEFAULT_CONFIGS)
+    @staticmethod
+    def has_storage_table(session) -> bool:
+        """Checks whether the API keys vault table exists in the active session."""
+        return inspect(session.connection()).has_table(ApiKey.__tablename__)
+
+    @staticmethod
+    def read_user_keys_in_session(session, user_id: str) -> dict[str, str]:
+        """Reads and decrypts a user's stored provider credentials within an active session."""
+        record = session.get(ApiKey, uuid.UUID(user_id))
+        if not record or not record.encrypted_keys:
+            return {}
+        return decrypt_keys(record.encrypted_keys, user_id=user_id)
 
     @staticmethod
     def _lock_or_create_api_key_row(session, user_uuid: uuid.UUID) -> ApiKey:
@@ -348,36 +353,11 @@ class ApiKeysService:
             # Only validated LLM credentials initialize missing global slots.
             # GitHub is an integration, and existing choices/prompts are preserved.
             if provider in LLM_PROVIDERS:
-                default_model_id = default_model_for(provider)
-                if default_model_id:
-                    user_configs_query = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
-                    existing_agent_configs = {
-                        config_entry.slot_key: config_entry
-                        for config_entry in session.execute(user_configs_query).scalars().all()
-                    }
+                from app.modules.agents.config_service import AgentConfigService
 
-                    for slot_key in self.AGENT_CONFIG_SLOTS:
-                        target_model_id = (
-                            opencode_default_model_for(provider) or default_model_id
-                            if slot_key == "code"
-                            else default_model_id
-                        )
-                        if slot_key in existing_agent_configs:
-                            agent_config = existing_agent_configs[slot_key]
-                            if agent_config.provider and agent_config.model:
-                                continue
-                            agent_config.provider = provider
-                            agent_config.model = target_model_id
-                            agent_config.updated_at = datetime.now(UTC)
-                        else:
-                            agent_config = AgentConfig(
-                                user_id=user_uuid,
-                                slot_key=slot_key,
-                                provider=provider,
-                                model=target_model_id,
-                                system_prompt="",
-                            )
-                            session.add(agent_config)
+                AgentConfigService.initialize_unassigned_agent_slots(
+                    session, user_uuid, provider
+                )
 
         return {
             provider_name: mask_key(secret_value)
@@ -405,42 +385,21 @@ class ApiKeysService:
             )
             self._save_or_update_api_key_row(session, api_key_row, user_uuid, encrypted_keys_payload)
 
-            # Actualiza los slots de agente que dependían de la credencial eliminada.
-            remaining_active_llm_providers = [
-                provider_name
-                for provider_name, secret_value in decrypted_keys.items()
-                if secret_value and provider_name in LLM_PROVIDERS
-            ]
-            replacement_provider = (
-                remaining_active_llm_providers[0] if remaining_active_llm_providers else None
-            )
-            replacement_model_id = (
-                default_model_for(replacement_provider) if replacement_provider else ""
-            )
+            # Delegates agent slot reassignment to AgentConfigService without touching AgentConfig ORM directly.
+            if provider in LLM_PROVIDERS:
+                from app.modules.agents.config_service import AgentConfigService
 
-            configs_using_deleted_provider_query = select(AgentConfig).where(
-                AgentConfig.user_id == user_uuid,
-                AgentConfig.provider == provider,
-            )
-            configs_using_deleted_provider = list(
-                session.execute(configs_using_deleted_provider_query).scalars().all()
-            )
-
-            if replacement_provider:
-                for agent_config in configs_using_deleted_provider:
-                    slot_name = agent_config.slot_key.rsplit(".", 1)[-1]
-                    agent_config.provider = replacement_provider
-                    agent_config.model = (
-                        opencode_default_model_for(replacement_provider) or replacement_model_id
-                        if slot_name == "code"
-                        else replacement_model_id
-                    )
-                    agent_config.updated_at = datetime.now(UTC)
-            else:
-                for agent_config in configs_using_deleted_provider:
-                    agent_config.provider = ""
-                    agent_config.model = ""
-                    agent_config.updated_at = datetime.now(UTC)
+                remaining_active_llm_providers = [
+                    provider_name
+                    for provider_name, secret_value in decrypted_keys.items()
+                    if secret_value and provider_name in LLM_PROVIDERS
+                ]
+                AgentConfigService.reassign_agent_slots_after_key_removal(
+                    session,
+                    user_uuid,
+                    removed_provider=provider,
+                    active_llm_providers=remaining_active_llm_providers,
+                )
 
         return {
             provider_name: mask_key(secret_value)

@@ -26,23 +26,22 @@ import { useGithubOAuth } from "@/hooks/use-github-oauth";
 import { GitHubDevicePrompt } from "@/components/kosmo/settings/GitHubDevicePrompt";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
+import { RenderDeploymentStatusBadge } from "@/components/kosmo/deployments/RenderDeploymentStatusBadge";
 import { useProjectLock } from "@/hooks/use-project-lock";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api/client";
 import { docKey as storageDocKey } from "@/lib/storage";
+import { REPOSITORY_NAME_REGEX } from "@/lib/validation";
 import {
-  fetchDocuments,
-  fetchSpecs,
+  fetchProjectSpecsFilesForGithub,
   getGithubStatus,
   listGithubRepos,
   listGithubCommits,
-  pushToGithub,
-  pullFromGithub,
+  pullProjectSpecsFromGithub,
+  pushProjectSpecsToGithub,
 } from "@/lib/api/api";
-import type { DocumentItem, GitRepoInfo } from "@/lib/api/api";
-import type { SpecRef } from "@/lib/types";
+import type { GitRepoInfo } from "@/lib/api/api";
 
 /* ─── Types ─── */
 type ViewState =
@@ -97,102 +96,14 @@ function timeAgo(dateStr: string): string {
   }
 }
 
-/* ─── Unified repo layout mapping (BD documents ↔ GitHub paths) ─── */
-const PROJECT_DOCS: Record<string, string> = {
-  brief: "specs/project/brief.md",
-  roadmap: "specs/project/roadmap.md",
-  steering: "specs/project/steering.md",
-};
-
-const SPEC_DOC_FILES: Record<string, string> = {
-  overview: "overview.md",
-  requirements: "requirements.md",
-  design: "design.json",
-  design_files: "design_files.md",
-  tasks: "tasks.md",
-  design_doc: "design_doc.md",
-  design_research: "design_research.md",
-  design_review: "design_review.md",
-};
-
-const FILE_DOC_KEYS: Record<string, string> = {
-  "overview.md": "overview",
-  "requirements.md": "requirements",
-  "design.json": "design",
-  "design_files.md": "design_files",
-  "tasks.md": "tasks",
-  "design_doc.md": "design_doc",
-  "design_research.md": "design_research",
-  "design_review.md": "design_review",
-};
-
-function buildFileList(documents: DocumentItem[], specs: SpecRef[]): FileEntry[] {
-  const found: FileEntry[] = [];
-
-  for (const doc of documents) {
-    const content = doc.content;
-    if (!content || !content.trim()) continue;
-
-    if (doc.spec_id == null) {
-      const file = PROJECT_DOCS[doc.doc_key];
-      if (file) found.push({ path: file, content });
-      continue;
-    }
-
-    const file = SPEC_DOC_FILES[doc.doc_key];
-    if (file) found.push({ path: `specs/${doc.spec_id}/${file}`, content });
-  }
-
-  if (specs.length > 0) {
-    const implementedIds = new Set(
-      documents
-        .filter((d) => d.doc_key === "code" && d.generated && d.spec_id)
-        .map((d) => d.spec_id as string),
-    );
-    const manifest = {
-      specs: specs.map((s, index) => ({
-        id: s.id,
-        name: s.name,
-        position: index,
-        dependencies: s.dependencies ?? [],
-        implemented: implementedIds.has(s.id),
-      })),
-    };
-    found.push({
-      path: "specs/project/manifest.json",
-      content: JSON.stringify(manifest, null, 2),
-    });
-  }
-
-  return found.sort((a, b) => a.path.localeCompare(b.path));
-}
-
-function pathToDoc(path: string): { docKey: string; specId: string | null } | null {
-  const projectMatch = path.match(/^specs\/project\/(.+)\.md$/);
-  if (projectMatch) {
-    const docKey = Object.entries(PROJECT_DOCS).find(([, p]) => p === path)?.[0];
-    if (docKey) return { docKey, specId: null };
-    return null; // manifest.json or unknown project file
-  }
-
-  const specMatch = path.match(/^specs\/([^/]+)\/(.+)\.(md|json)$/);
-  if (specMatch) {
-    const specId = specMatch[1];
-    const fileName = `${specMatch[2]}.${specMatch[3]}`;
-    const docKey = FILE_DOC_KEYS[fileName];
-    if (docKey) return { docKey, specId };
-  }
-  return null;
-}
-
-function statusErrorToMessage(error: string | null | undefined): string {
+function resolveGitHubStatusErrorMessage(error: string | null | undefined): string {
   switch (error) {
     case "not_configured":
       return i18n.t("git.accountNotLinked");
-    case "pat_invalid":
-      return i18n.t("git.connectionExpired");
     case "network_error":
       return i18n.t("git.connectionFailedCheckNetwork");
+    case "unknown":
+      return i18n.t("git.connectionFailed");
     default:
       return error || i18n.t("git.connectionFailed");
   }
@@ -257,17 +168,13 @@ export function GitPanelModal({
   const [commits, setCommits] = useState<CommitInfo[]>([]);
   const [loadingCommits, setLoadingCommits] = useState(false);
 
-  /* ─── Load exportable files from the DB ─── */
+  /* ─── Load exportable files built by the backend canonical layout ─── */
   const loadFiles = useCallback(async () => {
     if (!session) return;
     try {
-      const [documents, specs] = await Promise.all([
-        fetchDocuments(session.access_token, projectId),
-        fetchSpecs(session.access_token, projectId).catch(() => [] as SpecRef[]),
-      ]);
-      const list = buildFileList(documents, specs);
+      const list = await fetchProjectSpecsFilesForGithub(session.access_token, projectId);
       setFiles(list);
-      setSelectedFiles(new Set(list.map((f) => f.path)));
+      setSelectedFiles(new Set(list.map((fileEntry) => fileEntry.path)));
     } catch {
       setFiles([]);
     }
@@ -282,7 +189,7 @@ export function GitPanelModal({
         setGithubUsername(res.username ?? "");
         setView(linked ? "dashboard" : "select_action");
       } else {
-        setError(statusErrorToMessage(res.error));
+        setError(resolveGitHubStatusErrorMessage(res.error));
         setView("connect_github");
       }
     } catch (e: unknown) {
@@ -313,14 +220,18 @@ export function GitPanelModal({
   };
 
   /* ─── Create repo ─── */
+  const trimmedNewRepoName = newRepoName.trim();
+  const isInvalidRepoName =
+    trimmedNewRepoName.length > 0 && !REPOSITORY_NAME_REGEX.test(trimmedNewRepoName);
+
   const handleCreateRepo = async () => {
-    if (!newRepoName) return;
+    if (!trimmedNewRepoName || isInvalidRepoName) return;
     setLoading(true);
     setError(null);
     try {
       await createAndLinkRepo({
-        name: newRepoName,
-        description: newRepoDesc,
+        name: trimmedNewRepoName,
+        description: newRepoDesc.trim(),
       });
       setView("dashboard");
     } catch (e: unknown) {
@@ -344,23 +255,23 @@ export function GitPanelModal({
   /* ─── Push ─── */
   const doPush = async () => {
     if (!linked || !repoName || !commitMessage.trim()) return;
-    const pushFiles = files.filter((f) => selectedFiles.has(f.path));
-    if (pushFiles.length === 0) return;
+    const selectedPaths = files
+      .filter((fileEntry) => selectedFiles.has(fileEntry.path))
+      .map((fileEntry) => fileEntry.path);
+    if (selectedPaths.length === 0) return;
     setIsPushing(true);
-    setLogs([{ text: t("git.preparingFiles", { count: pushFiles.length }), kind: "info" }]);
+    setLogs([{ text: t("git.preparingFiles", { count: selectedPaths.length }), kind: "info" }]);
     try {
-      const res = await pushToGithub(session!.access_token, {
-        repo_name: repoName,
-        branch,
-        message: commitMessage,
-        files: pushFiles.map((f) => ({ path: f.path, content: f.content })),
+      const response = await pushProjectSpecsToGithub(session!.access_token, projectId, {
+        message: commitMessage.trim(),
+        selected_paths: selectedPaths,
       });
-      setLogs((l) => [
-        ...l,
+      setLogs((logsList) => [
+        ...logsList,
         { text: t("git.pushingTo", { name: repoName }), kind: "progress" as const },
         {
           text: t("git.commitCreated", {
-            commit: res.commit_sha.substring(0, 7),
+            commit: response.commit_sha.substring(0, 7),
             message: commitMessage,
           }),
           kind: "success" as const,
@@ -369,7 +280,10 @@ export function GitPanelModal({
       setCommitMessage("");
       setTimeout(() => fetchCommits(), 1500);
     } catch (e: unknown) {
-      setLogs((l) => [...l, { text: `✗ ${(e as Error)?.message}`, kind: "error" as const }]);
+      setLogs((logsList) => [
+        ...logsList,
+        { text: `✗ ${(e as Error)?.message}`, kind: "error" as const },
+      ]);
     } finally {
       setIsPushing(false);
     }
@@ -381,36 +295,33 @@ export function GitPanelModal({
     setIsPulling(true);
     setLogs([{ text: t("git.pullingFrom", { name: repoName }), kind: "info" }]);
     try {
-      const pulledFiles = await pullFromGithub(session!.access_token, repoName, branch);
-      let saved = 0;
-      for (const file of pulledFiles) {
-        const target = pathToDoc(file.path);
-        if (!target) continue;
-        await apiClient.put(
-          `/projects/${projectId}/documents/${target.docKey}`,
-          { content: file.content, spec_id: target.specId },
-          session!.access_token,
-        );
+      const response = await pullProjectSpecsFromGithub(session!.access_token, projectId);
+      for (const updated of response.updated_documents) {
         try {
-          const key = storageDocKey(
-            target.specId,
-            target.docKey as Parameters<typeof storageDocKey>[1],
+          const storageKey = storageDocKey(
+            updated.specification_id,
+            updated.document_key as Parameters<typeof storageDocKey>[1],
           );
-          localStorage.removeItem(`kosmo.phase.${projectId}.${key}`);
+          localStorage.removeItem(`kosmo.phase.${projectId}.${storageKey}`);
         } catch {}
-        saved++;
       }
-      setLogs((l) => [
-        ...l,
+      setLogs((logsList) => [
+        ...logsList,
         {
-          text: t("git.pullCompleted", { downloaded: pulledFiles.length, saved }),
+          text: t("git.pullCompleted", {
+            downloaded: response.downloaded_files_count,
+            saved: response.updated_documents.length,
+          }),
           kind: "success" as const,
         },
       ]);
       if (user?.id) qc.invalidateQueries({ queryKey: ["projects", user.id] });
       await loadFiles();
     } catch (e: unknown) {
-      setLogs((l) => [...l, { text: `✗ ${(e as Error)?.message}`, kind: "error" as const }]);
+      setLogs((logsList) => [
+        ...logsList,
+        { text: `✗ ${(e as Error)?.message}`, kind: "error" as const },
+      ]);
     } finally {
       setIsPulling(false);
     }
@@ -624,9 +535,15 @@ export function GitPanelModal({
                   <input
                     type="text"
                     value={newRepoName}
+                    maxLength={100}
                     onChange={(e) => setNewRepoName(e.target.value)}
                     className={inputCls}
                   />
+                  {isInvalidRepoName && (
+                    <p className="mt-1 text-[11px] text-red-600">
+                      {t("projectSettings.invalidRepoName")}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1.5">
@@ -634,6 +551,7 @@ export function GitPanelModal({
                   </label>
                   <textarea
                     value={newRepoDesc}
+                    maxLength={350}
                     onChange={(e) => setNewRepoDesc(e.target.value)}
                     rows={2}
                     className={inputCls}
@@ -651,7 +569,7 @@ export function GitPanelModal({
                 </button>
                 <button
                   onClick={handleCreateRepo}
-                  disabled={loading || !newRepoName}
+                  disabled={loading || !trimmedNewRepoName || isInvalidRepoName}
                   className={primaryBtn}
                 >
                   {loading ? (
@@ -771,9 +689,7 @@ export function GitPanelModal({
                             App
                           </a>
                         )}
-                        <span role="status" className="px-2 py-1 text-xs text-violet-600">
-                          {t("renderDeployment.deploying")}
-                        </span>
+                        <RenderDeploymentStatusBadge deployment={deployment} />
                       </span>
                     ) : deployment?.dashboard_url &&
                       deployment.status !== "failed" &&

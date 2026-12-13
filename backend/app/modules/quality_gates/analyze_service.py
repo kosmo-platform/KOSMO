@@ -58,6 +58,36 @@ def _safe_float(value: Any, default: float = 100.0) -> float:
         return default
 
 
+ACTIVE_FINDING_STATUSES = frozenset({"open", "acknowledged"})
+
+
+def _recalculate_analysis_metrics(
+    findings: list[dict[str, Any]],
+    previous_metrics: dict[str, Any] | None = None,
+) -> AnalysisMetrics:
+    """Recalculates report metrics using active (open or acknowledged) findings."""
+    prev = previous_metrics or {}
+    active_findings = [
+        finding
+        for finding in findings
+        if finding.get("status", "open") in ACTIVE_FINDING_STATUSES
+    ]
+    return AnalysisMetrics(
+        requirements_count=_safe_int(prev.get("requirements_count"), 0),
+        tasks_count=_safe_int(prev.get("tasks_count"), 0),
+        coverage_percentage=(
+            100.0 if not active_findings else _safe_float(prev.get("coverage_percentage"), 100.0)
+        ),
+        critical_issues=sum(1 for f in active_findings if f.get("severity") == "critical"),
+        high_issues=sum(1 for f in active_findings if f.get("severity") == "high"),
+        medium_issues=sum(1 for f in active_findings if f.get("severity") == "medium"),
+        low_issues=sum(1 for f in active_findings if f.get("severity") == "low"),
+        unmapped_tasks=_safe_int(prev.get("unmapped_tasks"), 0),
+        ambiguities=sum(1 for f in active_findings if f.get("category") == "ambiguity"),
+        inconsistencies=sum(1 for f in active_findings if f.get("category") == "inconsistency"),
+    )
+
+
 def _count_markdown_tasks(tasks_markdown: str | None) -> int:
     if not tasks_markdown or not isinstance(tasks_markdown, str):
         return 0
@@ -399,6 +429,7 @@ def update_finding_status(
                     break
             if updated:
                 r.findings = list(findings)
+                r.metrics = _recalculate_analysis_metrics(findings, r.metrics or {}).model_dump()
                 r.updated_at = datetime.now(UTC)
                 session.flush()
                 return True
@@ -592,19 +623,7 @@ def apply_analyze_remediations(
                 session.add(doc_entity)
 
         # 5. Update report findings status & recalculate metrics
-        open_findings = [f for f in updated_findings if f.get("status") != "resolved"]
-        metrics = AnalysisMetrics(
-            requirements_count=_safe_int(old_metrics.get("requirements_count"), 0),
-            tasks_count=_safe_int(old_metrics.get("tasks_count"), 0),
-            coverage_percentage=100.0 if not open_findings else _safe_float(old_metrics.get("coverage_percentage"), 100.0),
-            critical_issues=sum(1 for f in open_findings if f.get("severity") == "critical"),
-            high_issues=sum(1 for f in open_findings if f.get("severity") == "high"),
-            medium_issues=sum(1 for f in open_findings if f.get("severity") == "medium"),
-            low_issues=sum(1 for f in open_findings if f.get("severity") == "low"),
-            unmapped_tasks=_safe_int(old_metrics.get("unmapped_tasks"), 0),
-            ambiguities=sum(1 for f in open_findings if f.get("category") == "ambiguity"),
-            inconsistencies=sum(1 for f in open_findings if f.get("category") == "inconsistency"),
-        )
+        metrics = _recalculate_analysis_metrics(updated_findings, old_metrics)
 
         rep_entity = session.scalar(
             select(AnalysisReport).where(

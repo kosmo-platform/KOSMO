@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from app.db.session import get_sync_session
-from app.modules.codegen.db_profiles import get_db_target
+from app.modules.codegen.db_profiles import build_default_steering_markdown
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 
 # ── Context & DB Helpers ──────────────────────────────────────────────────────
@@ -111,37 +111,7 @@ def _read_document(
 
 def get_default_steering(db_engine: str | None = None) -> str:
     """Construye la constitución técnica por defecto acorde a ``CODEGEN_DB_ENGINE``."""
-    target = get_db_target(db_engine)
-    return f"""## Convenciones Tecnológicas del Proyecto
-
-### Frontend
-- Framework: React 19 con Vite
-- Lenguaje: TypeScript estricto
-- Estilos: TailwindCSS v4
-- Iconos: lucide-react
-- Ruteo: react-router-dom@6
-- Cliente API: Todo consumo de red debe realizarse mediante `apiRequest` en `src/api/client.ts` usando la variable de entorno `VITE_API_URL`. Prohibido terminantemente hardcodear URLs con `localhost` o `127.0.0.1`.
-- Estilo visual: rounded-2xl, shadow-sm, bg-slate-50, text-slate-900, transition-all
-
-### Backend
-- Framework: FastAPI
-{target.steering_orm_line}
-- Validación: Pydantic v2
-- Health Check: Endpoint GET `/health` obligatorio devolviendo {{"status": "ok"}}
-- CORS: Middleware CORSMiddleware habilitado leyendo BACKEND_CORS_ORIGINS y soportando subdominios de despliegue en la nube (*.onrender.com)
-
-### Base de Datos
-{target.steering_db_section}
-
-### API
-- Estilo: REST
-- Formato: JSON
-- Autenticación: La define el contrato de cada spec; si el diseño incluye auth, implementar el mecanismo indicado de forma local con endpoints seguros y documentar sus dependencias.
-
-### Entorno y Despliegue
-- Compatible con ejecución local y despliegue autónomo en la nube (Render Blueprint)
-- Sin dependencias de servicios externos obligatorios; totalmente autocontenido
-"""
+    return build_default_steering_markdown(db_engine)
 
 
 DEFAULT_STEERING = get_default_steering()

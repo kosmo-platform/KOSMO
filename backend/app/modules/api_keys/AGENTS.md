@@ -20,8 +20,7 @@ Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `PO
 
 - La lista de proveedores y el modelo de auto-asignación provienen de
   `app/core/provider_catalog.py` (`default_model_for`); no dupliques listas de modelos aquí.
-- Una clave LLM validada completa los slots globales ausentes de `DEFAULT_CONFIGS`,
-  incluyendo `code`, `translator` y `chat`. GitHub no es proveedor LLM. Preserva elecciones existentes;
+- `ApiKeysService` ya no manipula directamente el modelo ORM `AgentConfig`; delega la inicialización y reasignación de slots en `AgentConfigService.initialize_unassigned_agent_slots(...)` y `AgentConfigService.reassign_agent_slots_after_key_removal(...)`, exponiendo `read_user_keys_in_session` y `has_storage_table` para lectura encapsulada de credenciales. Preserva elecciones existentes;
   los proyectos nuevos copian un snapshot de la configuración global al crearse, sin mutar proyectos existentes.
 - `sync_provider_catalog_from_saved_keys(target_provider=None)` recorre al arrancar (y al vencerse el TTL o detectarse desfase de fechas en `get_keys()`) **todas** las cuentas activas en `api_keys` para un proveedor, construye la unión multi-tenant en `provider_models` y poda mediante `ProviderCatalogService.deactivate_stale_models()` los modelos no vistos durante el barrido (si al menos una cuenta devolvió catálogo válido).
 - `test_key()` valida claves no guardadas con `sync_catalog=False` para evitar mutaciones globales en `provider_models`, mientras `_validate_provider_api_key` sigue `nextPageToken` (hasta 10 páginas) y usa `deactivate_missing=False` para aislar modelos entre tenants individuales.

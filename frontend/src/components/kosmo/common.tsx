@@ -90,7 +90,12 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { DOCS, SPEC_DOCS } from "@/lib/constants";
+import { DOCS } from "@/lib/constants";
+import {
+  getLatestSddWorkflowCatalog,
+  getUserFacingSpecificationDocumentKeys,
+  useSddWorkflowCatalog,
+} from "@/hooks/use-sdd-workflow-catalog";
 import { docKey } from "@/lib/storage";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
@@ -453,14 +458,20 @@ export function isSpecPhaseUnlockedFor(
   specId: string,
   doc: DocKey,
   strictSpecOrder = true,
+  specificationDocumentKeys?: DocKey[],
 ): boolean {
   if (!isSpecOrderUnlocked(specs, generated, generatedLoaded, specId, strictSpecOrder)) {
     return false;
   }
-  const phaseIndex = SPEC_DOCS.indexOf(doc);
+  const orderedSpecDocs =
+    specificationDocumentKeys ??
+    getUserFacingSpecificationDocumentKeys(getLatestSddWorkflowCatalog());
+  const phaseIndex = orderedSpecDocs.indexOf(doc);
   if (phaseIndex <= 0) return true;
   if (!generatedLoaded) return false;
-  return SPEC_DOCS.slice(0, phaseIndex).every((phase) => Boolean(generated[docKey(specId, phase)]));
+  return orderedSpecDocs
+    .slice(0, phaseIndex)
+    .every((phase) => Boolean(generated[docKey(specId, phase)]));
 }
 
 export function ProjectTree({
@@ -479,6 +490,8 @@ export function ProjectTree({
   strictSpecOrder?: boolean;
 }) {
   const { t } = useTranslation();
+  const sddCatalog = useSddWorkflowCatalog();
+  const userFacingSpecDocs = getUserFacingSpecificationDocumentKeys(sddCatalog);
   const [specs] = useProjectSpecs(projectId);
   const [generated, , { isLoaded: generatedLoaded }] = useGenerated(projectId);
   const [specsRootOpen, setSpecsRootOpen] = useState(true);
@@ -593,7 +606,7 @@ export function ProjectTree({
                   </button>
                   {open && (
                     <div className="ml-4 border-l border-border pl-2">
-                      {SPEC_DOCS.map((d) => {
+                      {userFacingSpecDocs.map((d) => {
                         const D = DOCS[d];
                         const Icon = D.icon;
                         const active = isActive(s.id, d);

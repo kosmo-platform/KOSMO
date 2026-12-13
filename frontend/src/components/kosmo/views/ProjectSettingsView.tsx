@@ -9,6 +9,7 @@ import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { useProjectById } from "@/hooks/use-project";
 import { Card, Badge, InnerSidebar, inputCls } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
+import { REPOSITORY_NAME_REGEX } from "@/lib/validation";
 import { CodingAgentsTab, ProjectMonitoring } from "@/components/kosmo/agents";
 import { ProjectGeneralTab } from "@/components/kosmo/settings/ProjectGeneralTab";
 import { StandardsTab } from "@/components/kosmo/settings/StandardsTab";
@@ -96,8 +97,6 @@ export function ProjectSettings({
   );
 }
 
-const REPO_NAME_REGEX = /^[A-Za-z0-9._-]+$/;
-
 export function RepositoryTab({
   projectId,
   onOpenIntegrations,
@@ -131,7 +130,8 @@ export function RepositoryTab({
   const [creating, setCreating] = useState(false);
 
   const trimmedRepoName = newRepoName.trim();
-  const invalidRepoName = trimmedRepoName.length > 0 && !REPO_NAME_REGEX.test(trimmedRepoName);
+  const invalidRepoName =
+    trimmedRepoName.length > 0 && !REPOSITORY_NAME_REGEX.test(trimmedRepoName);
 
   const handleCreate = async () => {
     if (!trimmedRepoName || invalidRepoName || creating) return;
@@ -302,6 +302,7 @@ export function RepositoryTab({
               <input
                 type="text"
                 value={newRepoName}
+                maxLength={100}
                 onChange={(e) => {
                   setNewRepoName(e.target.value);
                   setError(null);
@@ -324,6 +325,7 @@ export function RepositoryTab({
               </label>
               <textarea
                 value={newRepoDesc}
+                maxLength={350}
                 onChange={(e) => setNewRepoDesc(e.target.value)}
                 rows={2}
                 className={inputCls}

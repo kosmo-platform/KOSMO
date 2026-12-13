@@ -29,6 +29,35 @@ class CodegenResetRequest(BaseModel):
     from_phase: str | None = None
 
 
+class TechnologyStackDescriptor(BaseModel):
+    stack_id: str
+    display_name: str
+    frontend_runtime: str
+    backend_runtime: str
+    database_engine: Literal["sqlite", "postgres"]
+    database_runtime: str
+
+
+class CodegenExecutionPhaseDescriptor(BaseModel):
+    phase_id: str
+    order: int
+    requires_github_sync: bool = False
+
+
+class CodegenSettingsResponse(BaseModel):
+    retention: Literal["keep", "delete"]
+    sync_github: bool
+    level: Literal["static-pure", "static-lint", "full"]
+    stack: str
+    strict_spec_order: bool
+    lock_mode: Literal["blocking", "read-only", "free"]
+    database_engine: Literal["sqlite", "postgres"]
+    technology_stack: TechnologyStackDescriptor
+    max_concurrent_runs_per_user: int
+    execution_phases: list[CodegenExecutionPhaseDescriptor]
+    default_steering_markdown: str = ""
+
+
 class CodegenError(Exception):
     def __init__(self, code: str, message: str, status_code: int = 400) -> None:
         self.code = code

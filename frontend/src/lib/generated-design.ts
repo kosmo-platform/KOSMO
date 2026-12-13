@@ -1,4 +1,5 @@
 import { parseApollonDesign } from "./apollon-parser";
+import i18n from "@/i18n";
 
 /** Apply a completed generation immediately, independently of closing its dialog. */
 export function publishGeneratedDesign(
@@ -9,7 +10,7 @@ export function publishGeneratedDesign(
 ): string {
   const model = parseApollonDesign(content);
   if (!model.nodes.length) {
-    throw new Error("El resultado de diseño no contiene clases válidas.");
+    throw new Error(i18n.t("workspace.invalidDesignResultError"));
   }
   const scope = specId ? `${specId}_design` : "design";
   const serialized = JSON.stringify(model);

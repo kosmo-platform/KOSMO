@@ -19,37 +19,63 @@ from fastapi.responses import StreamingResponse
 
 from app.core.config import settings
 from app.core.errors import http_error
+from app.core.external_services import SSE_STREAM_HEADERS
 from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
-from app.modules.codegen.events import error_event, event, to_sse
-from app.modules.codegen.schemas import CodegenCancelRequest, CodegenRequest, CodegenResetRequest
+from app.modules.codegen.db_profiles import build_default_steering_markdown, get_db_target
+from app.modules.codegen.events import CODEGEN_EXECUTION_PHASES, error_event, event, to_sse
+from app.modules.codegen.schemas import (
+    CodegenCancelRequest,
+    CodegenExecutionPhaseDescriptor,
+    CodegenRequest,
+    CodegenResetRequest,
+    CodegenSettingsResponse,
+    TechnologyStackDescriptor,
+)
 from app.modules.codegen.service import CodegenError, CodegenService
+from app.modules.codegen.templates import stack_config
 from app.modules.projects.guards import get_authorized_project
 
 router = APIRouter(prefix="/codegen", tags=["codegen"])
 
-SSE_HEADERS = {
-    "Cache-Control": "no-cache",
-    "Connection": "keep-alive",
-    "X-Accel-Buffering": "no",
-}
+SSE_HEADERS = SSE_STREAM_HEADERS
 
 
-@router.get("/settings")
-def codegen_settings() -> dict:
+@router.get("/settings", response_model=CodegenSettingsResponse)
+def codegen_settings() -> CodegenSettingsResponse:
     """Política de generación del sistema (público, sin secretos).
 
-    El frontend la consume para decidir UX (banner de GitHub, texto informativo);
+    El frontend la consume para decidir UX (banner de GitHub, stack objetivo, concurrencia y lock);
     la autoridad real es el preflight del backend. Fuente: settings/.env.
     """
-    return {
-        "retention": settings.codegen_retention,
-        "sync_github": settings.codegen_sync_github,
-        "level": settings.codegen_level,
-        "stack": settings.codegen_stack,
-        "strict_spec_order": settings.codegen_strict_spec_order,
-        "lock_mode": settings.codegen_lock_mode,
-    }
+    database_target = get_db_target()
+    selected_stack = stack_config(settings.codegen_stack)
+    return CodegenSettingsResponse(
+        retention=settings.codegen_retention,  # type: ignore[arg-type]
+        sync_github=settings.codegen_sync_github,
+        level=settings.codegen_level,  # type: ignore[arg-type]
+        stack=settings.codegen_stack,
+        strict_spec_order=settings.codegen_strict_spec_order,
+        lock_mode=settings.codegen_lock_mode,  # type: ignore[arg-type]
+        database_engine=database_target.engine_id,
+        technology_stack=TechnologyStackDescriptor(
+            stack_id=settings.codegen_stack,
+            display_name=(
+                selected_stack.get("display_name")
+                or selected_stack.get("label")
+                or settings.codegen_stack
+            ),
+            frontend_runtime=selected_stack.get("frontend_runtime", ""),
+            backend_runtime=selected_stack.get("backend_runtime", ""),
+            database_engine=database_target.engine_id,
+            database_runtime=database_target.runtime_display_name,
+        ),
+        max_concurrent_runs_per_user=settings.codegen_max_concurrent_per_user,
+        execution_phases=[
+            CodegenExecutionPhaseDescriptor(**phase) for phase in CODEGEN_EXECUTION_PHASES
+        ],
+        default_steering_markdown=build_default_steering_markdown(),
+    )
 
 
 @router.post("/projects/{project_id}/generate/stream")

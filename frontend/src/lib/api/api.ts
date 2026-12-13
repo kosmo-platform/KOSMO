@@ -5,7 +5,7 @@
  */
 
 import { apiClient, authenticatedFetch } from "./client";
-import { BACKEND_URL } from "./transport";
+import { API_URL, BACKEND_URL } from "./transport";
 import { consumeGenerationStream } from "./generation-stream";
 import { assistantProgressMessage } from "../assistant-progress";
 
@@ -798,6 +798,59 @@ export async function pullFromGithub(
   return apiClient.post<GitPulledFile[]>("/github/pull", { repo_name: repoName, branch }, token);
 }
 
+export type ProjectSpecsPushResponse = {
+  success: boolean;
+  commit_sha: string;
+  commit_url: string;
+  files_count: number;
+};
+
+export type UpdatedSpecificationDocument = {
+  document_key: string;
+  specification_id: string | null;
+};
+
+export type ProjectSpecsPullResponse = {
+  downloaded_files_count: number;
+  updated_documents: UpdatedSpecificationDocument[];
+};
+
+/** GET /github/projects/:id/specs/files – canonical specs/ file list built by backend */
+export async function fetchProjectSpecsFilesForGithub(
+  token: string,
+  projectId: string,
+): Promise<{ path: string; content: string }[]> {
+  return apiClient.get<{ path: string; content: string }[]>(
+    `/github/projects/${projectId}/specs/files`,
+    token,
+  );
+}
+
+/** POST /github/projects/:id/specs/push – push canonical project specs/ to linked GitHub repo */
+export async function pushProjectSpecsToGithub(
+  token: string,
+  projectId: string,
+  payload: { message: string; selected_paths?: string[] },
+): Promise<ProjectSpecsPushResponse> {
+  return apiClient.post<ProjectSpecsPushResponse>(
+    `/github/projects/${projectId}/specs/push`,
+    payload,
+    token,
+  );
+}
+
+/** POST /github/projects/:id/specs/pull – pull canonical specs/ from linked repo into project DB */
+export async function pullProjectSpecsFromGithub(
+  token: string,
+  projectId: string,
+): Promise<ProjectSpecsPullResponse> {
+  return apiClient.post<ProjectSpecsPullResponse>(
+    `/github/projects/${projectId}/specs/pull`,
+    {},
+    token,
+  );
+}
+
 /** GET /github/commits – recent commits of a repo */
 export async function listGithubCommits(
   token: string,
@@ -881,7 +934,62 @@ export async function fetchProviderCatalog(): Promise<ProviderCatalog> {
   return apiClient.get<ProviderCatalog>("/providers/catalog");
 }
 
+export type SddQualityGatesSupport = {
+  clarify: boolean;
+  analyze: boolean;
+  checklist: boolean;
+};
+
+export type SddPhaseDefinition = {
+  phase_id: string;
+  document_key: string;
+  scope: "project_global" | "per_specification";
+  order: number;
+  visibility: "user_facing" | "headless_codegen" | "internal_legacy";
+  depends_on_phase_ids: string[];
+  supported_quality_gates: SddQualityGatesSupport;
+  supports_chat: boolean;
+  supports_ai_generation: boolean;
+  supports_translation: boolean;
+  short_indicator: string;
+};
+
+export type AgentSlotDefinition = {
+  slot_key: string;
+  phase_id: string;
+  slot_role: "creator" | "reviewer" | "assistant" | "translator" | "code_generator";
+  visibility: "user_facing" | "headless_codegen" | "internal_legacy";
+  required_for_workspace_readiness: boolean;
+  uses_opencode_catalog: boolean;
+};
+
+export type SddWorkflowCatalog = {
+  phases: SddPhaseDefinition[];
+  agent_slots: AgentSlotDefinition[];
+  translatable_document_keys: string[];
+};
+
+/** GET /agents/sdd-workflow – public SDD workflow & agent slots catalog */
+export async function fetchSddWorkflowCatalog(): Promise<SddWorkflowCatalog> {
+  return apiClient.get<SddWorkflowCatalog>("/agents/sdd-workflow");
+}
+
 // ─── Codegen (SSE) ────────────────────────────────────────────────────────
+
+export type TechnologyStackDescriptor = {
+  stack_id: string;
+  display_name: string;
+  frontend_runtime: string;
+  backend_runtime: string;
+  database_engine: "sqlite" | "postgres";
+  database_runtime: string;
+};
+
+export type CodegenExecutionPhaseDescriptor = {
+  phase_id: string;
+  order: number;
+  requires_github_sync?: boolean;
+};
 
 export type CodegenSettings = {
   retention: "keep" | "delete";
@@ -890,6 +998,11 @@ export type CodegenSettings = {
   stack: string;
   strict_spec_order: boolean;
   lock_mode?: "blocking" | "read-only" | "free";
+  database_engine?: "sqlite" | "postgres";
+  technology_stack?: TechnologyStackDescriptor;
+  max_concurrent_runs_per_user?: number;
+  execution_phases?: CodegenExecutionPhaseDescriptor[];
+  default_steering_markdown?: string;
 };
 
 /** GET /codegen/settings – política de generación del sistema (público, sin secretos). */
@@ -1237,4 +1350,63 @@ export async function resetCodegen(
     { spec_id: specId ?? null, from_phase: fromPhase ?? null },
     token,
   );
+}
+
+/** GET /projects/:id/documents/:docKey — recupera contenido crudo del documento en BD. */
+export async function getProjectDocumentContent(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+  signal?: AbortSignal,
+): Promise<{ content?: string; generated?: boolean } | null> {
+  const query = specId ? `?spec_id=${encodeURIComponent(specId)}` : "";
+  const response = await authenticatedFetch(
+    `${API_URL}/projects/${projectId}/documents/${encodeURIComponent(docKey)}${query}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    },
+  );
+  if (!response.ok) return null;
+  return (await response.json()) as { content?: string; generated?: boolean };
+}
+
+export type AgentChatHistoryItem = {
+  id: string;
+  role: string;
+  agent_name?: string;
+  message_text: string;
+  proposal_json?: Record<string, unknown>;
+};
+
+/** GET /agents/projects/:id/chat-history — recupera historial persistido del chat de una fase. */
+export async function fetchAgentChatHistory(
+  token: string,
+  projectId: string,
+  docKey: string,
+  specId?: string | null,
+  signal?: AbortSignal,
+): Promise<AgentChatHistoryItem[]> {
+  const query = new URLSearchParams({ doc_key: docKey });
+  if (specId) query.set("spec_id", specId);
+  const response = await authenticatedFetch(
+    `${API_URL}/agents/projects/${projectId}/chat-history?${query.toString()}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    },
+  );
+  if (!response.ok) return [];
+  const data = await response.json();
+  return Array.isArray(data) ? (data as AgentChatHistoryItem[]) : [];
+}
+
+/** PATCH /agents/chat-messages/:id/status — actualiza estado de una propuesta persistida. */
+export async function updateAgentChatMessageStatus(
+  token: string,
+  messageId: string,
+  status: "applied" | "discarded",
+): Promise<void> {
+  await apiClient.patch(`/agents/chat-messages/${messageId}/status`, { status }, token);
 }

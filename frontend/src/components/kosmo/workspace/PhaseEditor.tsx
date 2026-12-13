@@ -1,4 +1,4 @@
-import { authenticatedFetch } from "@/lib/api/client";
+import { getProjectDocumentContent } from "@/lib/api/api";
 import { useState, useEffect, useRef, useCallback, useImperativeHandle } from "react";
 import type { ReactNode, Ref } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -99,7 +99,7 @@ import type {
   StageKey,
   View,
 } from "@/lib/types";
-import { DOCS, SPEC_DOCS } from "@/lib/constants";
+import { DOCS } from "@/lib/constants";
 import { mdToHtml, htmlToMd, sanitizeHtml } from "@/lib/markdown";
 import { useLocal } from "@/hooks/use-local";
 import { useApiKeys } from "@/hooks/use-api-keys";
@@ -335,17 +335,7 @@ export function PhaseEditor({
 
     // 2. Always fetch authoritative content from backend when authenticated
     if (token) {
-      const backendUrl =
-        (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BACKEND_URL ??
-        "http://localhost:8000";
-      let url = `${backendUrl}/api/v1/projects/${projectId}/documents/${doc}`;
-      if (specId) url += `?spec_id=${specId}`;
-
-      authenticatedFetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: ctrl.signal,
-      })
-        .then((r) => (r.ok ? r.json() : null))
+      getProjectDocumentContent(token, projectId, doc, specId, ctrl.signal)
         .then((data) => {
           if (ctrl.signal.aborted || editor.isDestroyed || userEditedRef.current) return;
           if (data?.content) {

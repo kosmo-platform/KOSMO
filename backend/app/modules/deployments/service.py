@@ -13,13 +13,13 @@ Flujo (estilo BESSER / 1-Click de Render):
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 
+from app.core.render_naming import build_render_subdomain_prefix
 from app.db.session import get_sync_session
 from app.modules.deployments.models import Deployment
 from app.modules.deployments.schemas import (
@@ -30,26 +30,6 @@ from app.modules.deployments.schemas import (
 from app.modules.projects.models import Project
 
 logger = logging.getLogger("deployments")
-
-
-def build_render_subdomain_prefix(
-    service_name: str, project_id_suffix: str | None = None
-) -> str:
-    """Construye el prefijo DNS seguro de Render ([a-z0-9-]) para las URLs del servicio."""
-    subdomain_prefix = re.sub(r"[^a-z0-9]+", "-", service_name.strip().lower()).strip("-")
-    subdomain_prefix = re.sub(r"-{2,}", "-", subdomain_prefix)
-    if project_id_suffix:
-        alphanumeric_suffix = re.sub(
-            r"[^a-z0-9]+", "", str(project_id_suffix).strip().lower()
-        )[:6]
-        if alphanumeric_suffix and not subdomain_prefix.endswith(alphanumeric_suffix):
-            subdomain_prefix = (
-                f"{subdomain_prefix[:25]}-{alphanumeric_suffix}".strip("-")
-                if subdomain_prefix
-                else alphanumeric_suffix
-            )
-    subdomain_prefix = subdomain_prefix[:40].strip("-")
-    return subdomain_prefix or "app"
 
 
 def build_render_one_click_deploy_url(github_repo: str) -> str:
