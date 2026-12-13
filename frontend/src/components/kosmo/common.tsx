@@ -1,7 +1,8 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { specDisplayName } from "@/lib/spec-labels";
 import {
   ChevronRight,
@@ -33,6 +34,117 @@ import {
 import { docKey } from "@/lib/storage";
 import { useLocal } from "@/hooks/use-local";
 import { useGenerated, useProjectDisplayName, useProjectSpecs } from "@/hooks/use-project";
+
+const TRUNCATED_TOOLTIP_DELAY_MS = 280;
+
+/**
+ * Renders a single-line truncated label and displays a floating popover with
+ * the full text only when the text is visually overflowing with ellipsis.
+ */
+export function TruncatedTooltipText({
+  text,
+  className = "",
+}: {
+  text: string;
+  className?: string;
+}) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [popupPos, setPopupPos] = useState<{
+    left: number;
+    top: number;
+    placement: "right" | "below";
+  } | null>(null);
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    // Bind hover to the full parent row so padding/icon edges around "..." keep the popup active.
+    const trigger = el.parentElement ?? el;
+
+    const clearTimer = () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+
+    const hidePopup = () => {
+      clearTimer();
+      setPopupPos(null);
+    };
+
+    const schedulePopup = () => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      clearTimer();
+      timerRef.current = setTimeout(() => {
+        if (el.scrollWidth <= el.clientWidth) return;
+        const textRect = el.getBoundingClientRect();
+        const triggerRect = trigger.getBoundingClientRect();
+        const maxWidth = 280;
+        const fitsRight = triggerRect.right + 10 + 180 <= window.innerWidth;
+        setPopupPos(
+          fitsRight
+            ? {
+                left: triggerRect.right + 10,
+                top: Math.max(
+                  12,
+                  Math.min(textRect.top + textRect.height / 2, window.innerHeight - 24),
+                ),
+                placement: "right",
+              }
+            : {
+                left: Math.max(8, Math.min(textRect.left, window.innerWidth - maxWidth - 8)),
+                top: Math.min(triggerRect.bottom + 6, window.innerHeight - 40),
+                placement: "below",
+              },
+        );
+      }, TRUNCATED_TOOLTIP_DELAY_MS);
+    };
+
+    trigger.addEventListener("mouseenter", schedulePopup);
+    trigger.addEventListener("mouseleave", hidePopup);
+    trigger.addEventListener("mousedown", hidePopup);
+
+    return () => {
+      trigger.removeEventListener("mouseenter", schedulePopup);
+      trigger.removeEventListener("mouseleave", hidePopup);
+      trigger.removeEventListener("mousedown", hidePopup);
+      clearTimer();
+    };
+  }, [text]);
+
+  useEffect(() => {
+    if (!popupPos) return;
+    const close = () => setPopupPos(null);
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
+  }, [popupPos]);
+
+  return (
+    <>
+      <span ref={textRef} className={`truncate ${className}`.trim()}>
+        {text}
+      </span>
+      {popupPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{
+              left: `${popupPos.left}px`,
+              top: `${popupPos.top}px`,
+              transform: popupPos.placement === "right" ? "translateY(-50%)" : undefined,
+            }}
+            className="fixed z-[10000] pointer-events-none max-w-[280px] break-words rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs font-medium leading-snug text-popover-foreground shadow-lg"
+          >
+            {text}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
 
 export function SidebarProjectRow({
   project,
@@ -67,7 +179,7 @@ export function SidebarProjectRow({
             ? "bg-indigo-50/80 text-indigo-900 font-semibold"
             : "text-slate-700 hover:bg-white hover:shadow-sm"
       }`}
-      title={isGenerating ? t("codegen.projectGeneratingLocked", { name }) : name}
+      title={isGenerating ? t("codegen.projectGeneratingLocked", { name }) : undefined}
     >
       {isGenerating ? (
         <Loader2 className="h-3.5 w-3.5 text-amber-600 animate-spin shrink-0" />
@@ -89,7 +201,7 @@ export function SidebarProjectRow({
           }`}
         />
       )}
-      <span className="truncate flex-1 text-left">{name}</span>
+      <TruncatedTooltipText text={name} className="flex-1 text-left" />
       {isGenerating && (
         <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/90 px-1.5 py-0.5 rounded shrink-0">
           {t("codegen.generatingShort")}
@@ -431,7 +543,7 @@ export function ProjectTree({
         }`}
       >
         <Compass className="h-3.5 w-3.5" />
-        <span className="truncate">{t("workspace.discovery")}</span>
+        <TruncatedTooltipText text={t("workspace.discovery")} className="text-left" />
       </button>
 
       {/* Roadmap (project-level) */}
@@ -447,7 +559,7 @@ export function ProjectTree({
         }`}
       >
         <Map className="h-3.5 w-3.5" />
-        <span className="truncate">{t("workspace.roadmap", "Roadmap")}</span>
+        <TruncatedTooltipText text={t("workspace.roadmap", "Roadmap")} className="text-left" />
       </button>
 
       {/* Especificaciones (Root) */}
@@ -471,7 +583,7 @@ export function ProjectTree({
             <ChevronRight className="h-3 w-3 text-slate-400" />
           )}
           <Layers className="h-3.5 w-3.5 text-violet-500" />
-          <span className="truncate">{t("workspace.specs")}</span>
+          <TruncatedTooltipText text={t("workspace.specs")} className="text-left" />
           <span className="ml-auto text-[10px] text-slate-400 group-hover:text-slate-500">
             {specs.length > 0 ? `${specs.length}` : ""}
           </span>
@@ -498,7 +610,7 @@ export function ProjectTree({
                       <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
                     )}
                     <Box className="h-3 w-3 shrink-0 text-violet-500" />
-                    <span className="truncate">{specDisplayName(s)}</span>
+                    <TruncatedTooltipText text={specDisplayName(s)} className="text-left" />
                   </button>
                   {open && (
                     <div className="ml-4 border-l border-border pl-2">
@@ -544,7 +656,10 @@ export function ProjectTree({
                                 className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}
                               />
                             )}
-                            <span className="truncate">{t(`workspace.${d}`, D.label)}</span>
+                            <TruncatedTooltipText
+                              text={t(`workspace.${d}`, D.label)}
+                              className="text-left"
+                            />
                           </button>
                         );
                       })}

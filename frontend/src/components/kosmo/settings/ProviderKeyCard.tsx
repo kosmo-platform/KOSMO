@@ -19,6 +19,8 @@ import { useTranslation } from "react-i18next";
 
 type TestResult = { ok: boolean; error?: string | null };
 
+const TEST_RESULT_AUTO_DISMISS_MS = 10_000;
+
 type Props = {
   provider: ProviderKey;
   savedKey: string;
@@ -63,6 +65,12 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       if (copyTimer.current) clearTimeout(copyTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!testResult) return;
+    const timer = setTimeout(() => setTestResult(null), TEST_RESULT_AUTO_DISMISS_MS);
+    return () => clearTimeout(timer);
+  }, [testResult]);
 
   const handleSave = async () => {
     setSaving(true);

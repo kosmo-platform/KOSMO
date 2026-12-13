@@ -28,7 +28,13 @@ import { useAuth } from "@/hooks/use-auth";
 import { useLocal } from "@/hooks/use-local";
 import { useProfile } from "@/hooks/use-profile";
 import { useAgentPrefs } from "@/hooks/use-agents";
-import { SidebarItem, SidebarProjectRow, MenuItem, ProjectTree } from "@/components/kosmo/common";
+import {
+  SidebarItem,
+  SidebarProjectRow,
+  MenuItem,
+  ProjectTree,
+  TruncatedTooltipText,
+} from "@/components/kosmo/common";
 import { LanguageFlag } from "@/components/kosmo/common/LanguageFlag";
 import {
   HomeView,
@@ -360,9 +366,10 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                               <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
                                 <Folder className="h-4 w-4" />
                               </div>
-                              <span className="font-semibold text-sm text-slate-800 truncate">
-                                {p.name}
-                              </span>
+                              <TruncatedTooltipText
+                                text={p.name}
+                                className="font-semibold text-sm text-slate-800"
+                              />
                             </div>
                             <button
                               onClick={() => {
