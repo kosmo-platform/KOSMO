@@ -1,13 +1,13 @@
 import dagre from "dagre";
 
-export interface SemanticClass {
+interface SemanticClass {
   name: string;
   stereotype?: string;
   attributes?: string[];
   methods?: string[];
 }
 
-export interface SemanticRelationship {
+interface SemanticRelationship {
   source: string;
   target: string;
   type: string;
@@ -28,7 +28,7 @@ export interface ApollonNode {
   measured?: { width: number; height: number };
 }
 
-export interface ApollonEdge {
+interface ApollonEdge {
   id: string;
   source: string;
   target: string;
@@ -49,7 +49,7 @@ export interface ApollonModel {
   assessments?: Record<string, unknown>;
 }
 
-export function extractSemanticDesignFallback(text: string): SemanticDesign {
+function extractSemanticDesignFallback(text: string): SemanticDesign {
   const classesMap = new Map<string, SemanticClass>();
   const relationships: SemanticRelationship[] = [];
   const addedRelKeys = new Set<string>();

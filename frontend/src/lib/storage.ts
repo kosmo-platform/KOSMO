@@ -1,8 +1,6 @@
 /* Centralized localStorage keys for KOSMO. */
 import type { DocKey } from "./types";
 
-export const generatedKey = (id: string) => `kosmo.project.${id}.generated`;
-
 export function docKey(specId: string | null, doc: DocKey) {
   if (doc === "brief" || doc === "roadmap" || doc === "specs") return doc;
   return `${specId}.${doc}`;

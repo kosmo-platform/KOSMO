@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
   HelpCircle,
@@ -9,11 +9,6 @@ import {
   ArrowLeft,
   RotateCcw,
   Star,
-  Layers,
-  ChevronDown,
-  ChevronUp,
-  FileEdit,
-  Send,
   SkipForward,
   CheckSquare,
   Square,

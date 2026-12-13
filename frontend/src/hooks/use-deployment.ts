@@ -5,7 +5,6 @@ import {
   getProjectDeployment,
   confirmProjectDeployment,
   startRenderDeployment,
-  type DeploymentStatus,
   type DeploymentStateResponse,
 } from "@/lib/api/api";
 

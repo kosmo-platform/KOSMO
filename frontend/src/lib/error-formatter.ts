@@ -163,7 +163,7 @@ export function formatLLMError(
   const billingUrl = meta?.billingUrl;
 
   // Extraer mensaje limpio eliminando diccionarios de python {'error': ...}
-  let cleanDetail = "";
+  let cleanDetail: string;
   const matchMsg =
     rawString.match(/'message':\s*'([^']+)'/) || rawString.match(/"message":\s*"([^"]+)"/);
   if (matchMsg && matchMsg[1]) {

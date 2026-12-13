@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchCodegenSettings, type CodegenSettings } from "@/lib/api/api";
 
-export const DEFAULT_CODEGEN_SETTINGS: CodegenSettings = {
+const DEFAULT_CODEGEN_SETTINGS: CodegenSettings = {
   retention: "delete",
   sync_github: true,
   level: "full",

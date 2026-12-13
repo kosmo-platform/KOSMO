@@ -3,16 +3,13 @@ import { useTranslation } from "react-i18next";
 import {
   X,
   Terminal,
-  Cpu,
   Layers,
-  FileCode2,
   CheckCircle2,
   Loader2,
   ExternalLink,
   Copy,
   Check,
   Minimize2,
-  Sparkles,
 } from "lucide-react";
 import { useCodeGen, formatMinutes } from "@/hooks/use-codegen";
 

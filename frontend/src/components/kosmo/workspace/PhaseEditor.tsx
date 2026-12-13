@@ -1,6 +1,6 @@
 import { getProjectDocumentContent } from "@/lib/api/api";
 import { useState, useEffect, useRef, useCallback, useImperativeHandle } from "react";
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
@@ -11,44 +11,11 @@ import TableHeader from "@tiptap/extension-table-header";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import {
-  Home,
-  Briefcase,
-  ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
   FileText,
-  Layers,
-  ListChecks,
-  Compass,
-  Send,
   Sparkles,
-  Plus,
   CheckCircle2,
-  Circle,
-  Github,
-  Cpu,
   AlertTriangle,
-  Globe,
-  Wrench,
-  BarChart3,
-  Box,
-  GitBranch,
-  Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
   MessageSquare,
-  X,
-  ArrowRight,
   Bold,
   Italic,
   Strikethrough,
@@ -56,7 +23,6 @@ import {
   Heading1,
   Heading2,
   Heading3,
-  Heading4,
   List,
   ListOrdered,
   ListTodo,
@@ -71,41 +37,16 @@ import {
   Download,
   Maximize2,
   Minimize2,
-  Wand2,
-  RefreshCw,
   Save,
   PanelLeft,
-  ClipboardList,
-  Brain,
   Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
   Loader2,
 } from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
+import type { DocKey } from "@/lib/types";
 import { DOCS } from "@/lib/constants";
 import { mdToHtml, htmlToMd, sanitizeHtml } from "@/lib/markdown";
-import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import {
@@ -114,42 +55,8 @@ import {
   type MissingDocumentSection,
 } from "@/lib/document-structure";
 import { DocumentStructureModal } from "./DocumentStructureModal";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-} from "@/hooks/use-project";
 
-import {
-  Card,
-  CardHeader,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  MissingKeyHint,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-} from "@/components/kosmo/common";
-
-/** Check if this is a project-level brief (doc=brief, no spec) with a valid projectId. */
-function isProjectLevelBrief(doc: DocKey, projectId: string): boolean {
-  return doc === "brief" && !!projectId;
-}
+import { IconBtn, ToolBtn, ToolDiv } from "@/components/kosmo/common";
 
 export type PhaseEditorHandle = { prepareToLeave: () => Promise<boolean> };
 
@@ -236,7 +143,7 @@ export function PhaseEditor({
       attributes: {
         class: `prose-kosmo markdown-body max-w-none px-8 py-7 flex-1 min-h-0 overflow-y-auto kosmo-scroll focus:outline-none text-slate-800 leading-relaxed`,
       },
-      handleKeyDown: (view, event) => {
+      handleKeyDown: (_view, event) => {
         if (event.key === "Tab") {
           event.preventDefault();
           if (editor) {
@@ -286,9 +193,6 @@ export function PhaseEditor({
     }
   }, [editor, isContentReady, readOnly, isSaving]);
 
-  // Re-seed editor whenever the active doc/scope changes. Load saved content
-  // from localStorage (per project + scope) if any, else use the template.
-  const [allSpecs] = useProjectSpecs(projectId);
   const userEditedRef = useRef(false);
 
   useEffect(() => {

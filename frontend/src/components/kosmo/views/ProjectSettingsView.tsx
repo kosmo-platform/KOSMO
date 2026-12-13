@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Github, Loader2, AlertTriangle, GitBranch } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { GitHubDevicePrompt } from "@/components/kosmo/settings/GitHubDevicePrompt";
 import { useGithubOAuth } from "@/hooks/use-github-oauth";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
+import { useProjectAgents } from "@/hooks/use-agents";
 import { useProjectById } from "@/hooks/use-project";
 import { Card, Badge, InnerSidebar, inputCls } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
@@ -87,7 +86,7 @@ export function ProjectSettings({
               onOpenApiKeys={onOpenApiKeys}
             />
           )}
-          {tab === "Monitoring" && <ProjectMonitoring projectId={projectId} agents={agents} />}
+          {tab === "Monitoring" && <ProjectMonitoring projectId={projectId} />}
           {tab === "Danger Zone" && (
             <ProjectDangerZone projectId={projectId} onDeleted={onDeleted} />
           )}
@@ -97,7 +96,7 @@ export function ProjectSettings({
   );
 }
 
-export function RepositoryTab({
+function RepositoryTab({
   projectId,
   onOpenIntegrations,
 }: {

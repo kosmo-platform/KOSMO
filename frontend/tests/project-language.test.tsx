@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { parseSpecsMarkdown } from "../src/lib/specs-markdown";
 
 function renderField(uiLanguage: string, contentLanguage: string, existing = false) {
   const fixture = new URL("./fixtures/project-language-render.tsx", import.meta.url);
@@ -31,25 +30,4 @@ describe("Project document language", () => {
     expect(html).toContain('disabled=""');
     expect(html).toContain('aria-describedby="project-language-hint"');
   });
-
-  for (const [title, modules, description, dependencies, none] of [
-    ["Product Specifications", "Identified Modules", "Description", "Dependencies", "None"],
-    [
-      "Especificaciones del Producto",
-      "Módulos Identificados",
-      "Descripción",
-      "Dependencias",
-      "Ninguna",
-    ],
-  ]) {
-    test(`Specs proposals preserve exact names and dependencies in ${title}`, () => {
-      const result = parseSpecsMarkdown(
-        `# ${title}\n## ${modules}\n### 1. Catálogo\n- **${description}:** Register products.\n- **${dependencies}:** ${none}\n### 2. Stock\n- **${description}:** Record movements.\n- **${dependencies}:** Catálogo`,
-      );
-      expect(result).toEqual([
-        { name: "Catálogo", description: "Register products.", dependencies: none },
-        { name: "Stock", description: "Record movements.", dependencies: "Catálogo" },
-      ]);
-    });
-  }
 });

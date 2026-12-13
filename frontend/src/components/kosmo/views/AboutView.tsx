@@ -5,7 +5,6 @@ import {
   GraduationCap,
   Scale,
   FileText,
-  Layers,
   Bot,
   ShieldCheck,
   ExternalLink,

@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import {
   Layers,
   FileText,
-  Compass,
   FolderTree,
   Loader2,
   Sparkles,
@@ -17,17 +16,10 @@ import {
   PlusCircle,
   Edit3,
   Code2,
-  Maximize2,
-  Minimize2,
-  Eye,
   ListTree,
   Terminal,
-  File,
-  Route,
 } from "lucide-react";
 import { ApollonDesignEditor } from "./ApollonDesignEditor";
-import { PhaseEditor } from "./PhaseEditor";
-import { DocOutline } from "./DocOutline";
 import { useAuth } from "@/hooks/use-auth";
 import { apiClient } from "@/lib/api/client";
 
@@ -37,8 +29,6 @@ export function DesignPhaseView({
   specName,
   chatOpen,
   onToggleChat,
-  outlineOpen,
-  onToggleOutline,
   onRegenerate,
   isGenerated,
   readOnly = false,
@@ -48,8 +38,6 @@ export function DesignPhaseView({
   specName: string | null;
   chatOpen: boolean;
   onToggleChat: () => void;
-  outlineOpen: boolean;
-  onToggleOutline: () => void;
   onRegenerate: () => void;
   isGenerated: boolean;
   readOnly?: boolean;
@@ -154,8 +142,6 @@ export function DesignPhaseView({
             specName={specName}
             chatOpen={chatOpen}
             onToggleChat={onToggleChat}
-            outlineOpen={outlineOpen}
-            onToggleOutline={onToggleOutline}
             isGenerated={isGenerated}
             readOnly={readOnly}
           />
@@ -176,7 +162,7 @@ export interface FileTreeNode {
   extension?: string;
 }
 
-export function parseDirectoryTree(treeText: string): {
+function parseDirectoryTree(treeText: string): {
   nodes: FileTreeNode[];
   stats: { totalFiles: number; totalFolders: number; existingCount: number; newCount: number };
 } {

@@ -1,138 +1,9 @@
-import { useState, useEffect, useRef } from "react";
-import type { ReactNode } from "react";
-import {
-  Home,
-  Briefcase,
-  ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
-  FileText,
-  Layers,
-  ListChecks,
-  Compass,
-  Send,
-  Sparkles,
-  Plus,
-  CheckCircle2,
-  Circle,
-  Github,
-  Cpu,
-  Globe,
-  Wrench,
-  BarChart3,
-  Box,
-  GitBranch,
-  Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
-  MessageSquare,
-  X,
-  ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
-  Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
-} from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
-import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import { useAuth } from "@/hooks/use-auth";
-import { apiClient } from "@/lib/api/client";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-} from "@/hooks/use-project";
+import { useAgentPrefs } from "@/hooks/use-agents";
 
-import {
-  Card,
-  CardHeader,
-  Badge,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  MissingKeyHint,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Section,
-  Tree,
-  Arrow,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-  ProjectTree,
-} from "@/components/kosmo/common";
+import { InnerSidebar } from "@/components/kosmo/common";
 import { useTranslation } from "react-i18next";
 
-import {
-  CodingAgentsTab,
-  ProjectMonitoring,
-  AgentRow,
-  AgentPicker,
-  AgentPickerInner,
-} from "@/components/kosmo/agents";
+import { CodingAgentsTab } from "@/components/kosmo/agents";
 import { GlobalMonitoringTab } from "@/components/kosmo/agents/GlobalMonitoringTab";
 import { ApiKeysTab } from "@/components/kosmo/settings/ApiKeysTab";
 import { GitHubOAuthCard } from "@/components/kosmo/settings/GitHubOAuthCard";
@@ -199,7 +70,7 @@ export function GlobalSettings({
   );
 }
 
-export function Integrations() {
+function Integrations() {
   return (
     <div className="max-w-2xl space-y-4">
       <GitHubOAuthCard />

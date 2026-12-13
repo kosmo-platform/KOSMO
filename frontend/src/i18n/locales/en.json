@@ -890,7 +890,6 @@
     "hide": "Hide",
     "reveal": "Reveal",
     "add": "Add",
-    "missingKeyAlert": "{{provider}} API key is missing",
     "githubIntegrationSubtitle": "OAuth 2.0 integration for repositories and generated code.",
     "oauthLinkedAccount": "Account linked through OAuth",
     "githubOauthDescription": "Connect your account with a GitHub code. KOSMO will sync specifications and publish generated code automatically, without manual tokens.",
@@ -1474,21 +1473,6 @@
     "codeLimitedNotice": "Model \"{{model}}\" tends to refuse or pause on full-module specs; you can still use it or switch to a coding-optimized model.",
     "codeLimitedNoticeWithRecommendation": "Model \"{{model}}\" tends to refuse or pause on full-module specs; \"{{recommended}}\" is recommended for full code generation.",
     "deprecatedModelNotice": "Model \"{{model}}\" has been retired or is no longer available on {{provider}}; choose another model from the list."
-  },
-  "agentModal": {
-    "title": "How does the agent architecture in KOSMO work?",
-    "subtitle": "Idea-refinement-driven development with collaborative agents.",
-    "pipelineTitle": "1. Structured Progressive Refinement Workflow",
-    "pipelineText": "In KOSMO, software construction never jumps straight into unguided code. It is organized into 3 global project phases (Discovery → Roadmap → Specs) and 3 stages per functional area (Vision → Requirements → Code Generation), allowing you to refine your idea step by step and ensuring every increment faithfully delivers real business value.",
-    "duoTitle": "2. Creator — Reviewer Duo per Phase",
-    "creatorAgent": "Creator Agent",
-    "creatorAgentDesc": "Drafts the formal proposal of the phase (discovery brief, functional business areas, or structured requirements and features).",
-    "reviewerAgent": "Reviewer Agent",
-    "reviewerAgentDesc": "Evaluates the draft against objective rubrics, flagging gaps and scoring artifact quality.",
-    "transversalTitle": "3. Clarifier and Quality Gates",
-    "transversalText": "The Clarifier Agent steps in interactively to resolve early questions in vision and requirements. Quality Gates (Checklist and Consistency Analyzer) audit completeness and cross-document alignment before code is built.",
-    "codeTitle": "4. AI Code Generation",
-    "codeText": "The final stage takes the refined specifications and runs the code generation agent in an isolated environment. The code must pass strict checks (linters, automated tests, and compilation) before final commit and push to your GitHub repository."
   },
   "apiErrors": {
     "string_too_short": "The password must be at least {{min_length}} characters long.",

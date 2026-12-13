@@ -1,7 +1,5 @@
 /* Domain types shared across the KOSMO app */
 
-export type Theme = "light" | "dark";
-
 export type DocKey =
   | "brief"
   | "roadmap"
@@ -98,23 +96,11 @@ export type ProjectMeta = {
   tags: string[];
 };
 
-export type DocSlot = { specId: string | null; doc: DocKey };
-
 // ── Quality Gates Types ──────────────────────────────────────────────────────
 
-export type ChecklistDimension =
-  | "Completeness"
-  | "Clarity"
-  | "Consistency"
-  | "Measurability"
-  | "Coverage";
+type ChecklistDimension = "Completeness" | "Clarity" | "Consistency" | "Measurability" | "Coverage";
 
-export type ChecklistScenario =
-  | "primary"
-  | "alternate"
-  | "exception"
-  | "recovery"
-  | "non_functional";
+type ChecklistScenario = "primary" | "alternate" | "exception" | "recovery" | "non_functional";
 
 export type ChecklistItemStatus = "pending" | "satisfied" | "failed" | "deferred";
 
@@ -151,13 +137,13 @@ export interface ChecklistResponse {
   updated_content?: string | null;
 }
 
-export interface ClarifyOption {
+interface ClarifyOption {
   id: string;
   label: string;
   description: string;
 }
 
-export interface ClarifyProposedChange {
+interface ClarifyProposedChange {
   doc_key: string;
   spec_id?: string | null;
   section: string;
@@ -200,7 +186,7 @@ export interface ClarifySessionResponse {
 }
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low";
-export type FindingCategory =
+type FindingCategory =
   | "duplication"
   | "ambiguity"
   | "underspecification"
@@ -210,7 +196,7 @@ export type FindingCategory =
 
 export type FindingStatus = "open" | "acknowledged" | "resolved" | "wont_fix";
 
-export interface AnalysisFinding {
+interface AnalysisFinding {
   id: string;
   category: FindingCategory;
   severity: FindingSeverity;
@@ -220,7 +206,7 @@ export interface AnalysisFinding {
   status: FindingStatus;
 }
 
-export interface AnalysisMetrics {
+interface AnalysisMetrics {
   requirements_count: number;
   tasks_count: number;
   coverage_percentage: number;
@@ -233,7 +219,7 @@ export interface AnalysisMetrics {
   inconsistencies: number;
 }
 
-export interface AnalysisCoverageItem {
+interface AnalysisCoverageItem {
   requirement_id: string;
   requirement_text: string;
   mapped_tasks: string[];

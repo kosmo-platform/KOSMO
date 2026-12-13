@@ -9,7 +9,7 @@ import {
 } from "@/lib/api/api";
 import type { DocKey } from "@/lib/types";
 
-export const DEFAULT_SDD_WORKFLOW_CATALOG: SddWorkflowCatalog = {
+const DEFAULT_SDD_WORKFLOW_CATALOG: SddWorkflowCatalog = {
   phases: [
     {
       phase_id: "discovery",
@@ -232,7 +232,7 @@ export function useSddWorkflowCatalog(): SddWorkflowCatalog {
   return resolved;
 }
 
-export function getUserFacingSddPhases(catalog: SddWorkflowCatalog): SddPhaseDefinition[] {
+function getUserFacingSddPhases(catalog: SddWorkflowCatalog): SddPhaseDefinition[] {
   return catalog.phases
     .filter((phase) => phase.visibility === "user_facing")
     .sort((a, b) => a.order - b.order);

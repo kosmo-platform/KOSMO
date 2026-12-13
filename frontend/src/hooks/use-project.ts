@@ -21,7 +21,7 @@ import {
 
 // ─── Projects ─────────────────────────────────────────────────────────────
 
-export function useProjectsRaw() {
+function useProjectsRaw() {
   const { user, session } = useAuth();
   const token = session?.access_token ?? null;
 

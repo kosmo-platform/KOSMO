@@ -7,7 +7,7 @@ export type StructureNode = {
   attrs?: Record<string, unknown>;
   content?: StructureNode[];
 };
-export type DocumentHeading = { text: string; level: number };
+type DocumentHeading = { text: string; level: number };
 export type MissingDocumentSection = { id: string; context?: string };
 export type DocumentAction = "save" | "continue";
 
@@ -24,7 +24,7 @@ export function documentHeadings(node: StructureNode): DocumentHeading[] {
   return (node.content ?? []).flatMap(documentHeadings);
 }
 
-export function normalizeHeading(text: string): string {
+function normalizeHeading(text: string): string {
   return text
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")

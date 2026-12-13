@@ -56,7 +56,7 @@ export function sanitizeHtml(html: string): string {
   return html;
 }
 
-export function mdInline(s: string) {
+function mdInline(s: string) {
   return escapeHtml(s)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -72,7 +72,7 @@ export function mdToHtml(md: string): string {
     if (typeof parsed === "string" && parsed.trim().length > 0) {
       return sanitizeHtml(parsed);
     }
-  } catch (e) {
+  } catch {
     // Fallback to built-in clean parser
   }
 

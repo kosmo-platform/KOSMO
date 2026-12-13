@@ -1,6 +1,6 @@
 # `src/lib` — contratos y utilidades de cliente
 
-Aquí viven tipos (`types.ts`), constantes (`constants.ts`), transporte API (`api/`), almacenamiento (`storage.ts`), Markdown (`markdown.ts`), parser Apollon (`apollon-parser.ts`), traducción/idioma (`translation.ts`, `spec-labels.ts`), estructura y contexto documental (`document-structure.ts`, `project-documents.ts`, `specs-markdown.ts`, `generated-design.ts`, `assistant-progress.ts`), formateo y reporte de errores (`error-formatter.ts`, `error-capture.ts`, `error-page.ts`, `lovable-error-reporting.ts`) y utilidades (`utils.ts`).
+Aquí viven tipos (`types.ts`), constantes (`constants.ts`), transporte API (`api/`), almacenamiento (`storage.ts`), Markdown (`markdown.ts`), parser Apollon (`apollon-parser.ts`), traducción/idioma (`translation.ts`, `spec-labels.ts`), estructura y contexto documental (`document-structure.ts`, `project-documents.ts`, `generated-design.ts`, `assistant-progress.ts`), formateo y reporte de errores (`error-formatter.ts`, `error-capture.ts`, `error-page.ts` y `lovable-error-reporting.ts`).
 
 ## Reglas
 

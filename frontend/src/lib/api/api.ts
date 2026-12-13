@@ -43,7 +43,7 @@ export type ProjectResponse = {
   updated_at: string;
 };
 
-export type ProjectListResponse = {
+type ProjectListResponse = {
   items: ProjectResponse[];
 };
 
@@ -90,11 +90,6 @@ export async function createProject(
   return apiClient.post<ProjectResponse>("/projects", body, token);
 }
 
-/** GET /projects/:id – get a single project */
-export async function getProject(token: string, projectId: string): Promise<ProjectResponse> {
-  return apiClient.get<ProjectResponse>(`/projects/${projectId}`, token);
-}
-
 export type DocumentItem = {
   id?: string;
   project_id?: string;
@@ -133,31 +128,12 @@ export async function deleteProject(token: string, projectId: string): Promise<v
 
 // ─── Agents ─────────────────────────────────────────────────────────────────
 
-export type AgentConfigResponse = {
-  configs: Record<string, { provider: string; model: string; system_prompt: string }>;
-  rubrics?: Record<string, string>;
-};
-
 export type Evaluation = {
   iteration: number;
   result: string;
   explanation: string;
   criteria: { name: string; passed: boolean; gap?: string }[];
 };
-
-/** GET /agents/configs – get agent configs with defaults */
-export async function getAgentConfigs(token: string): Promise<AgentConfigResponse> {
-  return apiClient.get<AgentConfigResponse>("/agents/configs", token);
-}
-
-/** PUT /agents/configs/{slot_key} – save agent config */
-export async function saveAgentConfig(
-  token: string,
-  slotKey: string,
-  body: { provider: string; model: string; system_prompt: string },
-): Promise<{ slot_key: string; status: string }> {
-  return apiClient.put(`/agents/configs/${slotKey}`, body, token);
-}
 
 /** SSE: generate discovery or specs with real-time evaluations */
 export function streamDiscovery(
@@ -716,16 +692,6 @@ export type ProjectGithubConfig = {
   linked: boolean;
 };
 
-export type GitPushPayload = {
-  repo_name: string;
-  branch: string;
-  message: string;
-  files: { path: string; content: string }[];
-  deleted_paths?: string[];
-};
-
-export type GitPulledFile = { path: string; content: string; sha: string };
-
 /** GET /github/status – check GitHub connection */
 export async function getGithubStatus(token: string): Promise<GithubStatus> {
   return apiClient.get<GithubStatus>("/github/status", token);
@@ -781,23 +747,6 @@ export async function createGithubRepo(
   return apiClient.post<GitRepoInfo>("/github/repos", body, token);
 }
 
-/** POST /github/push – push files (and deletes) to the linked repo */
-export async function pushToGithub(
-  token: string,
-  payload: GitPushPayload,
-): Promise<{ success: boolean; commit_sha: string; commit_url: string }> {
-  return apiClient.post("/github/push", payload, token);
-}
-
-/** POST /github/pull – pull every blob under specs/ from the repo */
-export async function pullFromGithub(
-  token: string,
-  repoName: string,
-  branch: string,
-): Promise<GitPulledFile[]> {
-  return apiClient.post<GitPulledFile[]>("/github/pull", { repo_name: repoName, branch }, token);
-}
-
 export type ProjectSpecsPushResponse = {
   success: boolean;
   commit_sha: string;
@@ -805,7 +754,7 @@ export type ProjectSpecsPushResponse = {
   files_count: number;
 };
 
-export type UpdatedSpecificationDocument = {
+type UpdatedSpecificationDocument = {
   document_key: string;
   specification_id: string | null;
 };
@@ -913,7 +862,7 @@ export type ModelDetails = {
   long_output_price?: number;
 };
 
-export type ProviderCatalogEntry = {
+type ProviderCatalogEntry = {
   label: string;
   models: string[];
   opencode_models?: string[];
@@ -976,7 +925,7 @@ export async function fetchSddWorkflowCatalog(): Promise<SddWorkflowCatalog> {
 
 // ─── Codegen (SSE) ────────────────────────────────────────────────────────
 
-export type TechnologyStackDescriptor = {
+type TechnologyStackDescriptor = {
   stack_id: string;
   display_name: string;
   frontend_runtime: string;
@@ -985,7 +934,7 @@ export type TechnologyStackDescriptor = {
   database_runtime: string;
 };
 
-export type CodegenExecutionPhaseDescriptor = {
+type CodegenExecutionPhaseDescriptor = {
   phase_id: string;
   order: number;
   requires_github_sync?: boolean;
@@ -1056,16 +1005,7 @@ export async function startRenderDeployment(
   return apiClient.post(`/projects/${projectId}/deployment/render`, {}, token);
 }
 
-export type CodegenDonePayload = {
-  status: string;
-  files_count?: number;
-  commit_sha?: string | null;
-  repo_url?: string | null;
-  summary?: string;
-  duration_minutes?: number;
-};
-
-export type CodegenErrorPayload = { code: string; message: string };
+type CodegenErrorPayload = { code: string; message: string };
 
 export type CodegenStreamHandlers = {
   onRun?: (runId: string) => void;
@@ -1167,7 +1107,7 @@ async function consumeSseFrames(
   }
 }
 
-export function formatApiErrorDetail(raw: unknown): string {
+function formatApiErrorDetail(raw: unknown): string {
   if (!raw) return "Error en la petición";
   if (typeof raw === "string") return raw;
   if (Array.isArray(raw)) {

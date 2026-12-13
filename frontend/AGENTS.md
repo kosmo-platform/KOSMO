@@ -25,7 +25,7 @@ frontend/
 │   ├── components/               # Componentes UI reutilizables
 │   │   ├── kosmo/                # Vistas de workspace, editores de fase, chat IA, traducción y generación
 │   │   └── ui/                   # Wrapper de Toaster (sonner.tsx)
-│   ├── hooks/                    # 17 hooks de lógica y estado (use-auth, use-project, use-codegen, use-project-lock, etc.)
+│   ├── hooks/                    # 16 hooks de lógica y estado (use-auth, use-project, use-codegen, use-project-lock, etc.)
 │   ├── icons/                    # Iconos locales de proveedores LLM
 │   ├── i18n/                     # Internacionalización (es/en)
 │   └── lib/                      # Clientes HTTP/SSE, traducción, estructura documental, markdown y storage

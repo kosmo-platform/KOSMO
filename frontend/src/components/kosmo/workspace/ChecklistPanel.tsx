@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ClipboardCheck,
@@ -6,9 +6,6 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertCircle,
-  Clock,
-  Shield,
-  Layers,
   Sparkles,
   ChevronDown,
   ChevronRight,

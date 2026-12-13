@@ -1,14 +1,10 @@
-import { useState } from "react";
 import { specDisplayName } from "@/lib/spec-labels";
 import {
   Layers,
   Sparkles,
   ArrowRight,
   CheckCircle2,
-  Circle,
   ClipboardList,
-  Terminal,
-  Compass,
   GitFork,
   Lock,
   MessageSquare,
@@ -21,7 +17,7 @@ import {
   useSddWorkflowCatalog,
 } from "@/hooks/use-sdd-workflow-catalog";
 import { docKey } from "@/lib/storage";
-import { Badge, isSpecOrderUnlocked } from "@/components/kosmo/common";
+import { isSpecOrderUnlocked } from "@/components/kosmo/common";
 
 import { useTranslation } from "react-i18next";
 

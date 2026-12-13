@@ -1,95 +1,29 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
-import { useState, useEffect, useRef } from "react";
-import type { ReactNode } from "react";
+import { useState, useEffect } from "react";
 import { specDisplayName } from "@/lib/spec-labels";
 import {
-  Home,
-  Briefcase,
   ChevronRight,
   ChevronDown,
   Settings,
-  LogOut,
-  User,
-  FileText,
   Layers,
-  ListChecks,
   Compass,
-  Send,
-  Sparkles,
-  Plus,
-  CheckCircle2,
-  Circle,
   Loader2,
   Github,
   Cpu,
   AlertTriangle,
-  Globe,
   Wrench,
   BarChart3,
   Box,
   GitBranch,
   Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
   Folder,
   FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
-  MessageSquare,
-  X,
-  ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
   Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
   Map,
 } from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
+import type { DocKey, ProjectMeta, ProjectStatus, View } from "@/lib/types";
 import { DOCS } from "@/lib/constants";
 import {
   getLatestSddWorkflowCatalog,
@@ -98,16 +32,7 @@ import {
 } from "@/hooks/use-sdd-workflow-catalog";
 import { docKey } from "@/lib/storage";
 import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
-import { useProviderCatalog } from "@/hooks/use-provider-catalog";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-} from "@/hooks/use-project";
+import { useGenerated, useProjectDisplayName, useProjectSpecs } from "@/hooks/use-project";
 
 export function SidebarProjectRow({
   project,
@@ -408,35 +333,6 @@ export function fmtCost(val: number): string {
   return `$${val.toFixed(2)}`;
 }
 
-export function MissingKeyHint({
-  provider,
-  onOpenApiKeys,
-}: {
-  provider: ProviderKey;
-  onOpenApiKeys?: () => void;
-}) {
-  const { t } = useTranslation();
-  const catalog = useProviderCatalog();
-  return (
-    <div className="mt-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
-      <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-      <span className="flex-1 text-[11px] text-amber-800">
-        {t("globalSettings.missingKeyAlert", "Falta API Key de {{provider}}", {
-          provider: catalog[provider]?.label ?? provider,
-        })}
-      </span>
-      {onOpenApiKeys && (
-        <button
-          onClick={onOpenApiKeys}
-          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700"
-        >
-          {t("globalSettings.add", "Agregar")}
-        </button>
-      )}
-    </div>
-  );
-}
-
 export function isSpecOrderUnlocked(
   specs: Array<{ id: string }>,
   generated: Record<string, boolean>,
@@ -730,50 +626,6 @@ export function ToolDiv() {
   return <span className="mx-1 h-5 w-px bg-slate-200" />;
 }
 
-export function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="mt-8">
-      <h2 className="text-lg font-semibold tracking-tight text-foreground">{title}</h2>
-      <div className="mt-2 text-[15px] leading-relaxed text-slate-700">{children}</div>
-    </section>
-  );
-}
-
-export function Tree({
-  depth,
-  icon,
-  children,
-}: {
-  depth: number;
-  icon: "folder" | "file";
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-2" style={{ paddingLeft: depth * 16 }}>
-      <span className="text-muted-foreground">{icon === "folder" ? "▸" : "·"}</span>
-      <span className={icon === "folder" ? "text-indigo-300" : "text-slate-200"}>{children}</span>
-    </div>
-  );
-}
-
-export function Arrow() {
-  return (
-    <div className="flex items-center justify-center text-slate-300">
-      <div className="h-px flex-1 bg-slate-300" />
-      <ChevronRight className="h-4 w-4 -ml-1" />
-    </div>
-  );
-}
-
-export function Dot({ delay = "0ms" }: { delay?: string }) {
-  return (
-    <span
-      className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce"
-      style={{ animationDelay: delay }}
-    />
-  );
-}
-
 /* ============== PRIMITIVES ============== */
 export function InnerSidebar({
   title,
@@ -809,7 +661,7 @@ export function InnerSidebar({
   );
 }
 
-export function iconFor(t: string) {
+function iconFor(t: string) {
   const map: Record<string, React.ComponentType<{ className?: string }>> = {
     General: Wrench,
     Standards: Box,
@@ -903,38 +755,6 @@ export function PField({ label, children }: { label: string; children: React.Rea
     <div role="group" className="block">
       <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</span>
       <div className="mt-1">{children}</div>
-    </div>
-  );
-}
-
-export function TerminalLog({ lines }: { lines: string[] }) {
-  const [shown, setShown] = useState<string[]>([]);
-  const linesKey = lines.join("|");
-  useEffect(() => {
-    setShown([]);
-    const timers = lines.map((l, i) => setTimeout(() => setShown((s) => [...s, l]), i * 280));
-    return () => timers.forEach(clearTimeout);
-  }, [linesKey, lines]);
-  return (
-    <div className="mt-4 rounded-lg bg-slate-900 text-slate-100 p-4 font-mono text-[12px] leading-6">
-      <div className="flex items-center gap-1.5 mb-2 text-slate-400 text-[11px]">
-        <Terminal className="h-3 w-3" /> oauth.log
-      </div>
-      {shown.map((l, i) => (
-        <div
-          key={i}
-          className={
-            l.startsWith("✓")
-              ? "text-emerald-400"
-              : l.startsWith("→")
-                ? "text-indigo-300"
-                : "text-slate-300"
-          }
-        >
-          {l}
-        </div>
-      ))}
-      <span className="inline-block h-3 w-2 bg-slate-100 animate-pulse align-middle" />
     </div>
   );
 }

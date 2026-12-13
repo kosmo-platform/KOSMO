@@ -18,10 +18,6 @@ import {
   FolderTree,
   GripHorizontal,
   GripVertical,
-  Search,
-  Folder,
-  FolderOpen,
-  FileCode2,
   Loader2,
   Lock,
 } from "lucide-react";
@@ -30,7 +26,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import type { SpecRef } from "@/lib/types";
 import { specDisplayName, displaySpecHtml, displaySpecReferences } from "@/lib/spec-labels";
-import { DirectoryTreeTab, parseDirectoryTree, type FileTreeNode } from "./DesignPhaseView";
+import { DirectoryTreeTab } from "./DesignPhaseView";
 import {
   parseApollonDesign,
   type ApollonModel,
@@ -41,13 +37,13 @@ import dagre from "dagre";
 
 const HIDDEN_INTERNAL_DOC_KEYS = new Set(["design", "tasks"]);
 
-export interface ScrollablePaneLike {
+interface ScrollablePaneLike {
   scrollTop: number;
   readonly scrollHeight: number;
   readonly clientHeight: number;
 }
 
-export interface DualPaneScrollSyncOptions {
+interface DualPaneScrollSyncOptions {
   leaderLockMs?: number;
   echoWindowMs?: number;
   echoTolerancePx?: number;
@@ -273,7 +269,7 @@ export function mergeProposalContent(
   return parts.join("\n\n").trim();
 }
 
-export type DownstreamImpact = {
+type DownstreamImpact = {
   doc_key: string;
   spec_id: string | null;
   spec_name?: string;
@@ -326,7 +322,7 @@ type PhaseTab = {
 
 export type ChangeDecision = "accepted" | "rejected" | "pending";
 
-export function normalizeDesignContent(content: string): string {
+function normalizeDesignContent(content: string): string {
   if (!content || !content.trim()) return "";
   const trimmed = content.trim();
 
@@ -455,7 +451,7 @@ export function normalizeDesignContent(content: string): string {
   return trimmed;
 }
 
-export interface ParsedDesignClass {
+interface ParsedDesignClass {
   id: string;
   name: string;
   stereotype?: string;
@@ -466,7 +462,7 @@ export interface ParsedDesignClass {
   changeIndex?: number;
 }
 
-export function extractDesignClasses(
+function extractDesignClasses(
   content: string,
   changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
 ): {
@@ -698,7 +694,7 @@ export function extractDesignClasses(
   return { classes: resultClasses, relationships: resultRelationships };
 }
 
-export function ensureApollonModel(
+function ensureApollonModel(
   content: string,
   changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
 ): ApollonModel {
@@ -937,7 +933,7 @@ export function ensureApollonModel(
   return model;
 }
 
-export function ApollonDiffCanvas({
+function ApollonDiffCanvas({
   content,
   changes = [],
   decisionsMap = {},
@@ -979,27 +975,22 @@ export function ApollonDiffCanvas({
     // Dynamic import of Apollon editor bundle
     import("@tumaet/apollon").then((apollon) => {
       if (destroyed || !containerRef.current) return;
-
       const { ApollonEditor, UMLDiagramType, ApollonMode, Locale } = apollon;
-
       if (editorRef.current) {
         try {
           editorRef.current.destroy();
         } catch {}
         editorRef.current = null;
       }
-
       const editor = new ApollonEditor(containerRef.current, {
         type: UMLDiagramType.ClassDiagram,
         mode: ApollonMode.Modelling,
         locale: Locale.en,
         model: model as any,
       });
-
       editorRef.current = editor;
       setLoading(false);
     });
-
     return () => {
       destroyed = true;
       if (editorRef.current) {
@@ -1010,22 +1001,18 @@ export function ApollonDiffCanvas({
       }
     };
   }, [content, changes]);
-
   const handleFocusChangeNode = (sectionName: string) => {
     const cleanTargetName = sectionName
       .split("(")[0]
       .replace(/[^a-zA-Z0-9_]/g, "")
       .toLowerCase();
-
     if (!cleanTargetName) return;
-
     // 1. Search in Apollon nodes (prioritize exact match first)
     const nodes = editorRef.current?.getNodes?.() || [];
     let targetNode = nodes.find((n: any) => {
       const nodeName = (n.data?.name || n.name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
       return nodeName === cleanTargetName;
     });
-
     if (!targetNode) {
       targetNode = nodes.find((n: any) => {
         const nodeName = (n.data?.name || n.name || "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
@@ -1034,7 +1021,6 @@ export function ApollonDiffCanvas({
         );
       });
     }
-
     if (targetNode) {
       // Pan/Zoom to node using ReactFlow instance with ultra-snappy fast animation (180ms)
       const rf = (editorRef.current as any)?.reactFlowInstance;
@@ -1051,7 +1037,6 @@ export function ApollonDiffCanvas({
           padding: 0.8,
         });
       }
-
       // Highlight the DOM element with swift, snappy glowing effect
       if (containerRef.current) {
         const domEl = containerRef.current.querySelector(
@@ -1766,8 +1751,6 @@ export function DiffViewerModal({
   // Design Phase Views: 'uml' (Class Diagram) or 'structure' (Directory Tree)
   const [designTab, setDesignTab] = useState<"uml" | "structure" | "code">("uml");
   const [designFilesContent, setDesignFilesContent] = useState<string>("");
-  const [treeSearchQuery, setTreeSearchQuery] = useState<string>("");
-  const [expandedTreePaths, setExpandedTreePaths] = useState<Set<string>>(new Set());
 
   // Load directory tree content for active spec when active phase is design
   useEffect(() => {
@@ -1790,27 +1773,6 @@ export function DiffViewerModal({
       setDesignFilesContent(content);
     }
   }, [activePhase.doc_key, activePhase.spec_id, activePhase.spec_name, activePhase.label]);
-
-  const treeData = useMemo(() => {
-    if (!designFilesContent)
-      return {
-        nodes: [],
-        stats: { totalFiles: 0, totalFolders: 0, existingCount: 0, newCount: 0 },
-      };
-    return parseDirectoryTree(designFilesContent);
-  }, [designFilesContent]);
-
-  useEffect(() => {
-    const allPaths = new Set<string>();
-    const collectPaths = (n: FileTreeNode) => {
-      if (n.isFolder) {
-        allPaths.add(n.path);
-        n.children.forEach(collectPaths);
-      }
-    };
-    treeData.nodes.forEach(collectPaths);
-    setExpandedTreePaths(allPaths);
-  }, [treeData]);
 
   // Granular Item Decisions State per Phase
   const [decisions, setDecisions] = useState<Record<string, Record<number, ChangeDecision>>>(() => {
@@ -2071,7 +2033,6 @@ export function DiffViewerModal({
   );
 
   // Global metrics across all phases with changes
-  let totalChangesGlobal = 0;
   let totalAcceptedGlobal = 0;
   let totalRejectedGlobal = 0;
   let totalPendingGlobal = 0;
@@ -2085,7 +2046,6 @@ export function DiffViewerModal({
     if (tab.impact_level === "sin_cambio") return;
 
     const tabDecisions = decisions[tab.key] || {};
-    totalChangesGlobal += tabChanges.length;
 
     let tAcc = 0;
     let tRej = 0;

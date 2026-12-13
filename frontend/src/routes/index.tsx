@@ -95,7 +95,7 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
   const [gitOpen, setGitOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   const visibleProjects = useVisibleProjects();
-  const [agents] = useAgentPrefs();
+  useAgentPrefs();
   const [profile] = useProfile();
   const codeGen = useCodeGen();
   const codegenSettings = useCodegenSettings();

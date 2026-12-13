@@ -11,13 +11,7 @@ import { ProviderIcon } from "./ProviderIcons";
 import { useTranslation } from "react-i18next";
 import { ModelSelector } from "./ModelSelector";
 
-export function DeprecatedModelNotice({
-  providerLabel,
-  model,
-}: {
-  providerLabel: string;
-  model: string;
-}) {
+function DeprecatedModelNotice({ providerLabel, model }: { providerLabel: string; model: string }) {
   const { t } = useTranslation();
   return (
     <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/40 p-2 text-[11px] text-amber-800 dark:text-amber-200">

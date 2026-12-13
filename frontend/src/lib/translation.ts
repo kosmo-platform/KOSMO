@@ -13,7 +13,7 @@ export type ProjectTranslationRequest = {
   targetLanguage?: Language;
   intent?: "project-language";
 };
-export type TranslationItem = { id: string; label: string; doc_key: string };
+type TranslationItem = { id: string; label: string; doc_key: string };
 export type TranslationErrorDetails = {
   reference?: string;
   document_id?: string;

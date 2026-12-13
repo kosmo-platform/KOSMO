@@ -899,7 +899,6 @@
     "hide": "Ocultar",
     "reveal": "Revelar",
     "add": "Agregar",
-    "missingKeyAlert": "Falta la API Key de {{provider}}",
     "githubIntegrationSubtitle": "Integración OAuth 2.0 para repositorios y código generado.",
     "oauthLinkedAccount": "Cuenta vinculada mediante OAuth",
     "githubOauthDescription": "Conecta tu cuenta con un código de GitHub. KOSMO sincronizará tus especificaciones y subirá el código generado automáticamente, sin pedir tokens manuales.",
@@ -1474,21 +1473,6 @@
     "codeLimitedNotice": "El modelo \"{{model}}\" suele rechazar o pausar especificaciones grandes; puedes usarlo bajo tu criterio o elegir un modelo recomendado para código.",
     "codeLimitedNoticeWithRecommendation": "El modelo \"{{model}}\" suele rechazar o pausar especificaciones grandes; se recomienda \"{{recommended}}\" para generación completa.",
     "deprecatedModelNotice": "El modelo \"{{model}}\" fue retirado o ya no está disponible en {{provider}}; elige otro modelo de la lista."
-  },
-  "agentModal": {
-    "title": "¿Cómo funciona la arquitectura de agentes en KOSMO?",
-    "subtitle": "Desarrollo guiado por refinamiento de ideas con agentes colaborativos.",
-    "pipelineTitle": "1. Flujo Estructurado de Refinamiento Progresivo",
-    "pipelineText": "En KOSMO, la construcción de software no salta directo a código desordenado. Se organiza en 3 fases globales de proyecto (Descubrimiento → Hoja de Ruta → Especificaciones) y 3 etapas por área funcional (Visión → Requisitos → Generación de Código), permitiendo refinar la idea paso a paso y asegurando que cada incremento responda fielmente a las necesidades del negocio.",
-    "duoTitle": "2. Pareja Creador — Revisor por Fase",
-    "creatorAgent": "Agente Creador",
-    "creatorAgentDesc": "Redacta la propuesta formal de la fase (brief de descubrimiento, áreas funcionales de negocio o requerimientos y funcionalidades).",
-    "reviewerAgent": "Agente Revisor",
-    "reviewerAgentDesc": "Evalúa el entregable contra rúbricas objetivas, detectando inconsistencias y asignando un puntaje de calidad.",
-    "transversalTitle": "3. Clarificador y Puertas de Calidad (Quality Gates)",
-    "transversalText": "El Agente Clarificador interviene de manera interactiva para refinar dudas tempranas en la visión y en los requerimientos. Las Puertas de Calidad (Verificador y Analizador de Coherencia) revisan la completitud y trazabilidad cruzada antes de que el código sea generado.",
-    "codeTitle": "4. Generación de Código con IA",
-    "codeText": "La fase final toma las especificaciones refinadas y ejecuta el agente de generación de código en un entorno aislado. El código debe pasar verificaciones estrictas (linters, pruebas automatizadas y compilación) antes de realizar el commit y push definitivo a tu repositorio de GitHub."
   },
   "apiErrors": {
     "string_too_short": "La contraseña debe tener al menos {{min_length}} caracteres.",

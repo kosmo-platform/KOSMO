@@ -50,7 +50,7 @@ export interface CodeGenState {
   runId: string | null;
 }
 
-export interface CodeGenRunSummary {
+interface CodeGenRunSummary {
   key: string;
   runId: string | null;
   projectId: string;
@@ -295,7 +295,7 @@ function persist() {
   }
 }
 
-export function clearPersisted() {
+function clearPersisted() {
   try {
     localStorage.removeItem(RUNS_SNAPSHOT_KEY);
     localStorage.removeItem(LEGACY_SNAPSHOT_KEY);
@@ -556,7 +556,6 @@ function applyEvent(key: string, kind: string, data: Record<string, unknown>) {
         lastErrorCode: code,
         logs: [...prev.logs, `✗ ${message}`],
       }));
-      return;
     }
   }
 }

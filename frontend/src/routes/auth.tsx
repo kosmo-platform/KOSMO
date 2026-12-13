@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Layers,
   Bot,
   ShieldCheck,
   Wand2,

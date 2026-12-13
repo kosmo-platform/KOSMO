@@ -1,136 +1,26 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import { PricingNotice } from "./PricingNotice";
-import type { ReactNode } from "react";
 import {
-  Home,
-  Briefcase,
-  ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
-  FileText,
   Layers,
   ListChecks,
-  Compass,
-  Send,
   Sparkles,
-  Plus,
-  CheckCircle2,
-  Circle,
-  Github,
   Cpu,
-  AlertTriangle,
   ShieldAlert,
-  Globe,
-  Wrench,
   BarChart3,
-  Box,
-  GitBranch,
   Bot,
-  MoreHorizontal,
-  Edit3,
   Eye,
-  Search,
   Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
   MessageSquare,
-  X,
-  ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
-  Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
 } from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
-import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-} from "@/hooks/use-project";
+import type { ProviderKey } from "@/lib/types";
 import { useProjectMonitoring } from "@/hooks/use-monitoring";
 import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
-import {
-  Card,
-  CardHeader,
-  Badge,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  fmtCost,
-  MissingKeyHint,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Section,
-  Tree,
-  Arrow,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-  ProjectTree,
-} from "@/components/kosmo/common";
+import { Card, CardHeader, KpiCard, Donut, fmtTokens, fmtCost } from "@/components/kosmo/common";
 
-export type AgentUsage = {
+type AgentUsage = {
   role: string;
   stage: string;
   canonicalStageId?: string;
@@ -372,13 +262,7 @@ function resolveTelemetryDisplayLabel(
   return roleLabel ? `${roleLabel} · ${stageLabel}` : stageLabel;
 }
 
-export function ProjectMonitoring({
-  projectId,
-  agents,
-}: {
-  projectId: string;
-  agents: AgentsConfig;
-}) {
+export function ProjectMonitoring({ projectId }: { projectId: string }) {
   const { t, i18n } = useTranslation();
   const { data: realMonitoring, isLoading } = useProjectMonitoring(projectId);
   const catalog = useProviderCatalog();

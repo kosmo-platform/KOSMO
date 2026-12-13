@@ -6,53 +6,10 @@ import {
   Terminal,
   Map,
   Search,
-  Route,
-  Code2,
   FolderTree,
-  HelpCircle,
-  ClipboardCheck,
-  BarChart3,
   type LucideIcon,
 } from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  SpecRef,
-  StageAgents,
-  StageKey,
-} from "./types";
-
-export const STAGES: { key: StageKey; label: string; sub: string; icon: LucideIcon }[] = [
-  {
-    key: "discovery",
-    label: "Descubrimiento",
-    sub: "Brief inicial y contexto del proyecto.",
-    icon: Compass,
-  },
-  { key: "roadmap", label: "Roadmap", sub: "Plan Maestro y áreas funcionales.", icon: Map },
-  {
-    key: "specs",
-    label: "Especificaciones",
-    sub: "Áreas funcionales del producto.",
-    icon: Layers,
-  },
-  {
-    key: "overview",
-    label: "Visión",
-    sub: "Objetivo y alcance de la especificación.",
-    icon: Search,
-  },
-  {
-    key: "requirements",
-    label: "Requisitos",
-    sub: "Historias de usuario y funcionalidades.",
-    icon: ClipboardList,
-  },
-];
+import type { AgentSpec, AgentsConfig, ApiKeys, DocKey, StageAgents, StageKey } from "./types";
 
 export const STAGE_COLORS: Record<
   StageKey,
@@ -149,26 +106,6 @@ export const DEFAULT_AGENTS: AgentsConfig = {
 
 export const DEFAULT_KEYS: ApiKeys = {};
 
-export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
-  clarifier: "Clarificador",
-  chat: "Asistente de Chat",
-  "roadmap.creator": "Roadmap · Creador",
-  "roadmap.reviewer": "Roadmap · Revisor",
-  "specs.creator": "Specs · Creador",
-  "specs.reviewer": "Specs · Revisor",
-  "discovery.creator": "Discovery · Creador",
-  "discovery.reviewer": "Discovery · Revisor",
-  "overview.creator": "Overview · Creador",
-  "overview.reviewer": "Overview · Revisor",
-  "requirements.creator": "Requirements · Creador",
-  "requirements.reviewer": "Requirements · Revisor",
-  "design.creator": "Design · Creador",
-  "design.reviewer": "Design · Revisor",
-  "tasks.creator": "Tasks · Creador",
-  "tasks.reviewer": "Tasks · Revisor",
-  code: "Generador de Código",
-};
-
 export const DOCS: Record<DocKey, { label: string; sub: string; file: string; icon: LucideIcon }> =
   {
     brief: { label: "Discovery", sub: "Descubrimiento", file: "brief.md", icon: Compass },
@@ -236,39 +173,3 @@ export const DOCS: Record<DocKey, { label: string; sub: string; file: string; ic
       icon: Terminal,
     },
   };
-
-export const QUALITY_GATES = {
-  clarify: {
-    key: "clarify",
-    label: "Clarify",
-    sub: "Resolver ambigüedades",
-    icon: HelpCircle,
-    color: "amber",
-    badgeColor:
-      "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800",
-    buttonBg:
-      "hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/40 dark:hover:text-amber-300",
-  },
-  checklist: {
-    key: "checklist",
-    label: "Checklist",
-    sub: "Calidad de requisitos",
-    icon: ClipboardCheck,
-    color: "blue",
-    badgeColor:
-      "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 dark:border-blue-800",
-    buttonBg:
-      "hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-950/40 dark:hover:text-blue-300",
-  },
-  analyze: {
-    key: "analyze",
-    label: "Analyze",
-    sub: "Consistencia y trazabilidad",
-    icon: BarChart3,
-    color: "violet",
-    badgeColor:
-      "bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300 border-violet-200 dark:border-violet-800",
-    buttonBg:
-      "hover:bg-violet-50 hover:text-violet-700 dark:hover:bg-violet-950/40 dark:hover:text-violet-300",
-  },
-} as const;

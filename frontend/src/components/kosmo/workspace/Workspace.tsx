@@ -1,97 +1,27 @@
 import { persistProjectDocument } from "@/lib/project-documents";
 import { getProjectDocumentContent, updateAgentChatMessageStatus } from "@/lib/api/api";
 import { useState, useEffect, useRef } from "react";
-import type { ReactNode } from "react";
 import { specDisplayName } from "@/lib/spec-labels";
 import {
-  Home,
-  Briefcase,
   ChevronRight,
-  ChevronDown,
-  Settings,
-  LogOut,
-  User,
-  FileText,
   Layers,
-  ListChecks,
   Compass,
-  Send,
   Sparkles,
-  Plus,
   Check,
   CheckCircle2,
   Circle,
-  Github,
-  Cpu,
   AlertTriangle,
-  Globe,
-  Wrench,
   BarChart3,
-  Box,
-  Bot,
-  MoreHorizontal,
-  Edit3,
-  Eye,
-  Search,
-  Zap,
-  Folder,
-  FolderOpen,
-  Terminal,
-  Sun,
-  Moon,
-  MessageSquare,
   X,
   FileDiff,
   ArrowRight,
-  Bold,
-  Italic,
-  Strikethrough,
-  Code,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Quote,
-  Code2,
-  Minus,
-  Table as TableIcon,
-  Link as LinkIcon,
-  Undo2,
-  Redo2,
-  Copy,
-  Download,
-  Maximize2,
-  Wand2,
-  RefreshCw,
-  Save,
-  PanelLeft,
-  ClipboardList,
-  Brain,
   Lock,
-  GitCommit,
-  GitMerge,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Trash2,
-  FileCode2,
   Map,
   HelpCircle,
   ClipboardCheck,
   Loader2,
 } from "lucide-react";
-import type {
-  AgentSlotKey,
-  AgentSpec,
-  AgentsConfig,
-  ApiKeys,
-  DocKey,
-  ProjectMeta,
-  ProjectStatus,
-  ProviderKey,
-  SpecRef,
-  StageKey,
-  View,
-} from "@/lib/types";
+import type { DocKey, SpecRef, StageKey } from "@/lib/types";
 import { DOCS, STAGE_COLORS } from "@/lib/constants";
 import {
   getLatestSddWorkflowCatalog,
@@ -100,51 +30,15 @@ import {
   getUserFacingSpecificationDocumentKeys,
   useSddWorkflowCatalog,
 } from "@/hooks/use-sdd-workflow-catalog";
-import { docKey, generatedKey } from "@/lib/storage";
+import { docKey } from "@/lib/storage";
 import { mdToHtml, sanitizeHtml } from "@/lib/markdown";
-import { useLocal } from "@/hooks/use-local";
-import { useApiKeys } from "@/hooks/use-api-keys";
-import { useAgentPrefs, useProjectAgents } from "@/hooks/use-agents";
+import { useProjectAgents } from "@/hooks/use-agents";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useAuth } from "@/hooks/use-auth";
 import { useTranslation } from "react-i18next";
-import {
-  useDeletedProjects,
-  useGenerated,
-  useProjectDisplayName,
-  useProjectSpecs,
-  useVisibleProjects,
-  useProjectById,
-} from "@/hooks/use-project";
+import { useGenerated, useProjectSpecs, useProjectById } from "@/hooks/use-project";
 
-import {
-  Card,
-  CardHeader,
-  Badge,
-  Stat,
-  KpiCard,
-  Donut,
-  fmtTokens,
-  MissingKeyHint,
-  IconBtn,
-  ToolBtn,
-  ToolDiv,
-  Section,
-  Tree,
-  Arrow,
-  Dot,
-  InnerSidebar,
-  iconFor,
-  TerminalLog,
-  timeAgo,
-  PField,
-  StatusBadge,
-  inputCls,
-  SidebarProjectRow,
-  SidebarItem,
-  MenuItem,
-  ProjectTree,
-} from "@/components/kosmo/common";
+import { Badge } from "@/components/kosmo/common";
 
 import { DocOutline } from "@/components/kosmo/workspace/DocOutline";
 import {
@@ -179,11 +73,10 @@ import {
   applyAnalyzeRemediations,
   applyChecklistRemediations,
 } from "@/lib/api/api";
-import { apiClient } from "@/lib/api/client";
 
-export type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
+type DocSlot = { specId: string | null; specName: string | null; doc: DocKey };
 
-export function buildSequence(
+function buildSequence(
   specs: SpecRef[],
   specificationDocumentKeys?: DocKey[],
   globalDocumentKeys?: DocKey[],
@@ -988,13 +881,10 @@ export function Workspace({
   const visibleSpecName = slot.specId
     ? specDisplayName(specs.find((spec) => spec.id === slot.specId)) || slot.specName
     : null;
-  const prev = idx > 0 ? seq[idx - 1] : null;
   const next = idx >= 0 && idx < seq.length - 1 ? seq[idx + 1] : null;
 
   const currentKey = docKey(slot.specId, slot.doc);
   const isGenerated = generatedLoaded && !!generated[currentKey];
-  const nextGenerated =
-    generatedLoaded && next ? !!generated[docKey(next.specId, next.doc)] : false;
 
   // Dentro de una especificación no se puede abrir una fase hasta completar todas las previas.
   // Overview es siempre el punto de entrada.
@@ -1053,27 +943,6 @@ export function Workspace({
     codeGen.specId,
     codeGen.resetState,
   ]);
-
-  const handleApplyProposalContent = async (proposedContent: string) => {
-    try {
-      const htmlContent = proposedContent.trim().startsWith("<")
-        ? sanitizeHtml(proposedContent)
-        : mdToHtml(proposedContent);
-
-      const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
-
-      const realDocKey = slot.doc;
-      if (token) {
-        await persistProjectDocument(token, projectId, realDocKey, proposedContent, slot.specId);
-      }
-      localStorage.setItem(storageKey, htmlContent);
-      setCurrentDocContent(htmlContent);
-      setEditorKey((k) => k + 1);
-    } catch (e) {
-      console.error("Error applying proposal content:", e);
-      toast.error(e instanceof Error ? e.message : t("proposalApply.errorDescription"));
-    }
-  };
 
   const startGenerate = (
     target: DocSlot,
@@ -1723,8 +1592,6 @@ export function Workspace({
                   specName={slot.specName}
                   chatOpen={chatOpen}
                   onToggleChat={onToggleChat}
-                  outlineOpen={outlineOpen}
-                  onToggleOutline={() => setOutlineOpen((v) => !v)}
                   onRegenerate={() => startGenerate(slot, "regenerate")}
                   isGenerated={isGenerated}
                   readOnly={
@@ -2086,7 +1953,6 @@ export function Workspace({
                     setEditorKey((k) => k + 1);
                   }
                 }
-
                 if (working.navigateOnDone) navigateTo(working.specId, working.doc);
                 setWorking(null);
               }}
@@ -2102,7 +1968,6 @@ export function Workspace({
           onOpenSettings={onOpenSettings}
         />
       )}
-
       {/* ── Quality Gates Modals & Drawers ── */}
       <ChecklistPanel
         isOpen={checklistOpen}
@@ -2141,7 +2006,6 @@ export function Workspace({
           setEditorKey((k) => k + 1);
         }}
       />
-
       <ClarifyModal
         isOpen={clarifyOpen}
         onClose={() => setClarifyOpen(false)}
@@ -2170,7 +2034,6 @@ export function Workspace({
           setEditorKey((k) => k + 1);
         }}
       />
-
       <AnalyzeReportModal
         isOpen={analyzeOpen}
         onClose={() => setAnalyzeOpen(false)}

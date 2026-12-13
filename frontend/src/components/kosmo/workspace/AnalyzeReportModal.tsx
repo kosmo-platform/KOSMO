@@ -23,12 +23,7 @@ import {
   updateFindingStatus,
   applyAnalyzeRemediations,
 } from "@/lib/api/api";
-import type {
-  AnalysisReportResponse,
-  AnalysisFinding,
-  FindingStatus,
-  FindingSeverity,
-} from "@/lib/types";
+import type { AnalysisReportResponse, FindingStatus, FindingSeverity } from "@/lib/types";
 
 interface AnalyzeReportModalProps {
   isOpen: boolean;

@@ -7,13 +7,13 @@ import { useAuth } from "./use-auth";
 import { apiClient } from "@/lib/api/client";
 import type { ProviderKey } from "@/lib/types";
 
-export type TrendDay = {
+type TrendDay = {
   date: string;
   label: string;
   cost: number;
 };
 
-export type StageCostItem = {
+type StageCostItem = {
   stage: string;
   canonicalStageId?: string;
   canonicalRoleId?: string;
@@ -21,7 +21,7 @@ export type StageCostItem = {
   color: string;
 };
 
-export type AgentUsageItem = {
+type AgentUsageItem = {
   role: string;
   stage: string;
   canonicalStageId?: string;
@@ -49,13 +49,13 @@ export type ProjectMonitoringData = {
   hasRealData: boolean;
 };
 
-export type WorkspaceTrendDay = {
+type WorkspaceTrendDay = {
   date: string;
   cost: number;
   tokens: number;
 };
 
-export type WorkspaceRoleCostItem = {
+type WorkspaceRoleCostItem = {
   role: string;
   cost: number;
   inputTokens: number;
@@ -63,14 +63,14 @@ export type WorkspaceRoleCostItem = {
   color: string;
 };
 
-export type WorkspaceProviderCostItem = {
+type WorkspaceProviderCostItem = {
   provider: string;
   cost: number;
   inputTokens: number;
   outputTokens: number;
 };
 
-export type WorkspaceProjectCostItem = {
+type WorkspaceProjectCostItem = {
   projectId: string;
   projectName: string;
   cost: number;

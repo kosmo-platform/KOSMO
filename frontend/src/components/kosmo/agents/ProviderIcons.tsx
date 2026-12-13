@@ -6,10 +6,7 @@ import claudeIcon from "@/icons/claude.png";
 import deepseekIcon from "@/icons/deepseek.png";
 import geminiIcon from "@/icons/gemini.jpg";
 
-export function OpenAIIcon({
-  className = "h-4 w-4",
-  ...props
-}: ImgHTMLAttributes<HTMLImageElement>) {
+function OpenAIIcon({ className = "h-4 w-4", ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   return (
     <img
       src={chatgptIcon}
@@ -20,10 +17,7 @@ export function OpenAIIcon({
   );
 }
 
-export function AnthropicIcon({
-  className = "h-4 w-4",
-  ...props
-}: ImgHTMLAttributes<HTMLImageElement>) {
+function AnthropicIcon({ className = "h-4 w-4", ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   return (
     <img
       src={claudeIcon}
@@ -34,10 +28,7 @@ export function AnthropicIcon({
   );
 }
 
-export function GoogleIcon({
-  className = "h-4 w-4",
-  ...props
-}: ImgHTMLAttributes<HTMLImageElement>) {
+function GoogleIcon({ className = "h-4 w-4", ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   return (
     <img
       src={geminiIcon}
@@ -48,10 +39,7 @@ export function GoogleIcon({
   );
 }
 
-export function DeepSeekIcon({
-  className = "h-4 w-4",
-  ...props
-}: ImgHTMLAttributes<HTMLImageElement>) {
+function DeepSeekIcon({ className = "h-4 w-4", ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   return (
     <img
       src={deepseekIcon}

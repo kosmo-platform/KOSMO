@@ -45,7 +45,7 @@ export function useProjectGithub(projectId: string) {
   const qc = useQueryClient();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
-  const { keys, isLoading: keysLoading } = useApiKeys();
+  const { isLoading: keysLoading } = useApiKeys();
   const key = useMemo(() => ["project_github", projectId], [projectId]);
 
   // Sin initialData: `data` es undefined hasta que el GET responde — los consumidores

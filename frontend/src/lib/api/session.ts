@@ -1,4 +1,4 @@
-export interface UserMetadata {
+interface UserMetadata {
   display_name?: string;
   [key: string]: unknown;
 }

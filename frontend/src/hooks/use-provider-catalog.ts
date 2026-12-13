@@ -69,10 +69,7 @@ export function useProviderCatalog(): Record<string, CatalogEntry> {
 /**
  * Determines whether a given provider is an AI/LLM provider (not a service integration like GitHub).
  */
-export function isLlmProvider(
-  provider: string,
-  entry?: { models?: string[]; isLlm?: boolean },
-): boolean {
+function isLlmProvider(provider: string, entry?: { models?: string[]; isLlm?: boolean }): boolean {
   if (provider === "github") return false;
   if (entry?.isLlm !== undefined) return entry.isLlm;
   return provider !== "github";
@@ -83,14 +80,6 @@ export function isLlmProvider(
  */
 export function getModelProviderKeys(catalog: Record<string, CatalogEntry>): ProviderKey[] {
   return (Object.keys(catalog) as ProviderKey[]).filter((k) => isLlmProvider(k, catalog[k]));
-}
-
-export function modelsForProvider(
-  catalog: Record<string, CatalogEntry>,
-  provider: ProviderKey,
-): string[] {
-  if (provider === "github") return [];
-  return catalog[provider]?.models ?? [];
 }
 
 /**
