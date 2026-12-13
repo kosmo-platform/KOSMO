@@ -33,6 +33,7 @@ from app.modules.agents.schemas import (
 from app.modules.agents.sdd_workflow_catalog import get_sdd_workflow_catalog_payload
 from app.modules.agents.service import (
     PhaseExecutionContext,
+    ProposalStatusConflictError,
     get_chat_history_from_db,
     run_design_agent,
     run_design_chat_agent,
@@ -605,12 +606,15 @@ async def update_message_proposal_status_endpoint(
     if project_id:
         assert_project_owner(project_id, current_user.id)
 
-    updated = update_chat_message_proposal_status(
-        message_id=message_id,
-        status=body.status,
-        user_id=current_user.id,
-        project_id=project_id,
-    )
+    try:
+        updated = update_chat_message_proposal_status(
+            message_id=message_id,
+            status=body.status,
+            user_id=current_user.id,
+            project_id=project_id,
+        )
+    except ProposalStatusConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     if not updated:
         raise HTTPException(status_code=404, detail="Message not found or update failed")
 

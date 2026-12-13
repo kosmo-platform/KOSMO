@@ -4,9 +4,11 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PField } from "../src/components/kosmo/common";
 import {
+  DiffViewerModal,
   createDualPaneScrollSync,
   mergeProposalContent,
 } from "../src/components/kosmo/workspace/DiffViewerModal";
+import i18n from "../src/i18n";
 
 describe("DiffViewerModal partial change merge", () => {
   const originalDoc = [
@@ -293,5 +295,55 @@ describe("DiffViewerModal dual-pane scroll sync", () => {
     right.scrollTop = 1000;
     expect(sync.onScrollRight(left, right)).toBe(true);
     expect(left.scrollTop).toBe(500);
+  });
+});
+
+describe("DiffViewerModal finalized proposal read-only mode", () => {
+  const baseProposal = {
+    id: "prop-1",
+    doc_key: "roadmap",
+    summary: "Agregar rol administrador inicial",
+    original_content: "# Roadmap\n\n## 1. Acceso",
+    proposed_content: "# Roadmap\n\n## 1. Acceso\nCuenta admin inicial.",
+    changes: [{ action: "modify" as const, section: "1. Acceso", detail: "Cuenta admin" }],
+    downstream_impacts: [],
+  };
+
+  test("renders read-only mode without apply or discard actions when already applied", () => {
+    const html = renderToStaticMarkup(
+      <DiffViewerModal
+        isOpen
+        onClose={() => {}}
+        currentContent={baseProposal.proposed_content}
+        proposal={{ ...baseProposal, status: "applied" }}
+        onApply={() => {}}
+        onDiscard={() => {}}
+      />,
+    );
+
+    expect(html).toContain(i18n.t("diff.appliedProposalBadge"));
+    expect(html).toContain(i18n.t("diff.appliedReadOnlyNotice"));
+    expect(html).not.toContain(i18n.t("diff.applyFinalProposal"));
+    expect(html).not.toContain(i18n.t("diff.discardProposal"));
+    expect(html).not.toContain(i18n.t("diff.acceptAllGlobal"));
+    expect(html).not.toContain(i18n.t("diff.acceptAllInPhase"));
+  });
+
+  test("renders interactive apply and discard controls when pending", () => {
+    const html = renderToStaticMarkup(
+      <DiffViewerModal
+        isOpen
+        onClose={() => {}}
+        currentContent={baseProposal.original_content || ""}
+        proposal={{ ...baseProposal, status: "pending" }}
+        onApply={() => {}}
+        onDiscard={() => {}}
+      />,
+    );
+
+    expect(html).toContain(i18n.t("diff.discardProposal"));
+    expect(html).toContain(i18n.t("diff.applyFinalProposal"));
+    expect(html).toContain(i18n.t("diff.acceptAllGlobal"));
+    expect(html).not.toContain(i18n.t("diff.appliedReadOnlyNotice"));
   });
 });

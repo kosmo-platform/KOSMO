@@ -941,6 +941,7 @@ function ApollonDiffCanvas({
   phaseLabel,
   onAcceptAll,
   onRejectAll,
+  readOnly = false,
 }: {
   content: string;
   changes?: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }>;
@@ -949,6 +950,7 @@ function ApollonDiffCanvas({
   phaseLabel: string;
   onAcceptAll?: () => void;
   onRejectAll?: () => void;
+  readOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1143,32 +1145,34 @@ function ApollonDiffCanvas({
                     </span>
                   </button>
 
-                  <div className="flex items-center gap-1 ml-1 pl-1 border-l border-slate-300/80">
-                    <button
-                      type="button"
-                      onClick={() => onSetDecision(idx, isAccepted ? "pending" : "accepted")}
-                      className={`p-1 rounded cursor-pointer transition ${
-                        isAccepted
-                          ? "bg-emerald-600 text-white shadow-2xs font-bold"
-                          : "hover:bg-emerald-100 text-emerald-700"
-                      }`}
-                      title={t("diff.acceptChange")}
-                    >
-                      <Check className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSetDecision(idx, isRejected ? "pending" : "rejected")}
-                      className={`p-1 rounded cursor-pointer transition ${
-                        isRejected
-                          ? "bg-rose-600 text-white shadow-2xs font-bold"
-                          : "hover:bg-rose-100 text-rose-700"
-                      }`}
-                      title={t("diff.rejectChange")}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
+                  {!readOnly && (
+                    <div className="flex items-center gap-1 ml-1 pl-1 border-l border-slate-300/80">
+                      <button
+                        type="button"
+                        onClick={() => onSetDecision(idx, isAccepted ? "pending" : "accepted")}
+                        className={`p-1 rounded cursor-pointer transition ${
+                          isAccepted
+                            ? "bg-emerald-600 text-white shadow-2xs font-bold"
+                            : "hover:bg-emerald-100 text-emerald-700"
+                        }`}
+                        title={t("diff.acceptChange")}
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetDecision(idx, isRejected ? "pending" : "rejected")}
+                        className={`p-1 rounded cursor-pointer transition ${
+                          isRejected
+                            ? "bg-rose-600 text-white shadow-2xs font-bold"
+                            : "hover:bg-rose-100 text-rose-700"
+                        }`}
+                        title={t("diff.rejectChange")}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1176,7 +1180,7 @@ function ApollonDiffCanvas({
         )}
 
         {/* Right: Bulk Actions */}
-        {changes.length > 0 && (
+        {!readOnly && changes.length > 0 && (
           <div className="flex items-center gap-1.5 shrink-0">
             {onAcceptAll && (
               <button
@@ -1220,6 +1224,7 @@ function diffHighlightHtml(
   changes: Array<{ action: "modify" | "add" | "delete"; section: string; detail: string }> = [],
   decisionsMap: Record<number, ChangeDecision> = {},
   isDesign: boolean = false,
+  readOnly: boolean = false,
 ): string {
   const normContent = isDesign ? normalizeDesignContent(content) : content;
   const normRef = isDesign ? normalizeDesignContent(referenceText) : referenceText;
@@ -1443,48 +1448,52 @@ function diffHighlightHtml(
 
         statusRow.append(statusDot, actionBadge, statusLabel);
 
-        const actionsRow = doc.createElement("div");
-        actionsRow.className = "flex items-center gap-1.5 shrink-0";
+        if (readOnly) {
+          toolbarContainer.append(statusRow);
+        } else {
+          const actionsRow = doc.createElement("div");
+          actionsRow.className = "flex items-center gap-1.5 shrink-0";
 
-        const addActionButton = (action: string, label: string, className: string) => {
-          const button = doc.createElement("button");
-          button.dataset.action = action;
-          button.dataset.idx = String(primaryIdx);
-          button.className = className;
-          button.textContent = label;
-          actionsRow.appendChild(button);
-        };
+          const addActionButton = (action: string, label: string, className: string) => {
+            const button = doc.createElement("button");
+            button.dataset.action = action;
+            button.dataset.idx = String(primaryIdx);
+            button.className = className;
+            button.textContent = label;
+            actionsRow.appendChild(button);
+          };
 
-        addActionButton(
-          "accept",
-          `✓ ${i18n.t("diff.acceptModule")}`,
-          `inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-            isAccepted
-              ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500"
-              : "bg-slate-100 text-slate-700 hover:bg-emerald-600 hover:text-white"
-          }`,
-        );
-        addActionButton(
-          "reject",
-          `✕ ${i18n.t("diff.reject")}`,
-          `inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-            isRejected
-              ? "bg-rose-600 text-white shadow-xs ring-1 ring-rose-500"
-              : "bg-slate-100 text-slate-700 hover:bg-rose-600 hover:text-white"
-          }`,
-        );
-        if (decision !== "pending") {
-          const resetButton = doc.createElement("button");
-          resetButton.dataset.action = "reset";
-          resetButton.dataset.idx = String(primaryIdx);
-          resetButton.title = i18n.t("diff.resetStatus");
-          resetButton.className =
-            "inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer";
-          resetButton.textContent = "↺";
-          actionsRow.appendChild(resetButton);
+          addActionButton(
+            "accept",
+            `✓ ${i18n.t("diff.acceptModule")}`,
+            `inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+              isAccepted
+                ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500"
+                : "bg-slate-100 text-slate-700 hover:bg-emerald-600 hover:text-white"
+            }`,
+          );
+          addActionButton(
+            "reject",
+            `✕ ${i18n.t("diff.reject")}`,
+            `inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+              isRejected
+                ? "bg-rose-600 text-white shadow-xs ring-1 ring-rose-500"
+                : "bg-slate-100 text-slate-700 hover:bg-rose-600 hover:text-white"
+            }`,
+          );
+          if (decision !== "pending") {
+            const resetButton = doc.createElement("button");
+            resetButton.dataset.action = "reset";
+            resetButton.dataset.idx = String(primaryIdx);
+            resetButton.title = i18n.t("diff.resetStatus");
+            resetButton.className =
+              "inline-flex items-center justify-center h-6 w-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition cursor-pointer";
+            resetButton.textContent = "↺";
+            actionsRow.appendChild(resetButton);
+          }
+
+          toolbarContainer.append(statusRow, actionsRow);
         }
-
-        toolbarContainer.append(statusRow, actionsRow);
 
         targetEl.classList.add(
           isAccepted ? "bg-emerald-50/70" : isRejected ? "bg-rose-50/70" : "bg-amber-50/70",
@@ -1577,6 +1586,8 @@ export function DiffViewerModal({
   const sidebarRef = useRef<HTMLElement>(null);
 
   const isProposalApplied = proposal?.status === "applied";
+  const isProposalDiscarded = proposal?.status === "discarded";
+  const isProposalReadOnly = isProposalApplied || isProposalDiscarded;
 
   // Build Phase Tabs array (Global Phases + Downstream Impacts + Project Specs)
   const getDocLabel = useCallback(
@@ -1679,7 +1690,7 @@ export function DiffViewerModal({
         proposed_summary: proposal?.summary || t("diff.changeProposal"),
         changes: proposal?.changes || [],
         original_content: isProposalApplied
-          ? proposal?.proposed_content || ""
+          ? proposal?.original_content || proposal?.proposed_content || ""
           : currentContent || "",
         proposed_content: proposal?.proposed_content || "",
       },
@@ -1702,7 +1713,7 @@ export function DiffViewerModal({
             proposed_summary: imp.proposed_summary,
             changes: imp.changes || [],
             original_content: isProposalApplied
-              ? imp.proposed_content || ""
+              ? imp.original_content || imp.proposed_content || ""
               : imp.original_content || "",
             proposed_content: imp.proposed_content || "",
           };
@@ -1780,13 +1791,19 @@ export function DiffViewerModal({
     phaseTabs.forEach((tab) => {
       initial[tab.key] = {};
       (tab.changes || []).forEach((_, idx) => {
-        initial[tab.key][idx] = tab.isLocked ? "rejected" : "pending";
+        if (tab.isLocked || isProposalDiscarded) {
+          initial[tab.key][idx] = "rejected";
+        } else if (isProposalApplied) {
+          initial[tab.key][idx] = "accepted";
+        } else {
+          initial[tab.key][idx] = "pending";
+        }
       });
     });
     return initial;
   });
 
-  // Re-sync decisions if phaseTabs change
+  // Re-sync decisions if phaseTabs or finalized read-only status changes
   useEffect(() => {
     setDecisions((prev) => {
       const next = { ...prev };
@@ -1795,8 +1812,10 @@ export function DiffViewerModal({
           next[tab.key] = {};
         }
         (tab.changes || []).forEach((_, idx) => {
-          if (tab.isLocked) {
+          if (tab.isLocked || isProposalDiscarded) {
             next[tab.key][idx] = "rejected";
+          } else if (isProposalApplied) {
+            next[tab.key][idx] = "accepted";
           } else if (!next[tab.key][idx]) {
             next[tab.key][idx] = "pending";
           }
@@ -1804,7 +1823,7 @@ export function DiffViewerModal({
       });
       return next;
     });
-  }, [phaseTabs]);
+  }, [phaseTabs, isProposalApplied, isProposalDiscarded]);
 
   // Resizing mouse listeners
   const handleMouseMove = useCallback((e: MouseEvent) => {
@@ -1881,8 +1900,16 @@ export function DiffViewerModal({
       activeChangesForMemo,
       activeDecisionsForMemo,
       isDesignMemo,
+      isProposalReadOnly,
     );
-  }, [activePhase, isNoChangeMemo, isDesignMemo, activeChangesForMemo, activeDecisionsForMemo]);
+  }, [
+    activePhase,
+    isNoChangeMemo,
+    isDesignMemo,
+    activeChangesForMemo,
+    activeDecisionsForMemo,
+    isProposalReadOnly,
+  ]);
 
   if (!isOpen || !proposal) return null;
 
@@ -1897,6 +1924,7 @@ export function DiffViewerModal({
 
   // Helper to set decision with Module-Level Cascading Auto-Resolution
   const setItemDecision = (phaseKey: string, changeIndex: number, decision: ChangeDecision) => {
+    if (isProposalReadOnly) return;
     const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
     if (!targetPhase || targetPhase.isLocked) return;
 
@@ -1949,6 +1977,7 @@ export function DiffViewerModal({
 
   // Bulk actions
   const handleAcceptAllInPhase = (phaseKey: string) => {
+    if (isProposalReadOnly) return;
     const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
     if (!targetPhase || targetPhase.isLocked) return;
     setDecisions((prev) => {
@@ -1961,6 +1990,7 @@ export function DiffViewerModal({
   };
 
   const handleRejectAllInPhase = (phaseKey: string) => {
+    if (isProposalReadOnly) return;
     const targetPhase = phaseTabs.find((t) => t.key === phaseKey);
     if (!targetPhase) return;
     setDecisions((prev) => {
@@ -1973,6 +2003,7 @@ export function DiffViewerModal({
   };
 
   const handleAcceptAllGlobal = () => {
+    if (isProposalReadOnly) return;
     setDecisions(() => {
       const globalNext: Record<string, Record<number, ChangeDecision>> = {};
       phaseTabs.forEach((tab) => {
@@ -1987,6 +2018,7 @@ export function DiffViewerModal({
 
   // Click delegation for inline action buttons inside the proposed document
   const handleRightPaneClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isProposalReadOnly) return;
     const btn = (e.target as HTMLElement).closest("button[data-action]");
     if (!btn) return;
 
@@ -2066,6 +2098,7 @@ export function DiffViewerModal({
 
   // Final apply handler
   const handleFinalApplySubmit = () => {
+    if (isProposalReadOnly) return;
     // 1. Primary document
     const primaryKey = `${primaryDocKey}_${primarySpecId || "global"}`;
     const primaryDecisionsMap = decisions[primaryKey] || {};
@@ -2213,6 +2246,18 @@ export function DiffViewerModal({
                       })
                     : t("diff.phasesWithChanges", { count: totalPhasesWithChanges || 1 })}
                 </span>
+                {isProposalApplied && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200 shrink-0">
+                    <Check className="h-3 w-3 text-emerald-700" />
+                    {t("diff.appliedProposalBadge")}
+                  </span>
+                )}
+                {isProposalDiscarded && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700 border border-slate-300 shrink-0">
+                    <X className="h-3 w-3 text-slate-500" />
+                    {t("diff.discardedProposalBadge")}
+                  </span>
+                )}
               </div>
               <p
                 className="text-[11px] text-slate-500 font-normal mt-0.5 leading-snug line-clamp-1 max-w-3xl"
@@ -2225,13 +2270,15 @@ export function DiffViewerModal({
 
           <div className="flex items-center gap-2.5 shrink-0">
             {/* Global Bulk Accept */}
-            <button
-              onClick={handleAcceptAllGlobal}
-              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition-all cursor-pointer whitespace-nowrap shrink-0"
-              title={t("diff.acceptAllGlobalTitle")}
-            >
-              <CheckCheck className="h-3.5 w-3.5 shrink-0" /> {t("diff.acceptAllGlobal")}
-            </button>
+            {!isProposalReadOnly && (
+              <button
+                onClick={handleAcceptAllGlobal}
+                className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                title={t("diff.acceptAllGlobalTitle")}
+              >
+                <CheckCheck className="h-3.5 w-3.5 shrink-0" /> {t("diff.acceptAllGlobal")}
+              </button>
+            )}
 
             {!isNoChange && (
               <div className="flex items-center rounded-xl bg-slate-200/60 p-1 text-xs font-medium text-slate-600 shrink-0">
@@ -2708,20 +2755,22 @@ export function DiffViewerModal({
                 )}
 
                 {/* Bulk Actions for Active Phase */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={() => handleAcceptAllInPhase(activePhase.key)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
-                  >
-                    <CheckCheck className="h-3 w-3" /> {t("diff.acceptAllInPhase")}
-                  </button>
-                  <button
-                    onClick={() => handleRejectAllInPhase(activePhase.key)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
-                  >
-                    <Ban className="h-3 w-3" /> {t("diff.rejectAllInPhase")}
-                  </button>
-                </div>
+                {!isProposalReadOnly && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => handleAcceptAllInPhase(activePhase.key)}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
+                    >
+                      <CheckCheck className="h-3 w-3" /> {t("diff.acceptAllInPhase")}
+                    </button>
+                    <button
+                      onClick={() => handleRejectAllInPhase(activePhase.key)}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-600 hover:text-white font-medium transition cursor-pointer text-[11px] shadow-2xs"
+                    >
+                      <Ban className="h-3 w-3" /> {t("diff.rejectAllInPhase")}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2740,6 +2789,7 @@ export function DiffViewerModal({
                   phaseLabel={activePhase.label}
                   onAcceptAll={() => handleAcceptAllInPhase(activePhase.key)}
                   onRejectAll={() => handleRejectAllInPhase(activePhase.key)}
+                  readOnly={isProposalReadOnly}
                 />
               ) : isNoChange ? (
                 /* No changes needed view */
@@ -2792,11 +2842,13 @@ export function DiffViewerModal({
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="h-2 w-2 rounded-full bg-slate-400 shrink-0" />
                         <span className="font-semibold text-slate-800 truncate">
-                          {t("diff.currentVersion", { phase: activePhase.label })}
+                          {isProposalApplied
+                            ? t("diff.previousVersion", { phase: activePhase.label })
+                            : t("diff.currentVersion", { phase: activePhase.label })}
                         </span>
                       </div>
                       <span className="text-[10px] text-slate-500 font-normal bg-slate-200/70 px-2 py-0.2 rounded">
-                        {t("diff.database")}
+                        {isProposalApplied ? t("diff.historySnapshot") : t("diff.database")}
                       </span>
                     </div>
                     <div
@@ -2826,7 +2878,9 @@ export function DiffViewerModal({
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="h-2 w-2 rounded-full bg-emerald-600 shrink-0" />
                         <span className="font-semibold text-emerald-950 truncate">
-                          {t("diff.proposedVersion", { phase: activePhase.label })}
+                          {isProposalApplied
+                            ? t("diff.appliedVersion", { phase: activePhase.label })
+                            : t("diff.proposedVersion", { phase: activePhase.label })}
                         </span>
                       </div>
                     </div>
@@ -2867,44 +2921,70 @@ export function DiffViewerModal({
 
         {/* Footer Actions & Gatekeeping Button */}
         <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/95 px-5 py-2.5 shrink-0">
-          <button
-            onClick={() => {
-              if (onDiscard) onDiscard(proposal);
-              onClose();
-            }}
-            className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-3.5 py-1.5 text-xs font-medium text-rose-700 shadow-2xs hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all duration-200 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" /> {t("diff.discardProposal")}
-          </button>
-
-          <div className="flex items-center gap-3">
-            {!isAllGlobalResolved ? (
-              <div className="flex items-center gap-2.5">
-                <span className="text-xs text-amber-700 font-medium bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
-                  <AlertCircle className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
-                  {t("diff.resolvePending", { count: totalPendingGlobal })}
+          {isProposalReadOnly ? (
+            <>
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                {isProposalApplied ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <X className="h-4 w-4 text-slate-500 shrink-0" />
+                )}
+                <span>
+                  {isProposalApplied
+                    ? t("diff.appliedReadOnlyNotice")
+                    : t("diff.discardedReadOnlyNotice")}
                 </span>
-                <button
-                  disabled
-                  className="flex items-center gap-1.5 rounded-xl bg-slate-200 px-5 py-2 text-xs font-semibold text-slate-400 shadow-none cursor-not-allowed opacity-80"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {t("diff.applyFinalProposal")}
-                </button>
               </div>
-            ) : (
               <button
-                onClick={handleFinalApplySubmit}
-                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
+                type="button"
+                onClick={onClose}
+                className="flex items-center gap-1.5 rounded-xl bg-slate-800 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-700 transition-all duration-150 cursor-pointer"
               >
-                <Check className="h-3.5 w-3.5" />
-                {t("diff.applyFinalProposalCounts", {
-                  accepted: totalAcceptedGlobal,
-                  rejected: totalRejectedGlobal,
-                })}
+                {t("common.close")}
               </button>
-            )}
-          </div>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  if (onDiscard) onDiscard(proposal);
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-3.5 py-1.5 text-xs font-medium text-rose-700 shadow-2xs hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all duration-200 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" /> {t("diff.discardProposal")}
+              </button>
+
+              <div className="flex items-center gap-3">
+                {!isAllGlobalResolved ? (
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xs text-amber-700 font-medium bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+                      <AlertCircle className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
+                      {t("diff.resolvePending", { count: totalPendingGlobal })}
+                    </span>
+                    <button
+                      disabled
+                      className="flex items-center gap-1.5 rounded-xl bg-slate-200 px-5 py-2 text-xs font-semibold text-slate-400 shadow-none cursor-not-allowed opacity-80"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {t("diff.applyFinalProposal")}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={handleFinalApplySubmit}
+                    className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-98 transition-all duration-150 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {t("diff.applyFinalProposalCounts", {
+                      accepted: totalAcceptedGlobal,
+                      rejected: totalRejectedGlobal,
+                    })}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

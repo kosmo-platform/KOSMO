@@ -529,9 +529,9 @@
     "applied": "Aplicada",
     "discarded": "Descartada",
     "pending": "Pendiente",
-    "viewAppliedDiff": "Ver Cambios Realizados (Split-View Diff)",
+    "viewAppliedDiff": "Ver Cambios Realizados",
     "reviewDiscardedProposal": "Revisar Propuesta Descartada",
-    "viewDiff": "Ver Cambios (Split-View Diff)",
+    "viewDiff": "Ver Cambios",
     "apply": "Aplicar",
     "discard": "Descartar",
     "readOnlyDuringCodeGen": "Solo lectura durante la generación de código",
@@ -700,7 +700,14 @@
     "discardProposal": "Descartar toda la propuesta",
     "resolvePending": "Resuelve todos los cambios en el texto ({{count}} pendientes)",
     "applyFinalProposal": "Aplicar propuesta final",
-    "applyFinalProposalCounts": "Aplicar propuesta final ({{accepted}} aceptados / {{rejected}} rechazados)"
+    "applyFinalProposalCounts": "Aplicar propuesta final ({{accepted}} aceptados / {{rejected}} rechazados)",
+    "appliedProposalBadge": "Propuesta aplicada",
+    "discardedProposalBadge": "Propuesta descartada",
+    "appliedReadOnlyNotice": "Esta propuesta ya fue aplicada y se muestra en modo solo lectura.",
+    "discardedReadOnlyNotice": "Esta propuesta fue descartada y se muestra en modo solo lectura.",
+    "previousVersion": "Versión anterior ({{phase}})",
+    "historySnapshot": "Snapshot previo",
+    "appliedVersion": "Versión aplicada ({{phase}})"
   },
   "phaseInitial": {
     "spec": "Especificación",

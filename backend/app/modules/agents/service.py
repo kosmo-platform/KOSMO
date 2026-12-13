@@ -13,6 +13,7 @@ from app.modules.agents.chat.chat_helpers import (
     parse_llm_json,
 )
 from app.modules.agents.chat.chat_persistence import (
+    ProposalStatusConflictError,
     get_chat_history_from_db,
     save_chat_message_to_db,
     update_chat_message_proposal_status,
@@ -138,6 +139,7 @@ __all__ = [
     "OverviewPhaseMessages",
     "PhaseExecutionContext",
     "ProjectMetadata",
+    "ProposalStatusConflictError",
     "RequirementsPhaseMessages",
     "RoadmapPhaseMessages",
     "SpecMetadata",

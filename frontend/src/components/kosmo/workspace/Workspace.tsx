@@ -239,6 +239,9 @@ export function Workspace({
   });
 
   const handleApplyProposal = async (prop: ProposalData | string) => {
+    if (typeof prop !== "string" && (prop.status === "applied" || prop.status === "discarded")) {
+      return;
+    }
     setApplyErrorBanner(null);
     const proposalObj: ProposalData =
       typeof prop === "string"
@@ -464,6 +467,9 @@ export function Workspace({
   };
 
   const handleDiscardProposal = async (prop: ProposalData) => {
+    if (prop.status === "applied" || prop.status === "discarded") {
+      return;
+    }
     setActiveProposal(null);
     const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try {

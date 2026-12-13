@@ -4,6 +4,7 @@ from app.modules.agents.chat.chat_helpers import (
     parse_llm_json,
 )
 from app.modules.agents.chat.chat_persistence import (
+    ProposalStatusConflictError,
     get_chat_history_from_db,
     save_chat_message_to_db,
     update_chat_message_proposal_status,
@@ -19,6 +20,7 @@ from app.modules.agents.chat.chat_runners import (
 )
 
 __all__ = [
+    "ProposalStatusConflictError",
     "_get_conversation_history_messages",
     "_log_chat_token_usage",
     "get_chat_history_from_db",

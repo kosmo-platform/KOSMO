@@ -548,9 +548,9 @@
     "applied": "Applied",
     "discarded": "Discarded",
     "pending": "Pending",
-    "viewAppliedDiff": "View Applied Changes (Split-View Diff)",
+    "viewAppliedDiff": "View Applied Changes",
     "reviewDiscardedProposal": "Review Discarded Proposal",
-    "viewDiff": "View Changes (Split-View Diff)",
+    "viewDiff": "View Changes",
     "apply": "Apply",
     "discard": "Discard",
     "readOnlyDuringCodeGen": "Read-only during code generation",
@@ -719,7 +719,14 @@
     "discardProposal": "Discard entire proposal",
     "resolvePending": "Resolve every text change ({{count}} pending)",
     "applyFinalProposal": "Apply final proposal",
-    "applyFinalProposalCounts": "Apply final proposal ({{accepted}} accepted / {{rejected}} rejected)"
+    "applyFinalProposalCounts": "Apply final proposal ({{accepted}} accepted / {{rejected}} rejected)",
+    "appliedProposalBadge": "Proposal applied",
+    "discardedProposalBadge": "Proposal discarded",
+    "appliedReadOnlyNotice": "This proposal has already been applied and is shown in read-only mode.",
+    "discardedReadOnlyNotice": "This proposal was discarded and is shown in read-only mode.",
+    "previousVersion": "Previous version ({{phase}})",
+    "historySnapshot": "Previous snapshot",
+    "appliedVersion": "Applied version ({{phase}})"
   },
   "phaseInitial": {
     "spec": "Specification",

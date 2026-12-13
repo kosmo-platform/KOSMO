@@ -99,6 +99,10 @@ def get_chat_history_from_db(
     return []
 
 
+class ProposalStatusConflictError(Exception):
+    """Raised when attempting to change an already finalized proposal status."""
+
+
 def update_chat_message_proposal_status(
     message_id: str,
     status: str,
@@ -117,6 +121,11 @@ def update_chat_message_proposal_status(
                 if project_uuid and message_record.project_id != project_uuid:
                     return None
                 proposal_data = dict(message_record.proposal_json or {})
+                current_status = str(proposal_data.get("status") or "pending")
+                if current_status in ("applied", "discarded") and status != current_status:
+                    raise ProposalStatusConflictError(
+                        f"Proposal already {current_status}; cannot transition to {status!r}"
+                    )
                 proposal_data["status"] = status
                 message_record.proposal_json = proposal_data
                 session.flush()
@@ -132,6 +141,8 @@ def update_chat_message_proposal_status(
                     "proposal_json": message_record.proposal_json,
                     "created_at": str(message_record.created_at),
                 }
+    except ProposalStatusConflictError:
+        raise
     except Exception as error:
         logger.error("[update_chat_message_proposal_status] Error updating status: %s", error)
     return None

@@ -709,10 +709,10 @@ export function VibeChat({
                   >
                     <FileDiff className="h-3.5 w-3.5" />{" "}
                     {m.proposal.status === "applied"
-                      ? t("chat.viewAppliedDiff", "Ver Cambios Realizados (Split-View Diff)")
+                      ? t("chat.viewAppliedDiff", "Ver Cambios Realizados")
                       : m.proposal.status === "discarded"
                         ? t("chat.reviewDiscardedProposal", "Revisar Propuesta Descartada")
-                        : t("chat.viewDiff", "Ver Cambios (Split-View Diff)")}
+                        : t("chat.viewDiff", "Ver Cambios")}
                   </button>
 
                   {(!m.proposal.status || m.proposal.status === "pending") && (

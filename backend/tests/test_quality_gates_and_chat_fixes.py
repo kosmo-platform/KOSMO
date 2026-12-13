@@ -438,3 +438,98 @@ def test_stream_chat_agent_filters_thinking_chunks(monkeypatch):
     complete = next(e["data"] for e in events if e.get("event") == "complete")
     assert complete["reply_text"] == "Hola"
     assert complete["has_proposal"] is False
+
+
+def test_update_chat_message_proposal_status_rejects_finalized_transitions(monkeypatch):
+    from app.modules.agents.chat import chat_persistence
+    from app.modules.agents.router import (
+        UpdateMessageStatusRequest,
+        update_message_proposal_status_endpoint,
+    )
+
+    msg_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    project_id = uuid.uuid4()
+    record = SimpleNamespace(
+        id=msg_id,
+        user_id=user_id,
+        project_id=project_id,
+        doc_key="roadmap",
+        spec_id=None,
+        role="agent",
+        agent_name="Hoja de Ruta",
+        message_text="Propuesta",
+        proposal_json={"summary": "Cambios", "status": "pending"},
+        created_at=datetime.now(UTC),
+    )
+
+    class _FakeSession:
+        def get(self, _model, target_id):
+            return record if target_id == msg_id else None
+
+        def flush(self):
+            return None
+
+    @contextmanager
+    def _fake_session_ctx():
+        yield _FakeSession()
+
+    monkeypatch.setattr(chat_persistence, "get_sync_session", _fake_session_ctx)
+    monkeypatch.setattr("app.modules.agents.router.assert_project_owner", lambda *_a: None)
+
+    current_user = SimpleNamespace(id=str(user_id))
+
+    # pending -> applied succeeds
+    res = asyncio.run(
+        update_message_proposal_status_endpoint(
+            message_id=str(msg_id),
+            request=None,
+            body=UpdateMessageStatusRequest(status="applied"),
+            project_id=str(project_id),
+            current_user=current_user,
+        )
+    )
+    assert res["status"] == "success"
+    assert record.proposal_json["status"] == "applied"
+
+    # applied -> applied (idempotent retry) stays allowed
+    res_same = asyncio.run(
+        update_message_proposal_status_endpoint(
+            message_id=str(msg_id),
+            request=None,
+            body=UpdateMessageStatusRequest(status="applied"),
+            project_id=str(project_id),
+            current_user=current_user,
+        )
+    )
+    assert res_same["status"] == "success"
+
+    # applied -> discarded or pending must fail with 409 Conflict
+    for forbidden in ("discarded", "pending"):
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(
+                update_message_proposal_status_endpoint(
+                    message_id=str(msg_id),
+                    request=None,
+                    body=UpdateMessageStatusRequest(status=forbidden),
+                    project_id=str(project_id),
+                    current_user=current_user,
+                )
+            )
+        assert exc_info.value.status_code == 409
+        assert record.proposal_json["status"] == "applied"
+
+    # discarded -> applied must also fail with 409 Conflict
+    record.proposal_json = {"summary": "Descartada", "status": "discarded"}
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            update_message_proposal_status_endpoint(
+                message_id=str(msg_id),
+                request=None,
+                body=UpdateMessageStatusRequest(status="applied"),
+                project_id=str(project_id),
+                current_user=current_user,
+            )
+        )
+    assert exc_info.value.status_code == 409
+    assert record.proposal_json["status"] == "discarded"
