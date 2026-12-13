@@ -2,15 +2,8 @@ import { AlertTriangle, BarChart3, Bot, Briefcase, Cpu, RefreshCw, Zap } from "l
 import { useTranslation } from "react-i18next";
 import { Card, CardHeader, KpiCard, fmtCost, fmtTokens } from "@/components/kosmo/common";
 import { useWorkspaceMonitoring } from "@/hooks/use-monitoring";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { PricingNotice } from "./PricingNotice";
-
-const PROVIDER_LABELS: Record<string, string> = {
-  openai: "OpenAI",
-  anthropic: "Anthropic",
-  google: "Google",
-  deepseek: "DeepSeek",
-  github: "GitHub",
-};
 
 const PROVIDER_COLORS: Record<string, string> = {
   openai: "from-emerald-500 to-teal-400",
@@ -29,6 +22,7 @@ function formatDate(date: string, language: string) {
 
 export function GlobalMonitoringTab() {
   const { t, i18n } = useTranslation();
+  const catalog = useProviderCatalog();
   const { data, isLoading, isError, refetch, isFetching } = useWorkspaceMonitoring();
 
   if (isLoading) {
@@ -221,7 +215,7 @@ export function GlobalMonitoringTab() {
                     <div key={provider.provider}>
                       <div className="mb-1 flex justify-between gap-3 text-xs">
                         <span className="text-slate-600">
-                          {PROVIDER_LABELS[provider.provider] ?? provider.provider}
+                          {catalog[provider.provider]?.label ?? provider.provider}
                         </span>
                         <span className="shrink-0 tabular-nums text-muted-foreground">
                           {fmtCost(provider.cost)} · {Math.round(percent)}%

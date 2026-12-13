@@ -14,35 +14,32 @@ export interface FormattedLLMError {
   technicalDetail?: string;
 }
 
-const PROVIDER_INFO: Record<string, { label: string; billingUrl: string }> = {
-  openai: {
-    label: "OpenAI",
-    billingUrl: "https://platform.openai.com/settings/organization/billing",
-  },
-  deepseek: {
-    label: "DeepSeek",
-    billingUrl: "https://platform.deepseek.com/top_up",
-  },
-  anthropic: {
-    label: "Anthropic (Claude)",
-    billingUrl: "https://console.anthropic.com/settings/plans",
-  },
-  google: {
-    label: "Google (Gemini)",
-    billingUrl: "https://aistudio.google.com",
-  },
-  google_genai: {
-    label: "Google (Gemini)",
-    billingUrl: "https://aistudio.google.com",
-  },
+const PROVIDER_ALIASES: Record<string, string> = {
+  google_genai: "google",
 };
+
+type CatalogMeta = { label?: string; billingUrl?: string };
+
+function resolveProviderMeta(
+  providerKey: string,
+  catalog?: Record<string, CatalogMeta>,
+): CatalogMeta | undefined {
+  if (!catalog || !providerKey) return undefined;
+  const canonical = PROVIDER_ALIASES[providerKey] ?? providerKey;
+  return catalog[canonical] ?? catalog[providerKey];
+}
 
 /**
  * Normaliza cualquier error recibido por SSE, HTTP o estado de React en un objeto
  * legible, estilizado y adaptado al idioma activo (Español o Inglés).
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function formatLLMError(err: unknown, t: any, lang: string = "es"): FormattedLLMError {
+export function formatLLMError(
+  err: unknown,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  t: any,
+  lang: string = "es",
+  catalog?: Record<string, CatalogMeta>,
+): FormattedLLMError {
   if (!err) {
     return {
       code: "unknown_error",
@@ -73,7 +70,7 @@ export function formatLLMError(err: unknown, t: any, lang: string = "es"): Forma
 
     const code = rawObj.code || "unknown_error";
     const providerKey = (rawObj.provider || "").toLowerCase();
-    const meta = PROVIDER_INFO[providerKey];
+    const meta = resolveProviderMeta(providerKey, catalog);
     const providerLabel = rawObj.provider_label || meta?.label || rawObj.provider || "IA";
     const billingUrl =
       code === "insufficient_balance" ? rawObj.billing_url || meta?.billingUrl : undefined;
@@ -153,14 +150,16 @@ export function formatLLMError(err: unknown, t: any, lang: string = "es"): Forma
 
   const lower = rawString.toLowerCase();
 
-  // Detectar proveedor
-  let detectedProvider = "openai";
-  if (lower.includes("deepseek")) detectedProvider = "deepseek";
-  else if (lower.includes("anthropic") || lower.includes("claude")) detectedProvider = "anthropic";
-  else if (lower.includes("google") || lower.includes("gemini")) detectedProvider = "google";
+  // Detectar proveedor dinámicamente desde el catálogo cargado
+  const catalogKeys = Object.keys(catalog ?? {}).filter((k) => k !== "github");
+  let detectedProvider = catalogKeys.find((k) => lower.includes(k.toLowerCase())) ?? "";
+  if (!detectedProvider) {
+    if (lower.includes("claude")) detectedProvider = "anthropic";
+    else if (lower.includes("gemini")) detectedProvider = "google";
+  }
 
-  const meta = PROVIDER_INFO[detectedProvider];
-  const providerLabel = meta?.label || "IA";
+  const meta = resolveProviderMeta(detectedProvider, catalog);
+  const providerLabel = meta?.label || (detectedProvider ? detectedProvider : "IA");
   const billingUrl = meta?.billingUrl;
 
   // Extraer mensaje limpio eliminando diccionarios de python {'error': ...}

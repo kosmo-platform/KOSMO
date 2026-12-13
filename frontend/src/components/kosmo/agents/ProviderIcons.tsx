@@ -1,4 +1,5 @@
 import type { ImgHTMLAttributes } from "react";
+import { Cpu } from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
 import chatgptIcon from "@/icons/chatgpt.png";
 import claudeIcon from "@/icons/claude.png";
@@ -78,6 +79,6 @@ export function ProviderIcon({
     case "deepseek":
       return <DeepSeekIcon className={className} />;
     default:
-      return null;
+      return provider ? <Cpu className={`text-muted-foreground ${className}`} /> : null;
   }
 }

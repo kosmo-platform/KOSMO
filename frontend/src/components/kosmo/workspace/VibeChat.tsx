@@ -13,6 +13,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { apiClient } from "@/lib/api/client";
 import { streamChatMessage } from "@/lib/api/api";
 import { STAGE_COLORS, DOCS } from "@/lib/constants";
@@ -70,6 +71,7 @@ export function VibeChat({
   applyDisabled?: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const catalog = useProviderCatalog();
   const { session } = useAuth();
   const token = session?.access_token ?? null;
 
@@ -514,7 +516,7 @@ export function VibeChat({
         setRawStreamText("");
         setLiveLogs([]);
         setBusy(false);
-        const formatted = formatLLMError(err, t, i18n.language);
+        const formatted = formatLLMError(err, t, i18n.language, catalog);
         let errMsg = `⚠️ **${formatted.title}**\n\n${formatted.description}`;
         if (formatted.technicalDetail) {
           errMsg += `\n\n> ${formatted.technicalDetail}`;

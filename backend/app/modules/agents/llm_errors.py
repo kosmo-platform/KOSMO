@@ -13,9 +13,15 @@ import logging
 import re
 from typing import Any
 
+from app.core.catalog.service import ProviderCatalogService
+
 logger = logging.getLogger("kosmo.llm_errors")
 
-PROVIDER_METADATA: dict[str, dict[str, str]] = {
+_PROVIDER_ALIASES: dict[str, str] = {
+    "google_genai": "google",
+}
+
+_FALLBACK_PROVIDER_METADATA: dict[str, dict[str, str]] = {
     "openai": {
         "label": "OpenAI",
         "billing_url": "https://platform.openai.com/settings/organization/billing",
@@ -32,11 +38,24 @@ PROVIDER_METADATA: dict[str, dict[str, str]] = {
         "label": "Google (Gemini)",
         "billing_url": "https://aistudio.google.com",
     },
-    "google_genai": {
-        "label": "Google (Gemini)",
-        "billing_url": "https://aistudio.google.com",
-    },
 }
+
+
+def _provider_metadata_map() -> dict[str, dict[str, str]]:
+    """Lee etiquetas y URLs de facturación desde el catálogo canónico con respaldo seguro."""
+    catalog = ProviderCatalogService.get_default_catalog()
+    metadata: dict[str, dict[str, str]] = {}
+    for provider_id, entry in catalog.items():
+        if not bool(entry.get("is_llm", provider_id != "github")):
+            continue
+        metadata[provider_id] = {
+            "label": str(entry.get("label") or provider_id),
+            "billing_url": str(
+                entry.get("billing_url")
+                or _FALLBACK_PROVIDER_METADATA.get(provider_id, {}).get("billing_url", "")
+            ),
+        }
+    return metadata or _FALLBACK_PROVIDER_METADATA
 
 
 class LLMProviderError(RuntimeError):
@@ -51,20 +70,24 @@ class LLMProviderError(RuntimeError):
 def _detect_provider(provider_hint: str = "", text: str = "") -> tuple[str, str, str | None]:
     """Determina la clave canónica del proveedor, su etiqueta y su URL de facturación."""
     p_lower = (provider_hint or "").lower().strip()
-    if not p_lower:
-        t_lower = text.lower()
-        if "openai" in t_lower:
-            p_lower = "openai"
-        elif "deepseek" in t_lower:
-            p_lower = "deepseek"
-        elif "anthropic" in t_lower or "claude" in t_lower:
-            p_lower = "anthropic"
-        elif "google" in t_lower or "gemini" in t_lower:
-            p_lower = "google"
+    canonical = _PROVIDER_ALIASES.get(p_lower, p_lower)
+    metadata = _provider_metadata_map()
 
-    meta = PROVIDER_METADATA.get(p_lower)
+    if not canonical:
+        t_lower = text.lower()
+        for candidate in metadata:
+            if candidate in t_lower:
+                canonical = candidate
+                break
+        if not canonical:
+            if "claude" in t_lower:
+                canonical = "anthropic"
+            elif "gemini" in t_lower:
+                canonical = "google"
+
+    meta = metadata.get(canonical) or metadata.get(p_lower)
     if meta:
-        return p_lower, meta["label"], meta["billing_url"]
+        return p_lower or canonical, meta["label"], meta["billing_url"] or None
 
     # Proveedor desconocido o genérico
     label = provider_hint.title() if provider_hint else "Proveedor de IA"

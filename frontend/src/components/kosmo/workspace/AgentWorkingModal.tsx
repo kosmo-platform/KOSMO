@@ -16,6 +16,7 @@ import {
 import { Badge } from "@/components/kosmo/common";
 import { streamDiscovery, type Evaluation } from "@/lib/api/api";
 import { useTranslation } from "react-i18next";
+import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { formatLLMError, type FormattedLLMError } from "@/lib/error-formatter";
 
 function formatLiveStatus(status: string, isEn: boolean): string {
@@ -127,6 +128,7 @@ export function AgentWorkingModal({
   onOpenApiKeys?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const catalog = useProviderCatalog();
   const queryClient = useContext(QueryClientContext);
   const sseTokenRef = useRef(sseToken);
   const tRef = useRef(t);
@@ -258,7 +260,7 @@ export function AgentWorkingModal({
   }, [sseEvaluations, liveStatus]);
 
   const formattedError: FormattedLLMError | null = sseError
-    ? formatLLMError(sseError, t, i18n.language)
+    ? formatLLMError(sseError, t, i18n.language, catalog)
     : null;
 
   return (

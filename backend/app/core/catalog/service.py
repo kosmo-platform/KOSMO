@@ -45,6 +45,16 @@ class ProviderCatalogService:
         return _load_default_catalog()
 
     @classmethod
+    def get_llm_providers(cls) -> tuple[str, ...]:
+        """Returns canonical LLM provider keys derived from default_catalog.json."""
+        providers = tuple(
+            provider
+            for provider, entry in _load_default_catalog().items()
+            if bool(entry.get("is_llm", provider != "github"))
+        )
+        return providers or ("openai", "google", "anthropic", "deepseek")
+
+    @classmethod
     def get_catalog(cls) -> dict[str, dict[str, Any]]:
         """Returns the public catalog payload, merging the default base with discovered models from DB."""
         if (
@@ -144,7 +154,9 @@ class ProviderCatalogService:
                 if opencode_supported:
                     opencode_models.append(m_id)
             entry["model_details"] = details
-            entry["is_llm"] = provider != "github"
+            entry["is_llm"] = bool(entry.get("is_llm", provider != "github"))
+            if "billing_url" not in entry:
+                entry["billing_url"] = ""
             if entry["is_llm"]:
                 entry["opencode_models"] = opencode_models
                 if opencode_models:

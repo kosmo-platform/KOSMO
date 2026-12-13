@@ -21,52 +21,10 @@ import type {
   ApiKeys,
   DocKey,
   ProjectMeta,
-  ProviderKey,
   SpecRef,
   StageAgents,
   StageKey,
 } from "./types";
-
-export const PROVIDERS: Record<
-  ProviderKey | "github",
-  { label: string; models?: string[]; keyUrl: string; keyPrefix: string }
-> = {
-  deepseek: {
-    label: "DeepSeek",
-    models: [],
-    keyUrl: "https://platform.deepseek.com/api_keys",
-    keyPrefix: "sk-",
-  },
-  google: {
-    label: "Google (Gemini)",
-    models: [],
-    keyUrl: "https://aistudio.google.com/apikey",
-    keyPrefix: "AIza",
-  },
-  openai: {
-    label: "OpenAI",
-    models: [],
-    keyUrl: "https://platform.openai.com/api-keys",
-    keyPrefix: "sk-",
-  },
-  anthropic: {
-    label: "Anthropic (Claude)",
-    models: [],
-    keyUrl: "https://platform.claude.com/settings/keys",
-    keyPrefix: "sk-ant-",
-  },
-  github: {
-    label: "GitHub",
-    keyUrl: "https://github.com",
-    keyPrefix: "gh",
-  },
-};
-
-/** Proveedores LLM (modelos): se muestran como "Proveedores de modelos" en API Keys. */
-export const MODEL_PROVIDER_KEYS: ProviderKey[] = ["deepseek", "google", "openai", "anthropic"];
-
-/** Integraciones no-LLM (claves de servicios): solo GitHub. */
-export const INTEGRATION_PROVIDER_KEYS: ProviderKey[] = ["github"];
 
 export const STAGES: { key: StageKey; label: string; sub: string; icon: LucideIcon }[] = [
   {
@@ -176,47 +134,20 @@ export const STAGE_COLORS: Record<
 const mkStage = (creator: AgentSpec, reviewer: AgentSpec): StageAgents => ({ creator, reviewer });
 
 export const DEFAULT_AGENTS: AgentsConfig = {
-  clarifier: { provider: "" as ProviderKey, model: "" },
-  chat: { provider: "" as ProviderKey, model: "" },
-  discovery: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  roadmap: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  specs: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  overview: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  requirements: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  design: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  tasks: mkStage(
-    { provider: "" as ProviderKey, model: "" },
-    { provider: "" as ProviderKey, model: "" },
-  ),
-  code: { provider: "" as ProviderKey, model: "" },
+  clarifier: { provider: "", model: "" },
+  chat: { provider: "", model: "" },
+  discovery: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  roadmap: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  specs: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  overview: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  requirements: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  design: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  tasks: mkStage({ provider: "", model: "" }, { provider: "", model: "" }),
+  code: { provider: "", model: "" },
   configured: false,
 };
 
-export const DEFAULT_KEYS: ApiKeys = {
-  deepseek: "",
-  google: "",
-  openai: "",
-  anthropic: "",
-  github: "",
-};
+export const DEFAULT_KEYS: ApiKeys = {};
 
 export const AGENT_SLOT_LABELS: Record<AgentSlotKey, string> = {
   clarifier: "Clarificador",

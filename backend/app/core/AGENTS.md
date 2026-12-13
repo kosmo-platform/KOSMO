@@ -19,8 +19,8 @@
 - Usa `http_error()` para respuestas de dominio previsibles. Mantén los mensajes aptos para clientes, sin detalles internos ni secretos.
 - Cualquier cambio criptográfico debe preservar la posibilidad de leer datos ya almacenados o incluir una migración/rotación planificada.
 - **Modelos/proveedores**: no dupliques listas ni fallbacks de modelos en routers/servicios; usa el catálogo.
-  El catálogo se expone públicamente en `GET /api/v1/providers/catalog` enriquecido con `model_details` de precios vía `PricingCatalogService` (`app/core/pricing/`) y el frontend lo consume vía
-  `useProviderCatalog` (`constants.ts` solo es fallback de carga). `model_metadata.py` actúa solo como respaldo offline de `pricing/`.
+  El catálogo se expone públicamente en [`modules/providers/router.py`](../modules/providers/router.py) (`GET /api/v1/providers/catalog`) enriquecido con `model_details` de precios vía `PricingCatalogService` (`app/core/pricing/`) y el frontend lo consume directamente vía
+  `useProviderCatalog` / `useProviderCatalogState` como fuente única de verdad (sin lista de proveedores quemada en `constants.ts`). `model_metadata.py` actúa solo como respaldo offline de `pricing/`.
   Las categorías de capacidad son orientación por tarea, no rankings universales.
 
 ---

@@ -7,7 +7,7 @@ from typing import Any
 
 from app.core.catalog.service import ProviderCatalogService
 
-LLM_PROVIDERS = ("openai", "google", "anthropic", "deepseek")
+LLM_PROVIDERS: tuple[str, ...] = ProviderCatalogService.get_llm_providers()
 
 
 def entry_for(provider: str) -> dict[str, Any] | None:

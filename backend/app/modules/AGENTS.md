@@ -16,6 +16,7 @@ app/modules/
 ├── codegen/              # OpenCode persistente, static_gates (.kosmo/check.py), db_profiles (SQLite default / Postgres), SandboxVerifier
 ├── quality_gates/        # Control de calidad previo al código: checklists, análisis cruzado y clarificación interactiva
 ├── deployments/          # Automatización de despliegues 1-Click a plataformas Cloud (Render Blueprint)
+├── providers/            # Contrato HTTP público (/providers/catalog) sobre core/catalog y core/pricing
 ├── api_keys/             # Almacenamiento seguro cifrado (Fernet) y resolución de claves API de proveedores LLM
 └── github/               # Conexión OAuth 2.0 y operaciones git nativas para sincronización de repositorios
 ```

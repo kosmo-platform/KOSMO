@@ -5,7 +5,9 @@
     "default_model": "",
     "small_model": "",
     "key_url": "https://platform.openai.com/api-keys",
-    "key_prefix": "sk-"
+    "billing_url": "https://platform.openai.com/settings/organization/billing",
+    "key_prefix": "sk-",
+    "is_llm": true
   },
   "google": {
     "label": "Google (Gemini)",
@@ -13,7 +15,9 @@
     "default_model": "",
     "small_model": "",
     "key_url": "https://aistudio.google.com/apikey",
-    "key_prefix": "AIza"
+    "billing_url": "https://aistudio.google.com",
+    "key_prefix": "AIza",
+    "is_llm": true
   },
   "anthropic": {
     "label": "Anthropic (Claude)",
@@ -21,7 +25,9 @@
     "default_model": "",
     "small_model": "",
     "key_url": "https://platform.claude.com/settings/keys",
-    "key_prefix": "sk-ant-"
+    "billing_url": "https://console.anthropic.com/settings/plans",
+    "key_prefix": "sk-ant-",
+    "is_llm": true
   },
   "deepseek": {
     "label": "DeepSeek",
@@ -29,7 +35,9 @@
     "default_model": "",
     "small_model": "",
     "key_url": "https://platform.deepseek.com/api_keys",
-    "key_prefix": "sk-"
+    "billing_url": "https://platform.deepseek.com/top_up",
+    "key_prefix": "sk-",
+    "is_llm": true
   },
   "github": {
     "label": "GitHub (OAuth)",
@@ -37,6 +45,7 @@
     "default_model": "",
     "small_model": "",
     "key_url": "https://github.com",
-    "key_prefix": "gh"
+    "key_prefix": "gh",
+    "is_llm": false
   }
 }

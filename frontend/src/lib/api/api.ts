@@ -865,9 +865,11 @@ export type ProviderCatalogEntry = {
   models: string[];
   opencode_models?: string[];
   key_url: string;
+  billing_url?: string;
   key_prefix: string;
   is_llm?: boolean;
   default_model?: string;
+  small_model?: string;
   opencode_default_model?: string;
   model_details?: Record<string, ModelDetails>;
 };

@@ -34,7 +34,7 @@ export type View =
       autoStartBrief?: boolean;
     };
 
-export type ProviderKey = "deepseek" | "google" | "openai" | "anthropic" | "github";
+export type ProviderKey = string;
 
 export type AgentSpec = { provider: ProviderKey; model: string };
 
@@ -63,7 +63,7 @@ export type AgentsConfig = {
   configured: boolean;
 };
 
-export type ApiKeys = Record<ProviderKey, string> & { render?: string };
+export type ApiKeys = Record<string, string>;
 
 export type AgentSlotKey =
   | "clarifier"

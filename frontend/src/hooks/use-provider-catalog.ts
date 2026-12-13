@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PROVIDERS } from "@/lib/constants";
 import { fetchProviderCatalog } from "@/lib/api/api";
 import type { ModelDetails, ProviderCatalog } from "@/lib/api/api";
 import type { ProviderKey } from "@/lib/types";
@@ -10,44 +9,61 @@ export type CatalogEntry = {
   models?: string[];
   opencodeModels?: string[];
   keyUrl: string;
+  billingUrl?: string;
   keyPrefix: string;
   isLlm?: boolean;
   defaultModel?: string;
+  smallModel?: string;
   opencodeDefaultModel?: string;
   modelDetails?: Record<string, ModelDetails>;
 };
 
-function toCatalog(raw: ProviderCatalog) {
-  const merged: Record<string, CatalogEntry> = { ...PROVIDERS };
+function toCatalog(raw?: ProviderCatalog): Record<string, CatalogEntry> {
+  const catalog: Record<string, CatalogEntry> = {};
   for (const [provider, entry] of Object.entries(raw ?? {})) {
-    merged[provider] = {
+    catalog[provider] = {
       label: entry.label,
       models: entry.models ?? [],
       opencodeModels: entry.opencode_models,
       keyUrl: entry.key_url,
+      billingUrl: entry.billing_url,
       keyPrefix: entry.key_prefix,
       isLlm: entry.is_llm ?? provider !== "github",
       defaultModel: entry.default_model,
+      smallModel: entry.small_model,
       opencodeDefaultModel: entry.opencode_default_model,
       modelDetails: entry.model_details,
     };
   }
-  return merged;
+  return catalog;
+}
+
+/**
+ * Provider/model catalog query with loading/error status,
+ * strictly driven by GET /api/v1/providers/catalog as the single source of truth.
+ */
+export function useProviderCatalogState() {
+  const query = useQuery({
+    queryKey: ["provider_catalog"],
+    staleTime: 60_000,
+    queryFn: fetchProviderCatalog,
+  });
+
+  const catalog = useMemo(() => toCatalog(query.data), [query.data]);
+
+  return {
+    catalog,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
+  };
 }
 
 /**
  * Provider/model catalog served by the backend (single source of truth).
- * constants.ts PROVIDERS acts only as the loading fallback.
  */
 export function useProviderCatalog(): Record<string, CatalogEntry> {
-  const { data } = useQuery({
-    queryKey: ["provider_catalog"],
-    staleTime: 60_000,
-    queryFn: fetchProviderCatalog,
-    initialData: undefined,
-  });
-
-  return useMemo(() => toCatalog(data ?? {}), [data]);
+  return useProviderCatalogState().catalog;
 }
 
 /**

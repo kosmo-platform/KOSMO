@@ -12,7 +12,6 @@ import {
   DollarSign,
 } from "lucide-react";
 import type { ProviderKey } from "@/lib/types";
-import { PROVIDERS } from "@/lib/constants";
 import { useProviderCatalog } from "@/hooks/use-provider-catalog";
 import { Badge } from "@/components/kosmo/common";
 import { ProviderPricingCatalog } from "@/components/kosmo/agents/ProviderPricingCatalog";
@@ -32,7 +31,12 @@ type Props = {
 export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, onReveal }: Props) {
   const { t } = useTranslation();
   const catalog = useProviderCatalog();
-  const info = catalog[provider] ?? PROVIDERS[provider];
+  const info = catalog[provider] ?? {
+    label: provider,
+    models: [],
+    keyUrl: "",
+    keyPrefix: "",
+  };
   const hasSavedKey = !!savedKey?.trim();
 
   const [mode, setMode] = useState<"view" | "edit">("view");
@@ -225,10 +229,12 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       )}
 
       {/* Format hint */}
-      <p className="text-[11px] text-slate-400 mb-2">
-        {t("globalSettings.expectedFormat", "Formato esperado:")}{" "}
-        <code className="text-slate-500">{info.keyPrefix}...</code>
-      </p>
+      {info.keyPrefix && (
+        <p className="text-[11px] text-slate-400 mb-2">
+          {t("globalSettings.expectedFormat", "Formato esperado:")}{" "}
+          <code className="text-slate-500">{info.keyPrefix}...</code>
+        </p>
+      )}
 
       {/* Test result */}
       {testResult && (
@@ -258,14 +264,16 @@ export function ProviderKeyCard({ provider, savedKey, onSave, onDelete, onTest, 
       )}
 
       {/* Link to provider */}
-      <a
-        href={info.keyUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:text-indigo-700 mb-3"
-      >
-        {t("globalSettings.getKey", "Obtener key")} <ExternalLink className="h-3 w-3" />
-      </a>
+      {info.keyUrl && (
+        <a
+          href={info.keyUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:text-indigo-700 mb-3"
+        >
+          {t("globalSettings.getKey", "Obtener key")} <ExternalLink className="h-3 w-3" />
+        </a>
+      )}
 
       {/* Actions */}
       <div className="flex items-center gap-2 flex-wrap">
