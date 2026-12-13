@@ -42,19 +42,6 @@ def _normalize_doc_key(doc_key: str) -> str:
     return normalize_qg_doc_key(doc_key)
 
 
-def _clean_markdown_response(text: str) -> str:
-    cleaned = text.strip()
-    if cleaned.startswith("```markdown"):
-        cleaned = cleaned[len("```markdown") :].strip()
-    elif cleaned.startswith("```md"):
-        cleaned = cleaned[len("```md") :].strip()
-    elif cleaned.startswith("```"):
-        cleaned = cleaned[len("```") :].strip()
-    if cleaned.endswith("```"):
-        cleaned = cleaned[:-3].strip()
-    return cleaned
-
-
 def handle_clarify_turn(
     access_token: str,
     user_id: str,

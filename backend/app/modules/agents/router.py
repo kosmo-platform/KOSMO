@@ -76,7 +76,7 @@ def _assert_phase_writable(
     Además (CODEGEN_STRICT_SPEC_ORDER=true, default): las fases de una spec solo pueden
     generarse cuando TODAS las specs anteriores están terminadas (spec-por-spec).
     """
-    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
@@ -85,7 +85,7 @@ def _assert_phase_writable(
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
-        raise HTTPException(status_code=409, detail=exc.message) from exc
+        raise locked_error_to_http_exception(exc) from exc
 
 
 # ── SSE: Generate Discovery ─────────────────────────────────────

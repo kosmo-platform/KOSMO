@@ -1,47 +1,19 @@
 """
-SQLAlchemy async and sync session and engine management for KOSMO.
+SQLAlchemy sync session and engine management for KOSMO.
 
-Supports PostgreSQL via asyncpg / psycopg and SQLite via aiosqlite for tests.
+Supports PostgreSQL via psycopg and SQLite for tests.
 """
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncGenerator, Generator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Generator
+from contextlib import contextmanager
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-
-
-def resolve_database_url() -> str:
-    """
-    Resolves and formats the DATABASE_URL for SQLAlchemy async drivers.
-    - postgresql:// or postgres:// -> postgresql+asyncpg://
-    - sqlite:// -> sqlite+aiosqlite://
-    """
-    raw_url = settings.database_url or os.getenv("DATABASE_URL")
-    if not raw_url:
-        raise RuntimeError("DATABASE_URL is not set in environment or settings.")
-
-    url_str = str(raw_url).strip()
-
-    if url_str.startswith("postgres://"):
-        url_str = "postgresql+asyncpg://" + url_str[len("postgres://") :]
-    elif url_str.startswith("postgresql://") and not url_str.startswith("postgresql+asyncpg://"):
-        url_str = "postgresql+asyncpg://" + url_str[len("postgresql://") :]
-    elif url_str.startswith("sqlite://") and not url_str.startswith("sqlite+aiosqlite://"):
-        url_str = "sqlite+aiosqlite://" + url_str[len("sqlite://") :]
-
-    return url_str
 
 
 def resolve_sync_database_url() -> str:
@@ -68,61 +40,12 @@ def resolve_sync_database_url() -> str:
 
 
 @lru_cache
-def get_async_engine() -> AsyncEngine:
-    url = resolve_database_url()
-    kwargs: dict[str, object] = {"echo": False, "pool_pre_ping": True}
-    if not url.startswith("sqlite"):
-        kwargs.update(pool_size=20, max_overflow=20, pool_timeout=30)
-    return create_async_engine(url, **kwargs)
-
-
-@lru_cache
 def get_sync_engine() -> Engine:
     url = resolve_sync_database_url()
     kwargs: dict[str, object] = {"echo": False, "pool_pre_ping": True}
     if not url.startswith("sqlite"):
         kwargs.update(pool_size=20, max_overflow=20, pool_timeout=30)
     return create_engine(url, **kwargs)
-
-
-@lru_cache
-def get_session_factory() -> async_sessionmaker[AsyncSession]:
-    engine = get_async_engine()
-    return async_sessionmaker(
-        bind=engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-        autocommit=False,
-        autoflush=False,
-    )
-
-
-async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency yielding an AsyncSession per request.
-
-    Note: Does not autocommit on exit. Routes performing mutations
-    must explicitly call `await session.commit()`.
-    """
-    factory = get_session_factory()
-    async with factory() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
-
-
-@asynccontextmanager
-async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
-    """Async context manager for background tasks, CLI and async runs."""
-    factory = get_session_factory()
-    async with factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
 
 
 @contextmanager

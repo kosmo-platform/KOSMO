@@ -69,7 +69,7 @@ _DESIGN_PROPAGATION_SYSTEM_PROMPT = (
 )
 
 
-def _normalize_proposed_design_json(raw_proposed: Any, orig_content: str) -> str | None:
+def _normalize_proposed_design_json(raw_proposed: Any) -> str | None:
     """Validate and serialize proposed design JSON; return None if invalid."""
     parsed_obj: Any = None
     if isinstance(raw_proposed, dict):
@@ -379,9 +379,7 @@ def analyze_downstream_impact(
 
             raw_proposed = parsed.get("proposed_content", "")
             if downstream_doc_key == "design" and impact_level != "sin_cambio":
-                normalized_design = _normalize_proposed_design_json(
-                    raw_proposed, original_downstream_content
-                )
+                normalized_design = _normalize_proposed_design_json(raw_proposed)
                 if normalized_design is None:
                     logger.warning(
                         "[analyze_downstream_impact] Invalid proposed design JSON for %s; falling back to sin_cambio",

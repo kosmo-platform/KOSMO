@@ -54,7 +54,7 @@ def _assert_apply_writable(
     spec bloqueados si la spec está implementada/en curso/es upstream.
     Además (CODEGEN_STRICT_SPEC_ORDER=true): orden spec-por-spec.
     """
-    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
@@ -63,7 +63,7 @@ def _assert_apply_writable(
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
-        raise HTTPException(status_code=409, detail=exc.message) from exc
+        raise locked_error_to_http_exception(exc) from exc
 
 
 def _resolve_llm_credentials(

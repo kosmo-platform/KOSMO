@@ -10,11 +10,6 @@ from app.core.catalog.service import ProviderCatalogService
 LLM_PROVIDERS: tuple[str, ...] = ProviderCatalogService.get_llm_providers()
 
 
-def entry_for(provider: str) -> dict[str, Any] | None:
-    catalog = ProviderCatalogService.get_catalog()
-    return catalog.get((provider or "").strip().lower())
-
-
 def default_model_for(provider: str) -> str:
     return ProviderCatalogService.default_model_for(provider)
 

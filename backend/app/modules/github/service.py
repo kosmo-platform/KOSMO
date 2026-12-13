@@ -2,7 +2,6 @@ import base64
 import contextlib
 import contextvars
 import os
-import shutil
 import subprocess
 import uuid
 from pathlib import Path
@@ -16,6 +15,11 @@ from sqlalchemy.orm import selectinload
 
 from app.core.errors import http_error
 from app.core.external_services import GITHUB_API_BASE_URL
+from app.core.git_security import (
+    GIT_ENV_ALLOWLIST,
+    build_sanitized_git_environment,
+    sanitize_git_workspace,
+)
 from app.db.session import get_sync_session
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.github.device_flow import GitHubDeviceFlow
@@ -428,11 +432,26 @@ class GitHubService:
         user_id: str,
         project: Project,
     ) -> ProjectSpecsPullResponse:
+        from app.modules.codegen.lock import (
+            CodegenLock,
+            LockedError,
+            locked_error_to_http_exception,
+        )
+        from app.modules.codegen.service import CodegenService
+
         if not project.github_repo_name:
             raise http_error(
                 "repo_not_found: El repositorio no existe. Vincúlalo desde la configuración del proyecto",
                 status_code=404,
             )
+        project_id_str = str(project.id)
+        active_run = CodegenService.get_active_generation(project_id_str)
+        lock = CodegenLock(access_token, project_id_str)
+        try:
+            lock.assert_project_accessible(active_run)
+        except LockedError as exc:
+            raise locked_error_to_http_exception(exc) from exc
+
         pulled_files = self.pull_files(
             access_token,
             user_id,
@@ -449,19 +468,28 @@ class GitHubService:
                 .scalars()
                 .all()
             }
+            resolved_entries: list[tuple[Any, uuid.UUID | None, str]] = []
             for entry in pulled_files:
                 target = resolve_document_from_repo_path(str(entry.get("path") or ""))
                 if not target or target.document_key in INTERNAL_DOCUMENT_KEYS:
                     continue
                 if target.specification_id and target.specification_id not in valid_spec_ids:
                     continue
-                content = str(entry.get("content") or "")
                 spec_uuid: uuid.UUID | None = None
                 if target.specification_id is not None:
                     try:
                         spec_uuid = uuid.UUID(target.specification_id)
                     except ValueError:
                         continue
+                try:
+                    lock.assert_doc_writable(target.document_key, target.specification_id, active_run)
+                    if target.specification_id:
+                        lock.assert_phase_order(target.specification_id)
+                except LockedError as exc:
+                    raise locked_error_to_http_exception(exc) from exc
+                resolved_entries.append((target, spec_uuid, str(entry.get("content") or "")))
+
+            for target, spec_uuid, content in resolved_entries:
                 stmt = select(Document).where(
                     Document.project_id == project.id,
                     Document.doc_key == target.document_key,
@@ -636,124 +664,9 @@ class GitHubService:
         return gh_token
 
 
-_GIT_ENV_ALLOWLIST = frozenset(
-    {
-        "PATH",
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
-        "SYSTEMROOT",
-        "WINDIR",
-        "COMSPEC",
-        "PATHEXT",
-    }
-)
-
-
-def _git_environment() -> dict[str, str]:
-    """Minimal environment for Git: no backend secrets, no global/system config."""
-    env = {key: value for key, value in os.environ.items() if key in _GIT_ENV_ALLOWLIST}
-    env.setdefault("HOME", "/tmp")
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
-    env["GIT_CONFIG_SYSTEM"] = os.devnull
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
-
-
-def _sanitize_git_workspace(cwd: Path) -> None:
-    """Remove hooks/config/symlink vectors before backend-side Git operations.
-
-    Generated workspaces are untrusted. Hooks, fsmonitor, include, pushurl,
-    url.*.insteadOf, external worktrees and filters can execute code or leak
-    credentials in the backend process when Git runs.
-    """
-    git_dir = cwd / ".git"
-    if git_dir.is_symlink() or git_dir.is_file():
-        git_dir.unlink()
-        return
-    if not git_dir.exists() or not git_dir.is_dir():
-        return
-    for candidate_rel in ("config", "HEAD", "info", "info/attributes", "objects", "refs"):
-        candidate = git_dir / candidate_rel
-        if candidate.is_symlink():
-            if candidate_rel == "config":
-                raise ValueError("workspace .git/config must not be a symlink")
-            candidate.unlink(missing_ok=True)
-
-    hooks = git_dir / "hooks"
-    if hooks.is_symlink():
-        hooks.unlink()
-    elif hooks.exists():
-        shutil.rmtree(hooks, ignore_errors=True)
-    hooks.mkdir(parents=True, exist_ok=True)
-
-    quiet_env = _git_environment()
-    cfg_file = git_dir / "config"
-    if cfg_file.is_file():
-        listed = subprocess.run(
-            ["git", "config", "--file", str(cfg_file), "--no-includes", "--name-only", "--list"],
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            env=quiet_env,
-            timeout=30,
-        )
-        dynamic_keys: list[str] = []
-        if listed.returncode == 0 and listed.stdout:
-            for line in listed.stdout.splitlines():
-                key = line.strip()
-                low = key.lower()
-                if (
-                    low.startswith(("include.", "includeif.", "filter.", "url.", "credential."))
-                    or low in {"http.proxy", "http.extraheader", "remote.origin.pushurl"}
-                    or (low.startswith("remote.") and low.endswith(".pushurl"))
-                ):
-                    dynamic_keys.append(key)
-
-        unset_keys = [
-            "core.hooksPath",
-            "core.fsmonitor",
-            "core.sshCommand",
-            "core.worktree",
-            "core.attributesFile",
-            "credential.helper",
-            "core.pager",
-            "core.editor",
-            "http.proxy",
-            "http.extraHeader",
-            "remote.origin.pushurl",
-            *dict.fromkeys(dynamic_keys),
-        ]
-        for key in unset_keys:
-            subprocess.run(
-                ["git", "config", "--file", str(cfg_file), "--unset-all", key],
-                cwd=str(cwd),
-                capture_output=True,
-                text=True,
-                env=quiet_env,
-                timeout=30,
-            )
-    if cfg_file.is_file() or (git_dir / "HEAD").is_file():
-        for args in (
-            ["config", "--file", str(cfg_file), "--remove-section", "filter"],
-            ["config", "--file", str(cfg_file), "core.fsmonitor", "false"],
-            ["config", "--file", str(cfg_file), "core.hooksPath", str(hooks)],
-        ):
-            subprocess.run(
-                ["git", *args],
-                cwd=str(cwd),
-                capture_output=True,
-                text=True,
-                env=quiet_env,
-                timeout=30,
-            )
+_GIT_ENV_ALLOWLIST = GIT_ENV_ALLOWLIST
+_git_environment = build_sanitized_git_environment
+_sanitize_git_workspace = sanitize_git_workspace
 
 
 def _run_git(args: list[str], cwd: Path, token: str | None = None) -> str:

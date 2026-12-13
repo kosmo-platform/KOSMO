@@ -5,15 +5,13 @@
 Endpoints de control de calidad asistidos por LLM: sesiones de clarificación, checklists por
 fase y análisis cruzado de artefactos, con sus "apply" que reescriben documentos.
 
-## Arquitectura y Archivos (`models.py`, `repository.py`, servicios y router)
+## Arquitectura y Archivos (`models.py`, servicios y router)
 
-- **Archivos del módulo:** `models.py`, `repository.py`, `schemas.py`, `router.py`, `utils.py`, `prompts.py` (system prompts JSON canónicos de Clarify, Analyze y Checklist), `context_builder.py` (resuelve UUIDs de dependencias contra `specs_catalog` a nombres legibles y omite el `Steering` técnico en `clarify` sobre `brief`/`discovery`), `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
+- **Archivos del módulo:** `models.py`, `schemas.py`, `router.py`, `utils.py`, `prompts.py` (system prompts JSON canónicos de Clarify, Analyze y Checklist), `context_builder.py` (resuelve UUIDs de dependencias contra `specs_catalog` a nombres legibles y omite el `Steering` técnico en `clarify` sobre `brief`/`discovery`), `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
 - **`models.py`**:
   - `Checklist`: entidad ORM (`checklists`) para resultados de listas de comprobación y remediaciones sugeridas.
   - `AnalysisReport`: entidad ORM (`analysis_reports`) para informes de consistencia entre artefactos upstream y downstream.
   - `ClarifySession`: entidad ORM (`clarify_sessions`) para sesiones conversacionales de clarificación. Cuenta con dos índices únicos parciales en base de datos (`idx_clarify_sessions_single_active_root` para `spec_id IS NULL` e `idx_clarify_sessions_single_active_spec` para `spec_id IS NOT NULL`) que garantizan como máximo 1 sesión activa por combinación de proyecto, documento y módulo.
-- **`repository.py`**:
-  - `QualityGateRepository`: encapsula todas las operaciones de consulta, creación, actualización de estado y guardado atómico de checklists, reportes y clarificaciones vía SQLAlchemy ORM.
 
 ## Reglas
 

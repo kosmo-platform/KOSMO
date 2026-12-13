@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from app.core.config import settings
+from app.core.git_security import build_sanitized_git_environment, sanitize_git_workspace
 from app.modules.codegen.schemas import CodegenTask
 
 
@@ -112,9 +113,11 @@ def git_head_sha(workspace: Path) -> str | None:
     if not (workspace / ".git").exists():
         return None
     try:
+        sanitize_git_workspace(workspace)
         git_result = subprocess.run(
             ["git", "rev-parse", "--verify", "HEAD"],
             cwd=str(workspace),
+            env=git_safe_env(),
             capture_output=True,
             text=True,
             timeout=10,
@@ -126,8 +129,8 @@ def git_head_sha(workspace: Path) -> str | None:
 
 
 def git_safe_env() -> dict[str, str]:
-    """Entorno Git con `safe.directory=*` para operar workspaces dentro/fuera de contenedores."""
-    env = dict(os.environ)
+    """Entorno Git sanitizado (sin secretos del backend) con `safe.directory=*`."""
+    env = build_sanitized_git_environment()
     env["GIT_CONFIG_COUNT"] = "1"
     env["GIT_CONFIG_KEY_0"] = "safe.directory"
     env["GIT_CONFIG_VALUE_0"] = "*"
@@ -140,6 +143,7 @@ def create_git_checkpoint(workspace: Path, spec_id: str | None) -> str | None:
         return None
     env = git_safe_env()
     try:
+        sanitize_git_workspace(workspace)
         # Usa un índice temporal para capturar archivos tracked + untracked bajo src/ sin ensuciar HEAD.
         tmp_index = workspace / ".kosmo" / ".wip-index"
         tmp_index.parent.mkdir(parents=True, exist_ok=True)
@@ -186,9 +190,9 @@ def create_git_checkpoint(workspace: Path, spec_id: str | None) -> str | None:
             env={
                 **env,
                 "GIT_AUTHOR_NAME": "KOSMO",
-                "GIT_AUTHOR_EMAIL": "kosmo@local",
+                "GIT_AUTHOR_EMAIL": "kosmo@kosmo.local",
                 "GIT_COMMITTER_NAME": "KOSMO",
-                "GIT_COMMITTER_EMAIL": "kosmo@local",
+                "GIT_COMMITTER_EMAIL": "kosmo@kosmo.local",
             },
             capture_output=True,
             text=True,
@@ -219,6 +223,7 @@ def restore_git_checkpoint(workspace: Path, checkpoint_sha: str) -> bool:
         return False
     env = git_safe_env()
     try:
+        sanitize_git_workspace(workspace)
         git_result = subprocess.run(
             ["git", "checkout", checkpoint_sha, "--", "src"],
             cwd=str(workspace),
@@ -248,6 +253,7 @@ def restore_git_baseline(workspace: Path, head_sha: str) -> None:
         return
     env = git_safe_env()
     with contextlib.suppress(Exception):
+        sanitize_git_workspace(workspace)
         subprocess.run(
             ["git", "reset", "--hard", head_sha],
             cwd=str(workspace),

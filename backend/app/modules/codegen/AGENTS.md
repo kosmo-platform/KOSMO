@@ -393,7 +393,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
 - `technical_planning.py` — Resolución del slot `code` (`resolve_code_agent_provider_and_model`), continuación automática (`invoke_with_continuation`), generación de `technical_requirements` (monolítica o chunked) y planificación de `tasks` (`ensure_headless_tasks`) con respaldo multi-modelo (`candidate_planning_models`).
 - `verification_orchestrator.py` — Orquestación determinista de verificación post-agente (`run_verification_and_collect_issues`, `verify_artifact_contract`), verificaciones estáticas y de contrato (`collect_static_and_contract_issues`), catálogo `verification_checks`, ejecución en `DatabaseSandbox` + `SandboxVerifier` y `build_remediation_prompt`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
-  (`Popen`+`readline`, drenado de stderr, `remediation_variant_args` no-op y `classify_provider_error`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+  (`Popen`+`readline`, drenado de stderr y `classify_provider_error`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**

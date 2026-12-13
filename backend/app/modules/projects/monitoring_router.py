@@ -274,17 +274,6 @@ def resolve_telemetry_descriptors(raw_stage: str, raw_role: str) -> TelemetryDes
     )
 
 
-def normalize_telemetry_item(raw_stage: str, raw_role: str) -> tuple[str, str, str, str]:
-    """Compatibilidad con formato previo `(display_stage, display_role, combined_label, color)`."""
-    descriptor = resolve_telemetry_descriptors(raw_stage, raw_role)
-    return (
-        descriptor.display_stage,
-        descriptor.display_role,
-        descriptor.combined_label,
-        descriptor.color_hex,
-    )
-
-
 class AgentUsageItem(BaseModel):
     role: str
     stage: str

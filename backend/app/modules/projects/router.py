@@ -1,8 +1,7 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -37,19 +36,19 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 def _assert_project_accessible(project_id: str) -> None:
     """Si CODEGEN_LOCK_MODE=blocking y hay un run de codegen activo en el proyecto,
     bloquea cualquier acceso a los documentos con HTTP 423 Locked."""
-    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
         lock = CodegenLock("", project_id)
         lock.assert_project_accessible(CodegenService.get_active_generation(project_id))
     except LockedError as exc:
-        raise HTTPException(status_code=423, detail=exc.message) from exc
+        raise locked_error_to_http_exception(exc) from exc
 
 
 def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_id: str | None) -> None:
     """Guard de integridad codegen: docs congelados si hay un run activo en el proyecto."""
-    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
@@ -58,13 +57,12 @@ def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
-        status_code = 423 if exc.code == "project_blocked_generating" else 409
-        raise HTTPException(status_code=status_code, detail=exc.message) from exc
+        raise locked_error_to_http_exception(exc) from exc
 
 
 def _assert_specs_writable(access_token: str, project_id: str) -> None:
     """Guard: la tabla de specs se congela mientras hay un run de codegen activo."""
-    from app.modules.codegen.lock import CodegenLock, LockedError
+    from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
@@ -72,8 +70,7 @@ def _assert_specs_writable(access_token: str, project_id: str) -> None:
             CodegenService.get_active_generation(project_id)
         )
     except LockedError as exc:
-        status_code = 423 if exc.code == "project_blocked_generating" else 409
-        raise HTTPException(status_code=status_code, detail=exc.message) from exc
+        raise locked_error_to_http_exception(exc) from exc
 
 
 @router.get("", response_model=ProjectListResponse)
@@ -119,33 +116,24 @@ def list_documents(
 
 @router.get("/{project_id}/github-config", response_model=ProjectGithubConfigResponse)
 def get_project_github_config(
-    project_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    project: Project = Depends(get_authorized_project),
 ):
     """Get the GitHub repository linked to a project."""
-    p_uuid = uuid.UUID(project_id)
-    user_uuid = uuid.UUID(current_user.id)
-    with get_sync_session() as session:
-        proj = session.get(Project, p_uuid)
-        if not proj or proj.owner_id != user_uuid or proj.deleted_at is not None:
-            raise http_error("project_not_found", status_code=404)
-        repo_name = proj.github_repo_name
-        branch = proj.github_branch or "main"
-        return ProjectGithubConfigResponse(repo_name=repo_name, branch=branch, linked=bool(repo_name))
+    repo_name = project.github_repo_name
+    branch = project.github_branch or "main"
+    return ProjectGithubConfigResponse(repo_name=repo_name, branch=branch, linked=bool(repo_name))
 
 
 @router.put("/{project_id}/github-config", response_model=ProjectGithubConfigResponse)
 def update_project_github_config(
-    project_id: str,
     payload: ProjectGithubConfigUpdateRequest,
+    project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Link/unlink a GitHub repository to a project, validating it against the GitHub API."""
-    p_uuid = uuid.UUID(project_id)
-    user_uuid = uuid.UUID(current_user.id)
     with get_sync_session() as session:
-        proj = session.get(Project, p_uuid)
-        if not proj or proj.owner_id != user_uuid or proj.deleted_at is not None:
+        proj = session.get(Project, project.id)
+        if not proj or proj.deleted_at is not None:
             raise http_error("project_not_found", status_code=404)
 
         current_repo = proj.github_repo_name
@@ -318,112 +306,6 @@ def get_project_specs(
                 }
             )
         return result
-
-
-def _format_deps(deps_raw: Any, existing_specs: list[Spec]) -> list[str]:
-    if not deps_raw:
-        return []
-
-    name_id_map: dict[str, str] = {}
-    for s in existing_specs:
-        s_id = str(s.id).strip()
-        s_name = str(s.name).strip()
-        if s_id and s_name:
-            name_id_map[s_name.lower()] = s_id
-            name_id_map[s_id] = s_id
-
-    resolved_ids: list[str] = []
-    if isinstance(deps_raw, list):
-        for item in deps_raw:
-            str_item = str(item).strip()
-            if not str_item or str_item.lower() in ("ninguna", "ninguna.", "ninguno", "n/a", "none"):
-                continue
-            if str_item in name_id_map:
-                resolved_ids.append(name_id_map[str_item])
-            elif str_item.lower() in name_id_map:
-                resolved_ids.append(name_id_map[str_item.lower()])
-            else:
-                for name_lower, spec_id in name_id_map.items():
-                    if name_lower in str_item.lower() or str_item.lower() in name_lower:
-                        resolved_ids.append(spec_id)
-                        break
-    elif isinstance(deps_raw, str):
-        raw_str = deps_raw.strip()
-        if raw_str and raw_str.lower() not in ("ninguna", "ninguna.", "ninguno", "n/a", "none"):
-            for name_lower, spec_id in name_id_map.items():
-                if name_lower in raw_str.lower():
-                    resolved_ids.append(spec_id)
-
-    return list(dict.fromkeys(resolved_ids))
-
-
-def reduce_transitive_dependencies(specs_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    direct_map: dict[str, set[str]] = {}
-    for s in specs_list:
-        s_id = str(s.get("id", "")).strip()
-        if not s_id:
-            continue
-        deps = s.get("dependencies") or []
-        if isinstance(deps, list):
-            direct_map[s_id] = {str(d).strip() for d in deps if d and str(d).strip() != s_id}
-        else:
-            direct_map[s_id] = set()
-
-    def get_ancestors(node_id: str, visited: set[str] | None = None) -> set[str]:
-        if visited is None:
-            visited = set()
-        ancestors = set()
-        parents = direct_map.get(node_id, set())
-        for p in parents:
-            if p not in visited:
-                visited.add(p)
-                ancestors.add(p)
-                ancestors.update(get_ancestors(p, visited))
-        return ancestors
-
-    for s in specs_list:
-        s_id = str(s.get("id", "")).strip()
-        if not s_id or s_id not in direct_map:
-            continue
-        deps = direct_map[s_id]
-        redundant = set()
-        for d1 in deps:
-            ancestors_of_d1 = get_ancestors(d1)
-            for d2 in deps:
-                if d1 != d2 and d2 in ancestors_of_d1:
-                    redundant.add(d2)
-        s["dependencies"] = list(deps - redundant)
-
-    return specs_list
-
-
-def topological_sort_specs(specs_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not specs_list:
-        return []
-
-    def get_tier(spec: dict) -> int:
-        name_lower = str(spec.get("name", "")).lower()
-        if "núcleo" in name_lower or "core" in name_lower:
-            return 0
-        if "panel" in name_lower or "exportación" in name_lower or "dashboard" in name_lower:
-            return 999
-        if "predicción" in name_lower or "forecast" in name_lower:
-            return 900
-        return 100
-
-    sorted_specs = sorted(
-        specs_list,
-        key=lambda s: (
-            get_tier(s),
-            len(s.get("dependencies") or []),
-            s.get("position", 0),
-        ),
-    )
-
-    for idx, s in enumerate(sorted_specs):
-        s["position"] = idx
-
-    return sorted_specs
 
 
 @router.post("/{project_id}/specs/sync")

@@ -150,3 +150,67 @@ def test_git_hooks_are_removed_before_backend_git(tmp_path):
     hook.chmod(0o755)
     _sanitize_git_workspace(tmp_path)
     assert not hook.exists()
+
+
+def test_workspace_git_safe_env_excludes_secrets(monkeypatch):
+    from app.modules.codegen.workspace_git import git_safe_env
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    monkeypatch.setenv("JWT_SECRET_KEY", "secret-jwt")
+    env = git_safe_env()
+    assert "DATABASE_URL" not in env
+    assert "JWT_SECRET_KEY" not in env
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert env["GIT_CONFIG_VALUE_0"] == "*"
+
+
+def test_workspace_git_head_sha_sanitizes_hooks(tmp_path):
+    import subprocess
+
+    from app.modules.codegen.workspace_git import git_head_sha
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    git_head_sha(tmp_path)
+    assert not hook.exists()
+
+
+def test_traceability_junit_rejects_doctype_and_parses_cases(tmp_path):
+    from app.modules.codegen.traceability import parse_executed_tests
+
+    kosmo_dir = tmp_path / ".kosmo"
+    kosmo_dir.mkdir(parents=True)
+    report = kosmo_dir / "pytest-report.xml"
+
+    report.write_text(
+        '<!DOCTYPE foo [<!ENTITY xxe "boom">]><testsuite><testcase name="test_xxe"/></testsuite>',
+        encoding="utf-8",
+    )
+    passed, failed, has_pytest, _ = parse_executed_tests(tmp_path)
+    assert has_pytest is False
+    assert passed == set() and failed == set()
+
+    report.write_text(
+        "<testsuite>"
+        '<testcase name="test_ok[1]"/>'
+        '<testcase name="test_fail"><failure message="err">trace</failure></testcase>'
+        '<testcase name="test_skip"><skipped/></testcase>'
+        "</testsuite>",
+        encoding="utf-8",
+    )
+    passed, failed, has_pytest, _ = parse_executed_tests(tmp_path)
+    assert has_pytest is True
+    assert passed == {"test_ok"}
+    assert failed == {"test_fail"}
+
+
+def test_locked_error_to_http_exception_maps_423_and_409():
+    from app.modules.codegen.lock import LockedError, locked_error_to_http_exception
+
+    exc_423 = locked_error_to_http_exception(LockedError("project_blocked_generating", "blocked"))
+    exc_409 = locked_error_to_http_exception(LockedError("spec_locked_generating", "conflict"))
+    assert exc_423.status_code == 423
+    assert exc_409.status_code == 409

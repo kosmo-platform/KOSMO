@@ -74,7 +74,7 @@ app/modules/
 ## Patrones y Reglas de Arquitectura Compartidas
 
 1. **Estructura Estándar de Capas**: Cada módulo organiza sus archivos siguiendo la jerarquía:
-   `models.py` (ORM) ➔ `repository.py` (Consultas y transacciones) ➔ `schemas.py` (DTOs Pydantic) ➔ `service.py` (Lógica de dominio) ➔ `router.py` (Controlador HTTP).
+   `models.py` (ORM) ➔ `schemas.py` (DTOs Pydantic) ➔ `service.py` (Lógica de dominio y consultas ORM) ➔ `router.py` (Controlador HTTP) — añadiendo `repository.py` cuando la complejidad de consultas lo amerita.
 2. **Aislamiento Multi-Inquilino**: Toda operación de lectura o escritura en base de datos DEBE filtrar obligatoriamente por el `owner_id` o `user_id` del usuario autenticado o el `project_id` correspondiente.
 3. **Persistencia Exclusiva vía SQLAlchemy 2.0**: No se permite el uso de SQL plano en cadenas no parametrizadas ni scripts DDL directos; todo cambio de esquema se gestiona con revisiones versionadas de Alembic.
 4. **Desacoplamiento de Routers**: Los routers de FastAPI solo deben gestionar validación de entrada, llamada al servicio y serialización de salida; nunca deben contener lógica de persistencia directa ni llamadas bloqueantes a LLM.

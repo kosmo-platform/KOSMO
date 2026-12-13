@@ -65,10 +65,3 @@ MODEL_METADATA = {
 MODEL_METADATA["deepseek"]["deepseek-v4-flash"] = {
     **MODEL_METADATA["deepseek"]["deepseek-flash"], "alias_for": "deepseek-flash",
 }
-
-
-def model_metadata_for(provider: str) -> dict[str, dict]:
-    return {
-        model: {**details, "source_url": PRICING_SOURCES[provider]}
-        for model, details in MODEL_METADATA.get(provider, {}).items()
-    }

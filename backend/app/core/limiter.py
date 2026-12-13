@@ -55,19 +55,6 @@ class SlidingWindowLimiter:
         for k in keys_to_delete:
             self._history.pop(k, None)
 
-    def cleanup_old_keys(self) -> None:
-        now = time.time()
-        with self._lock:
-            keys_to_delete = []
-            for k, ts_list in self._history.items():
-                active = [t for t in ts_list if t > now - 3600]
-                if not active:
-                    keys_to_delete.append(k)
-                else:
-                    self._history[k] = active
-            for k in keys_to_delete:
-                self._history.pop(k, None)
-
 
 limiter_storage = SlidingWindowLimiter()
 

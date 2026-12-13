@@ -171,17 +171,6 @@ _MODEL_UNAVAILABLE_PHRASES = (
 OPENCODE_BASH_TIMEOUT_MS = "600000"
 
 
-def remediation_variant_args(
-    model_flag: str,
-    prompt_override: str | None,
-    *,
-    allow_low: bool = False,
-) -> list[str]:
-    """Reservado por compatibilidad: mantiene siempre esfuerzo completo sin `--variant low`."""
-    _ = (model_flag, prompt_override, allow_low)
-    return []
-
-
 def _extract_error_status_code(exc: BaseException) -> Any:
     for attr in ("status_code", "code"):
         attr_value = getattr(exc, attr, None)

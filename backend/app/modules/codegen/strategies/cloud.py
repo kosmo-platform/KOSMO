@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 from app.modules.codegen.engine import CodegenEngine
-from app.modules.codegen.events import CodegenEvent, status_event
+from app.modules.codegen.events import CodegenEvent
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
 from app.modules.codegen.strategies.base import CodegenStrategy
 
@@ -23,7 +23,6 @@ class CloudSandboxStrategy(CodegenStrategy):
         prompt_override: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         raise NotImplementedError("CloudSandboxStrategy no implementada (firma)")
-        yield status_event("unused")  # pragma: no cover
 
     def collect(self, handle: RuntimeHandle) -> CodegenArtifacts:
         raise NotImplementedError("CloudSandboxStrategy no implementada (firma)")

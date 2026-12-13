@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
-import xml.etree.ElementTree as ET
+import re
 from dataclasses import asdict, dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,76 @@ def build_traceability(
     return report
 
 
+_XML_DOCTYPE_OR_ENTITY_RE = re.compile(r"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+class _SafeJUnitXMLParser(HTMLParser):
+    """Parser de reportes JUnit XML sin DTD/entidades externas (previene XXE/Billion Laughs)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.passed: set[str] = set()
+        self.failed: set[str] = set()
+        self.has_pytest = False
+        self._current_case: dict[str, Any] | None = None
+
+    def _record_case(self, raw_attr_name: str, *, failed: bool, skipped: bool) -> None:
+        raw_name = raw_attr_name.split("[", 1)[0].strip()
+        if not raw_name:
+            return
+        if failed:
+            self.failed.add(raw_name)
+        elif not skipped:
+            self.passed.add(raw_name)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_low = tag.lower()
+        if tag_low == "testcase":
+            if self._current_case is not None:
+                self._record_case(
+                    self._current_case["name"],
+                    failed=self._current_case["failed"],
+                    skipped=self._current_case["skipped"],
+                )
+            self.has_pytest = True
+            attr_name = str(dict(attrs).get("name") or "")
+            self._current_case = {"name": attr_name, "failed": False, "skipped": False}
+        elif self._current_case is not None and tag_low in ("failure", "error"):
+            self._current_case["failed"] = True
+        elif self._current_case is not None and tag_low == "skipped":
+            self._current_case["skipped"] = True
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_low = tag.lower()
+        if tag_low == "testcase":
+            self.has_pytest = True
+            attr_name = str(dict(attrs).get("name") or "")
+            self._record_case(attr_name, failed=False, skipped=False)
+        elif self._current_case is not None and tag_low in ("failure", "error"):
+            self._current_case["failed"] = True
+        elif self._current_case is not None and tag_low == "skipped":
+            self._current_case["skipped"] = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "testcase" and self._current_case is not None:
+            self._record_case(
+                self._current_case["name"],
+                failed=self._current_case["failed"],
+                skipped=self._current_case["skipped"],
+            )
+            self._current_case = None
+
+    def close(self) -> None:
+        if self._current_case is not None:
+            self._record_case(
+                self._current_case["name"],
+                failed=self._current_case["failed"],
+                skipped=self._current_case["skipped"],
+            )
+            self._current_case = None
+        super().close()
+
+
 def parse_executed_tests(workspace: Path) -> tuple[set[str], set[str], bool, bool]:
     """Lee reportes reales de pytest (JUnit XML) y vitest (JSON) si existen en `.kosmo/`."""
     passed: set[str] = set()
@@ -152,17 +223,15 @@ def parse_executed_tests(workspace: Path) -> tuple[set[str], set[str], bool, boo
     junit_path = workspace / ".kosmo" / "pytest-report.xml"
     if junit_path.is_file():
         try:
-            root = ET.fromstring(read_generated_text(junit_path))
-            for testcase_node in root.iter("testcase"):
-                has_pytest = True
-                raw_name = str(testcase_node.attrib.get("name") or "").split("[", 1)[0].strip()
-                if not raw_name:
-                    continue
-                if testcase_node.find("failure") is not None or testcase_node.find("error") is not None:
-                    failed.add(raw_name)
-                elif testcase_node.find("skipped") is None:
-                    passed.add(raw_name)
-        except (ET.ParseError, OSError, ValueError):
+            raw_xml = read_generated_text(junit_path)
+            if not _XML_DOCTYPE_OR_ENTITY_RE.search(raw_xml):
+                parser = _SafeJUnitXMLParser()
+                parser.feed(raw_xml)
+                parser.close()
+                has_pytest = parser.has_pytest
+                passed.update(parser.passed)
+                failed.update(parser.failed)
+        except OSError:
             pass
 
     vitest_path = workspace / ".kosmo" / "vitest-report.json"

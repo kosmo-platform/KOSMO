@@ -6,8 +6,8 @@
 
 ## Reglas de diseño
 
-- Mantén la arquitectura en capas estandarizada por módulo: `models.py` (entidades ORM tipadas) → `repository.py` (persistencia y queries relacionales) → `schemas.py` (DTOs y validación Pydantic) → `service.py` (casos de uso y orquestación) → `router.py` (transporte HTTP).
-- Protege rutas privadas con `Depends(get_current_user)`. Las operaciones de base de datos se ejecutan a través de repositorios inyectando o abriendo sesiones de `app.db.session` (`get_db_session()`, `get_db_context()` o `get_sync_session()`).
+- Mantén la arquitectura en capas por módulo (`models.py`, `schemas.py`, `service.py`, `router.py`, más `repository.py` cuando el módulo separa consultas complejas).
+- Protege rutas privadas con `Depends(get_current_user)`. Las operaciones de base de datos se ejecutan abriendo sesiones síncronas de `app.db.session` (`get_sync_session()`).
 - Respeta los esquemas de tablas, tipos de columnas y claves de documentos; cualquier cambio de modelo debe reflejarse en migraciones SQL y en los esquemas de frontend.
 - Añade routers al `create_app()` de `main.py` una única vez. No importes módulos que no tengan fuente versionada.
 

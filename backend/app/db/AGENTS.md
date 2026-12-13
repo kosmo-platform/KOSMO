@@ -13,14 +13,10 @@ Este subdirectorio gestiona la infraestructura de persistencia relacional en Pos
 - `models.py`:
   Registro central de modelos (`Central ORM Registry`). Re-exporta los 16 modelos ORM (`User`, `Profile`, `ProviderModel`, `ModelPricingRate`, `Project`, `Spec`, `SpecDependency`, `Document`, `AgentConfig`, `ChatMessage`, `TokenUsageLog`, `ClarifySession`, `AnalysisReport`, `Checklist`, `ApiKey`, `Deployment`) para asegurar que `Base.metadata` esté 100% poblado antes de inicializar la aplicación o ejecutar migraciones con Alembic.
 - `session.py`:
-  Gestiona los motores y el ciclo de vida de las sesiones de SQLAlchemy:
-  - `resolve_database_url()`: Traduce la URL de conexión al driver asíncrono (`postgresql+asyncpg://`).
+  Gestiona el motor síncrono y el ciclo de vida de sesiones de SQLAlchemy:
   - `resolve_sync_database_url()`: Traduce la URL de conexión al driver síncrono (`postgresql+psycopg://`), respetando `DATABASE_URL_SYNC` y transformando URLs `postgresql+asyncpg://` o `sqlite+aiosqlite://`.
-  - `get_async_engine()`: Motor asíncrono con `pool_pre_ping=True`.
-  - `get_sync_engine()`: Motor síncrono para operaciones bloqueantes y herramientas de agentes.
-  - `get_db_session()`: Generador de dependencia para FastAPI (`AsyncSession`), requiere commit explícito en rutas con mutaciones.
-  - `get_db_context()`: Administrador de contexto asíncrono (`async with`) con auto-commit para tareas en segundo plano.
-  - `get_sync_session()`: Administrador de contexto síncrono (`with`) con auto-commit para hilos síncronos de LangChain / ThreadPoolExecutor.
+  - `get_sync_engine()`: Motor síncrono con `pool_pre_ping=True`.
+  - `get_sync_session()`: Administrador de contexto síncrono (`with`) con auto-commit para endpoints síncronos, tareas en segundo plano e hilos de LangGraph / `ThreadPoolExecutor`.
 
 ---
 
@@ -68,4 +64,4 @@ Utilizado para PostgreSQL local en Docker (`kosmo_db`), servidores privados (VPS
    - *Prevención:* Se prohíbe terminantemente la interpolación de cadenas o f-strings en `session.execute(text(...))`. Todas las consultas textuales deben utilizar parámetros ligados (:param) y tipos nativos o constructores de sentencias `select()`, `update()` e `insert()` de SQLAlchemy 2.0.
 3. **Dimensionamiento y Prevención de Agotamiento de Conexiones (`session.py`):**
    - *Amenaza:* Agotamiento de conexiones concurrentes (`QueuePool limit reached`) bajo tráfico simultáneo de múltiples usuarios o subagentes en ejecución paralela.
-   - *Prevención:* Ambos motores (`get_async_engine()` y `get_sync_engine()`) configuran `pool_size=20, max_overflow=20, pool_timeout=30, pool_pre_ping=True`, permitiendo hasta 40 conexiones simultáneas por motor con reciclado proactivo de conexiones muertas.
+   - *Prevención:* El motor síncrono (`get_sync_engine()`) configura `pool_size=20, max_overflow=20, pool_timeout=30, pool_pre_ping=True`, permitiendo hasta 40 conexiones simultáneas con reciclado proactivo de conexiones muertas.

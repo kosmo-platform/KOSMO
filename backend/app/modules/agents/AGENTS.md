@@ -27,7 +27,7 @@ app/modules/agents/
 ├── design_generation.py         # Generación/extracción estructurada de design + design_files
 ├── translation_engine.py        # Motor LLM de traducción de documentos por idioma de proyecto
 ├── translation_diagnostics.py   # Métricas y trazas de traducción
-├── tools.py                     # Herramientas LangChain síncronas (chat y utilidades)
+├── tools.py                     # Helpers síncronos de lectura/persistencia y contexto acumulado (ORM)
 ├── models.py                    # Entidades SQLAlchemy (AgentConfig, ChatMessage, TokenUsageLog)
 ├── token_tracking_service.py    # Cálculo y registro de consumo/costos de tokens
 ├── config_service.py            # Jerarquía y resolución de configuraciones por proyecto/usuario
@@ -75,10 +75,9 @@ app/modules/agents/
 ### 4. `prompts/` (Paquete de Plantillas y Rúbricas)
 Reemplazó al antiguo `prompts.py`. Contiene `templates.py` y 7 módulos (`discovery_prompts.py`, `roadmap_prompts.py`, `specs_prompts.py`, `overview_prompts.py`, `requirements_prompts.py`, `design_prompts.py`, `tasks_prompts.py`) con plantillas de usuario y rúbricas por fase. Ver [prompts/AGENTS.md](prompts/AGENTS.md).
 
-### 5. `tools.py` (Herramientas LangChain Síncronas)
-- Contiene herramientas decoradas con `@tool` para lectura y persistencia (`read_full_brief`, `read_full_roadmap`, `save_roadmap`, etc.).
-- Se ejecutan con sesiones síncronas (`get_sync_session()`) operando sobre `Document`, `Spec` y `SpecDependency`.
-- Se usan por el asistente interactivo de chat por subfase; no son el mecanismo de persistencia de las fases generativas.
+### 5. `tools.py` (Helpers Síncronos de Persistencia y Contexto)
+- Expone `_read_document`, `_save_document`, `get_default_steering`, `DEFAULT_STEERING` y `fetch_accumulated_project_context`.
+- Se ejecutan con sesiones síncronas (`get_sync_session()`) operando sobre `Document` y `Spec`.
 
 ### 6. `models.py` (Persistencia de Agentes)
 - **`models.py`**:

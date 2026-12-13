@@ -16,7 +16,6 @@ backend/app/modules/auth/
 ├── __init__.py
 ├── dependencies.py       # Dependencia get_current_user y CurrentUser dataclass
 ├── models.py             # Modelos ORM: User (credenciales locales) y Profile (metadatos)
-├── repository.py         # ProfileRepository (lectura y upsert de perfiles)
 ├── router.py             # Endpoints FastAPI: /register, /login, /refresh, /logout, /me
 ├── schemas.py            # Esquemas Pydantic: RegisterRequest, LoginRequest, AuthSessionResponse, etc.
 ├── service.py            # AuthService: orquesta la lógica delegando en el proveedor activo

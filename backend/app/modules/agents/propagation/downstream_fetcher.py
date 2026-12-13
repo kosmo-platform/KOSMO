@@ -5,6 +5,7 @@ Fetches existing generated downstream artifacts (Roadmap, Specs, Overview, Requi
 
 import logging
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -68,6 +69,8 @@ def fetch_downstream_generated_artifacts(
         p_uuid = uuid.UUID(project_id)
         with get_sync_session() as session:
             p = session.get(Project, p_uuid)
+            if isinstance(getattr(p, "deleted_at", None), datetime):
+                return []
             if p and p.name:
                 proj_name = p.name.strip()
 

@@ -16,16 +16,12 @@ erDiagram
     SPEC }o--o{ SPEC : "SPEC_DEPENDENCY (DAG)"
 ```
 
-- **Archivos:** `models.py`, `repository.py`, `schemas.py`, `service.py`, `router.py`, `monitoring_router.py`, `guards.py`, `language.py` (`get_project_language`), `spec_sync.py` (`parse_specs_document`, `reconcile_specs`), `translation_router.py` (`GET /translation/preview`, `POST /translation/stream`), `translation_service.py`, `translation_lock.py`.
+- **Archivos:** `models.py`, `schemas.py`, `service.py`, `router.py`, `monitoring_router.py`, `guards.py`, `language.py` (`get_project_language`), `spec_sync.py` (`parse_specs_document`, `reconcile_specs`), `translation_router.py` (`GET /translation/preview`, `POST /translation/stream`), `translation_service.py`, `translation_lock.py`.
 - **`models.py`**:
   - `Project`: modelo ORM principal (`projects`), asociado a un `owner_id` (UUID), con `content_language` (`'es'|'en'`), `tags` normalizadas (minúsculas, sin repetidos), configuración GitHub y cascadas a specs y documentos.
   - `Spec`: especificación de módulo (`specs`) ordenada por `position`, con `localized_names`, `display_name()` y `remember_name()`. Modela la relación N:M `dependencies` hacia `Spec` mediante `spec_dependencies`.
   - `SpecDependency`: tabla intermedia normalizada (`spec_dependencies`) con clave compuesta `(spec_id, depends_on_spec_id)` y constraint que previene auto-dependencias (`spec_id <> depends_on_spec_id`).
   - `Document`: artefactos y documentos de fase (`documents`). Los documentos de nivel proyecto (`spec_id IS NULL`) cuentan con un índice único parcial en base de datos para garantizar integridad y prevenir duplicados.
-- **`repository.py`**:
-  - `ProjectRepository`: gestiona operaciones CRUD, listado filtrado por `owner_id` del usuario autenticado, duplicación y soft-delete (`deleted_at`).
-  - `SpecRepository`: listado ordenado de módulos, persistencia atómica de dependencias y reordenamiento.
-  - `DocumentRepository`: lectura por `doc_key` y módulo, y upsert atómico de documentos (`INSERT ... ON CONFLICT DO UPDATE`).
 
 ## Reglas
 

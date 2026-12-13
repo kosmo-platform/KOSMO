@@ -46,7 +46,7 @@ def _build_context_tier(provider: str, entry: dict[str, Any], threshold: int) ->
     )
 
 
-def _parse_context_tiers(provider: str, cost: dict[str, Any], base_input: float) -> tuple[CostTier, ...]:
+def _parse_context_tiers(provider: str, cost: dict[str, Any]) -> tuple[CostTier, ...]:
     tiers: list[CostTier] = []
     raw_tiers = cost.get("tiers")
     if isinstance(raw_tiers, list):
@@ -211,7 +211,7 @@ class ModelsDevPricingSource(BasePricingSource):
                     reasoning_price=reasoning,
                     context_window=context_window,
                     max_output_tokens=max_output,
-                    context_tiers=_parse_context_tiers(provider, cost, inp),
+                    context_tiers=_parse_context_tiers(provider, cost),
                     source="models.dev",
                     source_url=source_url,
                     verified_at=stamp,

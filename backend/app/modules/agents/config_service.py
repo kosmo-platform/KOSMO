@@ -323,7 +323,11 @@ class AgentConfigService:
 
                         exists = (
                             session.query(Project.id)
-                            .filter(Project.id == p_uuid, Project.owner_id == user_uuid)
+                            .filter(
+                                Project.id == p_uuid,
+                                Project.owner_id == user_uuid,
+                                Project.deleted_at.is_(None),
+                            )
                             .first()
                             is not None
                         )

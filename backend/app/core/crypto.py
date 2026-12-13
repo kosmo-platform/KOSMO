@@ -12,13 +12,6 @@ logger = logging.getLogger(__name__)
 
 from app.core.config import settings
 
-PROVIDER_PREFIXES: dict[str, str] = {
-    "openai": "sk-",
-    "google": "AIza",
-    "anthropic": "sk-ant-",
-    "deepseek": "sk-",
-}
-
 
 def _master_fernet() -> Fernet:
     if not settings.encryption_key:
@@ -42,10 +35,6 @@ def _user_fernet(user_id: str | None = None) -> Fernet:
     )
     derived = base64.urlsafe_b64encode(kdf.derive(settings.encryption_key.encode("utf-8")))
     return Fernet(derived)
-
-
-def _fernet(user_id: str | None = None) -> Fernet:
-    return _user_fernet(user_id)
 
 
 def encrypt_keys(keys: dict[str, str], user_id: str | None = None) -> str:

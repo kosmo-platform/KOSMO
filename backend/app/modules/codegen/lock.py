@@ -19,6 +19,7 @@ import logging
 import uuid
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -36,6 +37,12 @@ class LockedError(Exception):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+def locked_error_to_http_exception(exc: LockedError) -> HTTPException:
+    """Mapea ``LockedError`` al código HTTP canónico (423 bloqueo total, 409 conflicto)."""
+    status_code = 423 if exc.code == "project_blocked_generating" else 409
+    return HTTPException(status_code=status_code, detail=exc.message)
 
 
 class CodegenLock:
