@@ -10,9 +10,9 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-import json_repair
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.core.json_parsing import parse_repaired_json, parse_repaired_json_object
 from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.document_language import DOCUMENT_PHASES, DocumentLanguageModel
 from app.modules.agents.propagation.schemas import DownstreamImpact
@@ -75,14 +75,7 @@ def _normalize_proposed_design_json(raw_proposed: Any) -> str | None:
     if isinstance(raw_proposed, dict):
         parsed_obj = raw_proposed
     elif isinstance(raw_proposed, str) and raw_proposed.strip():
-        candidate = raw_proposed.strip()
-        try:
-            parsed_obj = json.loads(candidate)
-        except Exception:
-            try:
-                parsed_obj = json_repair.loads(candidate)
-            except Exception:
-                return None
+        parsed_obj = parse_repaired_json(raw_proposed)
     if not isinstance(parsed_obj, dict):
         return None
     classes = parsed_obj.get("classes")
@@ -129,33 +122,7 @@ def _load_propagation_system(source_doc_key: str = "discovery", art_doc_key: str
 
 
 def parse_llm_json(content_text: str) -> dict | None:
-    if not content_text:
-        return None
-    clean_text = content_text.strip()
-    if "```json" in clean_text:
-        clean_text = re.sub(r"^```json\s*", "", clean_text)
-        clean_text = re.sub(r"\s*```$", "", clean_text)
-    if "```" in clean_text:
-        clean_text = re.sub(r"^```\s*", "", clean_text)
-        clean_text = re.sub(r"\s*```$", "", clean_text)
-
-    try:
-        return json_repair.loads(clean_text)
-    except Exception:
-        pass
-
-    match = re.search(r"\{[\s\S]*\}", clean_text)
-    if match:
-        raw_json = match.group(0)
-        try:
-            return json_repair.loads(raw_json)
-        except Exception:
-            pass
-        try:
-            return json.loads(raw_json, strict=False)
-        except Exception:
-            pass
-    return None
+    return parse_repaired_json_object(content_text)
 
 
 def _consolidate_changes(raw_changes: list[dict]) -> list[dict]:

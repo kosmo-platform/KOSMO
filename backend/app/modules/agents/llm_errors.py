@@ -183,6 +183,86 @@ def _extract_deprecated_model_id(raw_text: str) -> str:
     return ""
 
 
+_BALANCE_ERROR_PHRASES = (
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "credit_balance_too_low",
+    "credit balance is too low",
+    "no credits remaining",
+    "insufficient balance",
+    "insufficient funds",
+    "billing hard limit",
+)
+_AUTH_ERROR_PHRASES = (
+    "invalid_api_key",
+    "incorrect api key",
+    "authentication fails",
+    "invalid x-api-key",
+    "api key not valid",
+    "api_key_invalid",
+    "unauthorized api key",
+    "your api key has expired",
+    "expired api key",
+)
+_MODEL_UNAVAILABLE_PHRASES = (
+    "model_not_found",
+    "has been deprecated",
+    "is deprecated",
+    "decommissioned",
+    "has been retired",
+    "is not found for api version",
+    "model not found",
+)
+
+
+def is_insufficient_balance_error(searchable_text: str, status_code: int | None = None) -> bool:
+    """Clasifica errores de saldo o cuota de facturación agotada."""
+    text = (searchable_text or "").lower()
+    return (
+        status_code == 402
+        or any(phrase in text for phrase in _BALANCE_ERROR_PHRASES)
+        or ("quota" in text and "billing" in text)
+        or ("exhausted" in text and "billing" in text)
+    )
+
+
+def is_invalid_api_key_error(
+    searchable_text: str,
+    status_code: int | None = None,
+    *,
+    include_forbidden: bool = True,
+) -> bool:
+    """Clasifica errores de credenciales o API key inválida/expirada."""
+    text = (searchable_text or "").lower()
+    forbidden_codes = (401, 403) if include_forbidden else (401,)
+    if status_code in forbidden_codes or any(phrase in text for phrase in _AUTH_ERROR_PHRASES):
+        return True
+    if not include_forbidden and "invalid" in text and "api key" in text:
+        return True
+    return include_forbidden and ("permission denied" in text or "unauthorized" in text)
+
+
+def is_model_unavailable_error(
+    searchable_text: str,
+    status_code: int | None = None,
+    *,
+    ignore_access_denied_does_not_exist: bool = False,
+) -> bool:
+    """Clasifica modelos retirados, deprecados o inexistentes."""
+    text = (searchable_text or "").lower()
+    if (
+        status_code in (404, 410)
+        or any(phrase in text for phrase in _MODEL_UNAVAILABLE_PHRASES)
+        or ("deprecated" in text and "model" in text)
+    ):
+        return True
+    if "does not exist" in text:
+        if ignore_access_denied_does_not_exist:
+            return "model" in text and "access" not in text
+        return True
+    return False
+
+
 def normalize_llm_error(
     exc: Exception | str,
     provider: str = "",
@@ -210,18 +290,7 @@ def normalize_llm_error(
     code = "unknown_error"
 
     # 1. Saldo / Créditos insuficientes (Prioridad alta)
-    if (
-        status_code == 402
-        or "insufficient_quota" in searchable
-        or "credit_balance_exhausted" in searchable
-        or "credit_balance_too_low" in searchable
-        or "credit balance is too low" in searchable
-        or "no credits remaining" in searchable
-        or "insufficient balance" in searchable
-        or "insufficient funds" in searchable
-        or ("quota" in searchable and "billing" in searchable)
-        or ("exhausted" in searchable and "billing" in searchable)
-    ):
+    if is_insufficient_balance_error(searchable, status_code):
         code = "insufficient_balance"
 
     # 2. Rate Limit (solicitudes/tokens por minuto)
@@ -241,32 +310,11 @@ def normalize_llm_error(
         code = "rate_limit"
 
     # 3. Credenciales / API Key inválida
-    elif (
-        status_code in (401, 403)
-        or "invalid_api_key" in searchable
-        or "incorrect api key" in searchable
-        or "authentication fails" in searchable
-        or "invalid x-api-key" in searchable
-        or "api key not valid" in searchable
-        or "api_key_invalid" in searchable
-        or "permission denied" in searchable
-        or "unauthorized" in searchable
-    ):
+    elif is_invalid_api_key_error(searchable, status_code, include_forbidden=True):
         code = "invalid_key"
 
     # 4. Modelo no encontrado o deprecado
-    elif (
-        status_code in (404, 410)
-        or "model_not_found" in searchable
-        or "has been deprecated" in searchable
-        or "is deprecated" in searchable
-        or ("deprecated" in searchable and "model" in searchable)
-        or "decommissioned" in searchable
-        or "has been retired" in searchable
-        or "does not exist" in searchable
-        or "is not found for api version" in searchable
-        or "model not found" in searchable
-    ):
+    elif is_model_unavailable_error(searchable, status_code, ignore_access_denied_does_not_exist=False):
         code = "model_not_found"
         is_access_issue = any(
             token in searchable

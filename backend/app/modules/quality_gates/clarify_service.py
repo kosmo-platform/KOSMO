@@ -18,6 +18,10 @@ from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
+from app.modules.quality_gates.integration_persistence import (
+    invoke_document_integration_llm,
+    save_integrated_document_if_unchanged,
+)
 from app.modules.quality_gates.models import ClarifySession
 from app.modules.quality_gates.prompts import get_clarify_system_prompt
 from app.modules.quality_gates.schemas import (
@@ -27,7 +31,6 @@ from app.modules.quality_gates.schemas import (
     ClarifySessionResponse,
 )
 from app.modules.quality_gates.utils import (
-    clean_integrated_document,
     get_canonical_integration_prompt,
     normalize_qg_doc_key,
     parse_quality_gates_json,
@@ -453,74 +456,38 @@ def apply_clarify_batch_proposals(
             "Devuelve únicamente el documento markdown completo resultante."
         )
 
-        try:
-            model = project_document_model(
-                _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
-            )
-            messages = [
-                SystemMessage(content=system_instruction),
-                HumanMessage(content=user_integration_prompt),
-            ]
-            res = model.invoke(messages)
-
-            if user_id:
-                _log_chat_token_usage(
-                    project_id,
-                    user_id,
-                    access_token,
-                    provider,
-                    model_name,
-                    f"Clarify-Integration:{real_doc_key}",
-                    user_integration_prompt,
-                    res,
-                    agent_role="Aclarar (Integración)",
-                )
-
-            raw_res = extract_response_text(res)
-            cleaned_refined_text = clean_integrated_document(raw_res, real_doc_key, current_content)
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(
-                status_code=502,
-                detail="clarify_integration_failed",
-            ) from e
-
-        if not cleaned_refined_text or len(cleaned_refined_text) <= 50:
-            raise HTTPException(
-                status_code=502,
-                detail="clarify_integration_failed",
-            )
-        current_content = cleaned_refined_text
+        current_content = invoke_document_integration_llm(
+            access_token=access_token,
+            user_id=user_id,
+            project_id=project_id,
+            raw_doc_key=ctx.doc_key,
+            normalized_doc_key=real_doc_key,
+            content_language=ctx.content_language,
+            provider=provider,
+            model_name=model_name,
+            api_key=api_key,
+            system_prompt=system_instruction,
+            user_prompt=user_integration_prompt,
+            telemetry_stage=f"Clarify-Integration:{real_doc_key}",
+            agent_role="Aclarar (Integración)",
+            current_content=current_content,
+            failure_detail="clarify_integration_failed",
+            resolve_model_fn=_resolve_model,
+            wrap_model_for_language_fn=project_document_model,
+            log_token_usage_fn=_log_chat_token_usage,
+        )
 
     # ── PERSISTENCE VIA SQLALCHEMY ───────────────────────────────────────────
     with get_sync_session() as session:
         if applied_count > 0 and real_doc_key != "specs":
-            stmt = select(Document).where(
-                Document.project_id == p_uuid,
-                Document.doc_key == real_doc_key,
+            save_integrated_document_if_unchanged(
+                session,
+                project_uuid=p_uuid,
+                spec_uuid=s_uuid,
+                normalized_doc_key=real_doc_key,
+                original_content=original_content,
+                updated_content=current_content,
             )
-            if s_uuid:
-                stmt = stmt.where(Document.spec_id == s_uuid)
-            else:
-                stmt = stmt.where(Document.spec_id.is_(None))
-
-            doc_entity = session.execute(stmt).scalar_one_or_none()
-            if doc_entity and doc_entity.content != original_content:
-                raise HTTPException(status_code=409, detail="document_changed")
-            if doc_entity:
-                doc_entity.content = current_content
-                doc_entity.generated = True
-                doc_entity.updated_at = datetime.now(UTC)
-            else:
-                doc_entity = Document(
-                    project_id=p_uuid,
-                    spec_id=s_uuid,
-                    doc_key=real_doc_key,
-                    content=current_content,
-                    generated=True,
-                )
-                session.add(doc_entity)
 
         # Update session
         session_entity = session.scalar(

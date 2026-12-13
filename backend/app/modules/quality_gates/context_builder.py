@@ -5,6 +5,7 @@ Extracts and formats relevant upstream and target documents from PostgreSQL.
 
 from typing import Any
 
+from app.core.external_services import is_empty_dependency_label
 from app.modules.agents.tools import DEFAULT_STEERING
 
 DOC_LABELS = {
@@ -83,7 +84,7 @@ class QualityGatesContext:
             items = [str(item).strip() for item in raw_deps if str(item).strip()]
         else:
             text = str(raw_deps).strip()
-            if not text or text.lower() in ("ninguna", "ninguno", "none"):
+            if is_empty_dependency_label(text):
                 return "Ninguna"
             items = [part.strip() for part in text.split(",") if part.strip()]
 

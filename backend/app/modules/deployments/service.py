@@ -24,12 +24,16 @@ from app.db.session import get_sync_session
 from app.modules.deployments.models import Deployment
 from app.modules.deployments.schemas import (
     STATUS_LIVE,
+    DeploymentStateResponse,
     DeploymentStatus,
     DeploymentUpdateRequest,
 )
 from app.modules.projects.models import Project
 
 logger = logging.getLogger("deployments")
+_TRANSIENT_RENDER_ERRORS = frozenset(
+    {"render_rate_limited", "render_unavailable", "render_github_unavailable"}
+)
 
 
 def build_render_one_click_deploy_url(github_repo: str) -> str:
@@ -215,6 +219,153 @@ class DeploymentService:
             self._build_state_from_project(user_id, project_id)
         )
         return current_status, one_click_deploy_url, expected_urls
+
+    @staticmethod
+    def _preserve_live_urls_while_deploying(
+        candidate_status: DeploymentStatus,
+        persisted_status: DeploymentStatus | None,
+    ) -> DeploymentStatus:
+        if (
+            candidate_status.status == "deploying"
+            and not candidate_status.urls
+            and persisted_status is not None
+            and persisted_status.status == STATUS_LIVE
+            and persisted_status.urls
+        ):
+            return candidate_status.model_copy(update={"urls": persisted_status.urls})
+        return candidate_status
+
+    def _refresh_bound_render_status(
+        self,
+        *,
+        user_id: str,
+        project_id: str,
+        automation: Any,
+        render_key: str | None,
+        repo: str | None,
+        branch: str,
+        deployment_status: DeploymentStatus,
+        persisted_status: DeploymentStatus | None,
+        expected_urls: dict[str, str],
+    ) -> tuple[DeploymentStatus, dict[str, str]]:
+        binding = deployment_status.render_binding or {}
+        if binding.get("slug"):
+            expected_urls = build_expected_render_urls(binding["slug"])
+        expected_repo_url = f"https://github.com/{repo}".lower() if repo else ""
+        if binding.get("repo", "").lower() != expected_repo_url or binding.get("branch") != branch:
+            return (
+                DeploymentStatus(
+                    provider=deployment_status.provider,
+                    status="failed",
+                    error="render_service_branch_mismatch",
+                    dashboard_url=binding.get("dashboard_url"),
+                ),
+                expected_urls,
+            )
+
+        github_key = automation.keys.get_key(user_id, "github") if render_key else None
+        live_status = automation.status(render_key, binding, github_key)
+        if (
+            live_status.status == "failed"
+            and live_status.error in _TRANSIENT_RENDER_ERRORS
+            and persisted_status is not None
+            and persisted_status.status == STATUS_LIVE
+            and persisted_status.urls
+        ):
+            return (
+                persisted_status.model_copy(
+                    update={"warning": live_status.error, "dashboard_url": live_status.dashboard_url}
+                ),
+                expected_urls,
+            )
+
+        refreshed = self._preserve_live_urls_while_deploying(live_status, persisted_status)
+        if refreshed.status == STATUS_LIVE and refreshed.urls:
+            self.sync_live_snapshot(project_id, refreshed, slug=binding.get("slug"))
+        return refreshed, expected_urls
+
+    def _detect_existing_render_services(
+        self,
+        *,
+        user_id: str,
+        project_id: str,
+        automation: Any,
+        render_key: str,
+        repo: str,
+        branch: str,
+        deployment_status: DeploymentStatus | None,
+        persisted_status: DeploymentStatus | None,
+    ) -> DeploymentStatus | None:
+        from app.modules.deployments.render_client import RenderError
+
+        slug = (
+            deployment_status.slug
+            if deployment_status and deployment_status.slug
+            else build_render_subdomain_prefix(repo.split("/")[-1], project_id)
+        )
+        try:
+            github_key = automation.keys.get_key(user_id, "github")
+            detected = automation.track_existing(render_key, repo, branch, slug, github_key)
+            if not detected:
+                return deployment_status
+            refreshed = self._preserve_live_urls_while_deploying(detected, persisted_status)
+            if refreshed.status == STATUS_LIVE and refreshed.urls:
+                self.sync_live_snapshot(project_id, refreshed, slug=slug)
+            return refreshed
+        except RenderError as error:
+            if deployment_status and deployment_status.status in {"awaiting_blueprint", STATUS_LIVE}:
+                return deployment_status.model_copy(update={"warning": error.code})
+            return deployment_status
+
+    def resolve_project_deployment_state(
+        self,
+        user_id: str,
+        project: Project,
+        *,
+        automation: Any | None = None,
+    ) -> DeploymentStateResponse:
+        """Resuelve el estado combinado de Render Blueprint/auto-tracking para un proyecto."""
+        from app.modules.deployments.render_automation import RenderAutomation
+
+        project_id = str(project.id)
+        deployment_status, one_click_deploy_url, expected_urls = self.get_state(user_id, project_id)
+        persisted_status = deployment_status
+        active_automation = automation if automation is not None else RenderAutomation(user_id)
+        render_key = active_automation.key()
+        repo = project.github_repo_name
+        branch = project.github_branch or "main"
+
+        if deployment_status and deployment_status.render_binding:
+            deployment_status, expected_urls = self._refresh_bound_render_status(
+                user_id=user_id,
+                project_id=project_id,
+                automation=active_automation,
+                render_key=render_key,
+                repo=repo,
+                branch=branch,
+                deployment_status=deployment_status,
+                persisted_status=persisted_status,
+                expected_urls=expected_urls,
+            )
+        elif render_key and repo:
+            deployment_status = self._detect_existing_render_services(
+                user_id=user_id,
+                project_id=project_id,
+                automation=active_automation,
+                render_key=render_key,
+                repo=repo,
+                branch=branch,
+                deployment_status=deployment_status,
+                persisted_status=persisted_status,
+            )
+
+        return DeploymentStateResponse(
+            project_id=project_id,
+            deployment=deployment_status,
+            deploy_url=one_click_deploy_url,
+            expected_urls=expected_urls,
+            render_connected=bool(render_key),
+        )
 
     def update_status(
         self,

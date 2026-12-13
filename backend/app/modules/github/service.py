@@ -2,8 +2,10 @@ import base64
 import contextlib
 import contextvars
 import os
+import re
 import subprocess
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -42,6 +44,8 @@ GITHUB_API = GITHUB_API_BASE_URL
 GITHUB_HEADERS = {"Accept": "application/vnd.github.v3+json"}
 
 MAX_PUSH_RETRIES = 3
+_REPOSITORY_SLUG_RE = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
+_GIT_COMMIT_SHA_RE = re.compile(r"[a-f0-9]{40}")
 _GIT_PROCESS_CB: contextvars.ContextVar[Any] = contextvars.ContextVar("_GIT_PROCESS_CB", default=None)
 
 
@@ -346,6 +350,95 @@ class GitHubService:
                 pass
 
         return results
+
+    def fetch_repository_text_file(
+        self,
+        repo_name: str,
+        ref: str,
+        path: str,
+        github_token: str | None = None,
+        *,
+        max_bytes: int = 16_384,
+        http_get: Callable[..., Any] = httpx.get,
+    ) -> str | None:
+        """Fetch bounded UTF-8 text from a GitHub repository file, returning None on 404."""
+        headers = {"Accept": "application/vnd.github.raw+json"}
+        if github_token:
+            headers["Authorization"] = f"Bearer {github_token}"
+        response = http_get(
+            f"{GITHUB_API}/repos/{repo_name}/contents/{path}",
+            headers=headers,
+            params={"ref": ref},
+            timeout=10.0,
+            follow_redirects=False,
+        )
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        if len(response.content) > max_bytes:
+            raise ValueError("github_file_too_large")
+        contents = response.text
+        if response.headers.get("Content-Type", "").startswith("application/json"):
+            payload = response.json()
+            contents = base64.b64decode(payload["content"]).decode("utf-8")
+        return contents.replace("\r\n", "\n").strip()
+
+    def create_repository_file_if_missing(
+        self,
+        repo_name: str,
+        branch: str,
+        path: str,
+        content_text: str,
+        message: str,
+        github_token: str,
+        *,
+        http_put: Callable[..., Any] = httpx.put,
+    ) -> str:
+        """Create a file via GitHub Contents API when absent; returns 'created', 'conflict', or 'failed'."""
+        response = http_put(
+            f"{GITHUB_API}/repos/{repo_name}/contents/{path}",
+            headers={"Authorization": f"Bearer {github_token}", "Accept": "application/vnd.github+json"},
+            json={
+                "branch": branch,
+                "message": message,
+                "content": base64.b64encode(content_text.encode("utf-8")).decode("ascii"),
+            },
+            timeout=10.0,
+            follow_redirects=False,
+        )
+        if response.status_code == 201:
+            return "created"
+        if response.status_code in {409, 422}:
+            return "conflict"
+        return "failed"
+
+    def fetch_branch_head_commit_sha(
+        self,
+        repo_url: str,
+        branch: str,
+        github_token: str | None,
+        *,
+        http_get: Callable[..., Any] = httpx.get,
+    ) -> str | None:
+        """Return latest 40-char commit SHA on a branch when reachable, else None."""
+        if not github_token or not repo_url.startswith("https://github.com/"):
+            return None
+        repo_name = repo_url.removeprefix("https://github.com/")
+        if not _REPOSITORY_SLUG_RE.fullmatch(repo_name) or repo_name.split("/")[-1] in {".", ".."}:
+            return None
+        try:
+            response = http_get(
+                f"{GITHUB_API}/repos/{repo_name}/commits/{quote(branch, safe='')}",
+                headers={"Authorization": f"Bearer {github_token}", "Accept": "application/vnd.github.sha"},
+                timeout=6.0,
+                follow_redirects=False,
+            )
+            sha = response.text.strip()
+            if response.is_success and _GIT_COMMIT_SHA_RE.fullmatch(sha):
+                return sha
+        except httpx.HTTPError:
+            pass
+        return None
 
     def list_project_specs_files(self, project_id: str) -> list[dict[str, str]]:
         """Construye la lista exportable de `specs/` usando el layout canónico del backend."""

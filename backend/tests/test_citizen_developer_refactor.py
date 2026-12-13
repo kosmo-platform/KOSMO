@@ -138,7 +138,6 @@ def test_roadmap_prompt_uses_balanced_domain_partitioning():
 def test_requirements_prompts_use_clean_language_without_objetivo_or_english_ears():
     """Requirements creator, rubric, chat, clarify, and propagation must enforce clean Funcionalidades without Objetivo or English EARS."""
     from app.modules.agents.chat.chat_helpers import _load_requirements_chat_system
-    from app.modules.agents.common.fast_path_evaluators import evaluate_requirements_structure
     from app.modules.agents.prompts.requirements_prompts import build_requirements_prompt_messages
     from app.modules.agents.prompts.templates import (
         REQUIREMENTS_CREATOR_TEMPLATE,
@@ -183,8 +182,3 @@ def test_requirements_prompts_use_clean_language_without_objetivo_or_english_ear
         assert "#### Funcionalidades" in prop_sys
         assert "\n**Objetivo:**" not in prop_sys
         assert "\n#### Criterios de Aceptación" not in prop_sys
-
-    eval_res = evaluate_requirements_structure(
-        "# Requisitos: Inventario\n\n### Requisito 1: Registro\nComo bodeguero, quiero registrar productos.\n\n#### Funcionalidades\n1. Cuando se ingresa un código único, el sistema debe crear el producto.\n"
-    )
-    assert eval_res["result"] == "satisfied"

@@ -35,7 +35,8 @@ sequenceDiagram
 
 ## Decisiones de diseño (respetarlas)
 
-- **Persistencia normalizada**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService._save_deployment_status` guarda o actualiza el registro directamente con `get_sync_session`; `update_status` valida y persiste `status/urls/slug`.
+- **Persistencia y resolución de estado**: El estado vive en `public.deployments`, con `project_id` único y FK a `projects(id)`. `DeploymentService.resolve_project_deployment_state` centraliza la lectura de estado, detección `track_existing`, fallbacks ante errores transitorios de Render y `sync_live_snapshot`; `DeploymentService._save_deployment_status` persiste `status/urls/slug` directamente con `get_sync_session` (manteniendo `router.py` como controlador HTTP delgado).
+- **Delegación de GitHub REST API**: `render_automation.py` delega las consultas y escrituras puntuales de archivos/commits en `GitHubService` (`fetch_repository_text_file`, `create_repository_file_if_missing`, `fetch_branch_head_commit_sha`) y construye enlaces con `RENDER_DASHBOARD_BASE_URL`.
 - **Validación de URLs**: `DeploymentUpdateRequest` solo acepta claves `web`/`api` y valores `http://`/`https://`.
 - El asistente se puede abrir sin clave de Render. Si el usuario conecta su workspace,
   KOSMO puede detectar y consultar los servicios existentes con una clave de lectura.

@@ -19,11 +19,14 @@ from app.modules.agents.common.document_language import project_document_model
 from app.modules.agents.service import _log_chat_token_usage, _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
+from app.modules.quality_gates.integration_persistence import (
+    invoke_document_integration_llm,
+    save_integrated_document_if_unchanged,
+)
 from app.modules.quality_gates.models import Checklist
 from app.modules.quality_gates.prompts import get_checklist_system_prompt
 from app.modules.quality_gates.schemas import ChecklistItem, ChecklistResponse
 from app.modules.quality_gates.utils import (
-    clean_integrated_document,
     get_canonical_integration_prompt,
     normalize_qg_doc_key,
     parse_quality_gates_json,
@@ -327,69 +330,38 @@ def apply_checklist_remediations(
         f"ESTÁ ESTRICTAMENTE PROHIBIDO crear nuevas secciones '##'. Devuelve exactamente UNA copia completa del documento."
     )
 
-    try:
-        resolved_model = project_document_model(
-            _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
-        )
-        res = resolved_model.invoke([
-            SystemMessage(content=integration_system_prompt),
-            HumanMessage(content=user_prompt),
-        ])
-
-        if user_id and access_token:
-            _log_chat_token_usage(
-                project_id,
-                user_id,
-                access_token,
-                provider,
-                model_name,
-                f"Checklist:Remediate:{real_doc_key}",
-                user_prompt,
-                res,
-                agent_role="Checklist (Remediación)",
-            )
-
-        raw_res = extract_response_text(res)
-        updated_content = clean_integrated_document(raw_res, real_doc_key, current_content)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail="checklist_integration_failed",
-        ) from e
-
-    if not updated_content or len(updated_content) <= 50:
-        raise HTTPException(
-            status_code=502,
-            detail="checklist_integration_failed",
-        )
+    updated_content = invoke_document_integration_llm(
+        access_token=access_token,
+        user_id=user_id,
+        project_id=project_id,
+        raw_doc_key=ctx.doc_key,
+        normalized_doc_key=real_doc_key,
+        content_language=ctx.content_language,
+        provider=provider,
+        model_name=model_name,
+        api_key=api_key,
+        system_prompt=integration_system_prompt,
+        user_prompt=user_prompt,
+        telemetry_stage=f"Checklist:Remediate:{real_doc_key}",
+        agent_role="Checklist (Remediación)",
+        current_content=current_content,
+        failure_detail="checklist_integration_failed",
+        resolve_model_fn=_resolve_model,
+        wrap_model_for_language_fn=project_document_model,
+        log_token_usage_fn=_log_chat_token_usage if (user_id and access_token) else None,
+    )
 
     # 4. Save updated document and checklist to DB via SQLAlchemy
     with get_sync_session() as session:
         if updated_content and len(updated_content) > 50:
-            doc_stmt = select(Document).where(Document.project_id == p_uuid, Document.doc_key == real_doc_key)
-            if s_uuid:
-                doc_stmt = doc_stmt.where(Document.spec_id == s_uuid)
-            else:
-                doc_stmt = doc_stmt.where(Document.spec_id.is_(None))
-            target_doc = session.execute(doc_stmt).scalar_one_or_none()
-            if target_doc and target_doc.content != original_content:
-                raise HTTPException(status_code=409, detail="document_changed")
-            if target_doc:
-                target_doc.content = updated_content
-                target_doc.generated = True
-                target_doc.updated_at = datetime.now(UTC)
-            else:
-                session.add(
-                    Document(
-                        project_id=p_uuid,
-                        spec_id=s_uuid,
-                        doc_key=real_doc_key,
-                        content=updated_content,
-                        generated=True,
-                    )
-                )
+            save_integrated_document_if_unchanged(
+                session,
+                project_uuid=p_uuid,
+                spec_uuid=s_uuid,
+                normalized_doc_key=real_doc_key,
+                original_content=original_content,
+                updated_content=updated_content,
+            )
 
         target_chk = session.scalar(
             select(Checklist).where(

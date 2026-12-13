@@ -7,7 +7,7 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 
 ## Arquitectura y Archivos (`models.py`, servicios y router)
 
-- **Archivos del módulo:** `models.py`, `schemas.py`, `router.py`, `utils.py`, `prompts.py` (system prompts JSON canónicos de Clarify, Analyze y Checklist), `context_builder.py` (resuelve UUIDs de dependencias contra `specs_catalog` a nombres legibles y omite el `Steering` técnico en `clarify` sobre `brief`/`discovery`), `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
+- **Archivos del módulo:** `models.py`, `schemas.py`, `router.py`, `utils.py`, `prompts.py` (system prompts JSON canónicos de Clarify, Analyze y Checklist), `context_builder.py` (resuelve UUIDs de dependencias contra `specs_catalog` a nombres legibles y omite el `Steering` técnico en `clarify` sobre `brief`/`discovery`), `integration_persistence.py` (`invoke_document_integration_llm` y `save_integrated_document_if_unchanged`), `clarify_service.py`, `checklist_service.py`, `analyze_service.py`.
 - **`models.py`**:
   - `Checklist`: entidad ORM (`checklists`) para resultados de listas de comprobación y remediaciones sugeridas.
   - `AnalysisReport`: entidad ORM (`analysis_reports`) para informes de consistencia entre artefactos upstream y downstream.
@@ -15,9 +15,9 @@ fase y análisis cruzado de artefactos, con sus "apply" que reescriben documento
 
 ## Reglas
 
-- Los applies (`/checklist/remediate`, `/clarify/apply`, `/analyze/apply`) reescriben documentos:
+- Los applies (`/checklist/remediate`, `/clarify/apply`, `/analyze/apply`) reescriben documentos mediante `invoke_document_integration_llm` + `save_integrated_document_if_unchanged` (`integration_persistence.py`):
   **siempre pasan por el guard de integridad** `app/modules/codegen/lock.py`
-  (`_assert_apply_writable`, que rechaza con `409` en `quality_gates/router.py` si hay un run de codegen activo sobre globales o specs implementadas/en curso/upstream, aun cuando `CODEGEN_LOCK_MODE=blocking` en `projects` devuelve `423`). Además, `assert_phase_order` (`CODEGEN_STRICT_SPEC_ORDER`, default true) bloquea applies sobre specs cuyas predecesoras no estén terminadas. No agregues applies nuevos sin el guard.
+  (`_assert_apply_writable` con `locked_error_to_http_exception`, que responde **HTTP 423** `project_blocked_generating` cuando `CODEGEN_LOCK_MODE=blocking` y **HTTP 409** para otros conflictos de bloqueo). Además, `assert_phase_order` (`CODEGEN_STRICT_SPEC_ORDER`, default true) bloquea applies sobre specs cuyas predecesoras no estén terminadas. No agregues applies nuevos sin el guard.
 - Los applies cargan checklist/report/clarify por `id + project_id + doc_key (+ spec_id)`; un ID ajeno responde 404. No basta con validar el `project_id` de la URL.
 - Antes de reescribir un documento, el apply compara el contenido con el leído antes del LLM; si cambió, responde `409 document_changed` para evitar lost updates.
 - Los endpoints de Quality Gates son síncronos (`def`) para que FastAPI los ejecute en threadpool y no bloqueen el event loop con el LLM.

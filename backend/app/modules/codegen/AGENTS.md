@@ -387,19 +387,19 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
 - `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía `subscribe_generation_events`), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `POST .../reset`, `GET /settings` (política pública; sin lógica de negocio).
 - `schemas.py` — `CodegenRequest` (campos opcionales → se resuelven contra settings), `CodegenTask` (con `implemented_spec_ids`), `CodegenError`, `RuntimeHandle`, `CodegenArtifacts`.
 - `service.py` — `CodegenService` (Façade + registro RAM/SSE): `_validate_generation_prerequisites`, `start_generation()`/`_run_generation_pipeline()` (coordinación macro en 5 sub-fases: `_run_pending_planning_if_needed`, `_prepare_workspace_and_sandbox`, `_run_remediation_loop`, `_push_verified_workspace`, `_cleanup_after_pipeline`), broadcast/replay (`_emit_and_record_event`/`subscribe_generation_events`), y delegación Façade a colaboradores cohesivos (`workspace_git`, `requirements_audit`, `telemetry_and_persistence`, `technical_planning`, `verification_orchestrator`).
-- `workspace_git.py` — Huellas selectivas (`workspace_backend_fingerprint`, `workspace_non_e2e_fingerprint`), baseline/eliminación de migraciones borrador (`remove_draft_migrations`), checkpoints/restore Git en `refs/kosmo/wip-*`, limpieza de efímeros y plantilla de commit.
+- `workspace_git.py` — Huellas selectivas (`workspace_backend_fingerprint`, `workspace_non_e2e_fingerprint`), baseline/eliminación de migraciones borrador (`remove_draft_migrations`), saneamiento y entorno Git sanitizado vía `app/core/git_security.py`, checkpoints/restore Git en `refs/kosmo/wip-*` (`kosmo@kosmo.local`), limpieza de efímeros y plantilla de commit.
 - `requirements_audit.py` — Auditoría multi-lote de cobertura de requisitos EARS (`audit_requirements_coverage`) dimensionada por `context_window`, con índice global de símbolos y halving automático.
 - `telemetry_and_persistence.py` — Tarificación paso a paso (`accumulate_usage`, `record_codegen_usage`), persistencia de `doc_key="code"`/trazabilidad, búsqueda de `spec_id` expirado, `reset_project_code` y limpieza de huérfanos.
 - `technical_planning.py` — Resolución del slot `code` (`resolve_code_agent_provider_and_model`), continuación automática (`invoke_with_continuation`), generación de `technical_requirements` (monolítica o chunked) y planificación de `tasks` (`ensure_headless_tasks`) con respaldo multi-modelo (`candidate_planning_models`).
 - `verification_orchestrator.py` — Orquestación determinista de verificación post-agente (`run_verification_and_collect_issues`, `verify_artifact_contract`), verificaciones estáticas y de contrato (`collect_static_and_contract_issues`), catálogo `verification_checks`, ejecución en `DatabaseSandbox` + `SandboxVerifier` y `build_remediation_prompt`.
 - `engine.py` — `CodegenEngine` (Protocol síncrono: prepare/run/collect/terminate) + `OpenCodeEngine`
-  (`Popen`+`readline`, drenado de stderr y `classify_provider_error`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
+  (`Popen`+`readline`, drenado de stderr y `classify_provider_error` apoyado en `agents/llm_errors.py`; parser inyectable) + `RemoteSandboxEngine` (firma) + `kill_process_tree`/`resolve_binary`.
 - `parsers.py` — `EngineEventParser` (Protocol) + `OpenCodeEventParser`: adaptador NDJSON→CodegenEvent.
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
-- `lock.py` — `CodegenLock` + `LockedError`: guard central de integridad durante runs activos.
-  Lo consumen `projects` (GET/PUT documents, specs/sync), `agents` (fases de generación) y
-  `quality_gates` (applies).
+- `lock.py` — `CodegenLock` + `LockedError` + `locked_error_to_http_exception`: guard central de integridad durante runs activos.
+  Lo consumen `projects` (GET/PUT documents, specs/sync), `agents` (fases de generación),
+  `quality_gates` (applies) y `github` (`pull_project_specs`), unificando HTTP `423` (`project_blocked_generating`) y `409` en conflictos.
   **Modos de bloqueo (`CODEGEN_LOCK_MODE`, default: `blocking`):**
   - `blocking`: cuando un proyecto tiene un run de codegen activo, se bloquea el acceso completo
     a sus documentos (`GET /projects/{id}/documents`, `GET /projects/{id}/documents/{doc_key}`,
@@ -419,16 +419,17 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   pasa el caller vía `CodegenService.get_active_generation(project_id)`).
 - `verification.py` — `create_db_sandbox()` (`SqliteSandbox` por defecto con `CODEGEN_DB_ENGINE=sqlite`, o `PostgresSandbox` dual `kosmo_verify` + `kosmo_dev`, `reset_verify_database`, `attach_container` si `postgres`) y `SandboxVerifier` persistente (`exec_run` por etapas en contenedor aislado sin secretos LLM).
 - `db_profiles.py` — Patrón Strategy (`DatabaseTarget`, `DB_TARGETS`, `resolve_db_engine`, `get_db_target`) que selecciona las plantillas, `render.yaml`, `Dockerfile`, `database.py`, `conftest.py`, CI y gates según `CODEGEN_DB_ENGINE` (`sqlite` default | `postgres` opt-in).
-- `static_gates.py` — Fuente única de reglas estáticas (AST password, seguridad, auth, paridad, calidad, trazabilidad standalone) y `--stage smoke` cerrado (`backend_startup_health_and_cors_script`, `frontend_dist_browser_check_script`); se copia a `.kosmo/check.py` en cada workspace.
+- `static_gates.py` — Fuente única autocontenida (stdlib) de reglas estáticas (AST password, seguridad, auth, paridad, calidad, `collect_generated_test_sources` y trazabilidad standalone) y `--stage smoke` cerrado (`backend_startup_health_and_cors_script`, `frontend_dist_browser_check_script`); se copia a `.kosmo/check.py` en cada workspace.
 - `project_context.py` — Resumen incremental de contratos e interfaces ya implementadas en specs previas (`build_project_context_from_docs`).
 - `technical_requirements.py` — Generador/validador del contrato técnico oculto por spec (`technical_requirements`).
-- `traceability.py` — Matriz requisito ↔ tarea ↔ test ↔ archivos (`.kosmo/specs/<id>/traceability.json`).
+- `traceability.py` — Matriz requisito ↔ tarea ↔ test ↔ archivos (`.kosmo/specs/<id>/traceability.json`) con parser JUnit XML sin DTD/entidades (`_SafeJUnitXMLParser`, previene XXE) y recolección compartida vía `static_gates.collect_generated_test_sources`.
 - `alembic_templates.py` — Plantillas `alembic.ini`, `env.py`, `script.py.mako` inyectadas por `write_base_scaffold`.
 - `e2e_runner.mjs` — Runner Playwright E2E copiado a `.kosmo/e2e/runner.mjs`; `normalizeSelector` cita `[data-testid=...]` con espacios/`@`, `pickLocator` normaliza prefijos `label=`/`testid=` y objetos `selector`, `runApiStep` acepta `expectedStatus`/`expected_status`/`expect_status`, y `expect_text` normaliza espacios/mayúsculas frente a CSS `uppercase` (`sanitize_e2e_ui_flows` además aplana `selector` objeto y corrige `capture` invertidos).
 - `skills/` — Skills copiadas a `.opencode/skills/` en cada workspace (incluye `kosmo-self-review`, `backend-security`, `frontend-design`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`). Ver [skills/NOTICE.md](skills/NOTICE.md).
 - `strategies/` — Subsistema de estrategias de ejecución (patrón Strategy: `provision` → `execute` → `collect` → `cleanup`). Ver [strategies/AGENTS.md](strategies/AGENTS.md).
   - `__init__.py` — Re-exporta `CodegenStrategy`, `LocalStrategy`, `ContainerStrategy`, alias `DockerStrategy` y la factoría `strategy_for(kind)`.
   - `base.py` — `CodegenStrategy` (ABC; `execute` recibe `prompt_override`).
+  - `_stream_execution.py` — `stream_worker_events_with_timeout`, `await_remaining_events_and_worker`, `collect_opencode_artifacts` y `remove_workspace_if_not_retained` compartidos por `LocalStrategy` y `ContainerStrategy`.
   - `local.py` — `LocalStrategy` (subproceso en host con executor + queue asíncrona).
   - `container.py` — `ContainerStrategy` (1 contenedor persistente por run con `sleep` + `exec_create`/`exec_start`, red del sandbox adjunta cuando aplica, streaming NDJSON y montaje bind del workspace).
   - `_container_runtime.py` — Detección de SO, resolución de volúmenes host/DooD (host root obligatorio), `build_persistent_container_config`, `build_opencode_command`, cliente Docker y sanitización de env.

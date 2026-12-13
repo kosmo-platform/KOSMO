@@ -1,15 +1,15 @@
 """Workspace-scoped opt-in deployment for KOSMO's generated Render Blueprint."""
 from __future__ import annotations
 
-import base64
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
 
+from app.core.external_services import RENDER_DASHBOARD_BASE_URL
 from app.db.session import get_sync_session
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.codegen.templates import (
@@ -25,37 +25,26 @@ from app.modules.deployments.service import (
     build_expected_render_urls,
     build_render_subdomain_prefix,
 )
+from app.modules.github.service import _REPOSITORY_SLUG_RE, GitHubService
 from app.modules.projects.models import Project
 
 PROVIDER = "render_automatic"
 TRACKED_PROVIDER = "render_tracked"
 _COMMIT = re.compile(r"[a-f0-9]{40}")
-_REPO = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
+_REPO = _REPOSITORY_SLUG_RE
 _FAILED_DEPLOYS = {"build_failed", "pre_deploy_failed", "update_failed", "canceled"}
 _SERVICE_SUFFIXES = {"static_site": "web", "web_service": "api"}
 
 
 def _github_contents(repo: str, ref: str, path: str, github_token: str | None) -> str | None:
-    headers = {"Accept": "application/vnd.github.raw+json"}
-    if github_token:
-        headers["Authorization"] = f"Bearer {github_token}"
     try:
-        response = httpx.get(
-            f"https://api.github.com/repos/{repo}/contents/{path}",
-            headers=headers, params={"ref": ref}, timeout=10.0, follow_redirects=False,
+        return GitHubService().fetch_repository_text_file(
+            repo, ref, path, github_token, max_bytes=16_384, http_get=httpx.get
         )
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        if len(response.content) > 16_384:
-            raise RenderError("render_blueprint_modified", 409)
-        contents = response.text
-        if response.headers.get("Content-Type", "").startswith("application/json"):
-            payload = response.json()
-            contents = base64.b64decode(payload["content"]).decode("utf-8")
-    except (httpx.HTTPError, ValueError, KeyError):
+    except ValueError:
+        raise RenderError("render_blueprint_modified", 409) from None
+    except (httpx.HTTPError, KeyError):
         raise RenderError("render_github_unavailable") from None
-    return contents.replace("\r\n", "\n").strip()
 
 
 def _verify_blueprint(repo: str, ref: str, slug: str, project_id: str, github_token: str | None) -> bool:
@@ -87,18 +76,18 @@ def _ensure_automatic_file(repo: str, branch: str, slug: str, project_id: str, g
     # GitHub's Contents API refuses to overwrite an existing file without its blob SHA.
     # This also makes a retry safe if a concurrent push added it in the meantime.
     try:
-        response = httpx.put(
-            f"https://api.github.com/repos/{repo}/contents/{AUTOMATIC_RENDER_BLUEPRINT}",
-            headers={"Authorization": f"Bearer {github_token}", "Accept": "application/vnd.github+json"},
-            json={
-                "branch": branch, "message": "chore: preparar el despliegue automático en Render",
-                "content": base64.b64encode(automatic_render_yaml(slug, project_id, engine).encode()).decode("ascii"),
-            },
-            timeout=10.0, follow_redirects=False,
+        outcome = GitHubService().create_repository_file_if_missing(
+            repo,
+            branch,
+            AUTOMATIC_RENDER_BLUEPRINT,
+            automatic_render_yaml(slug, project_id, engine),
+            "chore: preparar el despliegue automático en Render",
+            github_token,
+            http_put=httpx.put,
         )
-        if response.status_code == 201:
+        if outcome == "created":
             return
-        if response.status_code in {409, 422} and _verify_blueprint(repo, branch, slug, project_id, github_token):
+        if outcome == "conflict" and _verify_blueprint(repo, branch, slug, project_id, github_token):
             return
     except httpx.HTTPError:
         raise RenderError("render_github_unavailable") from None
@@ -126,27 +115,11 @@ def _public_service_url(url: str) -> str | None:
 
 
 def _dashboard_url(binding: dict[str, str]) -> str:
-    return binding.get("dashboard_url", "https://dashboard.render.com/")
+    return binding.get("dashboard_url", f"{RENDER_DASHBOARD_BASE_URL}/")
 
 
 def _github_tip(repo: str, branch: str, token: str | None) -> str | None:
-    if not token or not repo.startswith("https://github.com/"):
-        return None
-    repo_name = repo.removeprefix("https://github.com/")
-    if not _REPO.fullmatch(repo_name) or repo_name.split("/")[-1] in {".", ".."}:
-        return None
-    try:
-        response = httpx.get(
-            f"https://api.github.com/repos/{repo_name}/commits/{quote(branch, safe='')}",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github.sha"},
-            timeout=6.0, follow_redirects=False,
-        )
-        sha = response.text.strip()
-        if response.is_success and _COMMIT.fullmatch(sha):
-            return sha
-    except httpx.HTTPError:
-        pass
-    return None
+    return GitHubService().fetch_branch_head_commit_sha(repo, branch, token, http_get=httpx.get)
 
 
 def _deployment_warning(services: dict[str, dict]) -> str | None:
@@ -387,8 +360,8 @@ class RenderAutomation:
         state = DeploymentStatus(
             provider=TRACKED_PROVIDER, status="deploying",
             dashboard_url=dashboard if isinstance(dashboard, str) and dashboard.startswith(
-                "https://dashboard.render.com/"
-            ) else "https://dashboard.render.com/",
+                f"{RENDER_DASHBOARD_BASE_URL}/"
+            ) else f"{RENDER_DASHBOARD_BASE_URL}/",
         )
         if services_by_type.keys() != names_by_type.keys():
             return state

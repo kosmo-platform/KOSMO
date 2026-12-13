@@ -9,9 +9,9 @@ provision()  ──>  execute(engine)  ──>  collect()  ──>  cleanup()
 ```
 
 1. **`provision(task)`**: Prepara el espacio de trabajo en disco, valida la disponibilidad del runtime (ej. conectividad con Docker) y retorna un `RuntimeHandle`.
-2. **`execute(handle, engine, task, prompt_override=None)`**: Orquesta la ejecución del motor streameando eventos NDJSON asíncronos (`CodegenEvent`) al frontend, reutilizando la sesión en remediaciones cuando `prompt_override` está presente.
-3. **`collect(handle)`**: Inspecciona y recopila los archivos fuente generados en el workspace (`CodegenArtifacts`).
-4. **`cleanup(handle, retain_files)`**: Garantiza la liberación estricta de recursos (destrucción de contenedores, terminación de procesos y eliminación de archivos si la retención está configurada como `delete`).
+2. **`execute(handle, engine, task, prompt_override=None)`**: Orquesta la ejecución del motor streameando eventos NDJSON asíncronos (`CodegenEvent`) al frontend mediante `_stream_execution.py` (`stream_worker_events_with_timeout` y `await_remaining_events_and_worker`), reutilizando la sesión en remediaciones cuando `prompt_override` está presente.
+3. **`collect(handle)`**: Inspecciona y recopila los archivos fuente generados en el workspace (`CodegenArtifacts` vía `collect_opencode_artifacts`).
+4. **`cleanup(handle, retain_files)`**: Garantiza la liberación estricta de recursos (destrucción de contenedores, terminación de procesos y eliminación de archivos mediante `remove_workspace_if_not_retained` si `retain_files=False`).
 
 ## Catálogo de Estrategias
 

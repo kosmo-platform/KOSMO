@@ -7,5 +7,5 @@ Reemplazó al antiguo `prompts.py` organizando las plantillas de usuario y rúbr
 - `discovery_prompts.py`, `roadmap_prompts.py`, `specs_prompts.py`, `overview_prompts.py`, `requirements_prompts.py`, `design_prompts.py`, `tasks_prompts.py`: plantillas humanas y rúbricas estructuradas por fase.
 
 ## Reglas
-- Mantén las rúbricas sincronizadas con `common/fast_path_evaluators.py` y `common/phase_graph.py`.
+- Mantén las rúbricas sincronizadas con `system_prompts.py` y `common/phase_graph.py`.
 - Nunca instruyas al LLM a llamar herramientas `read_*` o `save_*` durante las fases generativas.

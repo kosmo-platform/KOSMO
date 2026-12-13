@@ -5,6 +5,8 @@
 - `config.py`: configuración tipada cargada de variables de entorno (incl. `codegen_db_engine="sqlite"`, `codegen_max_remediation_attempts=2`, `codegen_postgres_image`, `codegen_postgres_cpus=1.0`, `codegen_postgres_memory="768m"`, `codegen_pkg_cache_volume=""`, `codegen_strict_spec_order`, `codegen_lock_mode`, `codegen_max_concurrent=5`, `codegen_max_concurrent_per_user=2`, `codegen_stack="fastapi-react"`, `pricing_sync_enabled`, `pricing_models_dev_url`, `pricing_cache_ttl_seconds`, `pricing_request_timeout_seconds`).
 - `crypto.py`: cifrado, descifrado y enmascarado de claves de proveedores.
 - `errors.py`: construcción uniforme de errores HTTP (`http_error()`).
+- `git_security.py`: allowlist de variables de entorno (`GIT_ENV_ALLOWLIST`, `build_sanitized_git_environment`) y saneamiento de repositorios Git no confiables (`sanitize_git_workspace`).
+- `json_parsing.py`: limpieza de bloques Markdown y parseo/reparación JSON compartida (`strip_markdown_fences`, `parse_repaired_json`, `parse_repaired_json_object`).
 - `limiter.py`: limitación de tasa en memoria por ventana deslizante (`SlidingWindowLimiter`).
 - `model_metadata.py`: tabla base embebida de precios USD de referencia usada como respaldo offline por `pricing/`.
 - `workspace.py`: resolución segura de rutas locales por proyecto (`project_workspace`) evitando path traversal.

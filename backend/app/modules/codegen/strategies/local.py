@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import shutil
 from collections.abc import AsyncIterator
-from typing import Any
 
-from app.modules.codegen.engine import CodegenEngine, OpenCodeEngine
+from app.modules.codegen.engine import CodegenEngine
 from app.modules.codegen.events import CodegenEvent, error_event, status_event
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask, RuntimeHandle
+from app.modules.codegen.strategies._stream_execution import (
+    collect_opencode_artifacts,
+    remove_workspace_if_not_retained,
+    stream_worker_events_with_timeout,
+)
 from app.modules.codegen.strategies.base import CodegenStrategy
 
 
@@ -47,43 +49,20 @@ class LocalStrategy(CodegenStrategy):
         else:
             yield status_event("running", "opencode iniciado para autocorrección")
 
-        future = loop.run_in_executor(None, runner)
-        try:
-            async with asyncio.timeout(task.timeout_minutes * 60):
-                while True:
-                    codegen_event = await queue.get()
-                    if codegen_event is None:
-                        break
-                    yield codegen_event
-        except TimeoutError:
-            engine.terminate(task.process)
-            yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
-        finally:
-            # El consumidor (pipeline en background) no puede ser cancelado por el
-            # cliente. Si aun así se cancela (shutdown del backend), drenar la cola
-            # y matar el proceso: nada queda huérfano.
-            if not done.is_set():
-                drain_task = loop.create_task(self._drain(queue, future))
-                drain_task.add_done_callback(lambda _t: None)
-            engine.terminate(task.process)
-
-    @staticmethod
-    async def _drain(queue: asyncio.Queue[CodegenEvent | None], future: Any) -> None:
-        try:
-            while True:
-                codegen_event = await queue.get()
-                if codegen_event is None:
-                    break
-        finally:
-            with contextlib.suppress(Exception):
-                await future
+        worker_future = loop.run_in_executor(None, runner)
+        async for codegen_event in stream_worker_events_with_timeout(
+            event_queue=queue,
+            completion_event=done,
+            worker_future=worker_future,
+            timeout_minutes=task.timeout_minutes,
+            on_finish=lambda _timed_out, _aborted: engine.terminate(task.process),
+        ):
+            yield codegen_event
 
     def collect(self, handle: RuntimeHandle) -> CodegenArtifacts:
-        engine: CodegenEngine = OpenCodeEngine()
-        return engine.collect(handle.workspace_dir)
+        return collect_opencode_artifacts(handle.workspace_dir)
 
     def cleanup(self, handle: RuntimeHandle, retain_files: bool = True) -> None:
         # El proceso se mata vía cancel()/timeout/shutdown (task.process); aquí solo
         # se gestionan los archivos del workspace.
-        if not retain_files:
-            shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+        remove_workspace_if_not_retained(handle.workspace_dir, retain_files=retain_files)

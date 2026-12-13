@@ -2018,7 +2018,10 @@ def _frontend_test_body(name: str, text: str) -> str | None:
     return text[opening:]
 
 
-def _collect_test_texts(workspace: Path) -> dict[str, str]:
+def collect_generated_test_sources(workspace: Path | None) -> dict[str, str]:
+    """Recolecta fuentes de pruebas generadas en backend/frontend excluyendo dependencias."""
+    if workspace is None or not workspace.exists():
+        return {}
     texts: dict[str, str] = {}
     for root in (
         workspace / "src" / "backend" / "tests",
@@ -2103,7 +2106,7 @@ def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list
                 elif not candidate.exists():
                     issues.append(f"{task_id}: no existe el archivo declarado '{rel_path}'.")
 
-    test_texts = _collect_test_texts(workspace)
+    test_texts = collect_generated_test_sources(workspace)
     for req_id, item in requirements.items():
         if tasks_text and req_id not in covered_reqs:
             issues.append(f"Trazabilidad: {req_id} sin tarea asociada en specs/{spec_id}/tasks.md.")

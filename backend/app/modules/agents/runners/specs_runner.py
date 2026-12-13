@@ -9,7 +9,7 @@ from app.modules.agents.common.execution_context import (
     create_phase_token_tracker,
 )
 from app.modules.agents.common.fast_path_evaluators import (
-    evaluate_specs_structure,
+    build_specs_verification_summary,
     serialize_evaluation,
 )
 from app.modules.agents.common.model_factory import get_chat_model
@@ -60,7 +60,7 @@ def run_specs_agent(context: PhaseExecutionContext) -> dict:
     sync_specs_to_db(context.project_id, parsed_specs)
 
     persisted_specs = read_specs_list(context.access_token, context.project_id)
-    specs_evaluation = evaluate_specs_structure(persisted_specs)
+    specs_evaluation = build_specs_verification_summary()
     report_evaluation(context.evaluation_listener, specs_evaluation)
     report_progress(context.status_listener, SpecsPhaseMessages.COMPLETED)
 

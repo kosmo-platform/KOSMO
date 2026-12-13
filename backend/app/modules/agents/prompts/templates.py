@@ -304,9 +304,8 @@ TASKS_CREATOR_TEMPLATE = """## Formato del Documento
 """
 
 TASKS_RUBRIC = """
-- ¿El documento contiene una lista de tareas estructurada con checkboxes de Markdown (`- [ ]`)?
-- ¿Las tareas principales están numeradas o codificadas (ej. T-01, T-02) e indican claramente qué requisitos cubren?
-- ¿Existen subtareas accionables que especifican entregables verificables?
-- ¿Todas las tareas mencionadas mapean de manera lógica a la descripción del módulo, sus requisitos y diseño?
-- ¿No hay estimaciones de tiempo incluidas en el documento?
+- ¿El plan de tareas inicia directamente con '# Plan de Tareas: [Nombre del Módulo]' y está organizado en las 4 fases lógicas (infraestructura/modelos, esquemas/endpoints, interfaz React y pruebas)?
+- ¿Cada tarea usa el encabezado `### TASK-[Número]: [Título]` y declara explícitamente Requisito Satisfecho (`REQ-XX`), Archivo exacto bajo `src/`, Capa, Descripción, Criterio de Aceptación y Dependencias?
+- ¿Cada requisito aprobado del módulo queda trazado a al menos una tarea y una prueba verificable sin inventar rutas heredadas ni wrappers de compatibilidad?
+- ¿El plan omite estimaciones de tiempo, código fuente completo de aplicación y comandos que dejen servidores en segundo plano?
 """

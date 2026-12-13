@@ -5,7 +5,7 @@ Centraliza la ejecución de cada fase SDD invocada a través de la fachada `agen
 ## Modos de Ejecución
 - **LangGraph Creador ↔ Extensor ↔ Revisor (`common/phase_graph.py`, máx. 3 iteraciones):**
   `discovery_runner.py`, `roadmap_runner.py`, `overview_runner.py`, `requirements_runner.py`, `tasks_runner.py`.
-- **1-Turno + Evaluación Mecánica (`fast_path_evaluators.py`):**
+- **1-Turno + Resumen Post-Persistencia (`fast_path_evaluators.py`):**
   `specs_runner.py` (aborta ante truncamiento previo al parseo) y `design_runner.py` (`design` + `design_files`).
 
 ## Reglas

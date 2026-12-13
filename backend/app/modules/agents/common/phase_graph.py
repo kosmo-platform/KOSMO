@@ -6,11 +6,11 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
-import json_repair
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
 
+from app.core.json_parsing import parse_repaired_json_object
 from app.modules.agents.common.content_sanitizers import (
     extract_response_text,
     is_model_output_truncated,
@@ -79,8 +79,8 @@ def _parse_reviewer_json(raw_text: str) -> RubricReviewResult | None:
     if not raw_text or not raw_text.strip():
         return None
     try:
-        data = json_repair.loads(raw_text)
-        if isinstance(data, dict):
+        data = parse_repaired_json_object(raw_text)
+        if data is not None:
             raw_status = str(data.get("status", "")).lower().strip()
             negative_markers = (
                 "unsatisf",
@@ -112,7 +112,6 @@ def _parse_reviewer_json(raw_text: str) -> RubricReviewResult | None:
             score = max(0, min(100, score))
             explanation = str(data.get("explanation", "Evaluación completada."))
             feedback = str(data.get("feedback", ""))
-
             raw_criteria = data.get("criteria", [])
             criteria: list[RubricCriterion] = []
             if isinstance(raw_criteria, list):
@@ -121,7 +120,7 @@ def _parse_reviewer_json(raw_text: str) -> RubricReviewResult | None:
                         criteria.append(
                             RubricCriterion(
                                 name=str(c.get("name", "Criterio")),
-                                passed=bool(c.get("passed", True)),
+                                passed=bool(c.get("passed", status == "satisfied")),
                                 gap=str(c.get("gap")) if c.get("gap") else None,
                             )
                         )

@@ -2,6 +2,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
+from app.core.external_services import is_empty_dependency_label
 from app.modules.agents.system_prompts import get_design_creator_system
 
 
@@ -19,8 +20,7 @@ def build_design_prompt_messages(
 
 
     is_initial_module = (
-        not spec_deps
-        or str(spec_deps).strip().lower() in ("ninguna", "none", "", "[]", "sin dependencias")
+        is_empty_dependency_label(spec_deps)
         or "no hay especificaciones previas" in (accumulated_context or "").lower()
     )
 

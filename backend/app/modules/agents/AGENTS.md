@@ -46,14 +46,14 @@ app/modules/agents/
 - **`service.py`** es una fachada de re-exportación; la lógica real vive en `runners/*_runner.py`, `prompts/*_prompts.py` y `common/`.
 - **Dos modos de ejecución según fase:**
   - **LangGraph Creador ↔ Extensor ↔ Revisor (`common/phase_graph.py`, `max_iterations=3`):** usado por 5 fases (**`discovery`**, **`roadmap`**, **`overview`**, **`requirements`**, **`tasks`**) con recuperación automática de truncamiento (`draft_extender`) y auditoría estructurada LLM (`quality_auditor`).
-  - **1-Turno + Evaluación Mecánica Fast-Path:** usado por **`specs_runner.py`** (detectando truncamiento antes de parsear JSON) y **`design_runner.py`** (`design_generation.py` + `fast_path_evaluators.py`).
+  - **1-Turno + Validación Real + Resumen SSE:** usado por **`specs_runner.py`** (detectando truncamiento antes de parsear JSON) y **`design_runner.py`** (`design_generation.py` + `validate_design_artifacts`), emitiendo tarjetas de resumen SSE vía `fast_path_evaluators.py`.
 - **Pre-carga y Persistencia Determinista:** Python carga en memoria el contexto previo (Roadmap, Overview, Upstream Specs, Steering) y persiste directamente en PostgreSQL (`save_phase_document` / `sync_specs_to_db`) antes de emitir `complete`.
 - **Preservación del Grafo de Dependencias (DAG):** `sync_specs_to_db` asigna `position = i` y registra `SpecDependency(spec_id, depends_on_spec_id)` para inyección upstream posterior.
 
 ### 2. `router.py` (Transporte HTTP y Streaming SSE)
 - Expone el endpoint de streaming:
   `POST /agents/projects/{project_id}/generate/stream`
-- **Control de Bloqueo e Integridad**: Valida mediante `_assert_phase_writable` (`app/modules/codegen/lock.py`) tanto en `POST /generate/stream` como en `POST /chat` y `POST /chat/stream` (cuando reciben `spec_id`) que el proyecto no esté en ejecución activa ni viole `CODEGEN_STRICT_SPEC_ORDER`.
+- **Control de Bloqueo e Integridad**: Valida mediante `_assert_phase_writable` (`app/modules/codegen/lock.py` + `locked_error_to_http_exception`, **HTTP 423** o **409**) tanto en `POST /generate/stream` como en `POST /chat` y `POST /chat/stream` (cuando reciben `spec_id`) que el proyecto no esté en ejecución activa ni viole `CODEGEN_STRICT_SPEC_ORDER`.
 - **Resolución de Configuración**: Obtiene claves API de `ApiKeysService` y configuraciones por proyecto/globales de `AgentConfigService` (incluyendo el slot dedicado `chat` en `DEFAULT_CONFIGS` y el fallback `DEFAULT_RUBRICS` cuando no hay rúbrica personalizada en `AgentConfig`).
 - **Canal de Eventos SSE**:
   - Emite eventos `thinking` en tiempo real informando al usuario de cada paso (`Paso 1: Pre-cargando contexto...`, `Paso 2: Generando...`, `Paso 3: Persistiendo...`, `Paso 4: Validación aprobada...`).

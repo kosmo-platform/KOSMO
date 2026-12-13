@@ -4,7 +4,7 @@
 
 El directorio `backend/` alberga el núcleo de la API REST y el motor de Spec-Driven Development (SDD) de KOSMO, construido sobre Python 3.12 y FastAPI. Sus responsabilidades fundamentales son:
 1. **API REST y Streaming SSE**: Exponer la API HTTP bajo el prefijo `/api/v1`, ofreciendo canales Server-Sent Events (SSE) para el seguimiento en tiempo real de la generación de especificaciones y código.
-2. **Persistencia Relacional PostgreSQL**: Gestionar el modelo de datos relacional mediante SQLAlchemy 2.0 ORM, con repositorios modulares y sesiones desacopladas (asíncronas para HTTP, síncronas para workers en segundo plano).
+2. **Persistencia Relacional PostgreSQL**: Gestionar el modelo de datos relacional mediante SQLAlchemy 2.0 ORM, con consultas tipadas y sesiones síncronas (`get_sync_session()`).
 3. **Evolución del Esquema con Alembic**: Garantizar el versionado estricto y seguro de la base de datos sin ejecutar DDL manual.
 4. **Autenticación Local Nativa**: Proveer validación de identidad e inyección de contexto de usuario (`CurrentUser`) mediante PostgreSQL, Bcrypt y JWT (HS256).
 5. **Pipeline SDD y Persistencia Determinista**: Orquestar las fases del flujo Citizen Developer con pre-carga de contexto en memoria, prompts sin tool-calling estocástico y persistencia directa/awaitable en base de datos antes de emitir `complete`.
@@ -24,7 +24,7 @@ backend/
 ├── app/
 │   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS, warm-up de pricing y montaje de rutas
 │   ├── core/                     # Config, crypto, errors, limiter, workspace, catálogo dinámico de modelos (`catalog/`) y tarifas (`pricing/`)
-│   ├── db/                       # Base declarativa, sesiones SQLAlchemy (async/sync) y registro central de 16 modelos ORM
+│   ├── db/                       # Base declarativa, sesiones síncronas SQLAlchemy (`get_sync_session()`) y registro central de 16 modelos ORM
 │   └── modules/                  # Rebanadas verticales de negocio (Package-by-Feature):
 │       ├── auth/                 # Identidad, perfiles de usuario y hashing de credenciales
 │       ├── projects/             # Proyectos, specs, DAG, traducción multi-idioma y documentos
@@ -42,7 +42,7 @@ backend/
 ├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
 ├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
-└── tests/                        # Suite automatizada (46 archivos, 461 passed / 25 skipped / 13 subtests; 486 tests recolectados)
+└── tests/                        # Suite automatizada (51 archivos, 491 passed / 25 skipped / 15 subtests; 516 tests recolectados)
 ```
 
 ---
@@ -52,7 +52,7 @@ backend/
 ### 1. Flujo de Peticiones por Capas
 ```mermaid
 flowchart LR
-    C["Cliente HTTP / SSE"] --> R["Router (FastAPI + Pydantic)"] --> S["Service (Dominio)"] --> RE["Repository (SQLAlchemy)"] --> M["Models (ORM)"]
+    C["Cliente HTTP / SSE"] --> R["Router (FastAPI + Pydantic)"] --> S["Service (Dominio + SQLAlchemy)"] --> M["Models (ORM)"]
 ```
 
 ### 2. Pipeline SDD: LangGraph Multi-Turno vs 1-Turno y Persistencia Determinista

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.external_services import is_empty_dependency_label
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
 
 
@@ -142,7 +143,7 @@ def reconcile_specs(
         deps: set[uuid.UUID] = set()
         for entry in entries:
             value = _key(str(entry))
-            if value in {"", "none", "ninguna", "ninguno", "n/a", "ningunas", "sin dependencias"}:
+            if is_empty_dependency_label(value):
                 continue
             dependency = aliases.get(value) or by_id.get(str(entry))
             if dependency:

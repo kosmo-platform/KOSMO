@@ -10,7 +10,7 @@ from app.modules.agents.common.execution_context import (
     create_phase_token_tracker,
 )
 from app.modules.agents.common.fast_path_evaluators import (
-    evaluate_design_artifacts,
+    build_design_verification_summary,
     serialize_evaluation,
 )
 from app.modules.agents.common.notification_helpers import report_evaluation, report_progress
@@ -91,7 +91,7 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
     report_progress(context.status_listener, "Paso 3: Persistiendo artefactos de diseño (Árbol de Directorios y Diagrama de Clases)...")
     service.save_design_artifacts(context.project_id, context.spec_id, design_files, design_classes)
 
-    design_evaluation = evaluate_design_artifacts(design_classes, design_files)
+    design_evaluation = build_design_verification_summary()
     report_evaluation(context.evaluation_listener, design_evaluation)
     report_progress(context.status_listener, "Paso 4: Árbol y diagrama validados y guardados. Diseño de módulo listo.")
 

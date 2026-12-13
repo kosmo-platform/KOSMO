@@ -1,14 +1,12 @@
-import json
 import logging
-import re
 import uuid
 from pathlib import Path
 from typing import Any
 
-import json_repair
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
 
+from app.core.json_parsing import parse_repaired_json_object
 from app.db.session import get_sync_session
 from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.models import ChatMessage
@@ -216,41 +214,7 @@ def _load_design_chat_system() -> str:
 
 
 def parse_llm_json(content_text: str) -> dict | None:
-    if not content_text:
-        return None
-
-    clean_text = str(content_text).strip()
-    if "```json" in clean_text:
-        clean_text = re.sub(r"^```json\s*", "", clean_text)
-        clean_text = re.sub(r"\s*```$", "", clean_text)
-    if "```" in clean_text:
-        clean_text = re.sub(r"^```\s*", "", clean_text)
-        clean_text = re.sub(r"\s*```$", "", clean_text)
-
-    try:
-        parsed = json_repair.loads(clean_text)
-        if isinstance(parsed, dict) and "reply_text" in parsed:
-            return parsed
-    except Exception:
-        pass
-
-    match = re.search(r"\{[\s\S]*\}", clean_text)
-    if match:
-        json_str = match.group(0)
-        try:
-            parsed = json_repair.loads(json_str)
-            if isinstance(parsed, dict) and "reply_text" in parsed:
-                return parsed
-        except Exception:
-            pass
-        try:
-            parsed = json.loads(json_str, strict=False)
-            if isinstance(parsed, dict) and "reply_text" in parsed:
-                return parsed
-        except Exception:
-            pass
-
-    return None
+    return parse_repaired_json_object(content_text, required_keys=("reply_text",))
 
 
 def _log_chat_token_usage(

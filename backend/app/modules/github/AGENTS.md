@@ -52,8 +52,7 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
   (`not_configured`, `unknown`; si GitHub responde 401 borra la clave y retorna `not_configured`).
 - `push_files`: sin auto-create de repos, branch URL-encoded, retry en conflicto de ref (409/422)
   y soporte de borrados vía `deleted_paths` (entries con `sha: None`).
-- `pull_files` baja todo `specs/**` (árbol recursivo + contents); el backend es quien hace el
-  push/pull, nunca el navegador ni el agente LLM.
+- `pull_files` baja todo `specs/**` (árbol recursivo + contents); `pull_project_specs` valida integridad vía `CodegenLock` (`423`/`409` con `locked_error_to_http_exception`) antes de escribir documentos. Además `fetch_repository_text_file`, `create_repository_file_if_missing` y `fetch_branch_head_commit_sha` centralizan las consultas/creaciones puntuales sobre Contents y Commits usadas por `deployments/render_automation.py`. El backend es quien hace el push/pull, nunca el navegador ni el agente LLM.
 - Cualquier ruta nueva debe exigir `CurrentUser` y reflejarse en el cliente/hook frontend que la consume.
 
 ## Codegen (git nativo — backend)
@@ -70,8 +69,8 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
 - `_run_git(args, cwd, token)`: el token viaja por `GIT_CONFIG_COUNT/KEY_0/VALUE_0`
   (`http.extraHeader`), nunca en argv/URL. Usa un entorno allowlist sin secretos del backend,
   `GIT_CONFIG_GLOBAL/SYSTEM` desactivados y `GIT_TERMINAL_PROMPT=0`.
-- `_sanitize_git_workspace(ws)`: antes de commit/push elimina hooks, `core.hooksPath`,
-  `fsmonitor`, `sshCommand`, filtros y credential helpers; rechaza `.git/config` symlink.
+- `_sanitize_git_workspace(ws)` y `_git_environment()` re-exportan la implementación compartida de `app/core/git_security.py`: antes de commit/push eliminan hooks, `core.hooksPath`,
+  `fsmonitor`, `sshCommand`, filtros y credential helpers; rechazan `.git/config` symlink y filtran variables sensibles de `os.environ`.
   Commit y push usan `--no-verify`. El workspace generado nunca se confía.
 - `push_files`/Git Data API queda **solo para el push manual de specs del `GitPanelModal`** (fuente navegador);
   el codegen no lo usa.

@@ -26,6 +26,12 @@ import psutil
 
 from app.core.config import settings
 from app.core.crypto import redact_secrets
+from app.core.git_security import GIT_ENV_ALLOWLIST
+from app.modules.agents.llm_errors import (
+    is_insufficient_balance_error,
+    is_invalid_api_key_error,
+    is_model_unavailable_error,
+)
 from app.modules.codegen.events import CodegenEvent, error_event
 from app.modules.codegen.parsers import EngineEventParser, OpenCodeEventParser
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenTask
@@ -33,23 +39,9 @@ from app.modules.codegen.templates import build_prompt, write_large_prompt_to_fi
 
 MAX_FILE_BYTES = 500_000
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
-LOCAL_ENV_ALLOWLIST = frozenset(
+LOCAL_ENV_ALLOWLIST = GIT_ENV_ALLOWLIST | frozenset(
     {
-        "PATH",
-        "HOME",
-        "USER",
-        "LOGNAME",
         "SHELL",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
-        "SYSTEMROOT",
-        "WINDIR",
-        "COMSPEC",
-        "PATHEXT",
         "APPDATA",
         "LOCALAPPDATA",
         "XDG_CONFIG_HOME",
@@ -142,31 +134,6 @@ _HTTP_401_RE = re.compile(
     r"(?:\bstatus(?:code)?\s*[:=]\s*401\b|\bhttp/?\d*(?:\.\d+)?\s+401\b)",
     re.IGNORECASE,
 )
-_AUTH_ERROR_PHRASES = (
-    "authentication fails",
-    "incorrect api key",
-    "invalid x-api-key",
-    "api key not valid",
-    "api_key_invalid",
-    "invalid_api_key",
-    "unauthorized api key",
-    "your api key has expired",
-    "expired api key",
-)
-_BALANCE_ERROR_PHRASES = (
-    "insufficient balance",
-    "credit balance is too low",
-    "billing hard limit",
-)
-_MODEL_UNAVAILABLE_PHRASES = (
-    "has been deprecated",
-    "is deprecated",
-    "decommissioned",
-    "has been retired",
-    "model_not_found",
-    "model not found",
-    "is not found for api version",
-)
 # Tope soportado por OpenCode (`MAX_TIMEOUT_MS = 600000`, 10 min) y alineado con SandboxVerifier.
 OPENCODE_BASH_TIMEOUT_MS = "600000"
 
@@ -185,30 +152,21 @@ def _extract_error_status_code(exc: BaseException) -> Any:
 
 
 def classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str, str] | None:
-    msg_lower = (raw_msg or "").lower()
-    if (
-        status_code == 402
-        or any(phrase in msg_lower for phrase in _BALANCE_ERROR_PHRASES)
-        or _HTTP_402_RE.search(raw_msg or "")
-    ):
+    raw_text = raw_msg or ""
+    msg_lower = raw_text.lower()
+    numeric_status = status_code if isinstance(status_code, int) else None
+    if is_insufficient_balance_error(msg_lower, numeric_status) or _HTTP_402_RE.search(raw_text):
         return (
             "insufficient_balance",
             "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
         )
-    if (
-        status_code == 401
-        or any(phrase in msg_lower for phrase in _AUTH_ERROR_PHRASES)
-        or ("invalid" in msg_lower and "api key" in msg_lower)
-    ):
+    if is_invalid_api_key_error(msg_lower, numeric_status, include_forbidden=False):
         return (
             "invalid_api_key",
             "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
         )
-    if (
-        status_code in (404, 410)
-        or any(phrase in msg_lower for phrase in _MODEL_UNAVAILABLE_PHRASES)
-        or ("deprecated" in msg_lower and "model" in msg_lower)
-        or ("does not exist" in msg_lower and "model" in msg_lower and "access" not in msg_lower)
+    if is_model_unavailable_error(
+        msg_lower, numeric_status, ignore_access_denied_does_not_exist=True
     ):
         return (
             "model_not_found",

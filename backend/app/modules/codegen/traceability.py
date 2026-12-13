@@ -8,11 +8,13 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from app.modules.codegen.static_gates import _find_test, read_generated_text
+from app.modules.codegen.static_gates import (
+    _find_test,
+    collect_generated_test_sources,
+    read_generated_text,
+)
 from app.modules.codegen.tasks_contract import parse_task_plan
 from app.modules.codegen.technical_requirements import TEST_NAME_RE, required_test_names
-
-_TEST_FILE_SUFFIXES = {".py", ".ts", ".tsx"}
 
 
 @dataclass
@@ -50,30 +52,6 @@ def _technical_requirements(value: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return result
 
 
-def _test_texts(workspace: Path | None) -> dict[str, str]:
-    if workspace is None or not workspace.exists():
-        return {}
-    texts: dict[str, str] = {}
-    roots = (
-        workspace / "src" / "backend" / "tests",
-        workspace / "src" / "backend" / "backend" / "tests",
-        workspace / "src" / "frontend" / "src",
-        workspace / "src" / "frontend" / "tests",
-    )
-    for root in roots:
-        if not root.exists():
-            continue
-        for path in root.rglob("*"):
-            if not path.is_file() or path.suffix not in _TEST_FILE_SUFFIXES:
-                continue
-            if any(part in {"node_modules", ".venv", "dist"} for part in path.parts):
-                continue
-            content = read_generated_text(path)
-            if content:
-                texts[path.as_posix()] = content
-    return texts
-
-
 def build_traceability(
     workspace: Path | None,
     technical_value: dict[str, Any],
@@ -84,7 +62,7 @@ def build_traceability(
     report = TraceabilityReport(spec_id=str(technical_value.get("spec_id") or "") or None)
     technical = _technical_requirements(technical_value)
     tasks = parse_task_plan(tasks_text)
-    texts = _test_texts(workspace) if check_artifacts else {}
+    texts = collect_generated_test_sources(workspace) if check_artifacts else {}
 
     for req_id, item in technical.items():
         report.requirements[req_id] = RequirementTrace()

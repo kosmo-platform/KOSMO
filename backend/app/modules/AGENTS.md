@@ -27,7 +27,7 @@ app/modules/
 
 ### 1. `agents/` — Orquestación de Fases SDD y LLMs
 - **Responsabilidad**: Ejecución de las fases Discovery, Roadmap, Specs, Overview, Requirements, Design y Tasks (`runners/`, `prompts/`, `common/`), además de chat (`chat/`), traducción (`translation_engine.py`) y propagación (`propagation/`).
-- **Flujo**: 5 fases (`discovery`, `roadmap`, `overview`, `requirements`, `tasks`) ejecutan LangGraph Creador ↔ Extensor ↔ Revisor (`phase_graph.py`), mientras `specs` y `design` corren en 1-Turn con evaluación mecánica (`fast_path_evaluators.py`); `service.py` actúa como fachada de re-exportación.
+- **Flujo**: 5 fases (`discovery`, `roadmap`, `overview`, `requirements`, `tasks`) ejecutan LangGraph Creador ↔ Extensor ↔ Revisor (`phase_graph.py`), mientras `specs` y `design` corren en 1-Turn con resumen post-persistencia (`fast_path_evaluators.py`); `service.py` actúa como fachada de re-exportación.
 - **Subpaquete `propagation/`**: Análisis de impacto asistido por LLM y propagación de cambios en cascada downstream a lo largo del DAG de dependencias.
 
 ### 2. `projects/` — Núcleo de Proyectos, Especificaciones y Documentos

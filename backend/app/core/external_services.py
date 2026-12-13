@@ -1,6 +1,8 @@
 """Shared external service endpoints, SSE headers, and canonical document-key helpers."""
 from __future__ import annotations
 
+from typing import Any
+
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_WEB_BASE_URL = "https://github.com"
 RENDER_API_BASE_URL = "https://api.render.com/v1"
@@ -13,8 +15,15 @@ SSE_STREAM_HEADERS: dict[str, str] = {
 }
 
 EMPTY_DEPENDENCY_MARKERS: frozenset[str] = frozenset(
-    {"", "ninguna", "ninguna.", "ninguno", "n/a", "na", "none", "sin dependencias"}
+    {"", "ninguna", "ninguna.", "ningunas", "ninguno", "n/a", "na", "none", "sin dependencias", "[]"}
 )
+
+
+def is_empty_dependency_label(raw_value: Any) -> bool:
+    """True when a dependency token or text represents absence of upstream dependencies."""
+    if raw_value is None:
+        return True
+    return str(raw_value).strip().lower() in EMPTY_DEPENDENCY_MARKERS
 
 
 def to_agent_slot_stage_key(document_key: str) -> str:

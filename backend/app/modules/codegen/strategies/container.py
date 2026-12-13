@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import shutil
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -24,6 +23,11 @@ from app.modules.codegen.strategies._container_runtime import (
     build_opencode_command,
     build_persistent_container_config,
     ensure_runner_image,
+)
+from app.modules.codegen.strategies._stream_execution import (
+    collect_opencode_artifacts,
+    remove_workspace_if_not_retained,
+    stream_worker_events_with_timeout,
 )
 from app.modules.codegen.strategies.base import CodegenStrategy
 
@@ -251,45 +255,25 @@ class ContainerStrategy(CodegenStrategy):
                 loop.call_soon_threadsafe(queue.put_nowait, None)
                 loop.call_soon_threadsafe(done.set)
 
-        future = loop.run_in_executor(None, runner)
-        timed_out = False
-        aborted = False
-        try:
-            async with asyncio.timeout(task.timeout_minutes * 60):
-                while True:
-                    codegen_event = await queue.get()
-                    if codegen_event is None:
-                        break
-                    yield codegen_event
-        except TimeoutError:
-            timed_out = True
-            yield error_event("timeout", f"Tiempo máximo superado ({task.timeout_minutes} min)")
-        except asyncio.CancelledError:
-            aborted = True
-            raise
-        finally:
-            if not done.is_set():
-                drain_task = loop.create_task(self._drain(queue, future))
-                drain_task.add_done_callback(lambda _t: None)
+        worker_future = loop.run_in_executor(None, runner)
+
+        def cleanup_container_after_stream(timed_out: bool, aborted: bool) -> None:
             if timed_out or aborted or task.cancel_requested:
                 adapter.kill()
                 handle.container_id = None
             task.process = None
 
-    @staticmethod
-    async def _drain(queue: asyncio.Queue[CodegenEvent | None], future: Any) -> None:
-        try:
-            while True:
-                codegen_event = await queue.get()
-                if codegen_event is None:
-                    break
-        finally:
-            with contextlib.suppress(Exception):
-                await future
+        async for codegen_event in stream_worker_events_with_timeout(
+            event_queue=queue,
+            completion_event=done,
+            worker_future=worker_future,
+            timeout_minutes=task.timeout_minutes,
+            on_finish=cleanup_container_after_stream,
+        ):
+            yield codegen_event
 
     def collect(self, handle: RuntimeHandle) -> CodegenArtifacts:
-        engine: CodegenEngine = OpenCodeEngine()
-        return engine.collect(handle.workspace_dir)
+        return collect_opencode_artifacts(handle.workspace_dir)
 
     def cleanup(self, handle: RuntimeHandle, retain_files: bool = True) -> None:
         if handle.container_id:
@@ -304,5 +288,4 @@ class ContainerStrategy(CodegenStrategy):
                 pass
             handle.container_id = None
 
-        if not retain_files:
-            shutil.rmtree(handle.workspace_dir, ignore_errors=True)
+        remove_workspace_if_not_retained(handle.workspace_dir, retain_files=retain_files)

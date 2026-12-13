@@ -47,7 +47,7 @@ stateDiagram-v2
 - **`execution_context.py`**: `PhaseExecutionContext` con credenciales, proveedor/modelo, listeners SSE, `cancelled` (`threading.Event`) y `deadline` monotónico (importa `TokenUsageLoggerCallback` desde `agents/token_tracking_service.py`).
 - **`persistence_helpers.py`**: `save_phase_document` (persistencia síncrona/awaitable antes de `complete`) y sincronización determinista de specs/dependencias.
 - **`document_language.py`**: `project_document_model`, `DOCUMENT_PHASES`, `phase_prompt_messages` y utilidades de idioma del proyecto (`es`/`en`).
-- **`fast_path_evaluators.py`**: evaluadores estructurales mecánicos de 0 ms para fases 1-Turn (`specs`, `design`).
+- **`fast_path_evaluators.py`**: constructores explícitos de tarjetas resumen SSE post-persistencia (`build_phase_verification_summary`, `build_specs_verification_summary`, `build_design_verification_summary`, `serialize_evaluation`).
 - **`notification_helpers.py` & `phase_messages.py`**: helpers para emisión de progreso/eventos SSE y construcción de mensajes por iteración sin duplicar borradores previos.
 
 ### 4. Fábrica de Modelos (`model_factory.py`)
