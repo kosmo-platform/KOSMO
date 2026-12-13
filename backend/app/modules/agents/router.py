@@ -329,18 +329,6 @@ def save_config(
     )
 
 
-@router.get("/configs/defaults")
-def get_defaults():
-    from app.modules.agents.config_service import DEFAULT_CONFIGS
-
-    rubrics = dict(DEFAULT_RUBRICS)
-    return {
-        "configs": DEFAULT_CONFIGS,
-        "rubrics": rubrics,
-        "sdd_workflow": get_sdd_workflow_catalog_payload(),
-    }
-
-
 @router.get("/sdd-workflow", response_model=SddWorkflowCatalogResponse)
 def get_sdd_workflow_catalog() -> dict:
     """Devuelve el catálogo canónico del flujo SDD (fases, visibilidad, calidad y slots)."""
@@ -602,7 +590,6 @@ async def project_phase_chat_stream(
 
 
 @router.patch("/chat-messages/{message_id}/status")
-@router.patch("/projects/{project_id}/chat-messages/{message_id}/status")
 @rate_limit("30/minute")
 async def update_message_proposal_status_endpoint(
     message_id: str,

@@ -47,13 +47,6 @@ class GitPushRequest(BaseModel):
     _check_branch = field_validator("branch")(validate_safe_branch)
 
 
-class GitPullRequest(BaseModel):
-    repo_name: str = Field(..., pattern=_REPO_PATTERN, max_length=200)
-    branch: str = Field(default="main", pattern=_BRANCH_PATTERN, max_length=120)
-
-    _check_branch = field_validator("branch")(validate_safe_branch)
-
-
 class GitRepoInfo(BaseModel):
     id: int
     name: str

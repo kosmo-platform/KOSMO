@@ -106,16 +106,3 @@ def reveal_key(
     api_keys_service = ApiKeysService()
     revealed_api_key = api_keys_service.reveal_key(current_user.id, provider)
     return RevealResponse(provider=provider, key=revealed_api_key)
-
-
-@router.post("/{provider}/sync-models", response_model=TestKeyResponse)
-@rate_limit("10/minute")
-def sync_models_for_provider(
-    provider: str,
-    request: Request,
-    current_user: CurrentUser = Depends(get_current_user),
-) -> TestKeyResponse:
-    """Tests the saved API key and refreshes active models from the provider."""
-    api_keys_service = ApiKeysService()
-    is_valid, validation_error = api_keys_service.test_saved_key(current_user.id, provider)
-    return TestKeyResponse(ok=is_valid, provider=provider, error=validation_error)

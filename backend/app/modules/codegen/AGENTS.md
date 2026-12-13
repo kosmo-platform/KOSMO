@@ -398,7 +398,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   **Regla: los engines hablan CodegenEvent; el formato de transporte de cada motor se traduce en su
   parser propio. Un motor futuro solo implementa su parser — service/router/frontend no se tocan.**
 - `lock.py` — `CodegenLock` + `LockedError` + `locked_error_to_http_exception`: guard central de integridad durante runs activos.
-  Lo consumen `projects` (GET/PUT documents, specs/sync), `agents` (fases de generación),
+  Lo consumen `projects` (GET/PUT documents), `agents` (fases de generación),
   `quality_gates` (applies) y `github` (`pull_project_specs`), unificando HTTP `423` (`project_blocked_generating`) y `409` en conflictos.
   **Modos de bloqueo (`CODEGEN_LOCK_MODE`, default: `blocking`):**
   - `blocking`: cuando un proyecto tiene un run de codegen activo, se bloquea el acceso completo

@@ -6,7 +6,7 @@ Este paquete implementa el **Patrón Adapter / Strategy** para mantener los mode
 
 ```mermaid
 flowchart LR
-    AK["api_keys._validate_provider_api_key / sync-models"] --> REG["registry.get_model_adapter(provider)"]
+    AK["api_keys._validate_provider_api_key / test_saved_key"] --> REG["registry.get_model_adapter(provider)"]
     REG --> ADP["adapters/{openai,google,anthropic,deepseek}.py"]
     ADP -->|"DiscoveredModel[]"| SVC["ProviderCatalogService (service.py)"]
     SVC --> DB["provider_models (models.py)"]
@@ -41,4 +41,4 @@ flowchart LR
 
 - **Cero Modelos Quemados**: Si un proveedor no ha sido sincronizado con una clave válida, su lista de modelos es estrictamente `[]`.
 - **Autenticación Externa Obligatoria**: Las APIs de OpenAI, Google, Anthropic y DeepSeek exigen tokens válidos (retornan `HTTP 401 Unauthorized` ante peticiones sin autenticación). El backend nunca realiza consultas a proveedores si la API key no está registrada en el sistema.
-- **Sincronización Transparente**: El descubrimiento de modelos en vivo ocurre durante la validación de la clave (`_validate_provider_api_key`), al consultar claves existentes si la BD está limpia (o en segundo plano cuando `last_synced_at` supera el TTL), o a través del endpoint autenticado `POST /api/v1/auth/me/api-keys/{provider}/sync-models`.
+- **Sincronización Transparente**: El descubrimiento de modelos en vivo ocurre durante la validación de la clave (`_validate_provider_api_key` / `POST /api/v1/auth/me/api-keys/{provider}/test`), y al consultar claves existentes si la BD está limpia (o en segundo plano cuando `last_synced_at` supera el TTL).

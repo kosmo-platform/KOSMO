@@ -9,8 +9,6 @@ from app.modules.github.schemas import (
     GitHubDeviceStartResponse,
     GitHubDisconnectResponse,
     GitHubStatusResponse,
-    GitPullRequest,
-    GitPushRequest,
     GitRepoCreateRequest,
     GitRepoInfo,
     ProjectSpecsPullResponse,
@@ -52,16 +50,6 @@ def create_github_repo(
     )
 
 
-@router.post("/push")
-@rate_limit("10/minute")
-def push_to_github(
-    request: Request,
-    payload: GitPushRequest,
-    current_user: CurrentUser = Depends(get_current_user),
-):
-    return service.push_files(current_user.id, payload)
-
-
 @router.get("/commits")
 @rate_limit("30/minute")
 def list_commits(
@@ -71,16 +59,6 @@ def list_commits(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     return service.list_commits(current_user.id, repo_name, branch)
-
-
-@router.post("/pull")
-@rate_limit("10/minute")
-def pull_from_github(
-    request: Request,
-    payload: GitPullRequest,
-    current_user: CurrentUser = Depends(get_current_user),
-):
-    return service.pull_files(current_user.id, payload.repo_name, payload.branch)
 
 
 @router.get("/projects/{project_id}/specs/files", response_model=list[GitFile])

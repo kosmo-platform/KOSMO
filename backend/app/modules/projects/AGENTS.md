@@ -34,7 +34,7 @@ erDiagram
 - Las etiquetas se editan en Project Settings → General y se persisten en `projects.tags`. El filtro de etiquetas del listado está oculto por producto; no lo reactives sin revisar UX.
 - Cambios de métricas o consumo deben partir de datos persistidos mediante SQLAlchemy; no introduzcas valores simulados en endpoints de monitoreo.
 - **Documentos internos**: `HIDDEN_DOCUMENT_KEYS = {"technical_requirements"}` se excluye de `GET /documents` y `GET/PUT /documents/{doc_key}`; `INTERNAL_DOCUMENT_KEYS = {"technical_requirements", "code"}` protege ambos contra `PUT` y traducción (`translation_service.py`), aunque `doc_key="code"` sí es legible en `GET /documents` y `GET /documents/{doc_key}`.
-- **Integridad durante codegen**: `_assert_project_accessible` (`router.py`) responde **423 Locked** (`project_blocked_generating`) cuando `CODEGEN_LOCK_MODE=blocking` y hay generación activa; además `PUT /documents/{doc_key}` y `POST /specs/sync` pasan por `app/modules/codegen/lock.py` (409 si la spec está en curso/implementada/upstream). Además, `assert_phase_order`
+- **Integridad durante codegen**: `_assert_project_accessible` (`router.py`) responde **423 Locked** (`project_blocked_generating`) cuando `CODEGEN_LOCK_MODE=blocking` y hay generación activa; además `PUT /documents/{doc_key}` pasa por `app/modules/codegen/lock.py` (409 si la spec está en curso/implementada/upstream). Además, `assert_phase_order`
   (`CODEGEN_STRICT_SPEC_ORDER`, default true) bloquea escribir docs de una spec hasta que TODAS
   las specs anteriores están terminadas (orden spec-por-spec). No agregues escrituras nuevas de
   documentos/specs sin pasar por ese guard.
@@ -55,4 +55,4 @@ erDiagram
    - *Prevención:* Si el proyecto no existe o no pertenece al usuario autenticado, el guard arroja invariablemente `HTTPException(status_code=404, detail="Project not found")`.
 3. **Calibración de Rate Limiting:**
    - *Amenaza:* Extracción masiva o abuso en mutaciones, sync y traducción LLM.
-   - *Prevención:* `router.py` y `monitoring_router.py` aplican **60 req/min** para lecturas y monitoreo, **30 req/min** en `update_document`, **10 req/min** en `sync_project_specs`, y `translation_router.py` **5 req/min** en `POST /translation/stream`.
+   - *Prevención:* `router.py` y `monitoring_router.py` aplican **60 req/min** para lecturas y monitoreo, **30 req/min** en `update_document`, y `translation_router.py` **5 req/min** en `POST /translation/stream`.

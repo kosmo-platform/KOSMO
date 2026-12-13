@@ -16,7 +16,7 @@ Este módulo almacena por usuario un conjunto cifrado de API keys, permite proba
 
 ## Integración
 
-Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `POST /{provider}/test`, `POST /{provider}/reveal`, `POST /{provider}/sync-models`); si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
+Los clientes usan `/auth/me/api-keys` (`GET`, `PUT`, `DELETE`, `POST /test`, `POST /{provider}/test`, `POST /{provider}/reveal`); si cambias payloads o nombres de proveedor, actualiza `frontend/src/hooks/use-api-keys.ts`, constantes y componentes de Settings.
 
 - La lista de proveedores y el modelo de auto-asignación provienen de
   `app/core/provider_catalog.py` (`default_model_for`); no dupliques listas de modelos aquí.

@@ -2,7 +2,6 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -263,10 +262,6 @@ def update_document(
     return {"status": "success"}
 
 
-class SpecsSyncRequest(BaseModel):
-    specs: list[dict] = Field(max_length=200)
-
-
 @router.get("/{project_id}/specs")
 @rate_limit("60/minute")
 def get_project_specs(
@@ -304,37 +299,6 @@ def get_project_specs(
                 }
             )
         return result
-
-
-@router.post("/{project_id}/specs/sync")
-@rate_limit("10/minute")
-def sync_project_specs(
-    project_id: str,
-    payload: SpecsSyncRequest,
-    request: Request,
-    project: Project = Depends(get_authorized_project),
-    current_user: CurrentUser = Depends(get_current_user),
-):
-    """Sync/Upsert specs for a project with Transitive Dependency Reduction & Topological Module Sorting."""
-    _assert_specs_writable(project_id)
-    from app.modules.projects.spec_sync import reconcile_specs
-
-    with get_sync_session() as session:
-        records = reconcile_specs(session, project, payload.specs)
-        return {
-            "status": "success",
-            "specs": [
-                {
-                    "id": str(spec.id),
-                    "name": spec.name,
-                    "display_name": spec.display_name(project.content_language),
-                    "description": spec.description,
-                    "position": spec.position,
-                    "dependencies": [dependency.name for dependency in spec.dependencies],
-                }
-                for spec in records
-            ],
-        }
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
